@@ -256,3 +256,38 @@ test("rubric/page reports the open page's URL path and updates when front matter
 
   await leave({ conn, proc, notes: new Map() });
 }, 20_000);
+
+test("the site process passes --buildDrafts to Hugo so draft posts render in the live preview", async () => {
+  const root = join(tmp, "drafts-preview");
+  newSite(root);
+  const argsFile = join(tmp, "hugo-args.txt");
+  const spyHugo = join(tmp, "spy-hugo");
+  writeFileSync(spyHugo, `#!/bin/sh\nprintf '%s\\n' "$@" > ${JSON.stringify(argsFile)}\nexec sleep 60\n`);
+  chmodSync(spyHugo, 0o755);
+  const proc = Bun.spawn(["bun", join(repo, "src/cli.ts"), "lsp", "--stub"], {
+    cwd: repo,
+    env: { ...env, RUBRIC_HUGO: spyHugo },
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const { Readable, Writable } = await import("node:stream");
+  const conn = createMessageConnection(
+    new StreamMessageReader(Readable.fromWeb(proc.stdout as never)),
+    new StreamMessageWriter(new Writable({ write: (chunk, _, done) => { proc.stdin.write(chunk); done(); } })),
+  );
+  conn.onNotification(() => {});
+  conn.onRequest(() => null);
+  conn.listen();
+  await conn.sendRequest("initialize", { processId: process.pid, rootUri: pathToFileURL(root).href, capabilities: {} });
+  await conn.sendNotification("initialized", {});
+  pids.push(readServing(root)!.pid!);
+
+  expect(await until(() => existsSync(argsFile))).toBe(true);
+  const args = readFileSync(argsFile, "utf8").trim().split("\n");
+  expect(args).toContain("server");
+  expect(args).toContain("--buildDrafts");
+  expect(args).toContain("--renderToMemory");
+
+  await leave({ conn, proc, notes: new Map() });
+}, 20_000);
