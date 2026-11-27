@@ -26,6 +26,16 @@ pub fn writing() -> TextStyle {
     TextStyle { family: WRITING, ..TextStyle::new(BODY, 400.0).lh(LINE) }
 }
 
+/// The post's title above the writing: Literata 30/1.25 at weight 600.
+pub fn title() -> TextStyle {
+    TextStyle { family: WRITING, ..TextStyle::new(30.0, 600.0).lh(37.5) }
+}
+
+/// The quiet details line under the title: Instrument Sans 12.5/1.4.
+pub fn quiet() -> TextStyle {
+    TextStyle::new(12.5, 400.0).lh(17.5)
+}
+
 /// The interface: Instrument Sans 13, and captions at 12.
 pub fn ui(weight: f32) -> TextStyle {
     TextStyle::new(13.0, weight)

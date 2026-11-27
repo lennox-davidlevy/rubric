@@ -143,7 +143,19 @@ pub fn pick_initial(pages: &[PageEntry]) -> Option<&PageEntry> {
 pub struct State {
     /// The Markdown file (or the site folder while `waiting_for_page` is true).
     pub path: PathBuf,
+    /// Front matter kept apart from the body (`Managed`), or `Raw` when front matter cannot be
+    /// parsed or uses a form the app does not write.
+    pub post: crate::post::Post,
+    /// The post's title line above the writing (synced with front matter `title`).
+    pub title_edit: TextEdit,
+    /// The body text (or the whole file when `post` is `Raw`).
     pub edit: TextEdit,
+    /// The quiet details line's rectangle in window points, for hanging the Post panel.
+    pub quiet_rect: [f32; 4],
+    /// Whether the pointer is hovering over the quiet details line.
+    pub quiet_hover: bool,
+    /// Line offset (front-matter lines) at which each in-flight LSP request was sent.
+    pub req_shift: HashMap<i64, u32>,
     /// LSP document version, starts at 1.
     pub version: i32,
     /// The text as last written, to know whether it is dirty.
@@ -343,16 +355,21 @@ pub fn wake(s: &State) {
 
 impl State {
     pub fn open(path: PathBuf, text: String) -> State {
-        let mut edit = TextEdit::new(text.clone());
+        let (post, body) = crate::post::split(&text);
+        let title_str = post.details().map(|d| d.title.clone()).unwrap_or_default();
+        let mut title_edit = TextEdit::new(title_str);
+        title_edit.set_caret(title_edit.text.len());
+        let mut edit = TextEdit::new(body);
         edit.focused = true;
         edit.set_caret(0);
         let uri = file_uri(&path);
         let disk = DiskStamp::of(&path);
         let look = crate::theme::Look::load(None, None, None);
-        let spans = markdown::spans(&text, &marks(&look.palette), &[]);
-        let title = title_of(&path, &text);
+        let spans = markdown::spans(&edit.text, &marks(&look.palette), &[]);
+        let title = display_title_for(&path, &post, &edit.text);
         let mut s = State {
-            path, edit, version: 1, saved: text, disk, disk_conflict: false, split: 0.5, left_cover: 0.0, last_range: (0, 0), uri, spans,
+            path, post, title_edit, edit, quiet_rect: [0.0; 4], quiet_hover: false, req_shift: HashMap::new(),
+            version: 1, saved: text, disk, disk_conflict: false, split: 0.5, left_cover: 0.0, last_range: (0, 0), uri, spans,
             save_error: None, save_arm: false, save_due: None, shut_done: false, waiting_for_page: false, pages_req: None, site_pages: None,
             drawer: crate::drawer::Drawer::default(), switched: std::cell::Cell::new(None),
             page: None, width: 0.0,
@@ -376,20 +393,72 @@ impl State {
     }
 }
 
+/// The full file text: front matter (if present) joined with the body in `s.edit`.
+pub fn full_text(s: &State) -> String {
+    s.post.join(&s.edit.text)
+}
+
+/// Number of front-matter lines before line 0 of `s.edit`.
+pub fn line_shift(s: &State) -> u32 {
+    s.post.line_offset(&s.edit.text)
+}
+
+/// Sends an LSP notification, shifting any body line numbers to whole-file lines in one place.
+pub fn notify(s: &State, method: &str, params: serde_json::Value) {
+    let Some(c) = &s.client else { return };
+    let shifted = crate::post::outgoing_to_file(method, params, line_shift(s));
+    c.notify(method, shifted);
+}
+
+/// Sends an LSP request, shifting any body line numbers to whole-file lines and remembering the
+/// shift for its response.
+pub fn request(s: &mut State, method: &str, params: serde_json::Value) -> Option<i64> {
+    let shift = line_shift(s);
+    let shifted = crate::post::outgoing_to_file(method, params, shift);
+    let id = s.client.as_ref()?.request(method, shifted);
+    s.req_shift.insert(id, shift);
+    Some(id)
+}
+
+/// Title shown in the top row: front matter's `title` (`Untitled` when empty) for managed posts,
+/// or `title_of` (front matter, then first heading, then file name) for unreadable `Raw` posts.
+pub fn display_title_for(path: &std::path::Path, post: &crate::post::Post, body: &str) -> String {
+    match post.details() {
+        Some(d) => {
+            let t = d.title.trim();
+            if t.is_empty() { "Untitled".into() } else { t.to_string() }
+        }
+        None => title_of(path, body),
+    }
+}
+
+pub fn display_title(s: &State) -> String {
+    display_title_for(&s.path, &s.post, &s.edit.text)
+}
+
 /// Loads `path` and `text` as the open document, resetting every piece of document state as
 /// `State::open` makes it (text and undo, version at 1, pick, menus, drafts and marks, pending
 /// requests) while keeping window state (server, page, look, split, sizes). Opens it on the
 /// server when connected.
 pub fn open_document(s: &mut State, path: PathBuf, text: String) {
     crate::look::close_panels(s);
-    let mut edit = TextEdit::new(text.clone());
+    let (post, body) = crate::post::split(&text);
+    let title_str = post.details().map(|d| d.title.clone()).unwrap_or_default();
+    let mut title_edit = TextEdit::new(title_str);
+    title_edit.set_caret(title_edit.text.len());
+    let mut edit = TextEdit::new(body);
     edit.focused = s.split > 0.0 && !s.drawer.open;
     edit.set_caret(0);
     s.path = path;
     s.uri = file_uri(&s.path);
     s.disk = DiskStamp::of(&s.path);
     s.disk_conflict = false;
+    s.post = post;
+    s.title_edit = title_edit;
     s.edit = edit;
+    s.quiet_rect = [0.0; 4];
+    s.quiet_hover = false;
+    s.req_shift.clear();
     s.version = 1;
     s.saved = text;
     s.last_range = (0, 0);
@@ -426,15 +495,16 @@ pub fn open_document(s: &mut State, path: PathBuf, text: String) {
     s.draft_marks = draft::marks(s);
     s.draft_boxes.clear();
     s.draft_boxes_for = (0, 0, 0, 0);
-    s.title = title_of(&s.path, &s.edit.text);
+    s.title = display_title(s);
     if let Some(t) = &s.ticker {
         t.rest();
     }
-    if let Some(c) = &s.client {
-        c.notify("textDocument/didOpen", json!({
-            "textDocument": { "uri": s.uri, "languageId": "markdown", "version": s.version, "text": s.edit.text },
+    if s.client.is_some() {
+        let full = full_text(s);
+        notify(s, "textDocument/didOpen", json!({
+            "textDocument": { "uri": s.uri, "languageId": "markdown", "version": s.version, "text": full },
         }));
-        c.notify("rubric/cursor", json!({ "uri": s.uri, "line": 0 }));
+        notify(s, "rubric/cursor", json!({ "uri": s.uri, "line": 0 }));
         s.cursor_line = Some(0);
     }
     ask(s);
@@ -475,18 +545,24 @@ pub fn switch_document(s: &mut State, path: PathBuf, tx: &mut Tx) -> bool {
 /// Replaces the writing with `text` from disk, keeping the caret's line where it can when
 /// `keep_line` is true.
 fn apply_disk_text(s: &mut State, text: String, stamp: Option<DiskStamp>, keep_line: bool) {
+    let (post, body) = crate::post::split(&text);
     let (target_line, caret) = if keep_line {
         let (line, col) = position::line_char(&s.edit.text, s.edit.focus);
-        let max_line = text.bytes().filter(|&b| b == b'\n').count() as u32;
+        let max_line = body.bytes().filter(|&b| b == b'\n').count() as u32;
         let target = line.min(max_line);
-        (target, position::byte_at(&text, target, col))
+        (target, position::byte_at(&body, target, col))
     } else {
         (0, 0)
     };
     crate::look::close_panels(s);
-    let mut edit = TextEdit::new(text.clone());
+    let title_str = post.details().map(|d| d.title.clone()).unwrap_or_default();
+    let mut title_edit = TextEdit::new(title_str);
+    title_edit.set_caret(title_edit.text.len());
+    let mut edit = TextEdit::new(body);
     edit.focused = s.split > 0.0 && !s.drawer.open;
     edit.set_caret(caret);
+    s.post = post;
+    s.title_edit = title_edit;
     s.edit = edit;
     s.saved = text;
     s.disk = stamp.or_else(|| DiskStamp::of(&s.path));
@@ -502,13 +578,14 @@ fn apply_disk_text(s: &mut State, text: String, stamp: Option<DiskStamp>, keep_l
     s.draft_marks = draft::marks(s);
     s.draft_boxes.clear();
     s.draft_boxes_for = (0, 0, 0, 0);
-    s.title = title_of(&s.path, &s.edit.text);
-    if let Some(c) = &s.client && !s.waiting_for_page {
-        c.notify("textDocument/didChange", json!({
+    s.title = display_title(s);
+    if s.client.is_some() && !s.waiting_for_page {
+        let full = full_text(s);
+        notify(s, "textDocument/didChange", json!({
             "textDocument": { "uri": s.uri, "version": s.version },
-            "contentChanges": [{ "text": s.edit.text }],
+            "contentChanges": [{ "text": full }],
         }));
-        c.notify("rubric/cursor", json!({ "uri": s.uri, "line": target_line }));
+        notify(s, "rubric/cursor", json!({ "uri": s.uri, "line": target_line }));
         s.cursor_line = Some(target_line);
     }
     ask(s);
@@ -683,9 +760,9 @@ fn unquote_yaml(v: &str) -> String {
     }
 }
 
-/// Whether the text is as last written.
+/// Whether the full file text (front matter + body) is as last written. Zero allocation.
 pub fn clean(s: &State) -> bool {
-    s.edit.text == s.saved
+    s.post.matches_full(&s.edit.text, &s.saved)
 }
 
 /// The saved state shown in the top row.
@@ -747,12 +824,31 @@ pub fn rewritten(s: &mut State) {
     ask(s);
 }
 
-fn sent(s: &mut State) {
+/// Typing in the title field changed the post's title: closes open panels, updates front matter,
+/// sends the whole file to the server, and arms autosave.
+pub fn title_changed(s: &mut State, tx: &mut Tx) {
+    crate::look::close_panels(s);
+    s.part_wait = None;
+    let clean = crate::post::sanitize_single_line(&s.title_edit.text);
+    if clean != s.title_edit.text {
+        s.title_edit.text = clean;
+        let end = s.title_edit.text.len();
+        s.title_edit.set_caret(end);
+    }
+    let text = s.title_edit.text.clone();
+    if let Some(fm) = s.post.front_matter_mut() {
+        fm.set_title(&text);
+    }
+    details_changed(s, tx);
+}
+
+/// Front matter changed (from the title field or the Post panel): updates the top row title,
+/// sends the whole file to the server, keeps cursor aligned if front-matter line count changed,
+/// and arms autosave without closing an open Post panel.
+pub fn details_changed(s: &mut State, tx: &mut Tx) {
     s.version += 1;
     s.ghost = None;
-    s.spans = spans(s);
-    s.draft_marks = draft::marks(s);
-    s.title = title_of(&s.path, &s.edit.text);
+    s.title = display_title(s);
     if !s.waiting_for_page {
         if s.disk_conflict || (clean(s) && s.save_error.is_none()) {
             s.save_arm = false;
@@ -761,10 +857,38 @@ fn sent(s: &mut State) {
             s.save_arm = true;
         }
     }
-    if let Some(c) = &s.client && !s.waiting_for_page {
-        c.notify("textDocument/didChange", json!({
+    if s.client.is_some() && !s.waiting_for_page {
+        let full = full_text(s);
+        notify(s, "textDocument/didChange", json!({
             "textDocument": { "uri": s.uri, "version": s.version },
-            "contentChanges": [{ "text": s.edit.text }],
+            "contentChanges": [{ "text": full }],
+        }));
+        let line = position::line_char(&s.edit.text, s.edit.focus).0;
+        notify(s, "rubric/cursor", json!({ "uri": s.uri, "line": line }));
+        s.cursor_line = Some(line);
+    }
+    schedule_save(s, tx);
+}
+
+fn sent(s: &mut State) {
+    s.version += 1;
+    s.ghost = None;
+    s.spans = spans(s);
+    s.draft_marks = draft::marks(s);
+    s.title = display_title(s);
+    if !s.waiting_for_page {
+        if s.disk_conflict || (clean(s) && s.save_error.is_none()) {
+            s.save_arm = false;
+            s.save_due = None;
+        } else {
+            s.save_arm = true;
+        }
+    }
+    if s.client.is_some() && !s.waiting_for_page {
+        let full = full_text(s);
+        notify(s, "textDocument/didChange", json!({
+            "textDocument": { "uri": s.uri, "version": s.version },
+            "contentChanges": [{ "text": full }],
         }));
     }
 }
@@ -774,6 +898,9 @@ fn sent(s: &mut State) {
 pub fn editor_laid_out(s: &mut State, rect: [f32; 4], tx: &mut Tx) {
     s.editor_rect = rect;
     sync_draft_boxes(s, tx);
+    if s.draft_marks.is_empty() && s.panels.is_empty() && !s.anchor_wait {
+        tx.live_only();
+    }
 }
 
 /// Refreshes `s.draft_boxes` via `Tx::text_line` when the text, draft lines, or editor size
@@ -846,10 +973,8 @@ pub fn moved(s: &mut State) -> bool {
     // The caret went elsewhere: the panels were for where it was.
     crate::look::close_panels(s);
     let line = position::line_char(&s.edit.text, s.edit.focus).0;
-    if s.cursor_line != Some(line)
-        && let Some(c) = &s.client
-    {
-        c.notify("rubric/cursor", json!({ "uri": s.uri, "line": line }));
+    if s.cursor_line != Some(line) && s.client.is_some() {
+        notify(s, "rubric/cursor", json!({ "uri": s.uri, "line": line }));
         s.cursor_line = Some(line);
     }
     // The caret left the pick's line, or the end of it.
@@ -867,13 +992,17 @@ fn ask(s: &mut State) {
     if s.asked.is_some_and(|(_, v, l)| v == s.version && l == line) {
         return;
     }
-    let Some(c) = &s.client else { return };
+    if s.client.is_none() {
+        return;
+    }
     let (l, character) = position::line_char(&s.edit.text, s.edit.focus);
-    let id = c.request("textDocument/inlineCompletion", json!({
+    let Some(id) = request(s, "textDocument/inlineCompletion", json!({
         "textDocument": { "uri": s.uri },
         "position": { "line": l, "character": character },
         "context": { "triggerKind": 2 },
-    }));
+    })) else {
+        return;
+    };
     s.asked = Some((id, s.version, line));
 }
 
@@ -885,20 +1014,19 @@ pub fn showing(s: &State) -> Option<&ghost::Ghost> {
 /// The server answered initialize: open the document as it is now (or ask `rubric/pages` when
 /// started on a site folder), and say where the caret is.
 pub fn connected(s: &mut State, client: crate::lsp::Client) {
+    s.client = Some(client);
     if s.waiting_for_page {
-        let id = client.request("rubric/pages", json!({}));
-        s.pages_req = Some(id);
-        s.client = Some(client);
+        s.pages_req = request(s, "rubric/pages", json!({}));
         return;
     }
-    client.notify("textDocument/didOpen", json!({
-        "textDocument": { "uri": s.uri, "languageId": "markdown", "version": s.version, "text": s.edit.text },
+    let full = full_text(s);
+    notify(s, "textDocument/didOpen", json!({
+        "textDocument": { "uri": s.uri, "languageId": "markdown", "version": s.version, "text": full },
     }));
     let line = position::line_char(&s.edit.text, s.edit.focus).0;
-    client.notify("rubric/cursor", json!({ "uri": s.uri, "line": line }));
+    notify(s, "rubric/cursor", json!({ "uri": s.uri, "line": line }));
     s.cursor_line = Some(line);
     s.last_range = s.edit.range();
-    s.client = Some(client);
     ask(s);
 }
 
@@ -910,6 +1038,7 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
     match m {
         // Only the answer to the last question, for the version and line it was asked about.
         Incoming::Response { id, result } => {
+            let shift = s.req_shift.remove(&id).unwrap_or_else(|| line_shift(s));
             if s.pages_req == Some(id) {
                 s.pages_req = None;
                 match result {
@@ -949,7 +1078,8 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
             }
             if let Some(about) = s.pending.remove(&id) {
                 let pair = matches!(about.what, draft::What::Part(_) | draft::What::PartLook(_));
-                draft::answered(s, id, about, result);
+                let shifted = result.map(|v| crate::post::incoming_response_from_file(v, shift));
+                draft::answered(s, id, about, shifted);
                 return !(pair && s.part_wait.is_some() && s.flash.is_none());
             }
             let Some((asked, version, line)) = s.asked else { return false };
@@ -961,7 +1091,9 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
             if version != s.version || ghost::wants(&s.edit.text, s.edit.focus) != Some(line) {
                 return false;
             }
-            s.ghost = result.ok().and_then(|r| ghost::parse(&r, line, version));
+            s.ghost = result.ok()
+                .map(|r| crate::post::incoming_completion_from_file(r, shift))
+                .and_then(|r| ghost::parse(&r, line, version));
             true
         }
         Incoming::Notification { method, params } if method == "rubric/serving" => {
@@ -984,12 +1116,26 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
             false
         }
         Incoming::Notification { method, params } if method == "textDocument/publishDiagnostics" => {
-            draft::diagnostics(s, &params);
-            true
+            let for_me = params.get("uri").and_then(|u| u.as_str()).map(unescaped) == Some(unescaped(&s.uri));
+            if !for_me {
+                return false;
+            }
+            if let Some(shifted) = crate::post::incoming_notification_from_file(&method, params, line_shift(s)) {
+                draft::diagnostics(s, &shifted);
+                return true;
+            }
+            false
         }
         Incoming::Notification { method, params } if method == "rubric/drafted" => {
-            draft::drafted(s, &params);
-            true
+            let for_me = params.get("uri").and_then(|u| u.as_str()).is_none_or(|u| unescaped(u) == unescaped(&s.uri));
+            if !for_me {
+                return false;
+            }
+            if let Some(shifted) = crate::post::incoming_notification_from_file(&method, params, line_shift(s)) {
+                draft::drafted(s, &shifted);
+                return true;
+            }
+            false
         }
         _ => false,
     }
@@ -1067,10 +1213,11 @@ pub fn shut(s: &mut State) {
     if !s.waiting_for_page && (!clean(s) || s.save_error.is_some() || s.disk_conflict) {
         if !save(s) && s.disk_conflict && !clean(s) {
             let dest = unsaved_path(&s.path);
+            let full = full_text(s);
             let res = dest.parent()
                 .map(std::fs::create_dir_all)
                 .transpose()
-                .and_then(|_| markdown::save(&dest, &s.edit.text));
+                .and_then(|_| markdown::save(&dest, &full));
             match res {
                 Ok(()) => eprintln!("unsaved writing saved to {}", dest.display()),
                 Err(e) => eprintln!("could not write {}: {e}", dest.display()),
@@ -1182,9 +1329,10 @@ fn check_disk_change(path: &std::path::Path, expected: &mut Option<DiskStamp>, s
 }
 
 fn write_to_disk(s: &mut State) -> bool {
-    match markdown::save(&s.path, &s.edit.text) {
+    let full = full_text(s);
+    match markdown::save(&s.path, &full) {
         Ok(()) => {
-            s.saved = s.edit.text.clone();
+            s.saved = full;
             s.disk = DiskStamp::of(&s.path);
             s.disk_conflict = false;
             s.save_error = None;
@@ -1568,7 +1716,7 @@ pub fn page_pressed(s: &mut State) {
         s.drawer.open = false;
         s.drawer.hovered = None;
     }
-    if crate::toolbar::view_open(s) {
+    if crate::toolbar::view_open(s) || crate::post::open(s) {
         crate::look::close_panels(s);
     }
     crate::toolbar::sync_cover(s);

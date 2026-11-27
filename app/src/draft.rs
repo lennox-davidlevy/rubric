@@ -651,8 +651,7 @@ pub fn drafted(s: &mut State, params: &Value) {
 }
 
 pub fn send(s: &mut State, method: &str, what: What, line: u32, text: String, params: Value) -> Option<i64> {
-    let c = s.client.as_ref()?;
-    let id = c.request(method, params);
+    let id = state::request(s, method, params)?;
     let now = std::time::Instant::now();
     s.pending.insert(id, Asked { line, text, what });
     s.sent_at.insert(id, now);
@@ -878,9 +877,9 @@ pub fn closed(s: &mut State, peeking: bool) {
 
 /// The page draws `part` on the menu's line, or with none, the line as it is.
 pub fn peek(s: &State, part: Option<&str>) {
-    let (Some(c), Some(open)) = (&s.client, &s.view) else { return };
+    let Some(open) = &s.view else { return };
     let line = find(&s.edit.text, open.asked.line, &open.asked.text).unwrap_or(open.asked.line);
-    c.notify("rubric/peek", json!({ "uri": s.uri, "line": line, "part": part }));
+    state::notify(s, "rubric/peek", json!({ "uri": s.uri, "line": line, "part": part }));
 }
 
 /// The focus moved in the panel `id`: in Similar parts the page draws that part; in Takes the

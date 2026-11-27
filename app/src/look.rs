@@ -74,6 +74,11 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> Taken {
         close_panels(s);
         return Taken::Closed;
     }
+    // The key that opens the Post panel closes it.
+    if top == crate::post::PANEL && crate::toolbar::shortcut(ev) == Some(crate::toolbar::Shortcut::PostDetails) {
+        crate::post::close(s, tx);
+        return Taken::Closed;
+    }
     // Return on the mode keeps the theme drawn, as on its row.
     if top == THEMES && ev.key == rune::Key::Enter && !ev.mods.cmd && !ev.mods.shift && !ev.mods.alt && s.panels.last().and_then(Panel::active_id) == Some(MODE) {
         let taken = Taken::Chose(s.look.name.clone());
@@ -172,6 +177,7 @@ fn wake_field(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> Option<Taken> {
             s.field.insert(t);
             give_field(s, tx);
             crate::insert::typed(s, tx);
+            crate::post::typed(s, tx);
             Some(Taken::Typing)
         }
         Key::Backspace => {
@@ -182,6 +188,7 @@ fn wake_field(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> Option<Taken> {
             }
             give_field(s, tx);
             crate::insert::typed(s, tx);
+            crate::post::typed(s, tx);
             Some(Taken::Typing)
         }
         Key::Enter if !ev.mods.shift => {
@@ -213,6 +220,7 @@ pub fn typed_on_field(s: &mut State, tx: &mut Tx) -> bool {
     s.field.insert(&typed);
     give_field(s, tx);
     crate::insert::typed(s, tx);
+    crate::post::typed(s, tx);
     true
 }
 
@@ -236,6 +244,8 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
         themes(s, taken);
     } else if id == crate::toolbar::VIEW {
         crate::toolbar::act(s, taken, tx);
+    } else if id == crate::post::PANEL {
+        crate::post::act(s, taken, tx);
     } else {
         crate::draft::act(s, id, taken, tx);
     }
@@ -322,8 +332,8 @@ pub fn close_panels(s: &mut State) {
     s.held = None;
     if id == THEMES {
         restore(s);
-    } else if id == crate::toolbar::VIEW {
-        // View popover holds no server state.
+    } else if id == crate::toolbar::VIEW || id == crate::post::PANEL {
+        // View popover and Post panel hold no server state.
     } else if crate::insert::owns(&id) {
         crate::insert::closed(s, looking);
         crate::draft::closed(s, false);

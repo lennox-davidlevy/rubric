@@ -218,7 +218,7 @@ fn main() {
         let press_handle = handle.clone();
         let pressed = move || {
             press_handle.update_if(|s, tx| {
-                let had_overlay = s.drawer.open || rubric_app::toolbar::view_open(s);
+                let had_overlay = s.drawer.open || rubric_app::toolbar::view_open(s) || rubric_app::post::open(s);
                 state::page_pressed_tx(s, tx);
                 had_overlay
             });

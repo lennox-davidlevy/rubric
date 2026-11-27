@@ -802,9 +802,9 @@ fn the_title_row_tracks_saved_and_edited_states() {
     let dir = std::env::temp_dir().join(format!("rubric-app-title-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("walk.md");
-    std::fs::write(&path, "# The long walk\n\nbody").unwrap();
-    let mut s = State::open(path.clone(), "# The long walk\n\nbody".into());
-    s.edit.set_caret(21);
+    std::fs::write(&path, "---\ntitle: The long walk\n---\n\nbody").unwrap();
+    let mut s = State::open(path.clone(), "---\ntitle: The long walk\n---\n\nbody".into());
+    s.edit.set_caret(4);
     s.width = 1000.0;
     let mut rt = Runtime::with_text(s, rubric_app::view, (1000.0, 700.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
     rt.frame(0.0);
@@ -820,7 +820,7 @@ fn the_title_row_tracks_saved_and_edited_states() {
     rt.frame(1.0 / 60.0);
     assert_eq!(rubric_app::state::save_state(&rt.state), rubric_app::state::SaveState::Saved);
     assert_eq!(text_of(&rt, "saved"), Some(saved_text), "written again");
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "# The long walk\n\nbodyx");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "---\ntitle: The long walk\n---\n\nbodyx");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -2086,12 +2086,17 @@ fn cmd_key(rt: &mut Runtime<State>, ch: char, shift: bool) {
 }
 
 #[test]
-fn the_toolbar_title_comes_from_front_matter_then_heading_then_file_name() {
+fn the_toolbar_title_is_front_matter_title_or_untitled_and_falls_back_on_raw_posts() {
     let rt = runtime("---\ntitle: \"Three days on the coast path\"\n---\n\n# Different heading\n", 0);
     assert_eq!(text_of(&rt, "title").as_deref(), Some("Three days on the coast path"));
     let rt = runtime("---\ndate: 2026-06-12\n---\n\n# Only heading\n", 0);
-    assert_eq!(text_of(&rt, "title").as_deref(), Some("Only heading"));
+    assert_eq!(text_of(&rt, "title").as_deref(), Some("Untitled"));
     let rt = runtime("Just prose.", 0);
+    assert_eq!(text_of(&rt, "title").as_deref(), Some("Untitled"));
+    // Unreadable front matter falls back to the heading, then file name.
+    let rt = runtime("---\nnot valid\n---\n\n# Fallback heading\n", 0);
+    assert_eq!(text_of(&rt, "title").as_deref(), Some("Fallback heading"));
+    let rt = runtime("---\nnot valid\n---\n\nJust prose.", 0);
     assert_eq!(text_of(&rt, "title").as_deref(), Some("post.md"));
 }
 
@@ -2919,7 +2924,8 @@ fn down_and_return_saves_first_switches_posts_resets_state_and_drops_stale_answe
     assert_eq!(rt.state.title, "Second walk");
     assert_eq!(text_of(&rt, "title").as_deref(), Some("Second walk"));
     assert_eq!(rt.state.version, 1);
-    assert_eq!(rt.state.edit.text, "---\ntitle: Second walk\ndate: 2025-11-04\n---\n\nSecond body.\n");
+    assert_eq!(rt.state.edit.text, "Second body.\n");
+    assert_eq!(rubric_app::state::full_text(&rt.state), "---\ntitle: Second walk\ndate: 2025-11-04\n---\n\nSecond body.\n");
     assert!(editor_focused(&rt));
 
     // Sent didClose for first, then didOpen and rubric/cursor for second.
@@ -2934,7 +2940,7 @@ fn down_and_return_saves_first_switches_posts_resets_state_and_drops_stale_answe
 
     // Undo does not bring back the first post's text.
     rt.update(|s, _| { s.edit.undo(); });
-    assert_eq!(rt.state.edit.text, "---\ntitle: Second walk\ndate: 2025-11-04\n---\n\nSecond body.\n");
+    assert_eq!(rt.state.edit.text, "Second body.\n");
 
     // Late answers for the first post change nothing.
     assert!(!rubric_app::state::incoming(&mut rt.state, Incoming::Response {
@@ -3114,7 +3120,8 @@ fn a_post_changed_on_disk_by_another_program_is_not_overwritten_and_reload_takes
 
     assert!(!rt.state.disk_conflict);
     assert_eq!(save_state(&rt.state), SaveState::Saved);
-    assert_eq!(rt.state.edit.text, external);
+    assert_eq!(rubric_app::state::full_text(&rt.state), external);
+    assert_eq!(rt.state.edit.text, "Written by another editor.\n");
     assert_eq!(rt.state.title, "Edited outside");
     let msgs: Vec<Value> = std::iter::from_fn(|| sent.try_recv().ok()).collect();
     assert!(msgs.iter().any(|m| m["method"] == "textDocument/didChange" && m["params"]["contentChanges"][0]["text"] == external));
@@ -3129,7 +3136,7 @@ fn a_post_changed_on_disk_by_another_program_is_not_overwritten_and_reload_takes
     rt.frame(1.1);
     assert!(!rt.state.disk_conflict, "unchanged disk content must not trigger conflict");
     assert_eq!(save_state(&rt.state), SaveState::Saved);
-    assert!(std::fs::read_to_string(&first).unwrap().starts_with("More.\n"));
+    assert!(std::fs::read_to_string(&first).unwrap().contains("\n\nMore.\nWritten by another editor.\n"));
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -3142,8 +3149,8 @@ fn clean_post_takes_disk_changes_on_focus_drawer_and_switch_keeping_caret_line()
     std::fs::write(&first, initial).unwrap();
     rt.update(|s, _| {
         rubric_app::state::open_document(s, first.clone(), initial.into());
-        // Put caret on line 5 ("Line five."), column 4.
-        let pos = rubric_app::position::byte_at(&s.edit.text, 5, 4);
+        // Put caret on body line 1 ("Line five."), column 4.
+        let pos = rubric_app::position::byte_at(&s.edit.text, 1, 4);
         s.edit.set_caret(pos);
         s.last_range = s.edit.range();
     });
@@ -3157,22 +3164,22 @@ fn clean_post_takes_disk_changes_on_focus_drawer_and_switch_keeping_caret_line()
     rt.window_focus(true);
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.stats.commits, commits_before, "unchanged focus gain skips view rebuild via live_only");
-    assert_eq!(rt.state.edit.text, initial);
+    assert_eq!(rubric_app::state::full_text(&rt.state), initial);
     assert!(rubric_app::draft::line(&rt.state).is_none());
 
-    // 2. External change while clean + window regains focus: takes disk text silently, keeps caret line 5.
+    // 2. External change while clean + window regains focus: takes disk text silently, keeps body caret line 1.
     let v2 = "---\ntitle: Updated outside\n---\n\nAlpha.\nBeta gamma.\nDelta.\n";
     std::fs::write(&first, v2).unwrap();
     rt.window_focus(false);
     rt.frame(1.0 / 60.0);
     rt.window_focus(true);
     rt.frame(1.0 / 60.0);
-    assert_eq!(rt.state.edit.text, v2);
+    assert_eq!(rubric_app::state::full_text(&rt.state), v2);
     assert_eq!(std::fs::read_to_string(&first).unwrap(), v2);
     assert_eq!(save_state(&rt.state), SaveState::Saved);
     assert!(!rt.state.disk_conflict);
     assert!(rubric_app::draft::line(&rt.state).is_none(), "no status message on clean reload");
-    assert_eq!(rubric_app::position::line_char(&rt.state.edit.text, rt.state.edit.focus).0, 5, "caret stays on line 5");
+    assert_eq!(rubric_app::position::line_char(&rt.state.edit.text, rt.state.edit.focus).0, 1, "caret stays on body line 1");
     let msgs: Vec<Value> = std::iter::from_fn(|| sent.try_recv().ok()).collect();
     assert!(msgs.iter().any(|m| m["method"] == "textDocument/didChange" && m["params"]["contentChanges"][0]["text"] == v2));
 
@@ -3181,7 +3188,7 @@ fn clean_post_takes_disk_changes_on_focus_drawer_and_switch_keeping_caret_line()
     std::fs::write(&first, v3).unwrap();
     cmd_key(&mut rt, 'o', false);
     settle(&mut rt);
-    assert_eq!(rt.state.edit.text, v3);
+    assert_eq!(rubric_app::state::full_text(&rt.state), v3);
     assert_eq!(std::fs::read_to_string(&first).unwrap(), v3);
     assert!(rubric_app::draft::line(&rt.state).is_none());
     assert_eq!(rubric_app::position::line_char(&rt.state.edit.text, rt.state.edit.focus).0, 1, "caret clamps to last line");
@@ -3202,7 +3209,7 @@ fn clean_post_takes_disk_changes_on_focus_drawer_and_switch_keeping_caret_line()
     press(&mut rt, Key::Enter);
     settle(&mut rt);
     assert_eq!(rt.state.path, first);
-    assert_eq!(rt.state.edit.text, v4);
+    assert_eq!(rubric_app::state::full_text(&rt.state), v4);
     assert_eq!(std::fs::read_to_string(&first).unwrap(), v4);
 
     // 5. Restore second post, external change while clean, switch succeeds without overwriting first.
@@ -3215,7 +3222,7 @@ fn clean_post_takes_disk_changes_on_focus_drawer_and_switch_keeping_caret_line()
     });
     assert_eq!(std::fs::read_to_string(&first).unwrap(), v5, "external edit preserved on clean switch");
     assert_eq!(rt.state.path, second);
-    assert_eq!(rt.state.edit.text, second_body);
+    assert_eq!(rubric_app::state::full_text(&rt.state), second_body);
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -3229,7 +3236,7 @@ fn conflict_blocks_switching_and_overwrite_clears_conflict_and_saves_at_once() {
     // Make unsaved writing in the app, and change the file on disk.
     rt.ime(Ime::Commit("App version.\n".into()));
     rt.frame(1.0 / 60.0);
-    let app_text = rt.state.edit.text.clone();
+    let app_text = rubric_app::state::full_text(&rt.state);
     std::fs::write(&first, external).unwrap();
 
     // Window regains focus: flags conflict without dropping app text or overwriting disk.
@@ -3239,7 +3246,7 @@ fn conflict_blocks_switching_and_overwrite_clears_conflict_and_saves_at_once() {
     rt.frame(1.0 / 60.0);
     assert!(rt.state.disk_conflict);
     assert_eq!(save_state(&rt.state), SaveState::Failed);
-    assert_eq!(rt.state.edit.text, app_text);
+    assert_eq!(rubric_app::state::full_text(&rt.state), app_text);
     assert_eq!(std::fs::read_to_string(&first).unwrap(), external);
 
     // Switching posts stays refused while conflict is active.
@@ -3255,7 +3262,7 @@ fn conflict_blocks_switching_and_overwrite_clears_conflict_and_saves_at_once() {
 
     assert_eq!(rt.state.path, first, "switch refused during conflict");
     assert!(rt.state.disk_conflict);
-    assert_eq!(rt.state.edit.text, app_text);
+    assert_eq!(rubric_app::state::full_text(&rt.state), app_text);
     assert_eq!(std::fs::read_to_string(&first).unwrap(), external);
     let msgs: Vec<Value> = std::iter::from_fn(|| sent.try_recv().ok()).collect();
     assert!(!msgs.iter().any(|m| m["method"] == "textDocument/didClose"), "no didClose while conflicted");
@@ -3268,7 +3275,7 @@ fn conflict_blocks_switching_and_overwrite_clears_conflict_and_saves_at_once() {
 
     assert!(!rt.state.disk_conflict);
     assert_eq!(save_state(&rt.state), SaveState::Saved);
-    assert_eq!(rt.state.edit.text, app_text);
+    assert_eq!(rubric_app::state::full_text(&rt.state), app_text);
     assert_eq!(std::fs::read_to_string(&first).unwrap(), app_text);
 
     // Switching posts now succeeds.
@@ -3287,7 +3294,7 @@ fn closing_with_a_conflict_rescues_writing_outside_pages_without_overwriting_dis
     let external = "---\ntitle: External\n---\n\nFrom another program.\n";
     rt.ime(Ime::Commit("Unsaved in app.\n".into()));
     rt.frame(1.0 / 60.0);
-    let app_text = rt.state.edit.text.clone();
+    let app_text = rubric_app::state::full_text(&rt.state);
     std::fs::write(&first, external).unwrap();
     rt.frame(1.1);
     assert!(rt.state.disk_conflict);
@@ -3311,7 +3318,7 @@ fn closing_with_a_conflict_rescues_writing_outside_pages_without_overwriting_dis
     let (mut rt2, _sent2, dir2, _home2, first2, _second2) = site_runtime("close-conflict-immediate");
     rt2.ime(Ime::Commit("Immediate close.\n".into()));
     rt2.frame(1.0 / 60.0);
-    let app_text2 = rt2.state.edit.text.clone();
+    let app_text2 = rubric_app::state::full_text(&rt2.state);
     std::fs::write(&first2, external).unwrap();
     assert!(!rt2.state.disk_conflict);
 
@@ -3334,7 +3341,7 @@ fn closing_with_a_conflict_rescues_writing_outside_pages_without_overwriting_dis
     });
     rt3.ime(Ime::Commit("Orphan unsaved.\n".into()));
     rt3.frame(1.0 / 60.0);
-    let app_text3 = rt3.state.edit.text.clone();
+    let app_text3 = rubric_app::state::full_text(&rt3.state);
     let external_orphan = "---\ntitle: External orphan\n---\n\nChanged outside.\n";
     std::fs::write(&orphan, external_orphan).unwrap();
 
@@ -3352,9 +3359,251 @@ fn closing_with_a_conflict_rescues_writing_outside_pages_without_overwriting_dis
     let (mut rt4, _sent4, dir4, _home4, first4, _second4) = site_runtime("close-no-conflict");
     rt4.ime(Ime::Commit("Normal edit.\n".into()));
     rt4.frame(1.0 / 60.0);
-    let app_text4 = rt4.state.edit.text.clone();
+    let app_text4 = rubric_app::state::full_text(&rt4.state);
     rubric_app::state::shut(&mut rt4.state);
     assert_eq!(std::fs::read_to_string(&first4).unwrap(), app_text4);
     assert!(!rubric_app::state::unsaved_path(&first4).exists(), "no rescue file without conflict");
     std::fs::remove_dir_all(&dir4).unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// Shell, part 2 — Sitting 4: a post's details
+// ---------------------------------------------------------------------------
+
+fn title_focused(rt: &Runtime<State>) -> bool {
+    rt.elements().into_iter().any(|e| e.key.as_deref() == Some("post-title") && e.focused)
+}
+
+#[test]
+fn a_pick_on_the_bodys_third_line_asks_the_server_with_the_front_matter_shift_and_accepts_on_that_body_line() {
+    // 6 lines of front matter + blank line = line offset 7 (lines 0..=6).
+    let file = "---\ntitle: \"Coast walk\"\ndate: 2026-06-12\ndraft: true\ntags: [coast]\n---\n\nLine zero.\nLine one.\n::: a quote\n:::\n";
+    let mut rt = runtime(file, 0);
+    assert_eq!(rubric_app::state::line_shift(&rt.state), 7);
+    assert_eq!(rt.state.edit.text, "Line zero.\nLine one.\n::: a quote\n:::\n");
+
+    let (client, sent) = rubric_app::lsp::Client::recording();
+    rubric_app::state::connected(&mut rt.state, client);
+    let open = sent.try_recv().unwrap();
+    assert_eq!(open["method"], "textDocument/didOpen");
+    assert_eq!(open["params"]["textDocument"]["text"], file);
+    let cur0 = sent.try_recv().unwrap();
+    assert_eq!(cur0["method"], "rubric/cursor");
+    assert_eq!(cur0["params"]["line"], 7, "body line 0 sent as file line 7");
+
+    // Put caret at the end of body line 2 (`::: a quote`, the body's third line).
+    let end = rubric_app::position::line_range(&rt.state.edit.text, 2).end;
+    rt.update(|s, _| {
+        s.edit.set_caret(end);
+        rubric_app::state::moved(s);
+    });
+    let msgs: Vec<Value> = std::iter::from_fn(|| sent.try_recv().ok()).collect();
+    let cur = msgs.iter().find(|m| m["method"] == "rubric/cursor").expect("cursor");
+    assert_eq!(cur["params"]["line"], 9, "body line 2 -> file line 9");
+    let ic = msgs.iter().find(|m| m["method"] == "textDocument/inlineCompletion").expect("inlineCompletion");
+    assert_eq!(ic["params"]["position"]["line"], 9, "pick asked at body line 2 + 7 = 9");
+    let id = ic["id"].as_i64().unwrap();
+
+    // Server responds in whole-file lines (line 9).
+    let result = json!([{
+        "insertText": " → quote",
+        "range": { "start": { "line": 9, "character": 11 }, "end": { "line": 9, "character": 11 } },
+        "command": { "title": "Pin", "command": "rubric.pin", "arguments": [{ "line": 9, "text": "::: quote" }] }
+    }]);
+    rubric_app::state::incoming(&mut rt.state, rubric_app::lsp::Incoming::Response { id, result: Ok(result) });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("ghost").is_some(), "ghost drawn on body line 2");
+
+    press(&mut rt, Key::Tab);
+    assert_eq!(rt.state.edit.text, "Line zero.\nLine one.\n::: quote\n:::\n");
+    assert!(rubric_app::state::full_text(&rt.state).starts_with("---\ntitle: \"Coast walk\"\n"));
+}
+
+#[test]
+fn diagnostics_shift_to_body_lines_and_front_matter_diagnostics_are_dropped() {
+    let file = "---\ntitle: \"Coast walk\"\ndate: 2026-06-12\n---\n\nFirst line.\n::: new: a brass bell\n:::\n";
+    let mut rt = runtime(file, 0);
+    let shift = rubric_app::state::line_shift(&rt.state);
+    assert_eq!(shift, 5);
+    let uri = rt.state.uri.clone();
+    rubric_app::state::incoming(&mut rt.state, rubric_app::lsp::Incoming::Notification {
+        method: "textDocument/publishDiagnostics".into(),
+        params: json!({
+            "uri": uri,
+            "diagnostics": [
+                { "source": "rubric", "code": "new-part", "range": { "start": { "line": 2, "character": 0 }, "end": { "line": 2, "character": 10 } }, "message": "fm", "data": {} },
+                { "source": "rubric", "code": "draft-ready", "range": { "start": { "line": 6, "character": 0 }, "end": { "line": 6, "character": 20 } }, "message": "ok", "data": { "name": "brass-bell" } }
+            ]
+        }),
+    });
+    assert_eq!(rt.state.drafts.len(), 1, "front-matter diagnostic dropped");
+    assert_eq!(rt.state.drafts[0].0, 1, "file line 6 -> body line 1");
+    assert!(matches!(rt.state.drafts[0].1, rubric_app::draft::Status::Ready { ref name, .. } if name == "brass-bell"));
+}
+
+#[test]
+fn typing_in_title_rewrites_only_title_line_and_caret_trades_between_title_and_writing() {
+    let dir = std::env::temp_dir().join(format!("rubric-app-s4-title-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("walk.md");
+    let raw = "---\n# keep this comment\ntitle: Old title\ndate: 2026-06-12\nhide: [comments]\n---\n\nBody text.\n";
+    std::fs::write(&path, raw).unwrap();
+
+    let mut s = State::open(path.clone(), raw.into());
+    s.width = 1000.0;
+    s.height = 700.0;
+    let (client, sent) = rubric_app::lsp::Client::recording();
+    rubric_app::state::connected(&mut s, client);
+    let mut rt = Runtime::with_text(s, rubric_app::view, (1000.0, 700.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.frame(0.0);
+    while sent.try_recv().is_ok() {}
+
+    assert!(editor_focused(&rt));
+    assert_eq!(rt.state.edit.range(), (0, 0));
+
+    // Up at start of writing moves focus to end of title.
+    press(&mut rt, Key::Up);
+    assert!(title_focused(&rt), "Up at writing start focuses title");
+    assert_eq!(rt.state.title_edit.range(), ("Old title".len(), "Old title".len()));
+
+    // Typing in title updates top row, sends full file, leaves comment & unmanaged keys intact.
+    rt.ime(Ime::Commit(" updated".into()));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.title, "Old title updated");
+    assert_eq!(text_of(&rt, "title").as_deref(), Some("Old title updated"));
+    let expected = "---\n# keep this comment\ntitle: Old title updated\ndate: 2026-06-12\nhide: [comments]\n---\n\nBody text.\n";
+    assert_eq!(rubric_app::state::full_text(&rt.state), expected);
+    let change = std::iter::from_fn(|| sent.try_recv().ok()).find(|m| m["method"] == "textDocument/didChange").expect("didChange");
+    assert_eq!(change["params"]["contentChanges"][0]["text"], expected);
+
+    // Save writes the exact front matter + body.
+    cmd_key(&mut rt, 's', false);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+
+    // Return in title moves caret to start of writing and never inserts a newline.
+    press(&mut rt, Key::Enter);
+    assert!(editor_focused(&rt), "Return in title focuses writing");
+    assert_eq!(rt.state.edit.range(), (0, 0));
+    assert!(!rt.state.title_edit.text.contains('\n'));
+
+    // Backspace at writing start moves caret back to title end.
+    press(&mut rt, Key::Backspace);
+    assert!(title_focused(&rt), "Backspace at writing start focuses title");
+    assert_eq!(rt.state.title_edit.range(), ("Old title updated".len(), "Old title updated".len()));
+
+    // Down at title end goes to writing start.
+    press(&mut rt, Key::Down);
+    assert!(editor_focused(&rt), "Down at title end focuses writing");
+    assert_eq!(rt.state.edit.range(), (0, 0));
+
+    // Undo in writing never crosses into front matter.
+    rt.ime(Ime::Commit("X".into()));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.edit.text, "XBody text.\n");
+    cmd_key(&mut rt, 'z', false);
+    rt.frame(1.0 / 60.0);
+    cmd_key(&mut rt, 'z', false);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.edit.text, "Body text.\n");
+    assert_eq!(rt.state.title, "Old title updated", "undo in writing never touches title");
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn post_panel_toggles_draft_keeps_unreadable_date_updates_tags_and_esc_returns_keys() {
+    let raw = "---\ntitle: Three days\ndate: 2026-06-12\ntags: [coast]\n---\n\nThe path.\n";
+    let mut rt = runtime(raw, 0);
+    let (client, sent) = rubric_app::lsp::Client::recording();
+    rubric_app::state::connected(&mut rt.state, client);
+    rt.frame(1.0 / 60.0);
+    while sent.try_recv().is_ok() {}
+
+    // Open Post panel with Ctrl+Shift+I.
+    cmd_key(&mut rt, 'i', true);
+    rt.frame(1.0 / 60.0);
+    assert!(rubric_app::post::open(&rt.state));
+    assert!(rt.find("panel-0").is_some());
+
+    // Move Down from Title -> Date -> Draft, toggle Draft ON (adds `draft: true`).
+    press(&mut rt, Key::Down); // Date
+    press(&mut rt, Key::Down); // Draft
+    press(&mut rt, Key::Enter);
+    assert!(rubric_app::state::full_text(&rt.state).contains("\ndraft: true\n---"), "draft line added");
+    assert!(rubric_app::post::quiet_text(&rt.state).unwrap().contains("Draft"));
+
+    // Toggle Draft OFF (removes `draft:` line completely).
+    press(&mut rt, Key::Enter);
+    assert!(!rubric_app::state::full_text(&rt.state).contains("draft:"), "draft line removed");
+    assert!(!rubric_app::post::quiet_text(&rt.state).unwrap().contains("Draft"));
+
+    // Move Up to Date, type an unreadable date, and verify it is kept as typed.
+    press(&mut rt, Key::Up); // Date
+    press(&mut rt, Key::Enter); // activate Date field
+    assert!(field_focused(&rt));
+    cmd_key(&mut rt, 'a', false);
+    rt.frame(1.0 / 60.0);
+    rt.ime(Ime::Commit("early summer".into()));
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, Key::Enter);
+    assert!(rubric_app::state::full_text(&rt.state).contains("date: early summer\n"), "unreadable date kept as typed: {}", rubric_app::state::full_text(&rt.state));
+    assert!(rubric_app::post::quiet_text(&rt.state).unwrap().contains("early summer"));
+
+    // Move Down twice to Tags, replace with comma-separated tags.
+    press(&mut rt, Key::Down); // Draft
+    press(&mut rt, Key::Down); // Tags
+    press(&mut rt, Key::Enter);
+    cmd_key(&mut rt, 'a', false);
+    rt.frame(1.0 / 60.0);
+    rt.ime(Ime::Commit("coast, walking".into()));
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, Key::Enter);
+    assert!(rubric_app::state::full_text(&rt.state).contains("tags: [coast, walking]\n"));
+
+    // Esc closes Post panel and returns keys to the writing.
+    press(&mut rt, Key::Escape);
+    assert!(!rubric_app::post::open(&rt.state));
+    assert!(editor_focused(&rt));
+    rt.ime(Ime::Commit("A".into()));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.edit.text.starts_with("AThe path."));
+}
+
+#[test]
+fn unreadable_front_matter_opens_in_writing_with_no_title_field_or_quiet_line() {
+    for raw in [
+        "---\ntitle: Unclosed\nBody line.\n",
+        "---\ntitle: Walk\ntags:\n  - coast\n  - walking\n---\n\nBody line.\n",
+        "---\ntitle: Walk\ndraft: maybe\n---\n\nBody line.\n",
+    ] {
+        let mut rt = runtime(raw, 0);
+        assert!(!rt.state.post.is_managed());
+        assert_eq!(rt.state.edit.text, raw);
+        assert!(rt.find("post-title").is_none(), "no title field for raw post");
+        assert!(rt.find("post-quiet").is_none(), "no quiet line for raw post");
+        // Ctrl+Shift+I does nothing on a Raw post.
+        cmd_key(&mut rt, 'i', true);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.panels.is_empty());
+    }
+}
+
+#[test]
+fn a_post_with_no_front_matter_opens_empty_title_and_creates_front_matter_on_first_detail_edit() {
+    let mut rt = runtime("First paragraph.\n", 0);
+    assert!(rt.state.post.is_managed());
+    assert!(rt.find("post-title").is_some());
+    assert!(rt.find("post-quiet").is_some());
+    assert_eq!(rt.state.title, "Untitled");
+    assert_eq!(rubric_app::state::full_text(&rt.state), "First paragraph.\n");
+
+    press(&mut rt, Key::Up);
+    assert!(title_focused(&rt));
+    rt.ime(Ime::Commit("Fresh post".into()));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.title, "Fresh post");
+    assert_eq!(rubric_app::state::full_text(&rt.state), "---\ntitle: Fresh post\n---\n\nFirst paragraph.\n");
 }

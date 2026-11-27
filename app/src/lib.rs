@@ -13,6 +13,7 @@ pub mod page;
 pub mod panel;
 pub mod part;
 pub mod position;
+pub mod post;
 pub mod split;
 pub mod state;
 pub mod theme;
@@ -212,6 +213,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         }));
         let rect = toolbar::view_rect(s);
         layer.push(panel_view(s, &s.panels[0], 0, rect, None));
+    } else if post::open(s) {
+        layer.push(rune_kit::scrim_tx("panel-scrim", |s: &mut State, tx| {
+            post::close(s, tx);
+        }));
+        let placed = panel::place(post::anchor_rect(s), s.pane, &s.panels);
+        if let Some(rect) = placed.rects.first() {
+            layer.push(panel_view(s, &s.panels[0], 0, *rect, None));
+        }
     } else if !s.panels.is_empty() && !s.anchor_wait {
         // The editor panels, in the layer above the window's, hang from the left edge of their
         // line's text and its bottom, taken when they open: a caret moving along the line (a
@@ -362,7 +371,8 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
                 .on_edit(|s: &mut State| &mut s.field)
                 .on_input_change(|s: &mut State, tx| {
                     trace::say(|| format!("change field  {:?}", s.field.text));
-                    insert::typed(s, tx)
+                    insert::typed(s, tx);
+                    post::typed(s, tx);
                 })
                 .on_input_key(editor::field_key);
             let mut boxed = row().grow(1.0).h(30.0).px(9.0).center_y().radius(6.0).fill(c.pane).border(1.0, c.line).child(input);
@@ -490,6 +500,7 @@ fn writing(s: &State, show_status: bool) -> El {
         .w_full()
         .color(p.ink)
         .caret(p.accent, p.accent.alpha(0.25))
+        .reveal_caret_on_focus(true)
         .spans(s.spans.clone())
         .on_edit(|s: &mut State| &mut s.edit)
         // Return types a newline; without this it goes to the default button. A submit is not
@@ -517,8 +528,72 @@ fn writing(s: &State, show_status: bool) -> El {
             });
         })
         .on_input_key(editor::key);
+    let mut column = col().w_full().max_w(COLUMN);
+    if s.post.is_managed() {
+        let title_field = text_input(&s.title_edit, fonts::title())
+            .key("post-title")
+            .label("Title")
+            .w_full()
+            .color(p.ink)
+            .caret(p.accent, p.accent.alpha(0.25))
+            .placeholder("Title", p.ink3)
+            .reveal_caret_on_focus(true)
+            .on_edit(|s: &mut State| &mut s.title_edit)
+            .on_submit(|s: &mut State, tx| {
+                s.edit.set_caret(0);
+                tx.focus("editor", false);
+                state::moved(s);
+            })
+            .on_input_paste(|s: &mut State, content, tx| {
+                let raw = content.text();
+                if raw.contains(['\n', '\r']) {
+                    let clean = post::sanitize_single_line(raw);
+                    s.title_edit.insert(&clean);
+                    state::title_changed(s, tx);
+                    true
+                } else {
+                    false
+                }
+            })
+            .on_input_change(|s: &mut State, tx| {
+                state::title_changed(s, tx);
+            })
+            .on_input_key(editor::title_key);
+        let facts = post::quiet_text(s).unwrap_or_default();
+        let has_facts = !facts.is_empty();
+        let shown = if has_facts { facts } else { "Post details".into() };
+        let quiet_bg = if s.quiet_hover || post::open(s) { p.hover } else { p.pane.alpha(0.0) };
+        let quiet_btn = row()
+            .key("post-quiet")
+            .px(6.0)
+            .py(3.0)
+            .radius(5.0)
+            .fill(quiet_bg)
+            .cursor(Cursor::Pointer)
+            .preserve_focus_on_press(true)
+            .on_hover_change(|s: &mut State, on, tx| {
+                tx.color_motion(Spring::NONE);
+                s.quiet_hover = on;
+            })
+            .on_layout_tx(|s: &mut State, rect, tx| {
+                s.quiet_rect = rect;
+                if !post::open(s) {
+                    tx.live_only();
+                }
+            })
+            .on_press_tx(|s: &mut State, tx| {
+                post::toggle(s, tx);
+            })
+            .child(text(shown).key("post-quiet-text").font(fonts::quiet()).color(if has_facts { p.ink2 } else { p.ink3 }));
+        column = column
+            .child(col().w_full().px(PAD).pb(6.0).child(title_field))
+            .child(row().w_full().px(PAD - 6.0).pb(22.0).child(quiet_btn))
+            .child(col().w_full().px(PAD).child(field));
+    } else {
+        column = column.child(col().w_full().px(PAD).child(field));
+    }
     let scroll = col().key("writing").w_full().grow(1.0).min_h(0.0).fill(p.pane).scroll(ScrollSpec { stick_bottom: false }).child(
-        col().w_full().items_center().pt(TOP).pb(48.0).child(col().w_full().max_w(COLUMN).px(PAD).child(field)),
+        col().w_full().items_center().pt(TOP).pb(48.0).child(column),
     );
     let mut pane = col().key("writing-pane").h_full().fill(p.pane)
         .on_layout(|s: &mut State, rect| s.pane = rect)

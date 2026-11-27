@@ -4,7 +4,7 @@ What changed in the plan's "Before the app" list (docs/plan.md, under step 8), i
 
 Write what you find in **Notes** at the bottom, by test number.
 
-Last updated: 2026-11-27 (section F updates and section H, shell sitting 3).
+Last updated: 2026-11-27 (section I, shell sitting 4).
 
 ## Set up
 
@@ -352,6 +352,35 @@ Before starting, add two extra posts to `sites/app-slice/pages/posts/` (or test 
 
 **After section H, put the site back:** run `chmod 755 sites/app-slice/pages/posts`, remove any extra test posts you added and `sites/app-slice/.rubric/unsaved`, close the app, and run `app/scripts/clean-test.sh`.
 
+## I. The shell, sitting 4: a post's details (branch `shell-2`)
+
+Before starting, copy `sites/app-slice` to a temp folder (or test in `sites/app-slice` and restore with `app/scripts/clean-test.sh` afterwards) and add a post `pages/posts/coast.md` with YAML front matter holding a `# comment`, `title: "Three days on the coast path"`, `date: 2026-06-12`, `tags: [coast, walking]`, `hide: [comments, pager]`, `cover: /images/estuary.jpg`, and a `::: a quote` block in its body, plus a post `pages/posts/unreadable.md` whose `tags:` is a multi-line YAML list (`tags:\n  - coast\n  - walking`). Start the release build natively: `cargo build --release --manifest-path app/Cargo.toml`, then `app/target/release/rubric-app <site>/pages/posts/coast.md`.
+
+| # | Do | Expect |
+|---|---|---|
+| I1 | Open `coast.md` as above | No raw `---` front matter in the writing. Above the writing: `Three days on the coast path` in 30-point Literata bold, `12 June · coast, walking · estuary.jpg` in 12.5-point sans 6 points below it, then a 22-point gap and the body. The live page draws on the right. |
+| I2 | Press `Up` with the caret at the start of the writing | Caret jumps to the end of the title line. |
+| I3 | Type ` in June` in the title line and wait just over a second | The top row and the live page update to `Three days on the coast path in June`; after autosave, `cat` shows only the `title:` line changed while `# comment`, `hide: [comments, pager]`, and `cover:` stayed byte-for-byte identical. |
+| I4 | Press `Return` in the title line | Caret jumps to the start of the writing; no line break is inserted into the title. |
+| I5 | Press `Backspace` at the start of the writing | Caret jumps to the end of the title line. |
+| I6 | Press `Down` at the end of the title line | Caret jumps to the start of the writing. |
+| I7 | Paste multi-line text into the title line | Line breaks are flattened to spaces; the title stays on one logical line. |
+| I8 | Type a word in the writing, then press `Ctrl+Z` twice | Only the writing edit is undone; undo never crosses into the title or front matter. |
+| I9 | Hover over the quiet line under the title | The quiet line fills with the hover color and shows a pointer cursor. |
+| I10 | Click the quiet line | The Post panel opens hung under the quiet line (`Post` + `Ctrl+Shift+I`, `Title`, `Date` showing `12 June 2026`, `Draft`, `Tags` showing `coast, walking`; no `Cover` row yet). |
+| I11 | Press `Esc`, then press `Ctrl+Shift+I` | `Esc` closes the panel and returns keys to the writing; `Ctrl+Shift+I` opens the Post panel again. |
+| I12 | In the Post panel, edit `Date` to `15 July 2026` and press `Return` | Quiet line updates to `15 July`, the live page updates to `July 15, 2026`, and front matter writes `date: 2026-07-15`. |
+| I13 | Edit `Date` to `early summer` and press `Return` | Kept as written (`date: early summer` in front matter and `early summer` in the quiet line). Then change `Date` back to `15 July 2026`. |
+| I14 | Toggle `Draft` on, wait for save, then toggle `Draft` off and wait for save | Ticking `Draft` adds `draft: true` and shows `Draft` in the quiet line; unticking removes the `draft:` line from the file and clears `Draft` from the quiet line. |
+| I15 | Edit `Tags` to `coast, cliffs`, press `Return`, then press `Esc` | Front matter writes `tags: [coast, cliffs]`, quiet line shows `coast, cliffs`, live page tags update, and `Esc` returns keys to the writing. |
+| I16 | Put the caret at the end of `::: a quote` in the body and press `Tab` once the pick shows | The dimmed pick appears on that exact body line (shifted past front matter) and `Tab` turns it into `::: quote` drawn on the live page. |
+| I17 | Open `sites/app-slice/pages/posts/long.md` and scroll down through the post | The title line and quiet line (`16 November`) scroll away together with the writing. |
+| I18 | Open `unreadable.md` (multi-line YAML `tags:`) | Front matter is shown raw in the writing with no title line and no quiet line; `Ctrl+Shift+I` does nothing. |
+| I19 | Open a `.md` file with no front matter (outside the site or added briefly) | Opens with a dimmed `Title` placeholder, `Untitled` in the top row, and `Post details` under it; pressing `Up` and typing a title creates `---` front matter and saves cleanly. |
+| I20 | Switch to the Ink theme (`Ctrl+T`) and open the Post panel (`Ctrl+Shift+I`) | Title, quiet line, and Post panel render cleanly in Ink with no visual artifacts or blank page frames. |
+
+**After section I, put the site back:** remove `coast.md`, `unreadable.md`, and any temp file you created, close the app, and run `app/scripts/clean-test.sh`.
+
 ## Notes
 App starts well
 A2 - so there is a bit of a delay in the typing, and if we can get it instant or as close to that woudl be a priority.
@@ -499,3 +528,21 @@ D9 - right click does not show menu.
 
 ## E Notes
 E15 i wrote text on the line of the new failed bell but the failed bar is now misplaced. please seee `reference/screenshots/failed-bar-misplaced.png`
+
+## I notes
+
+I13 I changed the date to early summer and it sticks in the front matter, but the app doesnt render and i get the following error in the page:
+
+```sh
+the "date" front matter field is not a parsable date: see /home/david/Projects/github/rubric/sites/app-slice/content/posts/coast.md
+ logged 1 error(s)
+hugo v0.169.0-1da10fc44701c566b1669cdb2d12638f155138bd linux/amd64 BuildDate=2026-10-27T14:52:20Z VendorInfo=gohugoio
+
+Reload Page
+```
+
+
+TBH, the date function is a bit odd, i feel like it should either be a picker so i dont have to knwo the format, or it should be able to accep any type of format and just work. Right now i tried 06/12/2026 and it didnt work either... but i am not sure how to deal with this. early summer should work, but i am guessing we will have other ways of having time sorting. We will need to discuss
+
+Draft is interesting. I think i understand the purpose, ie sorting drafts, finished published posts etc.  There should be some signifier on the rendered page that it is in draft, more than just the quiet line underneath the writing page. lets discuss.
+

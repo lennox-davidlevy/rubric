@@ -354,3 +354,9 @@ Five sittings, built in one run with a stop after each (David, 2026-11-27: the b
 ### Decisions the build made (part 2)
 
 One line each: what was chosen, and why the plan did not settle it.
+
+- When a managed post has none of date, draft, tags, or cover (such as a page with only `title:` or a file with no front matter yet), the quiet line shows `Post details` in `ink3` so the writer still has a visible click target to open the Post panel; the moment any fact is present, only those facts are shown in `ink2`.
+- All LSP line shifting is centralized at `state::notify`/`state::request` and `state::incoming` through `post::to_file_line` and `post::to_body_line`, recording each in-flight request's front-matter line offset in `State::req_shift` so adding or removing a front-matter line (such as `draft: true`) mid-flight still maps the response to the right body line; `state::clean` checks equality via zero-allocation `post::Post::matches_full`.
+- `post::split` also classifies Hugo TOML front matter (`+++`) and duplicate managed keys as `Post::Raw` (alongside unclosed `---`, malformed YAML, block scalars, and multi-line lists for managed keys) so the app never prepends YAML front matter over an existing TOML header or guesses which duplicate key to edit.
+- Rewriting `title:` preserves double quotes when the existing `title:` line was double-quoted or when YAML syntax requires quoting (including empty `title: ""`), and writes plain scalars otherwise; `Date` accepts `YYYY-MM-DD`, `12 June 2026`, `12 Jun 2026`, and `June 12, 2026` into canonical `YYYY-MM-DD`, removes `date:`/`tags:` when cleared, and keeps unparseable dates as written.
+- `state::editor_laid_out` and `"post-quiet"`'s `on_layout_tx` call `Tx::live_only()` when no draft marks or panels depend on their rects, avoiding redundant view rebuilds on edits, scrolling, and focus gain.

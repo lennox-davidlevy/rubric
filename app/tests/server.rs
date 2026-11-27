@@ -356,7 +356,8 @@ fn the_app_started_on_a_site_folder_opens_its_newest_post() {
     assert!(rubric_app::state::incoming(&mut state, answer));
     assert_eq!(state.path, newest);
     assert_eq!(state.title, "Newest coast walk");
-    assert_eq!(state.edit.text, "---\ntitle: Newest coast walk\ndate: 2026-11-24\n---\n\nFresh.\n");
+    assert_eq!(state.edit.text, "Fresh.\n");
+    assert_eq!(rubric_app::state::full_text(&state), "---\ntitle: Newest coast walk\ndate: 2026-11-24\n---\n\nFresh.\n");
     assert!(!state.waiting_for_page);
 
     // Server also notifies rubric/page for the newly opened post.
@@ -457,6 +458,62 @@ fn switching_between_two_posts_moves_the_relays_page_address_to_the_second() {
     assert!(second_url.contains("/posts/second-post"), "unexpected second url: {second_url}");
     wait_for("relay cursor on second post", || {
         relay_cursor_url(&site).is_some_and(|u| u.contains("/posts/second-post"))
+    });
+
+    rubric_app::state::shut(&mut rt.state);
+    wait_for("the server's process to end", || !alive(pid));
+}
+
+#[test]
+#[ignore = "starts Bun, a site process and Hugo"]
+fn a_pick_on_a_post_with_six_lines_of_front_matter_places_its_part_on_that_line() {
+    let site = std::env::temp_dir().join(format!("rubric-app-fm-pick-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&site);
+    std::fs::create_dir_all(&site).unwrap();
+    let _cleanup = Cleanup(site.clone());
+    copy_site(&site);
+
+    // Exactly 6 lines of front matter (lines 0..=5), blank line 6, then body starting at file line 7.
+    let post = site.join("pages/posts/coast.md");
+    let raw = "---\ntitle: \"Three days on the coast path\"\ndate: 2026-06-12\ndraft: false\ntags: [coast, walking]\n---\n\nFirst paragraph.\n\n::: a quote\nWords inside the quote.\n:::\n";
+    std::fs::write(&post, raw).unwrap();
+
+    let (tx, rx) = mpsc::channel::<Incoming>();
+    let client = Client::start(&repo(), &site, true, move |m| {
+        let _ = tx.send(m);
+    })
+    .expect("the server starts");
+    let pid = client.pid().unwrap();
+
+    let mut s = rubric_app::state::State::open(post.clone(), raw.into());
+    assert_eq!(rubric_app::state::line_shift(&s), 7);
+    let quote_end = rubric_app::position::line_range(&s.edit.text, 2).end;
+    s.edit.set_caret(quote_end);
+    rubric_app::state::connected(&mut s, client);
+    let asked_id = s.asked.expect("connected asks inlineCompletion for body line 2").0;
+
+    let result = next(&rx, "inlineCompletion response", |m| match m {
+        Incoming::Response { id, result } if *id == asked_id => Some(result.clone()),
+        _ => None,
+    });
+    assert!(rubric_app::state::incoming(&mut s, Incoming::Response { id: asked_id, result }));
+    let ghost = rubric_app::state::showing(&s).expect("pick showing on body line 2");
+    assert_eq!(ghost.line, 2);
+    assert_eq!(ghost.pick.pin.as_ref().unwrap().line, 2);
+
+    // Take the pick with Tab via Runtime so the full app path runs and notifies the server.
+    s.width = 1000.0;
+    s.height = 700.0;
+    let mut rt = rune::Runtime::with_text(s, rubric_app::view, (1000.0, 700.0), rune::Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.frame(0.0);
+    rt.key(rune::KeyEvent { key: rune::Key::Tab, mods: rune::Mods::default() });
+    rt.frame(1.0 / 60.0);
+
+    assert_eq!(rt.state.edit.text.lines().nth(2), Some("::: quote"));
+    let written = site.join("content/posts/coast.md");
+    wait_for("content/posts/coast.md draws quote shortcode", || {
+        std::fs::read_to_string(&written).is_ok_and(|t| t.contains("{{< quote") && t.contains("Words inside the quote."))
     });
 
     rubric_app::state::shut(&mut rt.state);

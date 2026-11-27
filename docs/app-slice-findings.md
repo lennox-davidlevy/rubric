@@ -632,3 +632,47 @@ Rune merged the fix for the typing slowdown into `dev` as `9396dcb` (their pull 
 
 Not checked: the Mac, Windows, and composing input (fcitx5) on the new commit.
 
+## The shell, part 2
+
+### Sitting 4: a post's details
+
+Built 2026-11-27 on branch `shell-2` off `main`, from [app-shell.md](app-shell.md). No Jev calls, no real drafts, no window opened on David's display.
+
+#### What the sitting found out
+
+- **A Rune `text_input` as the title line, scrolling with the writing and trading the caret with it.** **Yes.** Checked Rune `9396dcb` (`crates/rune/src/el/input.rs:78-132, 258-263, 315-320, 400-405`, `crates/rune/src/el/text.rs:726-739, 842-858`, `crates/rune/src/runtime/input/keys.rs:34-107`, `crates/rune-edit/src/input.rs:133-135, 271`).
+  - **Styling & wrapping:** `text_input(&s.title_edit, fonts::title())` accepts `TextStyle { family: Family::Named("Literata"), ..TextStyle::new(30.0, 600.0).lh(37.5) }` (30 pt weight 600 Literata, line-height 1.25), `.color(p.ink)`, `.caret(p.accent, p.accent.alpha(0.25))`, and `.placeholder("Title", p.ink3)` (inheriting the field's 30 pt weight 600 Literata). Leaving `.single_line()` off lets long titles wrap cleanly inside the 540-point writing column (`t.wrap = true`), while line breaks are prevented by intercepting `Key::Enter` (including `Shift+Enter`/`Option+Enter`) in `on_input_key`, flattening `\r`/`\n` to spaces in `on_input_paste`, and stripping any stray `\r`/`\n` in `on_input_change` (e.g. IME commits).
+  - **Scrolling together:** placing the title `text_input`, the quiet details line, and `"editor"` as siblings inside the single `.max_w(COLUMN).px(PAD)` column under the `"writing"` `ScrollSpec` viewport scrolls all three together as one document. Because `s.editor_rect` tracks `"editor"`'s own layout rect, panel anchors (`Anchor.dy`) and draft line boxes (`DraftBox.dy`) remain relative to `"editor"`'s top and adjust automatically when a long title wraps or when the quiet line changes height.
+  - **Caret & focus handoff:** `on_input_key` runs before Rune's focus traversal and `TextEdit::key_in` (`keys.rs:34`). In `"post-title"`, `Enter` (no command/ctrl/alt) or `Down` at the end of the title (`range() == (len, len)`) sets `s.edit.set_caret(0)` and calls `tx.focus("editor", false)`. In `"editor"`, `Up` or `Backspace` at `(0, 0)` (no modifiers) when the title field is mounted sets `s.title_edit.set_caret(end)` and calls `tx.focus("post-title", false)`. Both fields enable `.reveal_caret_on_focus(true)` so jumping up from the writing scrolls the viewport to reveal the title when scrolled. (Note: on Linux `main.rs` keeps `XMODIFIERS=@im=none` by default, so moving focus between two `text_input`s does not trigger fcitx5's XIM loss; under `RUBRIC_IME=1`, Rune still resets IME on focus moves.)
+- **Hugo behavior observed live on Xvfb while editing front matter.**
+  - **Drafts (`draft: true`):** Hugo serves `Not here` (HTTP 404) for a post with `draft: true` because `site-process.ts` runs `hugo server` without `--buildDrafts` (answering the earlier "Not known" from part 1); unticking `Draft` in the Post panel removes the `draft:` line and brings the live page right back.
+  - **Unparseable dates:** typing a free-form string such as `early summer` into `Date` keeps it as written in front matter and the quiet line (per Decisions), and Hugo's own error page reports `the "date" front matter field is not a parsable date` until a valid date (e.g. `15 July 2026` → `2026-07-15`) is entered.
+
+#### Numbers
+
+Release build (`cargo run --release --features bench --bin typing -- --server`, post `sites/app-slice/pages/posts/long.md`, 19,937 bytes, 3,933 words, 218 lines):
+
+| Metric | Budget | Rune `9396dcb` (before part 2) | Sitting 4 (title + line shift) | Status |
+|---|---|---|---|---|
+| `cargo test` / `-- --ignored` / `bun test` | all pass | 206 / 5 / 331 | 218 (105 unit + 113 headless) / 6 / 331 | met |
+| `post::split` + `post::join` (20 KB post, 200 runs, wall) | recorded | — | median 0.0007 ms, p95 0.0007 ms (0.7 µs) | met |
+| `markdown::spans` (100 runs, wall) | median 1 ms | median 0.0068 ms, p95 0.0070 ms | median 0.0068 ms, p95 0.0082 ms | met |
+| One typed char at start (`type_start`, CPU) | p95 0.4 ms | p95 0.15–0.28 ms | median 0.178 ms, p95 0.258 ms | met |
+| One typed char in middle (`type_mid`, CPU) | p95 0.4 ms | p95 0.15–0.28 ms | median 0.279 ms, p95 0.296 ms | met |
+| One typed char at end (`type_end`, CPU) | p95 0.4 ms | p95 0.15–0.28 ms | median 0.151 ms, p95 0.165 ms | met |
+| One typed char on `new:` line (`type_new_line`, CPU) | p95 0.4 ms | p95 0.15–0.28 ms | median 0.245 ms, p95 0.353 ms | met |
+| Return on row to new 20 KB post drawn (`drawer_switch`, wall) | 50 ms | median 0.33 ms, p95 0.35 ms | median 0.278 ms, p95 0.380 ms | met |
+| Tab to menu: stub server's two answers (`server_tab_to_answers`, wall) | 50 ms | median 0.12 ms, p95 0.31 ms | median 0.155 ms, p95 0.306 ms | met |
+
+#### What was seen on Xvfb, and what no one saw
+
+- **Seen on Xvfb** (release binary against a temp copy of `sites/app-slice` with Hugo listening first on port 1415, every screenshot visually inspected):
+  - **Title line, quiet line, and live editing (`coast.md` in Paper):** opens with 30-point Literata weight 600 title (`Three days on the coast path`), 12.5-point Instrument Sans quiet line (`12 June · coast, walking · estuary.jpg`) flush left 6 points below, 22 points before the body, and zero raw YAML in the writing; `Up` at the writing's start moves the caret to the end of the title; typing ` in June` updates the top row and the live Hugo page (`...on the coast path in June`) and autosaves while preserving `# keep this comment`, `hide: [comments, pager]`, and `cover: /images/estuary.jpg` byte-for-byte; `Return` moves the caret back to the writing's start without adding a line break.
+  - **Post panel (`Ctrl+Shift+I`):** opens hung under the quiet line (quiet line shaded with `hover`) with `Post Ctrl+Shift+I`, `Title`, `Date` (`12 June 2026`), `Draft`, and `Tags` (`coast, walking`); typing `early summer` keeps it as written in front matter and the quiet line; typing `15 July 2026` writes `date: 2026-07-15`, shows `15 July` in the quiet line, and updates the live Hugo page (`July 15, 2026`); ticking `Draft` adds `draft: true` and `Draft` in the quiet line, unticking removes the `draft:` line completely; editing `Tags` to `coast, cliffs` writes `tags: [coast, cliffs]` and updates `#Coast #Cliffs` on the live page; `Esc` closes the panel and returns keys to the writing.
+  - **Line shift on a post with 7 lines of front matter:** moving to `::: a quote` shows the dimmed `-> quote` pick on the exact body line, and `Tab` turns it into `::: quote` with the live Hugo page drawing the quote block.
+  - **Scrolling (`long.md`):** scrolling down scrolls the title and quiet line away together with the writing.
+  - **Unreadable front matter (`unreadable.md` with multi-line block `tags:`):** opens raw in the writing field with no title field and no quiet line, and Hugo still draws the page.
+  - **No front matter (`nofm.md`):** opens with `Title` placeholder in `ink3`, `Untitled` in the top row, and `Post details` in `ink3`; `Up` and typing `Brand new` creates `---` front matter and saves cleanly.
+  - **Ink dark theme + ~15 ms motion check:** opened `coast.md` in Ink with live Hugo page on the right, captured 40 frames at 66 fps (~15.15 ms/frame) across `Ctrl+Shift+I` opening the Post panel; verified programmatically (`0` blank page frames) and inspected frames visually (`f_005`, `f_010`, `f_015`, `f_025`, `09_ink_post_panel.png`): smooth fade/scale entrance, dark colors readable, zero ground bars or blank pages.
+- **Still unseen:** native Hyprland/XWayland run (section I of `testing/TESTING.md`), clicking the quiet line with a real pointer on Hyprland, pasting multi-line text into the title field natively, and macOS build/runtime.
+

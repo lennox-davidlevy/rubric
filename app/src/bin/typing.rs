@@ -16,9 +16,10 @@ fn stats(mut v: Vec<f64>) -> (f64, f64, f64) {
     (v[v.len() / 2], p95, v[v.len() - 1])
 }
 
-fn runtime(text: &str, caret: usize) -> Runtime<State> {
+fn runtime(text: &str, body_caret: usize) -> Runtime<State> {
     let mut s = State::open(PathBuf::from("/nonexistent/long.md"), text.to_string());
-    s.edit.set_caret(caret);
+    let clamped = body_caret.min(s.edit.text.len());
+    s.edit.set_caret(clamped);
     s.width = 1400.0;
     let mut rt = Runtime::with_text(s, rubric_app::view, (1400.0, 900.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
     rt.frame(0.0);
@@ -51,9 +52,23 @@ fn main() {
     let (median, p95, max) = stats(runs);
     println!("METRIC case=spans metric=wall_ms median={median:.4} p95={p95:.4} max={max:.4} n=100");
 
-    let mid = text[..text.len() / 2].rfind(' ').unwrap_or(0) + 1;
-    let start = text.find("Three tellings").unwrap_or(0);
-    for (case, at) in [("type_start", start), ("type_mid", mid), ("type_end", text.len())] {
+    // Sitting 4: opening the 20 KB post split and joined.
+    let mut split_join = Vec::new();
+    for _ in 0..200 {
+        let t = Instant::now();
+        let (post, body) = rubric_app::post::split(&text);
+        let joined = post.join(&body);
+        split_join.push(t.elapsed().as_secs_f64() * 1000.0);
+        assert_eq!(joined.len(), text.len());
+        std::hint::black_box(joined);
+    }
+    let (m, p, x) = stats(split_join);
+    println!("METRIC case=post_split_join metric=wall_ms median={m:.4} p95={p:.4} max={x:.4} n=200");
+
+    let (_, body_text) = rubric_app::post::split(&text);
+    let mid = body_text[..body_text.len() / 2].rfind(' ').unwrap_or(0) + 1;
+    let start = body_text.find("Three tellings").unwrap_or(0);
+    for (case, at) in [("type_start", start), ("type_mid", mid), ("type_end", body_text.len())] {
         let mut rt = runtime(&text, at);
         for _ in 0..3 {
             rt.ime(Ime::Commit("w".into()));
@@ -131,7 +146,8 @@ fn main() {
     // Slice 3. A placed part's menu: both answers in and the frame that draws it; then a
     // segment's key, the server's line put in place, and its frame.
     let quote = format!("{text}\n::: quote\nWords.\n:::\n");
-    let at = quote.find("::: quote").unwrap() + "::: quote".len();
+    let (_, quote_body) = rubric_app::post::split(&quote);
+    let at = quote_body.find("::: quote").unwrap() + "::: quote".len();
     let part = serde_json::json!({ "name": "quote", "kind": "catalog", "uses": { "blocks": 1, "pages": 1 }, "close": 3,
         "settings": [{ "name": "size", "type": "choice", "values": ["normal", "large"], "default": "normal" }, { "name": "cite", "type": "text" }],
         "look": [{ "name": "shadow", "type": "choice", "values": ["none", "soft", "deep"], "default": "none" }] });

@@ -284,9 +284,9 @@ pub fn moved(s: &mut State, id: &str) {
 }
 
 fn peek(s: &State, part: Option<&str>) {
-    let (Some(c), Some(ins)) = (&s.client, &s.insert) else { return };
+    let Some(ins) = &s.insert else { return };
     let line = draft::find(&s.edit.text, ins.line, &ins.text).unwrap_or(ins.line);
-    c.notify("rubric/peek", json!({ "uri": s.uri, "line": line, "part": part }));
+    state::notify(s, "rubric/peek", json!({ "uri": s.uri, "line": line, "part": part }));
 }
 
 /// A key in Insert part…'s field changed its text: match by name or description at once, and ask

@@ -173,7 +173,7 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             | Shortcut::OpenInBrowser
             | Shortcut::Save => crate::toolbar::key(s, ev, tx),
             Shortcut::ReloadPage if s.page_life.stopped => crate::toolbar::key(s, ev, tx),
-            Shortcut::Themes | Shortcut::ThemesComma | Shortcut::ReloadPage => true,
+            Shortcut::Themes | Shortcut::ThemesComma | Shortcut::ReloadPage | Shortcut::PostDetails => true,
         };
     }
     if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
