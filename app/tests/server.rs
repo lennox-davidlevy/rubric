@@ -520,6 +520,81 @@ fn a_pick_on_a_post_with_six_lines_of_front_matter_places_its_part_on_that_line(
     wait_for("the server's process to end", || !alive(pid));
 }
 
+#[test]
+#[ignore = "starts Bun, a site process and Hugo"]
+fn a_new_post_is_in_rubric_pages_and_after_delete_is_gone() {
+    let site = std::env::temp_dir().join(format!("rubric-app-s5-new-del-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&site);
+    std::fs::create_dir_all(&site).unwrap();
+    let _cleanup = Cleanup(site.clone());
+    copy_site(&site);
+    let from = repo().join("sites/app-slice");
+    std::fs::copy(from.join("pages/_index.md"), site.join("pages/_index.md")).unwrap();
+    let long = site.join("pages/posts/long.md");
+
+    let (tx, rx) = mpsc::channel::<Incoming>();
+    let client = Client::start(&repo(), &site, true, move |m| {
+        let _ = tx.send(m);
+    })
+    .expect("the server starts");
+    let pid = client.pid().unwrap();
+
+    let mut s = rubric_app::state::State::open(long.clone(), std::fs::read_to_string(&long).unwrap());
+    s.width = 1000.0;
+    s.height = 700.0;
+    rubric_app::state::connected(&mut s, client);
+    let mut rt = rune::Runtime::with_text(s, rubric_app::view, (1000.0, 700.0), rune::Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.frame(0.0);
+
+    // Create a new post via the app's New post path.
+    rt.update(|s, tx| {
+        assert!(rubric_app::posts::new_post(s, tx));
+    });
+    let untitled = site.join("pages/posts/untitled.md");
+    assert_eq!(rt.state.path, untitled);
+    let req_id = rt.state.pages_req.expect("new_post asks rubric/pages");
+    let res = next(&rx, "rubric/pages after New post", |m| match m {
+        Incoming::Response { id, .. } if *id == req_id => Some(m.clone()),
+        _ => None,
+    });
+    assert!(rubric_app::state::incoming(&mut rt.state, res));
+    let pages = rt.state.site_pages.as_ref().expect("site_pages populated");
+    let untitled_uri = rubric_app::state::file_uri(&untitled);
+    let entry = pages.pages.iter()
+        .find(|p| rubric_app::state::unescaped(&p.uri) == rubric_app::state::unescaped(&untitled_uri))
+        .expect("new post listed in rubric/pages");
+    assert_eq!(entry.title, "Untitled");
+    assert!(entry.draft);
+    let content_untitled = site.join("content/posts/untitled.md");
+    wait_for("content/posts/untitled.md drawn", || content_untitled.is_file());
+
+    // Delete the new post: moves to .rubric/trash/, removes content/, and drops from rubric/pages.
+    let untitled_clone = untitled.clone();
+    rt.update(move |s, tx| {
+        assert!(rubric_app::posts::delete_post(s, untitled_clone, tx));
+    });
+    assert!(!untitled.exists());
+    assert!(site.join(".rubric/trash/untitled.md").is_file());
+    assert_eq!(rt.state.path, long, "reverted to the remaining post");
+
+    let req_id2 = rt.state.pages_req.expect("delete_post asks rubric/pages");
+    let res2 = next(&rx, "rubric/pages after Delete", |m| match m {
+        Incoming::Response { id, .. } if *id == req_id2 => Some(m.clone()),
+        _ => None,
+    });
+    assert!(rubric_app::state::incoming(&mut rt.state, res2));
+    let pages2 = rt.state.site_pages.as_ref().unwrap();
+    assert!(
+        !pages2.pages.iter().any(|p| rubric_app::state::unescaped(&p.uri) == rubric_app::state::unescaped(&untitled_uri)),
+        "deleted post gone from rubric/pages"
+    );
+    wait_for("content/posts/untitled.md removed", || !content_untitled.exists());
+
+    rubric_app::state::shut(&mut rt.state);
+    wait_for("the server's process to end", || !alive(pid));
+}
+
 /// The ids of the rows of a line's menu.
 fn ids(view: &rubric_app::draft::View) -> Vec<String> {
     rubric_app::draft::menu_rows(view, None, None).0.iter().filter(|r| r.takes_focus()).filter_map(|r| r.id().map(str::to_string)).collect()

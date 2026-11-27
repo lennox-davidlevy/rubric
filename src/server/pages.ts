@@ -85,6 +85,7 @@ export function parsePageMeta(file: string, text: string): PageMeta {
   const delim = src[0]?.trimEnd();
   let bodyStart = 0;
   let fmTitle: string | undefined;
+  let emptyFmTitle = false;
   let date: string | undefined;
   let draft = false;
 
@@ -113,8 +114,9 @@ export function parsePageMeta(file: string, text: string): PageMeta {
     }
     if (data && typeof data === "object") {
       const rec = data as Record<string, unknown>;
-      if (typeof rec.title === "string" && rec.title.trim()) {
-        fmTitle = rec.title.trim();
+      if (typeof rec.title === "string") {
+        if (rec.title.trim()) fmTitle = rec.title.trim();
+        else emptyFmTitle = true;
       }
       date = formatDate(rec.date);
       draft = rec.draft === true;
@@ -123,6 +125,9 @@ export function parsePageMeta(file: string, text: string): PageMeta {
 
   if (fmTitle) {
     return { title: fmTitle, fromContent: true, ...(date ? { date } : {}), draft };
+  }
+  if (emptyFmTitle) {
+    return { title: "Untitled", fromContent: false, ...(date ? { date } : {}), draft };
   }
 
   const heading = firstHeading(src, bodyStart);

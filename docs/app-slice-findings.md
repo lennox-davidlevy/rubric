@@ -676,3 +676,46 @@ Release build (`cargo run --release --features bench --bin typing -- --server`, 
   - **Ink dark theme + ~15 ms motion check:** opened `coast.md` in Ink with live Hugo page on the right, captured 40 frames at 66 fps (~15.15 ms/frame) across `Ctrl+Shift+I` opening the Post panel; verified programmatically (`0` blank page frames) and inspected frames visually (`f_005`, `f_010`, `f_015`, `f_025`, `09_ink_post_panel.png`): smooth fade/scale entrance, dark colors readable, zero ground bars or blank pages.
 - **Still unseen:** native Hyprland/XWayland run (section I of `testing/TESTING.md`), clicking the quiet line with a real pointer on Hyprland, pasting multi-line text into the title field natively, and macOS build/runtime.
 
+### Sitting 5: making and changing posts
+
+Built on `shell-2` off `9b72117`.
+
+#### Found out first
+
+1. **What the server and Hugo do when a page file appears, is renamed, or is deleted while running.** Tested live against `runSite` + Hugo v0.169.0 (`--renderToMemory`) on a temp copy of `sites/app-slice` with an LSP connection over the site socket (`scratch/probe_s5.ts`):
+   - **Appearing (`pages/posts/appeared.md`):** `site-process.ts`'s recursive `fs.watch` fires `workspace.fromDisk` after 50 ms, writes `content/posts/appeared.md`, Hugo rebuilds in ~4 ms and lists the post on `/` and serves `/posts/appeared/` with HTTP 200, and `rubric/pages` lists it immediately. For a new draft post (`title: ""`, `draft: true`), `content/posts/untitled.md` is written and Hugo returns HTTP 404 (Hugo runs without `--buildDrafts`).
+   - **Renaming / deleting a closed post:** `fromDisk` removes `content/posts/<old>.md`, `rubric/pages` drops the old entry (and lists the new one on rename), and Hugo rebuilds in ~3 ms and removes the deleted post from the home page `/` and post lists. Direct HTTP requests to the old `/posts/<old>/` URL still return HTTP 200 from Hugo's `--renderToMemory` store (even with `--disableFastRender`), because Hugo does not evict previously rendered in-memory output files on delete; navigating away via `rubric/cursor` (as Delete and Rename do) moves the web view to the next post.
+   - **Server gaps found and fixed (`src/server/workspace.ts`, `src/server/pages.ts`):**
+     1. When an **open** post is deleted or renamed on disk and then closed (`textDocument/didClose`), `fromDisk` skips the file while `#docs.has(file)` is true, and `workspace.close(file)` caught `ENOENT` from `readFile` silently without removing `content/<rel>`, leaving the deleted/old page drawn in `content/` and listed on Hugo's home page. Fixed: `workspace.close` now removes `content/<rel>` and clears `#written` when the closed file is no longer on disk, and `fromDisk` also clears `#written` on delete so creating another file with the same name (such as `untitled.md` again) is never skipped as a duplicate write.
+     2. For a new post with explicit empty front-matter `title: ""`, `rubric/pages` (`parsePageMeta` in `src/server/pages.ts`) fell back to the filename (`"untitled.md"`). Fixed: an explicit empty `title: ""` in parsed YAML front matter now returns `"Untitled"` (with `fromContent: false` so `_index.md` still falls back to the folder name for `site`), matching the top row and the design.
+
+#### Numbers
+
+Release build (`cargo run --release --features bench --bin typing -- --server`, post `sites/app-slice/pages/posts/long.md`, 19,937 bytes, 3,933 words, 218 lines):
+
+| Metric | Budget | Sitting 4 | Sitting 5 | Status |
+|---|---|---|---|---|
+| `cargo test` / `-- --ignored` / `bun test` | all pass | 218 / 6 / 331 | 231 (112 unit + 119 headless) / 7 / 332 | met |
+| `post::split` + `post::join` (20 KB post, wall) | recorded | median 0.0007 ms, p95 0.0007 ms | median 0.0007 ms, p95 0.0007 ms | met |
+| `markdown::spans` (100 runs, wall) | median 1 ms | median 0.0068 ms, p95 0.0082 ms | median 0.0071 ms, p95 0.0072 ms | met |
+| One typed char at start (`type_start`, CPU) | p95 0.4 ms | median 0.178 ms, p95 0.258 ms | median 0.172 ms, p95 0.246 ms | met |
+| One typed char in middle (`type_mid`, CPU) | p95 0.4 ms | median 0.279 ms, p95 0.296 ms | median 0.272 ms, p95 0.286 ms | met |
+| One typed char at end (`type_end`, CPU) | p95 0.4 ms | median 0.151 ms, p95 0.165 ms | median 0.151 ms, p95 0.162 ms | met |
+| One typed char on `new:` line (`type_new_line`, CPU) | p95 0.4 ms | median 0.245 ms, p95 0.353 ms | median 0.237 ms, p95 0.288 ms | met |
+| Return on row to new 20 KB post drawn (`drawer_switch`, wall) | 50 ms | median 0.278 ms, p95 0.380 ms | median 0.292 ms, p95 0.318 ms | met |
+| Tab to menu: stub server's two answers (`server_tab_to_answers`, wall) | 50 ms | median 0.155 ms, p95 0.306 ms | median 0.128 ms, p95 0.271 ms | met |
+
+#### What was seen on Xvfb, and what no one saw
+
+- **Seen on Xvfb** (release binary against a temp copy of `sites/app-slice` with Hugo listening first on port 1415, every screenshot visually inspected):
+  - **Unsaved writing kept (`01_unsaved_kept.png`, `02_after_unsaved_open.png`):** opening `coast.md` with `.rubric/unsaved/posts/coast.md` present shows `Unsaved writing kept` (`Writing from an earlier close was saved aside.`) with `Open` and `Discard` at the bottom of the writing pane; clicking `Open` replaces the writing and live Hugo page with `"Rescued writing from an earlier close."`, autosaves to `coast.md`, and removes the rescued file from `.rubric/unsaved/`.
+  - **Drawer `+ New post` and hover `···` (`03_drawer_new_post.png`, `04_drawer_hover_more.png`):** `+ New post Ctrl+N` sits under the site name; hovering `A week of fog` shades the row and reveals the `···` button on the right; pages (`Home`) show no `···`.
+  - **Post menu and Delete confirmation step (`05_post_menu_paper.png`, `06_delete_confirm_paper.png`):** right-clicking a post row opens `Rename`, `Duplicate Ctrl+D`, separator, `Delete… Ctrl+Delete` (red) strictly inside the 300-point drawer under the row; choosing `Delete…` opens `Draft, never published` with `Keep Esc` highlighted first and `Delete` in red; pressing `Esc` leaves `fog.md` untouched on disk.
+  - **In-place Rename (`07_rename_in_place.png`):** choosing `Rename` replaces the title in the row with a single-line accent-bordered input while keeping `19 May · Draft` underneath; typing `Harbor mist` and pressing `Return` updates only `title:` on disk (`title: "Harbor mist"`).
+  - **Duplicate (`08_duplicated_post.png`):** `Ctrl+D` creates `fog-copy.md` with `title: "Harbor mist copy"` and `draft: true`, opens it at once, and closes the drawer.
+  - **New post and one-time rename on leave (`09_new_post.png`):** `Ctrl+N` creates `pages/posts/untitled.md`, closes the drawer, opens it with `Untitled` in the top row, `Title` placeholder with blue caret at byte 0, and `27 November · Draft` below; typing `Morning on the headland` and switching away via the drawer renames `untitled.md` once to `morning-on-the-headland.md` (`UNTITLED_GONE=yes`, `RENAMED_ON_LEAVE=yes`).
+  - **Ink dark theme + upward menu flip + ~15 ms motion check (`10_ink_post_menu_flip.png`, `ink-motion/f_001..f_050`):** right-clicking `Archive walk 06` near the bottom of the drawer in Ink flips the post menu cleanly **above** the row inside the 300-point drawer with zero bleed over the page; 50 frames captured at 66 fps (~15.15 ms/frame) across opening and closing the drawer in Ink had `0` blank page frames and smooth slide-in/slide-out (`f_005`, `f_012`, `f_020`, `f_035` visually inspected).
+- **Still unseen:** native Hyprland/XWayland run (section J of `testing/TESTING.md`), clicking `···` directly with a real pointer on Hyprland (Xvfb verified hover + right-click), clicking `Delete` natively on the open post in the Xvfb script (verified in headless tests and ignored real-server test `a_new_post_is_in_rubric_pages_and_after_delete_is_gone`), and macOS build/runtime.
+
+
+

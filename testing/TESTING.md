@@ -4,7 +4,7 @@ What changed in the plan's "Before the app" list (docs/plan.md, under step 8), i
 
 Write what you find in **Notes** at the bottom, by test number.
 
-Last updated: 2026-11-27 (section I, shell sitting 4).
+Last updated: 2026-11-27 (section J, shell sitting 5).
 
 ## Set up
 
@@ -380,6 +380,33 @@ Before starting, copy `sites/app-slice` to a temp folder (or test in `sites/app-
 | I20 | Switch to the Ink theme (`Ctrl+T`) and open the Post panel (`Ctrl+Shift+I`) | Title, quiet line, and Post panel render cleanly in Ink with no visual artifacts or blank page frames. |
 
 **After section I, put the site back:** remove `coast.md`, `unreadable.md`, and any temp file you created, close the app, and run `app/scripts/clean-test.sh`.
+
+## J. The shell, sitting 5: making and changing posts (branch `shell-2`)
+
+Start the release build natively on `sites/app-slice` (stub, no Jev key needed): `cargo build --release --manifest-path app/Cargo.toml`, then `app/target/release/rubric-app sites/app-slice`. (For J16–J17 you can test `Unsaved writing kept` at the end by creating one file under `sites/app-slice/.rubric/unsaved/`.)
+
+| # | Do | Expect |
+|---|---|---|
+| J1 | Press `Ctrl+O` to open the drawer | `+ New post` with `Ctrl+N` sits right under `App Slice`, above `Pages` and `Posts`. |
+| J2 | Click `+ New post` (or press `Ctrl+N` with the drawer closed) | Drawer closes, `sites/app-slice/pages/posts/untitled.md` is created (`title: ""`, today's date, `draft: true`), top row reads `Untitled`, dimmed `Title` placeholder shows with the caret inside it, and the quiet line reads `<today> · Draft`. |
+| J3 | Type `Morning on the headland` in the title line and wait just over a second | Top row updates to `Morning on the headland` and saves to `untitled.md`. |
+| J4 | Press `Ctrl+O`, select `The long walk`, and press `Return` | `untitled.md` is renamed once to `morning-on-the-headland.md` on disk (`ls sites/app-slice/pages/posts`), `The long walk` opens, and its page draws on the right. |
+| J5 | Press `Ctrl+O`, open `Morning on the headland`, change its title to `Evening on the headland`, wait for save, and switch back to `The long walk` | The file stays `morning-on-the-headland.md` (never renamed a second time). |
+| J6 | Press `Ctrl+O` and hover over `Home` under `Pages`, then right-click `Home` | No `···` button appears on `Home` and right-clicking opens no menu. |
+| J7 | Hover over `Evening on the headland` under `Posts` | The row fills with the hover color and a `···` button appears at its right end. |
+| J8 | Click `···` on `Evening on the headland` (or right-click the row) | A post menu opens strictly inside the drawer under the row: `Rename`, `Duplicate` (`Ctrl+D`), hairline, `Delete…` (`Ctrl+Delete`) in red. |
+| J9 | Click `Rename` in the menu, type `Discarded name`, and press `Esc` | An accent-bordered field replaces the title in the row while keeping the date/draft line below; pressing `Esc` cancels without changing the file on disk. |
+| J10 | Open the post menu again, click `Rename`, type `Harbor mist`, and press `Return` | The row updates to `Harbor mist`, only the `title:` line in `morning-on-the-headland.md` changes, and the filename stays `morning-on-the-headland.md`. |
+| J11 | With `Harbor mist` selected in the drawer, press `Ctrl+D` (or click `Duplicate` in its menu) | `morning-on-the-headland-copy.md` is created beside it with `title: "Harbor mist copy"` and `draft: true`, opens immediately, and the drawer closes. |
+| J12 | Press `Ctrl+O`, select `Harbor mist copy`, and press `Ctrl+Delete` (or choose `Delete…` in its menu) | A second step opens inside the drawer titled `Draft, never published`, with `Keep` (`Esc`) highlighted first and `Delete` in red. |
+| J13 | Press `Return` on `Keep` (or press `Esc`) | The menu closes, the drawer stays open, and `morning-on-the-headland-copy.md` is untouched on disk. |
+| J14 | Press `Ctrl+Delete`, press `Down` to `Delete`, and press `Return` | `morning-on-the-headland-copy.md` moves to `sites/app-slice/.rubric/trash/` (exact bytes, gone from `pages/posts/`), the newest other post opens automatically behind the drawer, and the drawer list refreshes without it. |
+| J15 | Repeat Delete on a non-draft post (such as a copy with `Draft` unticked) | The Delete step is titled `Published` (no extra sentence), with `Keep` (`Esc`) first and `Delete` in red. |
+| J16 | With enough posts to reach the bottom of the drawer (or a shorter window), right-click a post row near the bottom of the drawer (also check in Ink via `Ctrl+T`) | The post menu flips upward **above** that row and stays completely inside the 300-point drawer with no bleed onto the page. |
+| J17 | Close the app, run `mkdir -p sites/app-slice/.rubric/unsaved/posts && cp sites/app-slice/pages/posts/long.md sites/app-slice/.rubric/unsaved/posts/long.md && echo "Rescued line." >> sites/app-slice/.rubric/unsaved/posts/long.md`, then start the app on `long.md` and click `Open` in the status line | Status line shows `Unsaved writing kept` with `Open` and `Discard`. Clicking `Open` loads the rescued text into the writing, marks it `Edited`, and removes `.rubric/unsaved/posts/long.md` once autosave (or `Ctrl+S`) succeeds. |
+| J18 | Repeat J17's setup, start the app on `long.md`, and click `Discard` | `.rubric/unsaved/posts/long.md` is deleted immediately, the status line clears, and the open post's writing is untouched. |
+
+**After section J, put the site back:** close the app, remove any posts you added under `sites/app-slice/pages/posts/` (keep `long.md`), remove `sites/app-slice/.rubric/trash` and `sites/app-slice/.rubric/unsaved`, and run `app/scripts/clean-test.sh`.
 
 ## Notes
 App starts well

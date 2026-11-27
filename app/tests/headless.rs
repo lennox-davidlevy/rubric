@@ -3607,3 +3607,342 @@ fn a_post_with_no_front_matter_opens_empty_title_and_creates_front_matter_on_fir
     assert_eq!(rt.state.title, "Fresh post");
     assert_eq!(rubric_app::state::full_text(&rt.state), "---\ntitle: Fresh post\n---\n\nFirst paragraph.\n");
 }
+
+// ---------------------------------------------------------------------------
+// Shell, part 2 — Sitting 5: making and changing posts
+// ---------------------------------------------------------------------------
+
+#[test]
+fn ctrl_n_makes_new_post_opens_it_focuses_title_and_sends_did_open() {
+    let (mut rt, sent, dir, _home, _first, _second) = site_runtime("s5-new-post");
+    while sent.try_recv().is_ok() {}
+
+    cmd_key(&mut rt, 'n', false);
+    rt.frame(1.0 / 60.0);
+
+    let expected_path = dir.join("pages/posts/untitled.md");
+    assert_eq!(rt.state.path, expected_path);
+    assert!(expected_path.is_file(), "untitled.md written on disk");
+    let on_disk = std::fs::read_to_string(&expected_path).unwrap();
+    assert!(on_disk.contains("title: \"\"\n"));
+    assert!(on_disk.contains("draft: true\n"));
+    assert_eq!(rt.state.title, "Untitled");
+    assert!(title_focused(&rt), "caret starts in the title field");
+    assert!(!rt.state.drawer.open);
+
+    let msgs: Vec<Value> = std::iter::from_fn(|| sent.try_recv().ok()).collect();
+    assert!(msgs.iter().any(|m| m["method"] == "textDocument/didClose"));
+    let open = msgs.iter().find(|m| m["method"] == "textDocument/didOpen").expect("didOpen for new post");
+    assert_eq!(open["params"]["textDocument"]["uri"], rubric_app::state::file_uri(&expected_path));
+    assert!(msgs.iter().any(|m| m["method"] == "rubric/pages"), "asks rubric/pages after New post");
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn leaving_titled_new_post_renames_once_and_second_leaving_does_not() {
+    let (mut rt, sent, dir, home, first, _second) = site_runtime("s5-rename-on-leave");
+    while sent.try_recv().is_ok() {}
+
+    // Create new post and type a title.
+    cmd_key(&mut rt, 'n', false);
+    rt.frame(1.0 / 60.0);
+    let untitled = dir.join("pages/posts/untitled.md");
+    assert_eq!(rt.state.path, untitled);
+    assert!(title_focused(&rt));
+    rt.ime(Ime::Commit("Three days on the coast".into()));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.title, "Three days on the coast");
+    while sent.try_recv().is_ok() {}
+
+    // Leaving by switching to `first` renames `untitled.md` -> `three-days-on-the-coast.md`.
+    let first_clone = first.clone();
+    rt.update(move |s, tx| {
+        assert!(rubric_app::state::switch_document(s, first_clone, tx));
+    });
+    rt.frame(1.0 / 60.0);
+
+    let renamed = dir.join("pages/posts/three-days-on-the-coast.md");
+    assert!(!untitled.exists(), "untitled.md renamed away");
+    assert!(renamed.is_file(), "renamed to title slug");
+    let msgs: Vec<Value> = std::iter::from_fn(|| sent.try_recv().ok()).collect();
+    let closed_old = msgs.iter().any(|m| {
+        m["method"] == "textDocument/didClose"
+            && m["params"]["textDocument"]["uri"] == rubric_app::state::file_uri(&untitled)
+    });
+    let opened_new = msgs.iter().any(|m| {
+        m["method"] == "textDocument/didOpen"
+            && m["params"]["textDocument"]["uri"] == rubric_app::state::file_uri(&renamed)
+    });
+    assert!(closed_old, "old untitled URI closed on server");
+    assert!(opened_new, "renamed URI opened on server");
+
+    // Re-open the renamed post, change its title, and leave a second time: file name must NOT change.
+    let renamed_clone = renamed.clone();
+    rt.update(move |s, tx| {
+        assert!(rubric_app::state::switch_document(s, renamed_clone, tx));
+    });
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, Key::Up);
+    assert!(title_focused(&rt));
+    rt.ime(Ime::Commit(" updated".into()));
+    rt.frame(1.0 / 60.0);
+
+    let home_clone = home.clone();
+    rt.update(move |s, tx| {
+        assert!(rubric_app::state::switch_document(s, home_clone, tx));
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(renamed.is_file(), "second leave never renames again");
+    assert!(!dir.join("pages/posts/three-days-on-the-coast-updated.md").exists());
+
+    // Closing the window (`shut`) also renames an untitled draft with a title once.
+    cmd_key(&mut rt, 'n', false);
+    rt.frame(1.0 / 60.0);
+    rt.ime(Ime::Commit("Evening tide".into()));
+    rt.frame(1.0 / 60.0);
+    rubric_app::state::shut(&mut rt.state);
+    assert!(dir.join("pages/posts/evening-tide.md").is_file(), "shut renames titled untitled draft");
+    assert!(!dir.join("pages/posts/untitled.md").exists());
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn drawer_rename_changes_only_title_line_and_esc_cancels_cleanly() {
+    let (mut rt, sent, dir, home, first, second) = site_runtime("s5-drawer-rename");
+    let raw = "---\n# keep comment\ntitle: Second post\ndate: 2026-11-19\nhide: [comments]\n---\n\nSecond body.\n";
+    std::fs::write(&second, raw).unwrap();
+
+    // Open drawer and populate pages list.
+    cmd_key(&mut rt, 'o', false);
+    rt.frame(1.0 / 60.0);
+    let pages_id = rt.state.pages_req.unwrap();
+    let list = json!({
+        "site": "Low Tide",
+        "pages": [
+            { "uri": rubric_app::state::file_uri(&home), "kind": "home", "title": "Low Tide", "draft": false },
+            { "uri": rubric_app::state::file_uri(&first), "kind": "post", "title": "First post", "date": "2026-11-20", "draft": false },
+            { "uri": rubric_app::state::file_uri(&second), "kind": "post", "title": "Second post", "date": "2026-11-19", "draft": false },
+        ]
+    });
+    rubric_app::state::incoming(&mut rt.state, rubric_app::lsp::Incoming::Response { id: pages_id, result: Ok(list) });
+    rt.frame(1.0 / 60.0);
+    while sent.try_recv().is_ok() {}
+
+    // Open post menu on row 2 (`second`), choose Rename, press Esc -> disk untouched.
+    rt.update(|s, tx| rubric_app::drawer::open_post_menu(s, 2, tx));
+    rt.frame(1.0 / 60.0);
+    assert!(rubric_app::drawer::menu_open(&rt.state));
+    press(&mut rt, Key::Enter); // Rename is first row
+    assert!(rt.state.drawer.renaming_uri.is_some());
+    assert!(rt.elements().into_iter().any(|e| e.key.as_deref() == Some("drawer-rename") && e.focused));
+    rt.ime(Ime::Commit("Discarded title".into()));
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, Key::Escape);
+    assert!(rt.state.drawer.renaming_uri.is_none());
+    assert_eq!(std::fs::read_to_string(&second).unwrap(), raw, "Esc cancels rename without touching disk");
+
+    // Rename again and press Enter -> only the `title:` line changes; filename stays `second.md`.
+    rt.update(|s, tx| rubric_app::drawer::open_post_menu(s, 2, tx));
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, Key::Enter);
+    rt.ime(Ime::Commit("Harbor fog".into()));
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, Key::Enter);
+    assert!(rt.state.drawer.renaming_uri.is_none());
+    assert!(second.is_file(), "file name kept");
+    let expected = "---\n# keep comment\ntitle: Harbor fog\ndate: 2026-11-19\nhide: [comments]\n---\n\nSecond body.\n";
+    assert_eq!(std::fs::read_to_string(&second).unwrap(), expected);
+    assert!(std::iter::from_fn(|| sent.try_recv().ok()).any(|m| m["method"] == "rubric/pages"));
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn drawer_duplicate_delete_keep_and_esc_work_and_deleting_open_post_opens_newest_other() {
+    let (mut rt, sent, dir, home, first, second) = site_runtime("s5-dup-del");
+    let second_orig = std::fs::read_to_string(&second).unwrap();
+
+    cmd_key(&mut rt, 'o', false);
+    rt.frame(1.0 / 60.0);
+    let pages_id = rt.state.pages_req.unwrap();
+    let list = json!({
+        "site": "Low Tide",
+        "pages": [
+            { "uri": rubric_app::state::file_uri(&home), "kind": "home", "title": "Low Tide", "draft": false },
+            { "uri": rubric_app::state::file_uri(&first), "kind": "post", "title": "First post", "date": "2026-11-20", "draft": false },
+            { "uri": rubric_app::state::file_uri(&second), "kind": "post", "title": "Second post", "date": "2026-11-19", "draft": true },
+        ]
+    });
+    rubric_app::state::incoming(&mut rt.state, rubric_app::lsp::Incoming::Response { id: pages_id, result: Ok(list) });
+    rt.frame(1.0 / 60.0);
+    // Selection starts on open post `first` (row 1).
+    assert_eq!(rt.state.drawer.selected, 1);
+
+    // Move Up to Home (row 0): pages have no menu; Ctrl+Delete and Ctrl+D do nothing.
+    press(&mut rt, Key::Up);
+    assert_eq!(rt.state.drawer.selected, 0);
+    rt.key(KeyEvent { key: Key::Delete, mods: Mods { cmd: true, ctrl: true, ..Mods::default() } });
+    rt.frame(1.0 / 60.0);
+    assert!(!rubric_app::drawer::menu_open(&rt.state), "Home has no delete menu");
+    cmd_key(&mut rt, 'd', false);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.path, first, "Home is not duplicated");
+
+    // Move Down to `first` (row 1), press Ctrl+Delete -> Published confirm panel, Keep focused.
+    press(&mut rt, Key::Down);
+    assert_eq!(rt.state.drawer.selected, 1);
+    rt.key(KeyEvent { key: Key::Delete, mods: Mods { cmd: true, ctrl: true, ..Mods::default() } });
+    rt.frame(1.0 / 60.0);
+    assert!(rubric_app::drawer::menu_open(&rt.state));
+    assert_eq!(rt.state.panels[0].id, rubric_app::drawer::POST_DELETE);
+    assert_eq!(rt.state.panels[0].active_id(), Some("keep"));
+
+    // Press Enter on Keep -> nothing deleted on disk.
+    press(&mut rt, Key::Enter);
+    assert!(!rubric_app::drawer::menu_open(&rt.state));
+    assert!(first.is_file());
+
+    // Open Delete… again and press Esc -> nothing deleted on disk, drawer stays open.
+    rt.key(KeyEvent { key: Key::Delete, mods: Mods { cmd: true, ctrl: true, ..Mods::default() } });
+    rt.frame(1.0 / 60.0);
+    assert!(rubric_app::drawer::menu_open(&rt.state));
+    press(&mut rt, Key::Escape);
+    assert!(!rubric_app::drawer::menu_open(&rt.state));
+    assert!(rt.state.drawer.open);
+    assert!(first.is_file());
+
+    // Press Ctrl+Delete, Down to Delete, Enter -> `first` moves to `.rubric/trash/`, newest other (`second`) opens!
+    while sent.try_recv().is_ok() {}
+    let first_bytes = std::fs::read_to_string(&first).unwrap();
+    rt.key(KeyEvent { key: Key::Delete, mods: Mods { cmd: true, ctrl: true, ..Mods::default() } });
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, Key::Down);
+    assert_eq!(rt.state.panels[0].active_id(), Some("confirm-delete"));
+    press(&mut rt, Key::Enter);
+
+    assert!(!first.exists(), "deleted post removed from pages/posts");
+    let trashed = dir.join(".rubric/trash/first.md");
+    assert_eq!(std::fs::read_to_string(&trashed).unwrap(), first_bytes);
+    assert_eq!(rt.state.path, second, "newest other post opened automatically");
+    assert!(std::iter::from_fn(|| sent.try_recv().ok()).any(|m| m["method"] == "rubric/pages"));
+
+    // Duplicate `second` with Ctrl+D -> creates `second-copy.md` as draft, opens it, closes drawer.
+    rt.state.drawer.selected = 1; // row 0 = home, row 1 = second
+    cmd_key(&mut rt, 'd', false);
+    rt.frame(1.0 / 60.0);
+    let copy = dir.join("pages/posts/second-copy.md");
+    assert_eq!(rt.state.path, copy);
+    assert!(copy.is_file());
+    assert!(!rt.state.drawer.open);
+    let copy_text = std::fs::read_to_string(&copy).unwrap();
+    assert!(copy_text.contains("copy"));
+    assert!(copy_text.contains("draft: true"));
+    assert_eq!(std::fs::read_to_string(&second).unwrap(), second_orig);
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn drawer_post_menu_stays_inside_drawer_for_first_and_last_row() {
+    let (mut rt, _sent, dir, home, first, _second) = site_runtime("s5-menu-bounds");
+    let mut pages = vec![json!({
+        "uri": rubric_app::state::file_uri(&home),
+        "kind": "home",
+        "title": "Low Tide",
+        "draft": false
+    })];
+    for i in 0..18 {
+        let p = dir.join(format!("pages/posts/p{i:02}.md"));
+        std::fs::write(&p, format!("---\ntitle: Post {i}\ndate: 2026-06-{:02}\n---\n\nBody.\n", 28 - i)).unwrap();
+        pages.push(json!({
+            "uri": rubric_app::state::file_uri(&p),
+            "kind": "post",
+            "title": format!("Post {i}"),
+            "date": format!("2026-06-{:02}", 28 - i),
+            "draft": false
+        }));
+    }
+    let _ = first;
+
+    cmd_key(&mut rt, 'o', false);
+    rt.frame(1.0 / 60.0);
+    let id = rt.state.pages_req.unwrap();
+    rubric_app::state::incoming(&mut rt.state, rubric_app::lsp::Incoming::Response {
+        id,
+        result: Ok(json!({ "site": "Low Tide", "pages": pages })),
+    });
+    rt.frame(1.0 / 60.0);
+
+    // First post row (index 1).
+    rt.update(|s, tx| rubric_app::drawer::open_post_menu(s, 1, tx));
+    rt.frame(1.0 / 60.0);
+    let first_rect = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("panel-0")).expect("post menu drawn for first row").rect;
+    assert!(first_rect[0] >= 0.0 && first_rect[0] + first_rect[2] <= rubric_app::drawer::WIDTH + 0.5, "first menu inside drawer X: {first_rect:?}");
+    assert!(first_rect[1] >= rubric_app::TITLE && first_rect[1] + first_rect[3] <= rt.state.height + 0.5, "first menu inside drawer Y: {first_rect:?}");
+
+    // Last post row (index 18, simulate scrolled-to-bottom row near drawer bottom).
+    let last_uri = rubric_app::drawer::rows(&rt.state)[18].uri.clone();
+    rt.update(move |s, tx| {
+        s.drawer.row_rects.insert(last_uri, [8.0, 646.0, 284.0, 46.0]);
+        rubric_app::drawer::open_post_menu(s, 18, tx);
+    });
+    rt.frame(1.0 / 60.0);
+    let last_rect = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("panel-0")).expect("post menu drawn for last row").rect;
+    assert!(last_rect[0] >= 0.0 && last_rect[0] + last_rect[2] <= rubric_app::drawer::WIDTH + 0.5, "last menu inside drawer X: {last_rect:?}");
+    assert!(last_rect[1] >= rubric_app::TITLE && last_rect[1] + last_rect[3] <= rt.state.height + 0.5, "last menu inside drawer Y: {last_rect:?}");
+    assert!(last_rect[1] + last_rect[3] <= 646.0, "last row menu flips upward above row: {last_rect:?}");
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn unsaved_writing_kept_offers_open_and_discard_and_removes_kept_file_after_save() {
+    let (mut rt, _sent, dir, _home, first, _second) = site_runtime("s5-unsaved-kept");
+    let kept = rubric_app::state::unsaved_path(&first);
+    std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    let rescued = "---\ntitle: First post\ndate: 2026-11-20\n---\n\nRescued words.\n";
+    std::fs::write(&kept, rescued).unwrap();
+
+    // Opening `first` detects the rescued file and shows `Unsaved writing kept` with Open and Discard.
+    let first_clone = first.clone();
+    rt.update(move |s, _| {
+        let text = std::fs::read_to_string(&first_clone).unwrap();
+        rubric_app::state::open_document(s, first_clone, text);
+    });
+    rt.frame(1.0 / 60.0);
+    let said = rubric_app::draft::line(&rt.state).expect("status line shows unsaved kept");
+    assert_eq!(said.label, "Unsaved writing kept");
+    assert_eq!(said.actions.len(), 2);
+
+    // Click Open (action 0): replaces writing, keeps rescued file until saved.
+    rt.update(|s, tx| rubric_app::draft::status_pressed(s, 0, tx));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.edit.text, "Rescued words.\n");
+    assert!(kept.is_file(), "kept file stays until writing is saved");
+    assert_eq!(rubric_app::state::save_state(&rt.state), rubric_app::state::SaveState::Edited);
+
+    // Save: writes post and removes kept file.
+    cmd_key(&mut rt, 's', false);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(std::fs::read_to_string(&first).unwrap(), rescued);
+    assert!(!kept.exists(), "kept file removed once saved");
+
+    // Re-create kept file, re-open `first`, and click Discard (action 1): deletes kept file without touching writing.
+    std::fs::write(&kept, "---\ntitle: Stale\n---\n\nDrop me.\n").unwrap();
+    let first_clone2 = first.clone();
+    rt.update(move |s, _| {
+        let text = std::fs::read_to_string(&first_clone2).unwrap();
+        rubric_app::state::open_document(s, first_clone2, text);
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.unsaved_kept.is_some());
+    rt.update(|s, tx| rubric_app::draft::status_pressed(s, 1, tx));
+    rt.frame(1.0 / 60.0);
+    assert!(!kept.exists(), "Discard deletes kept file");
+    assert_eq!(rt.state.edit.text, "Rescued words.\n", "Discard leaves writing untouched");
+    assert!(rubric_app::draft::line(&rt.state).is_none());
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}

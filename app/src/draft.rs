@@ -448,6 +448,14 @@ pub fn line(s: &State) -> Option<Said> {
             actions: vec![("Reload".into(), None), ("Overwrite".into(), None)],
         });
     }
+    if s.unsaved_kept.is_some() {
+        return Some(Said {
+            label: "Unsaved writing kept".into(),
+            tone: Tone::Warn,
+            fact: "Writing from an earlier close was saved aside.".into(),
+            actions: vec![("Open".into(), None), ("Discard".into(), None)],
+        });
+    }
     if let Some((said, _)) = &s.flash {
         return Some(said.clone());
     }
@@ -461,6 +469,7 @@ pub fn line(s: &State) -> Option<Said> {
 pub fn wide_status(s: &State) -> bool {
     s.save_error.is_some()
         || s.disk_conflict
+        || s.unsaved_kept.is_some()
         || s.page_life.stopped
         || s.flash.as_ref().is_some_and(|(said, _)| said.tone == Tone::Warn)
 }
@@ -951,7 +960,7 @@ pub fn status_key(s: &mut State, ev: &KeyEvent) -> bool {
         state::reload_page(s);
         return true;
     }
-    if s.save_error.is_some() || s.disk_conflict || !s.panels.is_empty() {
+    if s.save_error.is_some() || s.disk_conflict || s.unsaved_kept.is_some() || !s.panels.is_empty() {
         return false;
     }
     let Some((line, text, said, id)) = caret_status(s) else { return false };
@@ -979,6 +988,20 @@ pub fn status_pressed(s: &mut State, idx: usize, tx: &mut Tx) {
             }
             1 => {
                 state::overwrite_to_disk(s);
+            }
+            _ => {}
+        }
+        return;
+    }
+    if s.unsaved_kept.is_some() {
+        match idx {
+            0 => {
+                if state::open_unsaved_kept(s, tx) {
+                    state::sync_draft_boxes(s, tx);
+                }
+            }
+            1 => {
+                state::discard_unsaved_kept(s);
             }
             _ => {}
         }

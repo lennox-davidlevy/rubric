@@ -309,7 +309,9 @@ export class Workspace {
     if (text !== undefined) {
       await this.#write(rel, rel === "rubric.md" ? "site" : pageKind(rel), text);
     } else if (rel !== "rubric.md") {
-      await rm(join(this.site.content, rel), { force: true });
+      const target = join(this.site.content, rel);
+      this.#written.delete(target);
+      await rm(target, { force: true });
     }
   }
 
@@ -493,7 +495,13 @@ export class Workspace {
     this.#draws.delete(file);
     try {
       await this.#write(doc.rel, doc.page, await readFile(file, "utf8"));
-    } catch {}
+    } catch {
+      if (doc.rel !== "rubric.md" && !existsSync(file)) {
+        const target = join(this.site.content, doc.rel);
+        this.#written.delete(target);
+        await rm(target, { force: true });
+      }
+    }
     this.#publish(file, []);
   }
 

@@ -426,3 +426,32 @@ describe("front matter", () => {
     expect(codes().some((c) => c.endsWith("bad-front-matter"))).toBe(false);
   });
 });
+
+describe("page deletion and rename", () => {
+  test("closing a deleted open page removes its content file and allows recreating the same path", async () => {
+    const temp = join(dir, "pages/posts/ephemeral.md");
+    const out = join(dir, "content/posts/ephemeral.md");
+    const body = "---\ntitle: Ephemeral\ndate: 2026-06-15\n---\n\nGone soon.\n";
+    writeFileSync(temp, body);
+    await ws.open(temp, body);
+    await ws.settle();
+    expect(existsSync(out)).toBe(true);
+
+    // Deleting while open: fromDisk ignores open docs, then close removes content/<rel>.
+    rmSync(temp);
+    await ws.fromDisk(temp);
+    expect(existsSync(out)).toBe(true);
+    await ws.close(temp);
+    expect(existsSync(out)).toBe(false);
+
+    // Recreating with identical bytes writes content/ again (#written was cleared).
+    writeFileSync(temp, body);
+    await ws.fromDisk(temp);
+    expect(existsSync(out)).toBe(true);
+
+    // Deleting when closed removes content/ and clears #written.
+    rmSync(temp);
+    await ws.fromDisk(temp);
+    expect(existsSync(out)).toBe(false);
+  });
+});

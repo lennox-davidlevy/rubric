@@ -22,30 +22,46 @@ pub const MARGIN: f32 = 8.0;
 /// The most rows a list shows at once, under its field or heading; the rest scroll.
 pub const LIST_ROWS: f32 = 12.0;
 
-/// A key held with Cmd (Ctrl off the Mac), and Shift when `shift`, that chooses a row from
-/// anywhere in its panel.
+/// A key held with Cmd (Ctrl off the Mac), and Shift when `shift`, or a bare key when `bare`,
+/// that chooses a row from anywhere in its panel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chord {
     pub key: Key,
     pub shift: bool,
+    pub bare: bool,
 }
 
 impl Chord {
     pub fn cmd(key: Key) -> Chord {
-        Chord { key, shift: false }
+        Chord { key, shift: false, bare: false }
     }
 
     pub fn cmd_shift(key: Key) -> Chord {
-        Chord { key, shift: true }
+        Chord { key, shift: true, bare: false }
+    }
+
+    pub fn bare(key: Key) -> Chord {
+        Chord { key, shift: false, bare: true }
     }
 
     pub fn matches(&self, ev: &KeyEvent) -> bool {
-        ev.mods.cmd && !ev.mods.alt && ev.mods.shift == self.shift && ev.key == self.key
+        if self.bare {
+            !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift && ev.key == self.key
+        } else {
+            ev.mods.cmd && !ev.mods.alt && ev.mods.shift == self.shift && ev.key == self.key
+        }
     }
 
-    /// "⌘↩" on the Mac, "Ctrl+Enter" elsewhere.
+    /// "⌘↩" on the Mac, "Ctrl+Enter" elsewhere (or "Esc" for a bare key).
     pub fn label(&self) -> String {
         let mac = cfg!(target_os = "macos");
+        if self.bare {
+            return match &self.key {
+                Key::Escape => "Esc".to_string(),
+                Key::Enter => if mac { "↩".to_string() } else { "Enter".to_string() },
+                other => format!("{other:?}"),
+            };
+        }
         let key = match &self.key {
             Key::Enter => if mac { "↩".to_string() } else { "Enter".to_string() },
             Key::Delete | Key::Backspace => if mac { "⌫".to_string() } else { "Delete".to_string() },
@@ -94,6 +110,10 @@ impl Item {
     }
     pub fn key(mut self, k: Key) -> Item {
         self.key = Some(Chord::cmd(k));
+        self
+    }
+    pub fn key_chord(mut self, c: Chord) -> Item {
+        self.key = Some(c);
         self
     }
     pub fn check(mut self, on: bool) -> Item {

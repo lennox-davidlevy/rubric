@@ -165,6 +165,11 @@ pub struct State {
     /// Another program changed `path` on disk since the app last read or wrote it; nothing is
     /// written until reloaded (or the file on disk matches `saved` again).
     pub disk_conflict: bool,
+    /// Path in `.rubric/unsaved/` rescued on an earlier close for the open post, shown in the
+    /// status line until opened or discarded.
+    pub unsaved_kept: Option<PathBuf>,
+    /// Rescued file to remove from `.rubric/unsaved/` once the opened writing saves cleanly.
+    pub unsaved_remove_on_save: Option<PathBuf>,
     /// 0.0 = page only, 1.0 = writing only; starts 0.5.
     pub split: f32,
     /// Right edge of what is open at the left (the View popover, or the drawer in sitting 3),
@@ -364,12 +369,14 @@ impl State {
         edit.set_caret(0);
         let uri = file_uri(&path);
         let disk = DiskStamp::of(&path);
+        let kept = unsaved_path(&path);
+        let unsaved_kept = kept.is_file().then_some(kept);
         let look = crate::theme::Look::load(None, None, None);
         let spans = markdown::spans(&edit.text, &marks(&look.palette), &[]);
         let title = display_title_for(&path, &post, &edit.text);
         let mut s = State {
             path, post, title_edit, edit, quiet_rect: [0.0; 4], quiet_hover: false, req_shift: HashMap::new(),
-            version: 1, saved: text, disk, disk_conflict: false, split: 0.5, left_cover: 0.0, last_range: (0, 0), uri, spans,
+            version: 1, saved: text, disk, disk_conflict: false, unsaved_kept, unsaved_remove_on_save: None, split: 0.5, left_cover: 0.0, last_range: (0, 0), uri, spans,
             save_error: None, save_arm: false, save_due: None, shut_done: false, waiting_for_page: false, pages_req: None, site_pages: None,
             drawer: crate::drawer::Drawer::default(), switched: std::cell::Cell::new(None),
             page: None, width: 0.0,
@@ -388,6 +395,7 @@ impl State {
     pub fn open_folder(site: PathBuf) -> State {
         let mut s = State::open(site, String::new());
         s.uri.clear();
+        s.unsaved_kept = None;
         s.waiting_for_page = true;
         s
     }
@@ -453,6 +461,9 @@ pub fn open_document(s: &mut State, path: PathBuf, text: String) {
     s.uri = file_uri(&s.path);
     s.disk = DiskStamp::of(&s.path);
     s.disk_conflict = false;
+    let kept = unsaved_path(&s.path);
+    s.unsaved_kept = kept.is_file().then_some(kept);
+    s.unsaved_remove_on_save = None;
     s.post = post;
     s.title_edit = title_edit;
     s.edit = edit;
@@ -519,11 +530,8 @@ pub fn switch_document(s: &mut State, path: PathBuf, tx: &mut Tx) -> bool {
         sync_from_disk(s, Some(tx));
         return true;
     }
-    if !s.waiting_for_page {
-        sync_from_disk(s, Some(tx));
-        if (!clean(s) || s.save_error.is_some() || s.disk_conflict) && !save(s) {
-            return false;
-        }
+    if crate::posts::prepare_leave(s, Some(tx)).is_err() {
+        return false;
     }
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
@@ -540,6 +548,71 @@ pub fn switch_document(s: &mut State, path: PathBuf, tx: &mut Tx) -> bool {
     tx.scroll_to_y("writing", 0.0);
     sync_draft_boxes(s, tx);
     true
+}
+
+/// Replaces the open post's writing with the rescued file from `.rubric/unsaved/`, marking the
+/// post edited so the kept file is removed once this writing saves cleanly.
+pub fn open_unsaved_kept(s: &mut State, tx: &mut Tx) -> bool {
+    let Some(kept) = s.unsaved_kept.clone() else { return false };
+    let text = match std::fs::read_to_string(&kept) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("open unsaved {}: {e}", kept.display());
+            draft::flash(s, "Post not opened", draft::Tone::Warn, open_error_sentence(&e));
+            s.unsaved_kept = None;
+            return false;
+        }
+    };
+    let (post, body) = crate::post::split(&text);
+    let title_str = post.details().map(|d| d.title.clone()).unwrap_or_default();
+    let mut title_edit = TextEdit::new(title_str);
+    title_edit.set_caret(title_edit.text.len());
+    let mut edit = TextEdit::new(body);
+    edit.focused = s.split > 0.0 && !s.drawer.open;
+    edit.set_caret(0);
+    crate::look::close_panels(s);
+    s.post = post;
+    s.title_edit = title_edit;
+    s.edit = edit;
+    s.unsaved_kept = None;
+    s.unsaved_remove_on_save = Some(kept);
+    s.disk_conflict = false;
+    s.save_error = None;
+    s.version += 1;
+    s.last_range = s.edit.range();
+    s.ghost = None;
+    s.asked = None;
+    s.spans = spans(s);
+    s.draft_marks = draft::marks(s);
+    s.draft_boxes.clear();
+    s.draft_boxes_for = (0, 0, 0, 0);
+    s.title = display_title(s);
+    if clean(s) {
+        if let Some(kept) = s.unsaved_remove_on_save.take() {
+            let _ = std::fs::remove_file(&kept);
+        }
+    } else {
+        s.save_arm = true;
+    }
+    if s.client.is_some() && !s.waiting_for_page {
+        let full = full_text(s);
+        notify(s, "textDocument/didChange", json!({
+            "textDocument": { "uri": s.uri, "version": s.version },
+            "contentChanges": [{ "text": full }],
+        }));
+        notify(s, "rubric/cursor", json!({ "uri": s.uri, "line": 0 }));
+        s.cursor_line = Some(0);
+    }
+    schedule_save(s, tx);
+    ask(s);
+    true
+}
+
+/// Discards the rescued file in `.rubric/unsaved/` for the open post without changing the writing.
+pub fn discard_unsaved_kept(s: &mut State) {
+    if let Some(kept) = s.unsaved_kept.take() {
+        let _ = std::fs::remove_file(&kept);
+    }
 }
 
 /// Replaces the writing with `text` from disk, keeping the caret's line where it can when
@@ -1224,6 +1297,9 @@ pub fn shut(s: &mut State) {
             }
         }
     }
+    if !s.waiting_for_page && !s.disk_conflict && clean(s) {
+        crate::posts::rename_open_if_untitled(s);
+    }
     if let Some(c) = s.client.take() {
         if !s.waiting_for_page && !s.uri.is_empty() {
             c.notify("textDocument/didClose", json!({ "textDocument": { "uri": s.uri } }));
@@ -1336,6 +1412,9 @@ fn write_to_disk(s: &mut State) -> bool {
             s.disk = DiskStamp::of(&s.path);
             s.disk_conflict = false;
             s.save_error = None;
+            if let Some(kept) = s.unsaved_remove_on_save.take() {
+                let _ = std::fs::remove_file(&kept);
+            }
             true
         }
         Err(e) => {
@@ -1715,8 +1794,12 @@ pub fn page_pressed(s: &mut State) {
     if s.drawer.open {
         s.drawer.open = false;
         s.drawer.hovered = None;
+        s.drawer.more_hover = None;
+        s.drawer.new_hover = false;
+        s.drawer.renaming_uri = None;
+        s.drawer.menu = None;
     }
-    if crate::toolbar::view_open(s) || crate::post::open(s) {
+    if crate::toolbar::view_open(s) || crate::post::open(s) || crate::drawer::menu_open(s) {
         crate::look::close_panels(s);
     }
     crate::toolbar::sync_cover(s);

@@ -14,6 +14,7 @@ pub mod panel;
 pub mod part;
 pub mod position;
 pub mod post;
+pub mod posts;
 pub mod split;
 pub mod state;
 pub mod theme;
@@ -201,8 +202,28 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut layer = Vec::new();
     // The drawer sits below the toolbar over the left 300 points, sliding in and out in 140 ms.
     layer.extend(drawer::view(s));
-    // The View popover hangs from its toolbar button, with a scrim so a press elsewhere closes it.
-    if toolbar::view_open(s) {
+    // A post's menu (or its Delete confirmation step) opens inside the drawer above its rows.
+    if drawer::menu_open(s) {
+        let h = (s.height - TITLE).max(0.0);
+        layer.push(
+            el().key("drawer-menu-scrim")
+                .absolute(0.0, TITLE)
+                .w(drawer::WIDTH)
+                .h(h)
+                .transition(Transition::none())
+                .on_press_tx(|s: &mut State, tx| drawer::close_menu(s, tx)),
+        );
+        layer.push(
+            el().key("drawer-menu-scrim-out")
+                .absolute(drawer::WIDTH, TITLE)
+                .w((s.width - drawer::WIDTH).max(0.0))
+                .h(h)
+                .transition(Transition::none())
+                .on_press_tx(|s: &mut State, tx| drawer::close(s, tx)),
+        );
+        let rect = drawer::current_menu_rect(s);
+        layer.push(panel_view(s, &s.panels[0], 0, rect, None));
+    } else if toolbar::view_open(s) {
         layer.push(rune_kit::scrim_tx("panel-scrim", |s: &mut State, tx| {
             let prev_cover = s.left_cover;
             look::close_panels(s);
