@@ -693,3 +693,10 @@ I think view / zoom for the page needs to be reworked.
 ## L Notes fix
 
 I think we have to still work on view of the page, there are issues with it, the way it looks, the differences between in the app and in the borwser itself, the way zoom out feels etc. I think this will have to be done later, in its own slice. For now i will commit.
+
+
+## M notes fix
+
+Settings only accessible via ctrl-, is not correct. the drawer having a footer that says "site settings", also not great, especially when it has very little functionality, even in the future. I feel like there must be a better way to do all of this. I had to update the site settings behavior because ever keystroke was written to hugo.toml which restarted hugo config each time, which is not great. 
+
+There are many stylistic choices that will be decided once we have this done, about where things live, how they feel etc. but these are my notes for M
