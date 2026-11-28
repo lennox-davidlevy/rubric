@@ -60,6 +60,8 @@ pub struct Drawer {
     pub more_hover: Option<usize>,
     /// Whether the pointer is hovering over `+ New post`.
     pub new_hover: bool,
+    /// Whether the pointer is hovering over the site header (`Sites` button).
+    pub site_hover: bool,
     /// Whether the user has moved the keyboard focus since the drawer opened.
     pub moved: bool,
     /// Laid-out window rectangles of drawer rows, keyed by URI, for anchoring a post's menu.
@@ -81,6 +83,7 @@ impl Default for Drawer {
             hovered: None,
             more_hover: None,
             new_hover: false,
+            site_hover: false,
             moved: false,
             row_rects: HashMap::new(),
             menu: None,
@@ -169,6 +172,7 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     s.drawer.hovered = None;
     s.drawer.more_hover = None;
     s.drawer.new_hover = false;
+    s.drawer.site_hover = false;
     s.drawer.menu = None;
     s.drawer.renaming_uri = None;
     s.drawer.moved = false;
@@ -202,6 +206,7 @@ pub fn close_no_focus(s: &mut State, tx: &mut Tx) {
     s.drawer.hovered = None;
     s.drawer.more_hover = None;
     s.drawer.new_hover = false;
+    s.drawer.site_hover = false;
     s.drawer.menu = None;
     s.drawer.renaming_uri = None;
     crate::toolbar::sync_cover(s);
@@ -522,6 +527,10 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 crate::posts::new_post(s, tx);
                 true
             }
+            Shortcut::Sites => {
+                crate::sites::open(s, tx);
+                true
+            }
             Shortcut::CloseWindow
             | Shortcut::BothPanes
             | Shortcut::WritingOnly
@@ -654,8 +663,23 @@ pub fn view(s: &State) -> Vec<El> {
     let open_uri = (!s.uri.is_empty()).then(|| state::unescaped(&s.uri));
 
     let site_name = s.site_pages.as_ref().map(|sp| sp.site.as_str()).unwrap_or("");
-    let header = row().key("drawer-site").w_full().py(6.0).px(10.0)
-        .child(text(site_name.to_string()).font(TextStyle::new(14.0, 600.0)).color(p.ink).truncate().shrink());
+    let sites_key = crate::toolbar::chord(crate::toolbar::Shortcut::Sites).label();
+    let header = row().key("drawer-site").w_full().py(6.0).px(10.0).gap(6.0).center_y().radius(6.0)
+        .fill(if s.drawer.site_hover { p.hover } else { p.pop.alpha(0.0) })
+        .cursor(Cursor::Pointer)
+        .preserve_focus_on_press(true)
+        .on_hover_change(|s: &mut State, on, tx| {
+            tx.color_motion(Spring::NONE);
+            s.drawer.site_hover = on;
+        })
+        .on_press_tx(|s: &mut State, tx| crate::sites::open(s, tx))
+        .child(text(site_name.to_string()).font(TextStyle::new(14.0, 600.0)).color(p.ink).truncate().shrink())
+        .child(el().grow(1.0))
+        .child(text("Sites").font(fonts::caption(400.0)).color(p.ink2))
+        .child(
+            row().px(5.0).py(2.0).radius(4.0).border(1.0, p.line)
+                .child(text(sites_key).font(fonts::key()).color(p.ink2)),
+        );
 
     let new_key = crate::toolbar::chord(crate::toolbar::Shortcut::NewPost).label();
     let new_post_row = row().key("drawer-new-post")

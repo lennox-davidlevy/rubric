@@ -408,6 +408,35 @@ Start the release build natively on `sites/app-slice` (stub, no Jev key needed):
 
 **After section J, put the site back:** close the app, remove any posts you added under `sites/app-slice/pages/posts/` (keep `long.md`), remove `sites/app-slice/.rubric/trash` and `sites/app-slice/.rubric/unsaved`, and run `app/scripts/clean-test.sh`.
 
+## K. The shell, sitting 6: Sites and cover (branch `shell-2`)
+
+Before starting, build the release binary: `cargo build --release --manifest-path app/Cargo.toml`. To keep your own config clean while testing, you can run with a temporary `XDG_CONFIG_HOME` (e.g. `TMP_CFG=$(mktemp -d)` and `XDG_CONFIG_HOME="$TMP_CFG" app/target/release/rubric-app ...`), and make a throwaway folder for new sites (e.g. `mkdir -p /tmp/rubric-k-test /tmp/rubric-k-empty`).
+
+| # | Do | Expect |
+|---|---|---|
+| K1 | Run `XDG_CONFIG_HOME="$TMP_CFG" app/target/release/rubric-app` with no arguments (empty config) | App opens straight onto the full-window Sites screen: `Sites` centered in the top bar, no back button on the left, and centered `New site` button + `Open folder…` link with no black web-view box. |
+| K2 | Click `Open folder…` and pick `/tmp/rubric-k-empty` (an empty non-site folder) in the native folder chooser | Native folder picker opens cleanly on Hyprland; choosing `/tmp/rubric-k-empty` opens the `Not a Rubric site` sheet showing the path and `Make a site here`. |
+| K3 | Click `Make a site here` | A new Rubric site is created in `/tmp/rubric-k-empty`, its first post opens in the editor with its live page on the right, and it is saved to `$TMP_CFG/rubric/sites.json`. |
+| K4 | Close the app (`Ctrl+W`), then run `XDG_CONFIG_HOME="$TMP_CFG" app/target/release/rubric-app` again with no arguments | Opens straight back into the last site (`/tmp/rubric-k-empty`) and its newest post, skipping the Sites screen. |
+| K5 | Press `Ctrl+O` to open the drawer | The site header at the top of the drawer shows the site's name on the left and `Sites` with `Ctrl+Shift+O` on the right. |
+| K6 | Click the site header (`Sites`) in the drawer | Drawer closes, the native page hides cleanly, and the Sites screen opens with `‹ <site name> [Esc]` on the top left, `Open folder…` top right, a dashed `+ New site` tile, and the site's tile colored in its theme with its newest post title and `Updated today`. |
+| K7 | Press `Esc` (or click `‹ <site name>`), then press `Ctrl+Shift+O` | `Esc` returns cleanly to the open post and live page (no overlap, no blank page); `Ctrl+Shift+O` opens Sites again. |
+| K8 | Click `+ New site`, type `Harbor Log` in `Name`, click `Change…` to pick `/tmp/rubric-k-test`, and click `Create` | Native folder picker opens for `Change…`; `Kept in` updates to `/tmp/rubric-k-test/harbor-log`; clicking `Create` makes `Harbor Log`, stops the previous site's server process within 1 second (`pgrep -f rubric-k-empty` finds nothing), and opens `Harbor Log` with its live page. |
+| K9 | Press `Ctrl+Shift+O`, click `+ New site`, type `Harbor Log`, and point `Kept in` to `/tmp/rubric-k-test/harbor-log` | The sheet switches to `Already a site` (`This folder holds Harbor Log.`) with `Open Harbor Log` instead of `Create`. Press `Esc` to close the sheet. |
+| K10 | Click `Open folder…` and pick `sites/app-slice` | Switches to `App Slice`, stops `Harbor Log`'s process within 1 second, opens `The long walk`, and draws its live page on the right. |
+| K11 | Press `Ctrl+Shift+O`, use `Left` / `Right` arrow keys to move across tiles, then press `Return` on `Harbor Log` | Focus outline moves across tiles; `Return` saves the open post, stops `App Slice`'s server process, and switches cleanly to `Harbor Log`. |
+| K12 | Press `Ctrl+Shift+O`, hover over `Harbor Log`'s tile, and click `···` | `···` appears on hover and opens the tile menu: `Rename`, `Show folder`, hairline, `Remove from list`. |
+| K13 | Click `Rename`, type `North Harbor`, and press `Return` | Tile name edits in place and updates to `North Harbor`; both `pages/_index.md` (`title:`) and `hugo.toml` (`title =`) update while the folder name stays `harbor-log` and every other line stays untouched. |
+| K14 | Open `···` on `North Harbor` and click `Show folder` | The folder opens in your desktop file manager. |
+| K15 | Open `···` on `App Slice` and click `Remove from list` | `App Slice` disappears from the Sites grid and `$TMP_CFG/rubric/sites.json`, and every file inside `sites/app-slice` is untouched. |
+| K16 | In a terminal, move `/tmp/rubric-k-empty` to `/tmp/rubric-k-moved`, then press `Esc` and `Ctrl+Shift+O` to refresh Sites | The moved site's tile turns muted/dashed with red `Folder missing` and `···`. |
+| K17 | Click the `Folder missing` tile, click `Find folder…`, and pick `/tmp/rubric-k-moved` | The `Folder missing` menu shows the missing path, `Find folder…`, and `Remove from list`; picking `/tmp/rubric-k-moved` restores the site in the list and opens it. |
+| K18 | Press `Ctrl+Shift+I` to open the Post panel on any managed post | `Cover` appears as the last row showing `None` (or the current cover filename) and a `Change…` chip. |
+| K19 | Click `Change…` on `Cover` and pick an image file in the native file picker | Native image chooser opens; choosing an image outside `<site>/static/` copies it into `<site>/static/images/`, writes `cover: /images/<name>` into front matter, and updates both the `Cover` row and the quiet line under the title. |
+| K20 | Switch to the Ink dark theme (`Ctrl+T`), press `Ctrl+Shift+O` to open Sites, and press `Esc` to return | Sites grid renders cleanly in Ink with each site tile keeping its own theme palette, and switching between post and Sites has no crossfade overlap or blank page. |
+
+**After section K:** close the app, stop any temp site process (`bun src/cli.ts stop /tmp/rubric-k-moved` / `harbor-log`), remove `$TMP_CFG`, `/tmp/rubric-k-test`, and `/tmp/rubric-k-moved`, and run `app/scripts/clean-test.sh` if `sites/app-slice` was touched.
+
 ## Notes
 App starts well
 A2 - so there is a bit of a delay in the typing, and if we can get it instant or as close to that woudl be a priority.
@@ -573,3 +602,15 @@ TBH, the date function is a bit odd, i feel like it should either be a picker so
 
 Draft is interesting. I think i understand the purpose, ie sorting drafts, finished published posts etc.  There should be some signifier on the rendered page that it is in draft, more than just the quiet line underneath the writing page. lets discuss.
 
+
+## J notes
+Working well, just noticed the hairline vertical line next to i believe an opened post in the drawer. I hate those things, lets get rid of it. There must be a better way to show selected than that kind of decoration. I really dont know design, so ill let you think of it for now.
+
+## K notes
+K13 - renamed from harbor log to north harbor, but folder named stayed `harbor log`. 
+
+K16 - after moving the folder, and finding it in the sites, the writing panel opens but nothing is rendered and ctrl-o doesnt show the actual files, nor title of the site. Solved by pressing ctrl-shift-o and seleting the folder north harbor site again, then it renders. So just on that first find folder option into the editor is it missing and not rendering.
+
+K19 - seleted a png as cover, shows as selected, cover not rendered, no image on page.
+
+Random - on a blank page, if i click low down in the page the cursor dissapears, and typing doesnt bring it back. i have to find the line below the title where the cursor changes to an inster text cursor and click and then i am able to type. If the user clicks onto a blank page, the cursor should appear at the place where it can right, not necessarly where the cursor clicked. Like i would expect the cursor to be where the line that is available to write is.

@@ -3,13 +3,13 @@
 // waits, so nothing is served and nothing is asked of Jev (--stub).
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createMessageConnection, StreamMessageReader, StreamMessageWriter, type MessageConnection } from "vscode-jsonrpc/node";
 import { newSite } from "../src/new-site.ts";
-import { alive, isHugoBuilt, readServing, socketPath } from "../src/server/site-process.ts";
+import { alive, isHugoBuilt, readServing, running, socketPath } from "../src/server/site-process.ts";
 
 const repo = join(import.meta.dir, "..");
 const tmp = mkdtempSync(join(tmpdir(), "rubric-process-"));
@@ -291,3 +291,99 @@ test("the site process passes --buildDrafts to Hugo so draft posts render in the
 
   await leave({ conn, proc, notes: new Map() });
 }, 20_000);
+
+test("moving a site folder while its server runs starts a fresh server at the new path and stops the old one", async () => {
+  const orig = join(tmp, "move-orig");
+  const moved = join(tmp, "move-dest");
+  newSite(orig);
+
+  // Start a site process at `orig` and keep a client open so it stays alive across the move.
+  const first = await editor(orig);
+  const oldPid = readServing(orig)!.pid!;
+  pids.push(oldPid);
+  expect(alive(oldPid)).toBe(true);
+
+  // Move the folder while the site process is still running at `orig`.
+  renameSync(orig, moved);
+  expect(await running(moved)).toBeUndefined();
+
+  // Connecting to the moved folder must stop the old process, start a new one on `moved`'s
+  // socket, and answer `rubric/pages` with paths inside `moved`.
+  const second = await editor(moved);
+  const newPid = readServing(moved)!.pid!;
+  pids.push(newPid);
+  expect(newPid).not.toBe(oldPid);
+  expect(await until(() => !alive(oldPid), 4000)).toBe(true);
+  const pages = (await second.conn.sendRequest("rubric/pages", {})) as { site: string; pages: { uri: string }[] };
+  expect(pages.pages.length).toBeGreaterThan(0);
+  expect(pages.pages.every((p) => p.uri.includes("move-dest"))).toBe(true);
+
+  first.conn.dispose();
+  first.proc.kill();
+  await leave(second);
+}, 20_000);
+
+test("site process ensures static/ exists before Hugo starts so newly added cover images render and return HTTP 200", async () => {
+  const untilAsync = async (f: () => Promise<boolean>, ms = 5000) => {
+    for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(50)) if (await f()) return true;
+    return false;
+  };
+  const root = join(tmp, "cover-live");
+  newSite(root);
+
+  // Use real Hugo (unset fake RUBRIC_HUGO from test env).
+  const realEnv: Record<string, string | undefined> = { ...env };
+  delete realEnv.RUBRIC_HUGO;
+
+  const realProc = Bun.spawn(["bun", join(repo, "src/cli.ts"), "lsp", "--stub"], {
+    cwd: repo,
+    env: realEnv,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const { Readable, Writable } = await import("node:stream");
+  const conn = createMessageConnection(
+    new StreamMessageReader(Readable.fromWeb(realProc.stdout as never)),
+    new StreamMessageWriter(new Writable({ write: (chunk, _, done) => { realProc.stdin.write(chunk); done(); } })),
+  );
+  let servingUrl = "";
+  conn.onNotification("rubric/serving", (p: { url?: string }) => {
+    if (p.url) servingUrl = p.url;
+  });
+  conn.onNotification(() => {});
+  conn.onRequest(() => null);
+  conn.listen();
+  await conn.sendRequest("initialize", { processId: process.pid, rootUri: pathToFileURL(root).href, capabilities: {} });
+  await conn.sendNotification("initialized", {});
+  const srv = readServing(root)!;
+  pids.push(srv.pid!);
+  expect(await until(() => servingUrl.length > 0)).toBe(true);
+  expect(existsSync(join(root, "static"))).toBe(true);
+
+  // Wait for Hugo to answer, then add a cover image to static/images/ and set `cover:` in front matter.
+  expect(await untilAsync(async () => (await fetch(`${servingUrl}posts/first/`).catch(() => null))?.status === 200, 8000)).toBe(true);
+  mkdirSync(join(root, "static/images"), { recursive: true });
+  writeFileSync(join(root, "static/images/coast.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  const postPath = join(root, "pages/posts/first.md");
+  const uri = pathToFileURL(postPath).href;
+  await conn.sendNotification("textDocument/didOpen", {
+    textDocument: {
+      uri,
+      languageId: "markdown",
+      version: 1,
+      text: "---\ntitle: \"The first post\"\ndate: 2026-11-27\ncover: /images/coast.png\n---\n\nBody.\n",
+    },
+  });
+
+  expect(await untilAsync(async () => (await fetch(`${servingUrl}images/coast.png`).catch(() => null))?.status === 200, 5000)).toBe(true);
+  expect(
+    await untilAsync(async () => {
+      const res = await fetch(`${servingUrl}posts/first/`).catch(() => null);
+      const html = res ? await res.text() : "";
+      return html.includes("part-cover") && html.includes("/images/coast.png");
+    }, 5000),
+  ).toBe(true);
+
+  await leave({ conn, proc: realProc, notes: new Map() });
+}, 25_000);

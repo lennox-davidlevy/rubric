@@ -93,6 +93,7 @@ pub enum Shortcut {
     ReloadPage,
     PostDetails,
     NewPost,
+    Sites,
 }
 
 /// The single source of truth for window-wide shortcuts: `(action, key, shift)`.
@@ -109,6 +110,7 @@ pub const SHORTCUTS: &[(Shortcut, char, bool)] = &[
     (Shortcut::ReloadPage, 'r', true),
     (Shortcut::PostDetails, 'i', true),
     (Shortcut::NewPost, 'n', false),
+    (Shortcut::Sites, 'o', true),
 ];
 
 /// The `Chord` for a window-wide shortcut from `SHORTCUTS`.
@@ -377,6 +379,14 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             crate::posts::new_post(s, tx);
             true
         }
+        Some(Shortcut::Sites) => {
+            if s.sites.open {
+                crate::sites::close(s, tx);
+            } else {
+                crate::sites::open(s, tx);
+            }
+            true
+        }
         Some(Shortcut::Themes | Shortcut::ThemesComma | Shortcut::ReloadPage | Shortcut::PostDetails) | None => false,
     }
 }
@@ -618,7 +628,7 @@ mod tests {
 
         for ev in [
             cmd('1'), cmd('2'), cmd('3'), cmd_shift('b'), cmd('w'),
-            cmd('o'), cmd('s'), cmd('t'), cmd(','), cmd_shift('r'), cmd_shift('i'), cmd('n'),
+            cmd('o'), cmd('s'), cmd('t'), cmd(','), cmd_shift('r'), cmd_shift('i'), cmd('n'), cmd_shift('o'),
         ] {
             assert!(window_chord(&ev), "expected window_chord for {ev:?}");
         }

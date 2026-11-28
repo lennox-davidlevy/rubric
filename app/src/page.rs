@@ -103,6 +103,8 @@ mod linux {
         view: WebView,
         rx: Receiver<PageCmd>,
         keys_held: Rc<Cell<bool>>,
+        load_target: Rc<RefCell<Option<(String, u32, u64)>>>,
+        load_gen: Cell<u64>,
     }
 
     thread_local! {
@@ -171,7 +173,49 @@ mod linux {
                                 }
                                 glib::Propagation::Proceed
                             });
-                            OWNED.with(|o| *o.borrow_mut() = Some(Owned { view, rx, keys_held }));
+                            let load_target: Rc<RefCell<Option<(String, u32, u64)>>> = Rc::new(RefCell::new(None));
+                            let lt_fail = load_target.clone();
+                            webview.connect_load_failed(move |_, _, failed_uri, _| {
+                                let retry = {
+                                    let mut guard = lt_fail.borrow_mut();
+                                    match guard.as_mut() {
+                                        Some((target, left, g))
+                                            if *left > 0 && failed_uri.starts_with("http://127.0.0.1:") =>
+                                        {
+                                            *left -= 1;
+                                            Some((target.clone(), *g))
+                                        }
+                                        _ => None,
+                                    }
+                                };
+                                if let Some((target, g)) = retry {
+                                    glib::timeout_add_local_once(std::time::Duration::from_millis(80), move || {
+                                        OWNED.with(|o| {
+                                            if let Some(owned) = o.borrow().as_ref() {
+                                                let same = owned.load_target.borrow().as_ref().is_some_and(|(_, _, cur)| *cur == g);
+                                                if same {
+                                                    let _ = owned.view.load_url(&target);
+                                                }
+                                            }
+                                        });
+                                    });
+                                    return true;
+                                }
+                                false
+                            });
+                            let lt_done = load_target.clone();
+                            webview.connect_load_changed(move |_, ev| {
+                                if ev == webkit2gtk::LoadEvent::Committed {
+                                    lt_done.borrow_mut().take();
+                                }
+                            });
+                            OWNED.with(|o| *o.borrow_mut() = Some(Owned {
+                                view,
+                                rx,
+                                keys_held,
+                                load_target,
+                                load_gen: Cell::new(0),
+                            }));
                         }
                         Err(e) => {
                             failed(format!("build_as_child: {e}"));
@@ -355,6 +399,13 @@ mod linux {
                             }
                         }
                         PageCmd::Load(url) => {
+                            let next_gen = owned.load_gen.get().wrapping_add(1);
+                            owned.load_gen.set(next_gen);
+                            *owned.load_target.borrow_mut() = if url.starts_with("http://127.0.0.1:") {
+                                Some((url.clone(), 40, next_gen))
+                            } else {
+                                None
+                            };
                             let _ = owned.view.load_url(&url);
                         }
                         PageCmd::MediaOff => {

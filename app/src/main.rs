@@ -9,6 +9,7 @@ use rubric_app::state::{self, State};
 enum Target {
     File(PathBuf, String),
     Folder(PathBuf),
+    Sites(Vec<rubric_app::sites::SiteRecord>),
 }
 
 static OPENED: OnceLock<Target> = OnceLock::new();
@@ -45,8 +46,10 @@ fn init() -> State {
     let mut s = match OPENED.get().expect("opened before run") {
         Target::File(path, text) => State::open(path.clone(), text.clone()),
         Target::Folder(dir) => State::open_folder(dir.clone()),
+        Target::Sites(list) => State::open_sites(list.clone(), None),
     };
     s.width = SIZE.0;
+    s.height = SIZE.1;
     // The app's theme: RUBRIC_APP_THEME for one run, else the one kept, else Paper.
     let wanted = std::env::var("RUBRIC_APP_THEME").ok().filter(|v| !v.is_empty());
     let look = rubric_app::theme::Look::load(rubric_app::theme::config_dir(), wanted, rubric_app::theme::Mode::from_env());
@@ -69,39 +72,84 @@ fn site_of(file: &Path) -> Option<PathBuf> {
     file.ancestors().skip(1).find(|d| d.join("rubric.md").is_file()).map(Path::to_path_buf)
 }
 
+fn spawn_site_server(
+    handle: rune::AppHandle<State>,
+    repo: PathBuf,
+    old_site: Option<PathBuf>,
+    site: PathBuf,
+    live: bool,
+    site_gen: u64,
+) {
+    std::thread::spawn(move || {
+        if let Some(old) = old_site {
+            rubric_app::sites::stop_site_process(&repo, &old);
+        }
+        let to_ui = handle.clone();
+        let started = Client::start(&repo, &site, !live, move |m| to_ui.update_if(move |s, tx| {
+            if s.site_gen != site_gen {
+                return false;
+            }
+            let changed = state::incoming(s, m);
+            state::follow_up(s, tx);
+            changed
+        }));
+        match started {
+            Ok(client) => handle.update(move |s, _| {
+                if s.site_gen == site_gen {
+                    state::connected(s, client);
+                } else {
+                    client.stop();
+                }
+            }),
+            Err(e) => eprintln!("server: {e}"),
+        }
+    });
+}
+
 fn main() {
     let begun = std::time::Instant::now();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let Some(arg) = args.iter().find(|a| !a.starts_with("--")) else {
-        eprintln!("usage: rubric-app <post.md | site-folder>");
-        std::process::exit(2);
-    };
-    let path = match std::fs::canonicalize(arg) {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("{arg}: {e}");
-            std::process::exit(1);
-        }
-    };
     let live = args.iter().any(|a| a == "--live");
     x11_session();
-    let (target, site) = if path.is_dir() {
-        if !path.join("rubric.md").is_file() {
-            eprintln!("{}: not a Rubric site (no rubric.md)", path.display());
-            std::process::exit(1);
-        }
-        (Target::Folder(path.clone()), Some(path))
-    } else {
-        let text = match std::fs::read_to_string(&path) {
-            Ok(t) => t,
-            Err(e) => {
-                eprintln!("{}: {e}", path.display());
-                std::process::exit(1);
+
+    let mut known_sites = rubric_app::sites::load_list(None);
+    let (target, site) = match args.iter().find(|a| !a.starts_with("--")) {
+        Some(arg) => {
+            let path = match std::fs::canonicalize(arg) {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("{arg}: {e}");
+                    std::process::exit(1);
+                }
+            };
+            if path.is_dir() {
+                if !path.join("rubric.md").is_file() {
+                    eprintln!("{}: not a Rubric site (no rubric.md)", path.display());
+                    std::process::exit(1);
+                }
+                (Target::Folder(path.clone()), Some(path))
+            } else {
+                let text = match std::fs::read_to_string(&path) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        eprintln!("{}: {e}", path.display());
+                        std::process::exit(1);
+                    }
+                };
+                let site = site_of(&path);
+                (Target::File(path, text), site)
             }
-        };
-        let site = site_of(&path);
-        (Target::File(path, text), site)
+        }
+        None => match rubric_app::sites::startup_site(&known_sites) {
+            Some(last) => (Target::Folder(last.clone()), Some(last)),
+            None => (Target::Sites(known_sites.clone()), None),
+        },
     };
+    if let Some(s_dir) = &site {
+        let name = rubric_app::sites::read_site_name(s_dir);
+        rubric_app::sites::upsert_site(&mut known_sites, s_dir.clone(), name, rubric_app::sites::now_secs());
+        let _ = rubric_app::sites::save_list(None, &known_sites);
+    }
     let _ = OPENED.set(target);
 
     let app = App::new(AppSpec::<State> {
@@ -119,25 +167,26 @@ fn main() {
     #[cfg(target_os = "linux")]
     let app = app.window_options(rune::WindowOptions { borderless: true, ..Default::default() });
 
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("app/ is in the repo").to_path_buf();
+    // Wire site switching: stops the previous site's process and starts the new site's server.
+    {
+        let switch_handle = app.handle();
+        let switch_repo = repo.clone();
+        app.handle().update(move |s, _| {
+            let h = switch_handle.clone();
+            let r = switch_repo.clone();
+            s.on_switch_site = Some(Box::new(move |old_site, new_site, site_gen| {
+                spawn_site_server(h.clone(), r.clone(), old_site, new_site, live, site_gen);
+            }));
+        });
+    }
+
     // The server, from a thread of its own, so the first frame never waits on it.
     match site {
         Some(site) => {
-            let handle = app.handle();
-            std::thread::spawn(move || {
-                let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("app/ is in the repo").to_path_buf();
-                let to_ui = handle.clone();
-                let started = Client::start(&repo, &site, !live, move |m| to_ui.update_if(move |s, tx| {
-                    let changed = state::incoming(s, m);
-                    state::follow_up(s, tx);
-                    changed
-                }));
-                match started {
-                    Ok(client) => handle.update(move |s, _| state::connected(s, client)),
-                    Err(e) => eprintln!("server: {e}"),
-                }
-            });
+            spawn_site_server(app.handle(), repo, None, site, live, 0);
         }
-        None => eprintln!("server: no rubric.md above the file"),
+        None => {}
     }
 
     // The seconds of "drafting 12 s" and the end of a flash: a thread that wakes the app once

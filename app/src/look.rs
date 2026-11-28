@@ -229,7 +229,7 @@ pub fn typed_on_field(s: &mut State, tx: &mut Tx) -> bool {
 fn follow(s: &mut State, was_field: bool, tx: &mut Tx) {
     if was_field && !(s.field_live && on_field(s)) {
         s.field_live = false;
-        if !s.drawer.open {
+        if !s.drawer.open && !s.sites.open {
             tx.focus("editor", false);
         }
     }
@@ -250,6 +250,8 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
         crate::post::act(s, taken, tx);
     } else if crate::drawer::owns_panel(id) {
         crate::drawer::act(s, id, taken, tx);
+    } else if id == crate::sites::TILE_MENU {
+        crate::sites::act(s, taken, tx);
     } else {
         crate::draft::act(s, id, taken, tx);
     }
@@ -336,10 +338,14 @@ pub fn close_panels(s: &mut State) {
     s.held = None;
     if id == THEMES {
         restore(s);
-    } else if id == crate::toolbar::VIEW || id == crate::post::PANEL {
-        // View popover and Post panel hold no server state.
+    } else if id == crate::toolbar::VIEW {
+        // View popover holds no server state.
+    } else if id == crate::post::PANEL {
+        s.cover_fallback = false;
     } else if crate::drawer::owns_panel(&id) {
         s.drawer.menu = None;
+    } else if id == crate::sites::TILE_MENU {
+        s.sites.menu_tile = None;
     } else if crate::insert::owns(&id) {
         crate::insert::closed(s, looking);
         crate::draft::closed(s, false);
@@ -404,7 +410,7 @@ pub fn pressed(s: &mut State, depth: usize, i: usize, segment: Option<usize>, tx
 /// After a press in a panel the keys go where they would after a key: the field that has them,
 /// or the writing.
 fn keys_home(s: &State, tx: &mut Tx) {
-    if !s.field_live && !s.drawer.open && s.split > 0.0 {
+    if !s.field_live && !s.drawer.open && !s.sites.open && s.split > 0.0 {
         tx.focus("editor", false);
     }
 }

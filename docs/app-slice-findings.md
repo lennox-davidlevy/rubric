@@ -720,3 +720,52 @@ Release build (`cargo run --release --features bench --bin typing -- --server`, 
 
 
 
+### Sitting 6: Sites
+
+Built on `shell-2` off `3e1c824`.
+
+#### Found out first
+
+1. **The folder/file chooser (`Tx::open_folder` / `Tx::open_file`, Rune `native-file-dialog` feature) on Hyprland and when no portal answers.**
+   - Enabling `features = ["native-file-dialog"]` on `rune` in `app/Cargo.toml` wires `Tx::open_folder` and `Tx::open_file` to `org.freedesktop.portal.FileChooser` over `zbus` on Linux (`OpenFile` with `directory = true` for folders, `current_folder` + extension filters for files; `rfd` on macOS/Windows).
+   - On this Omarchy/Hyprland machine, `/usr/share/xdg-desktop-portal/hyprland-portals.conf` sets `default=hyprland;gtk` with both `xdg-desktop-portal-hyprland` and `xdg-desktop-portal-gtk` installed, so the GTK portal provides `org.freedesktop.portal.FileChooser` on the desktop session.
+   - When no portal answers (bare Xvfb, missing D-Bus session, or headless tests), Rune delivers `Err(FileDialogError("no XDG desktop portal FileChooser is available"))` (or timeout) to the callback rather than hanging. Every chooser button (`Open folder…`, `Find folder…`, New site's `Kept in` `Change…`, and Post panel's `Cover` `Change…`) catches `Err(_)` and opens/focuses an inline path field so no button is ever dead.
+2. **Reading a site's theme colors without starting its server (for Sites tiles).**
+   - A site's active theme is read directly from disk: first `::: theme <name>` in `<site>/rubric.md`, else `theme = "..."` under `[params.rubric]` in `<site>/hugo.toml`, else `"paper"`.
+   - `<catalog>/themes.yaml` (resolved from `hugo.toml`'s `themesDir` + `theme`, falling back to `<repo>/catalogs/universal`) maps that theme name to its `palette:` and `pairing:` names, and `<catalog>/assets/css/palettes/<palette>.css` defines `--paper`, `--ink`, and `--accent` as hex colors in `:root`. Reading those files yields exact tile ground, ink, and accent colors (plus serif vs sans heading choice from `pairing`) in under a millisecond with no server or Hugo process.
+   - Switching sites stops the previous site's process via `bun src/cli.ts stop <old_site>` (in addition to `Client::stop`), because `site-process.ts` otherwise idles for 60 s after the last editor disconnects; `rubric stop` terminates the site process and its Hugo child within ~150 ms.
+
+#### Numbers
+
+Release build (`cargo run --release --features bench --bin typing -- --server`, post `sites/app-slice/pages/posts/long.md`, 19,937 bytes, 3,933 words, 218 lines):
+
+| Metric | Budget | Sitting 5 | Sitting 6 | Status |
+|---|---|---|---|---|
+| `cargo test` / `-- --ignored` / `bun test` | all pass | 231 / 7 / 333 | 239 (115 unit + 124 headless) / 8 / 335 | met |
+| `post::split` + `post::join` (20 KB post, wall) | recorded | median 0.0007 ms, p95 0.0007 ms | median 0.0007 ms, p95 0.0007 ms | met |
+| `markdown::spans` (100 runs, wall) | median 1 ms | median 0.0071 ms, p95 0.0072 ms | median 0.0068 ms, p95 0.0069 ms | met |
+| One typed char at start (`type_start`, CPU) | p95 0.4 ms | median 0.172 ms, p95 0.246 ms | median 0.194 ms, p95 0.253 ms | met |
+| One typed char in middle (`type_mid`, CPU) | p95 0.4 ms | median 0.272 ms, p95 0.286 ms | median 0.291 ms, p95 0.333 ms | met |
+| One typed char at end (`type_end`, CPU) | p95 0.4 ms | median 0.151 ms, p95 0.162 ms | median 0.162 ms, p95 0.172 ms | met |
+| One typed char on `new:` line (`type_new_line`, CPU) | p95 0.4 ms | median 0.237 ms, p95 0.288 ms | median 0.249 ms, p95 0.409 ms | met |
+| Return on row to new 20 KB post drawn (`drawer_switch`, wall) | 50 ms | median 0.292 ms, p95 0.318 ms | median 0.300 ms, p95 0.322 ms | met |
+| Tab to menu: stub server's two answers (`server_tab_to_answers`, wall) | 50 ms | median 0.128 ms, p95 0.271 ms | median 0.129 ms, p95 0.292 ms | met |
+| Switching sites: old site process stopped (`server.rs`) | < 1,000 ms | — | ~91 ms | met |
+
+#### What was seen on Xvfb, and what no one saw
+
+- **Seen on Xvfb** (release binary on private Xvfb `:94`, `DBUS_SESSION_BUS_ADDRESS` pointed to a nonexistent socket so no portal dialog could touch David's desktop, against temp sites in Paper, Terminal, and m10c themes + one missing folder, with Hugo listening first on Site A; every screenshot visually inspected):
+  - **Starting with no arguments (`01_startup_last_site.png`):** launched `rubric-app` with no path argument and `sites.json` holding `Low Tide` newest; opened `Low Tide`'s newest post (`Three days on the coast path`) and loaded its live Hugo page in 101 ms.
+  - **Post panel Cover row (`02_post_panel_cover.png`):** `Ctrl+Shift+I` shows `Cover  estuary.jpg  [Change…]` cleanly below `Tags`.
+  - **Drawer Sites header (`03_drawer_sites_header.png`):** `Ctrl+O` shows `Low Tide` on the left and `Sites [Ctrl+Shift+O]` on the right.
+  - **Sites screen in Paper and Ink (`04_sites_paper.png`, `12_sites_ink.png`):** top bar shows `‹ Low Tide [Esc]`, centered `Sites`, close button; `Open folder…` top right; 4-column grid starts with dashed `+ New site` tile followed by theme-colored tiles (`Low Tide` in warm Paper serif with rust accent and blue current-site outline, `Kiln & Clay` in dark Terminal with amber accent, `Field Guide` in slate m10c with mint accent, and `Old Notes` in dashed muted gray with red `Folder missing` and `···`).
+  - **Tile hover, tile menu, missing-folder menu, New site sheet (`05`–`08`):** hovering a tile reveals `···`; clicking `···` opens `Rename`, `Show folder`, hairline, `Remove from list`; clicking `Old Notes` opens `Folder missing` with path, `Find folder…`, and `Remove from list`; clicking `+ New site` opens `New site` with `Name`, `Kept in ~/Sites/new-site [Change…]`, and `Create`.
+  - **Portal-unavailable fallback (`09_open_folder_fallback.png`, `10_not_a_site_sheet.png`):** clicking `Open folder…` with no portal opens the inline `Open folder` sheet (`~/Sites` + `Open`); submitting a non-site folder opens `Not a Rubric site` with `Make a site here`.
+  - **Live site switch (`11_switched_to_site_b.png`):** clicking `Kiln & Clay` stopped `Low Tide`'s server process within 1 s, started `Kiln & Clay`'s server and Hugo, opened `Ash glaze at cone ten`, and loaded `http://127.0.0.1:1415/posts/glaze/` in the Terminal theme (fixing two bugs found during Xvfb inspection: WebKitGTK now retries loopback `http://127.0.0.1:` loads for up to ~3.2 s on `load-failed` so switching to a freshly started Hugo never sticks on `Connection refused`, and `sites::switch_to_site` clears the old page to `about:blank`).
+  - **Empty Sites startup (`13_empty_sites_startup.png`):** launching `rubric-app` with no arguments and an empty `XDG_CONFIG_HOME` opens straight onto `Sites` with no back button, centered `New site` and `Open folder…`, and zero stray X11 web view box (caught and fixed in `state::page_attached` which now parks the native web view off-window immediately when `s.sites.open` is true).
+  - **Ink ~15 ms motion check (`s6_frames/frame_001..066`):** 66 frames at 66 fps across `Ctrl+Shift+O` opening Sites and `Esc` closing Sites back to `Kiln & Clay`; after adding `tx.instant()` and key `"sites-window"` with `Transition::none()`, zero crossfade text overlap occurred between writing and Sites, and returning to the post restored the dark Terminal page cleanly within 1 frame (~15 ms) of X11 window repositioning (`frame_037`–`frame_039` visually inspected).
+  - **Follow-up fixes from David's native Section K run (`verify_s6_fixes.sh` on Xvfb `:96`, all 4 screenshots visually inspected):**
+    - **K16 (moving a running site folder, then `Find folder…`):** `running(root)` in `src/server/site-process.ts` did not verify `s.socket === socketPath(root)`, so a moved site's `.rubric/serve.json` still pointing at its old live socket made `cli.ts` exit without starting a server for the new path. Fixed by requiring `s.socket === socketPath(root)` in `running(root)`, stopping any still-running old-path server in `runSite` before picking ports, and setting `State::focus_editor` when opening a switched site's first post. Verified in `test/site-process.test.ts` and on Xvfb (`02_k16_found_moved_site.png`, `03_k16_drawer_lists_files.png`: old pid stopped cleanly, `The first post` and its live page rendered immediately, and `Ctrl+O` listed `Orig Site`, `Home`, and `The first post`).
+    - **K19 (`cover:` image not rendered on the page):** two causes: `catalogs/universal/layouts/page.html` only drew `parts/cover.html` if `rubric.md` explicitly contained `::: cover`, and `rubric new` created no `static/` directory so `hugo server` never registered a watcher on `static/` and returned HTTP 404 for newly copied cover images. Fixed by adding an automatic `cover` fallback in `page.html` right after `before-title` (matching `post-meta` and `tags`, skipped when `cover` is already in `rubric.md` or `hide:`) and `mkdirSync(join(root, "static"), { recursive: true })` in `runSite` before spawning Hugo. Verified in `test/site-process.test.ts` and on Xvfb (`04_k19_cover_rendered.png`: newly added `static/images/hero.png` served HTTP 200 and rendered live above the post title).
+    - **Clicking low on a blank writing page blurred `"editor"`:** wrapped the writing column in `"writing-body"` (`min_h` filling the viewport below the title bar, inset by `toolbar::EDGE` so the 4-pt left resize strip stays intact) whose press handler moves the caret to the end of `s.edit` and focuses `"editor"`. Verified in `app/tests/headless.rs` and on Xvfb (`01_blank_click_typed.png`: clicking at `y = 600` on a blank post focused the editor and typed directly into the post and live page).
+- **Still unseen:** re-verifying K16, K19, and blank-page low clicks natively on Hyprland (David confirmed native `xdg-desktop-portal` file/folder dialogs, `Show folder`, and `New site` worked in his first Section K run), and macOS build/runtime.

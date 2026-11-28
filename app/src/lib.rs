@@ -15,6 +15,7 @@ pub mod part;
 pub mod position;
 pub mod post;
 pub mod posts;
+pub mod sites;
 pub mod split;
 pub mod state;
 pub mod theme;
@@ -61,6 +62,11 @@ pub fn kit(p: &Palette) -> Kit {
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let p = s.look.palette;
     cx.help_look(toolbar::help_look(&p));
+    if s.sites.open {
+        let (window, layer) = sites::view(s);
+        return rune_kit::root(window, layer)
+            .on_window_focus(|s: &mut State, focused, tx| state::window_focused(s, focused, tx));
+    }
     let scale = cx.env().scale;
     let slide = s.view_slide.get();
     let room = (s.width - DIVIDER).max(0.0);
@@ -288,7 +294,7 @@ fn opening() -> Transition {
 }
 
 /// One panel at `rect`; `back` names the panel it replaced, drawn as a first row that goes back.
-fn panel_view(s: &State, p: &Panel, depth: usize, rect: [f32; 4], back: Option<&str>) -> El {
+pub(crate) fn panel_view(s: &State, p: &Panel, depth: usize, rect: [f32; 4], back: Option<&str>) -> El {
     let c = s.look.palette;
     let kit = kit(&c);
     // What stays put: the row back, and a list's field or heading.
@@ -613,9 +619,17 @@ fn writing(s: &State, show_status: bool) -> El {
     } else {
         column = column.child(col().w_full().px(PAD).child(field));
     }
-    let scroll = col().key("writing").w_full().grow(1.0).min_h(0.0).fill(p.pane).scroll(ScrollSpec { stick_bottom: false }).child(
-        col().w_full().items_center().pt(TOP).pb(48.0).child(column),
-    );
+    let inner_h = s.pane[3].max((s.height - TITLE).max(0.0));
+    let inner = col().key("writing-body").grow(1.0).min_w(0.0).min_h(inner_h).items_center().pt(TOP).pb(48.0)
+        .on_press_tx(|s: &mut State, tx| {
+            let end = s.edit.text.len();
+            s.edit.set_caret(end);
+            tx.focus("editor", false);
+            state::moved(s);
+        })
+        .child(column);
+    let scroll = col().key("writing").w_full().grow(1.0).min_h(0.0).fill(p.pane).scroll(ScrollSpec { stick_bottom: false })
+        .child(row().w_full().min_h(inner_h).px(toolbar::EDGE).child(inner));
     let mut pane = col().key("writing-pane").h_full().fill(p.pane)
         .on_layout(|s: &mut State, rect| s.pane = rect)
         .child(scroll);

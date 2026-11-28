@@ -3,7 +3,10 @@
 //! front matter untouched, shifting line numbers between the body and the whole file in one
 //! place, and the Post panel (Ctrl+Shift+I or the quiet line under the title).
 
-use rune::{Spring, Tx};
+use std::io;
+use std::path::{Path, PathBuf};
+
+use rune::{FileDialogOptions, Spring, Tx};
 use serde_json::Value;
 
 use crate::drawer::{current_year, format_date};
@@ -1057,19 +1060,124 @@ pub fn open(s: &State) -> bool {
     s.panels.first().is_some_and(|p| p.id == PANEL)
 }
 
-/// Builds the Post panel's rows from `s.post` (Cover waits for sitting 6).
+/// Builds the Post panel's rows from `s.post`, including Cover (`Change…` opens the system image
+/// chooser, falling back to an inline text field if no XDG portal answers).
 pub fn panel(s: &State) -> Option<Panel> {
     let details = s.post.details()?;
     let key_note = crate::toolbar::chord(crate::toolbar::Shortcut::PostDetails).label();
     let date_val = details.date.as_deref().map(panel_date).unwrap_or_default();
+    let cover_row = if s.cover_fallback {
+        Row::Field {
+            id: "cover".into(),
+            label: Some("Cover".into()),
+            placeholder: "/images/cover.jpg".into(),
+            value: details.cover.clone().unwrap_or_default(),
+        }
+    } else {
+        let cover_name = details.cover.as_deref()
+            .filter(|c| !c.trim().is_empty())
+            .map(|c| c.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or(c).to_string())
+            .unwrap_or_else(|| "None".into());
+        Row::Item(Item::new("cover", "Cover").note(cover_name).chip("Change…"))
+    };
     let rows = vec![
         Row::Head { name: "Post".into(), note: key_note },
         Row::Field { id: "title".into(), label: Some("Title".into()), placeholder: "Untitled".into(), value: details.title.clone() },
         Row::Field { id: "date".into(), label: Some("Date".into()), placeholder: "12 June 2026".into(), value: date_val },
         Row::Item(Item::new("draft", "Draft").check(details.draft)),
         Row::Field { id: "tags".into(), label: Some("Tags".into()), placeholder: "coast, walking".into(), value: details.tags.join(", ") },
+        cover_row,
     ];
     Some(Panel::new(PANEL, "Post", WIDTH, rows))
+}
+
+/// Converts a chosen image file into a site-relative URL for `cover:`:
+/// - If `chosen` is already inside `<site>/static/`, strips `<site>/static` and returns `"/..."`.
+/// - Otherwise copies `chosen` into `<site>/static/images/<unique-name>` and returns `"/images/<name>"`.
+pub fn cover_url_for(site: &Path, chosen: &Path) -> io::Result<String> {
+    let static_dir = site.join("static");
+    let canon_static = std::fs::canonicalize(&static_dir).unwrap_or_else(|_| static_dir.clone());
+    let canon_chosen = std::fs::canonicalize(chosen).unwrap_or_else(|_| chosen.to_path_buf());
+    if let Ok(rel) = canon_chosen.strip_prefix(&canon_static) {
+        let mut parts = Vec::new();
+        for c in rel.components() {
+            parts.push(c.as_os_str().to_string_lossy().into_owned());
+        }
+        return Ok(format!("/{}", parts.join("/")));
+    }
+    let images_dir = static_dir.join("images");
+    std::fs::create_dir_all(&images_dir)?;
+    let stem = chosen.file_stem().and_then(|s| s.to_str()).filter(|s| !s.is_empty()).unwrap_or("cover");
+    let ext = chosen.extension().and_then(|s| s.to_str()).filter(|s| !s.is_empty());
+    let mut dest_name = match ext {
+        Some(e) => format!("{stem}.{e}"),
+        None => stem.to_string(),
+    };
+    let mut dest: PathBuf = images_dir.join(&dest_name);
+    let mut n = 2u32;
+    while dest.exists() {
+        dest_name = match ext {
+            Some(e) => format!("{stem}-{n}.{e}"),
+            None => format!("{stem}-{n}"),
+        };
+        dest = images_dir.join(&dest_name);
+        n += 1;
+    }
+    std::fs::copy(chosen, &dest)?;
+    Ok(format!("/images/{dest_name}"))
+}
+
+/// Opens the system image chooser for the open post's `cover:` (or switches Cover to an inline
+/// path field if no XDG portal answers).
+pub fn choose_cover(s: &mut State, tx: &mut Tx) {
+    let site = s.current_site.clone().or_else(|| state::site_of(&s.path));
+    let dir = site.as_ref().and_then(|root| {
+        let images = root.join("static/images");
+        if images.is_dir() {
+            Some(images)
+        } else {
+            let st = root.join("static");
+            st.is_dir().then_some(st)
+        }
+    });
+    let opts = FileDialogOptions {
+        title: "Choose cover image".into(),
+        directory: dir,
+        ..Default::default()
+    }
+    .filter("Images", &["png", "jpg", "jpeg", "gif", "webp", "avif", "svg"]);
+
+    tx.open_file(opts, |s: &mut State, res, tx| match res {
+        Ok(Some(chosen)) => {
+            let url = match s.current_site.clone().or_else(|| state::site_of(&s.path)) {
+                Some(site) => match cover_url_for(&site, &chosen) {
+                    Ok(u) => u,
+                    Err(e) => {
+                        eprintln!("cover copy failed: {e}");
+                        return;
+                    }
+                },
+                None => chosen.to_string_lossy().into_owned(),
+            };
+            if let Some(fm) = s.post.front_matter_mut()
+                && fm.set_cover(&url)
+            {
+                state::details_changed(s, tx);
+            }
+            s.cover_fallback = false;
+            if open(s) {
+                refresh_panel(s, Some("cover"), false);
+            }
+        }
+        Ok(None) => {}
+        Err(_) => {
+            s.cover_fallback = true;
+            if open(s) {
+                refresh_panel(s, Some("cover"), true);
+                crate::look::give_field(s, tx);
+            }
+        }
+    });
 }
 
 /// Opens the Post panel hung under the quiet line, or closes it if already open.
@@ -1093,6 +1201,7 @@ pub fn open_panel(s: &mut State, tx: &mut Tx) {
         s.drawer.hovered = None;
     }
     crate::look::close_panels(s);
+    s.cover_fallback = false;
     if let Some(p) = panel(s) {
         s.panels = vec![p];
         crate::look::sync_field(s);
@@ -1147,6 +1256,9 @@ pub fn act(s: &mut State, taken: Taken, tx: &mut Tx) {
             }
             refresh_panel(s, Some("draft"), false);
         }
+        Taken::Chose(id) | Taken::Chip(id) if id == "cover" => {
+            choose_cover(s, tx);
+        }
         Taken::Submitted(id, val) => {
             apply_field(s, &id, &val, true, tx);
         }
@@ -1170,6 +1282,7 @@ fn apply_field(s: &mut State, row_id: &str, raw: &str, normalize_display: bool, 
         }
         "date" => s.post.front_matter_mut().is_some_and(|fm| fm.set_date(raw)),
         "tags" => s.post.front_matter_mut().is_some_and(|fm| fm.set_tags_str(raw)),
+        "cover" => s.post.front_matter_mut().is_some_and(|fm| fm.set_cover(raw)),
         _ => false,
     };
     if changed {
@@ -1186,6 +1299,7 @@ fn apply_field(s: &mut State, row_id: &str, raw: &str, normalize_display: bool, 
                         "title" => s.post.details().map(|d| d.title.clone()).unwrap_or_default(),
                         "date" => s.post.details().and_then(|d| d.date.as_deref()).map(panel_date).unwrap_or_default(),
                         "tags" => s.post.details().map(|d| d.tags.join(", ")).unwrap_or_default(),
+                        "cover" => s.post.details().and_then(|d| d.cover.clone()).unwrap_or_default(),
                         _ => raw.to_string(),
                     }
                 } else {

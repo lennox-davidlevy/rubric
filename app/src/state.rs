@@ -268,6 +268,8 @@ pub struct State {
     pub drafter: Option<String>,
     /// A panel opened by an answer has a field with the focus: the keys go to it.
     pub focus_field: bool,
+    /// A site's initial post just opened from `rubric/pages`: focus `"editor"` on follow-up.
+    pub focus_editor: bool,
     /// The panel's field has the keys (it was typed on, given Return or pressed); a field row
     /// that only has the focus leaves them with the writing.
     pub field_live: bool,
@@ -298,6 +300,17 @@ pub struct State {
     pub view_btn_rect: [f32; 4],
     /// Which toolbar button the pointer is currently over.
     pub toolbar_hover: Option<crate::toolbar::Hover>,
+    /// Root folder of the currently open site (`None` when started with no known site on the Sites screen).
+    pub current_site: Option<PathBuf>,
+    /// Monotonically incremented whenever the app switches sites so stale server callbacks drop.
+    pub site_gen: u64,
+    /// Full-window Sites screen state (sitting 6).
+    pub sites: crate::sites::Sites,
+    /// Fallback text field in the Post panel's Cover row when no XDG portal FileChooser answers.
+    pub cover_fallback: bool,
+    /// Hook run when switching sites `(old_site, new_site, site_gen)`: stops the old site process
+    /// and starts the new server (real app) or records the switch (headless tests).
+    pub on_switch_site: Option<Box<dyn Fn(Option<PathBuf>, PathBuf, u64)>>,
 }
 
 /// The line a panel hangs from, taken when it opens: which line, where it starts in the text,
@@ -374,6 +387,7 @@ impl State {
         let look = crate::theme::Look::load(None, None, None);
         let spans = markdown::spans(&edit.text, &marks(&look.palette), &[]);
         let title = display_title_for(&path, &post, &edit.text);
+        let current_site = site_of(&path);
         let mut s = State {
             path, post, title_edit, edit, quiet_rect: [0.0; 4], quiet_hover: false, req_shift: HashMap::new(),
             version: 1, saved: text, disk, disk_conflict: false, unsaved_kept, unsaved_remove_on_save: None, split: 0.5, left_cover: 0.0, last_range: (0, 0), uri, spans,
@@ -383,8 +397,9 @@ impl State {
             bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_url: None, page_path: None, ghost: None, asked: None, height: 0.0,
             view: None, choice: None, drafts: Vec::new(), flash: None, now_ms: draft::now_ms(),
             pending: HashMap::new(), looked: std::cell::Cell::new(None), looked_sent: None, looked_server_ms: 0.0, sent_at: HashMap::new(), ticker: None, look, title, pane: [0.0; 4],
-            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, setting: false, insert: None, drafter: None, focus_field: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 0), said_on: HashMap::new(), theme_before: None, page_life: crate::page::Life::default(), page_has_keys: false,
+            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, setting: false, insert: None, drafter: None, focus_field: false, focus_editor: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 0), said_on: HashMap::new(), theme_before: None, page_life: crate::page::Life::default(), page_has_keys: false,
             view_btn_rect: [0.0; 4], toolbar_hover: None,
+            current_site, site_gen: 0, sites: crate::sites::Sites::default(), cover_fallback: false, on_switch_site: None,
         };
         s.draft_marks = draft::marks(&s);
         s
@@ -393,10 +408,26 @@ impl State {
     /// Started on a site's folder: waits for `rubric/pages` after the server connects, then opens
     /// the site's newest post or its home page.
     pub fn open_folder(site: PathBuf) -> State {
-        let mut s = State::open(site, String::new());
+        let mut s = State::open(site.clone(), String::new());
+        s.current_site = Some(site);
         s.uri.clear();
         s.unsaved_kept = None;
         s.waiting_for_page = true;
+        s
+    }
+
+    /// Started with no known valid site: opens straight onto the full-window Sites screen.
+    pub fn open_sites(list: Vec<crate::sites::SiteRecord>, config_dir: Option<PathBuf>) -> State {
+        let mut s = State::open(PathBuf::new(), String::new());
+        s.current_site = None;
+        s.uri.clear();
+        s.unsaved_kept = None;
+        s.waiting_for_page = true;
+        s.edit.focused = false;
+        s.sites.open = true;
+        s.sites.config_dir = config_dir;
+        s.sites.list = list;
+        crate::sites::refresh_tiles(&mut s);
         s
     }
 }
@@ -455,9 +486,12 @@ pub fn open_document(s: &mut State, path: PathBuf, text: String) {
     let mut title_edit = TextEdit::new(title_str);
     title_edit.set_caret(title_edit.text.len());
     let mut edit = TextEdit::new(body);
-    edit.focused = s.split > 0.0 && !s.drawer.open;
+    edit.focused = s.split > 0.0 && !s.drawer.open && !s.sites.open;
     edit.set_caret(0);
     s.path = path;
+    if let Some(site) = site_of(&s.path) {
+        s.current_site = Some(site);
+    }
     s.uri = file_uri(&s.path);
     s.disk = DiskStamp::of(&s.path);
     s.disk_conflict = false;
@@ -1030,6 +1064,8 @@ fn marks_sig(marks: &[draft::Mark]) -> u64 {
 pub fn follow_up(s: &mut State, tx: &mut Tx) {
     if std::mem::take(&mut s.focus_field) {
         crate::look::give_field(s, tx);
+    } else if std::mem::take(&mut s.focus_editor) && s.split > 0.0 && !s.drawer.open && !s.sites.open {
+        tx.focus("editor", false);
     }
     schedule_save(s, tx);
     sync_draft_boxes(s, tx);
@@ -1122,7 +1158,10 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
                             if s.waiting_for_page {
                                 if let Some(path) = initial {
                                     match std::fs::read_to_string(&path) {
-                                        Ok(text) => open_document(s, path, text),
+                                        Ok(text) => {
+                                            open_document(s, path, text);
+                                            s.focus_editor = true;
+                                        }
                                         Err(e) => {
                                             eprintln!("open {}: {e}", path.display());
                                             s.waiting_for_page = false;
@@ -1687,6 +1726,25 @@ pub fn begin_cover_slide(s: &mut State, scale: f32, had_drawer: bool, prev_cover
     cmd
 }
 
+/// Immediately parks the native web view off-window (used when entering the Sites screen, which
+/// unmounts `"page"` so `page_laid_out` does not run).
+pub fn park_page_now(s: &State, scale: f32) {
+    use crate::page::PageCmd;
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+    let px = |v: f32| (v * scale).round();
+    let (w, h) = s.bounds.get().map_or((1, 1), |(_, _, w, h)| (w.max(1), h.max(1)));
+    let off_x = px(s.width.max(1400.0)) as i32 + 64;
+    let off_y = px(s.height.max(900.0)) as i32 + 64;
+    let b = (off_x, off_y, w, h);
+    if s.bounds.get() == Some(b) {
+        return;
+    }
+    s.bounds.set(Some(b));
+    if let Some(page) = &s.page {
+        page.send(PageCmd::Move { x: off_x, y: off_y });
+    }
+}
+
 /// The page pane moved or resized: `rect` in points, `scale` pixels per point.
 ///
 /// While a slide is active (`s.view_slide` is `Some`), `begin_view_slide` / `begin_cover_slide`
@@ -1700,7 +1758,7 @@ pub fn page_laid_out(s: &mut State, rect: [f32; 4], scale: f32) -> Option<crate:
     }
     let px = |v: f32| (v * scale).round();
 
-    let b = if s.split >= 1.0 || rect[2] < 1.0 || rect[3] < 1.0 {
+    let b = if s.sites.open || s.split >= 1.0 || rect[2] < 1.0 || rect[3] < 1.0 {
         let (w, h) = s.bounds.get().map_or((1, 1), |(_, _, w, h)| (w.max(1), h.max(1)));
         let off_x = px(s.width.max(rect[0])) as i32 + 64;
         let off_y = px(s.height.max(rect[1] + rect[3])) as i32 + 64;
@@ -1775,10 +1833,18 @@ pub fn page_presented(s: &State, rect: [f32; 4], scale: f32) -> Option<crate::pa
     Some(cmd)
 }
 
-/// The web view exists: it takes the last bounds the pane had, and the page's address if the
+/// The web view exists: it takes the last bounds the pane had (or parks immediately off-window
+/// when the Sites screen is open or writing-only is active), and loads the page's address if the
 /// server gave it first.
 pub fn page_attached(s: &mut State, page: crate::page::Page) {
-    if let Some(b) = s.bounds.get() {
+    if s.sites.open || s.split >= 1.0 {
+        let off_x = s.width.max(1400.0).round() as i32 + 64;
+        let off_y = s.height.max(900.0).round() as i32 + 64;
+        let (w, h) = s.bounds.get().map_or((1, 1), |(_, _, w, h)| (w.max(1), h.max(1)));
+        let b = (off_x, off_y, w, h);
+        s.bounds.set(Some(b));
+        page.send(crate::page::PageCmd::Bounds { x: b.0, y: b.1, w: b.2, h: b.3 });
+    } else if let Some(b) = s.bounds.get() {
         page.send(crate::page::PageCmd::Bounds { x: b.0, y: b.1, w: b.2, h: b.3 });
     }
     if let Some(url) = &s.page_url {
@@ -1796,6 +1862,7 @@ pub fn page_pressed(s: &mut State) {
         s.drawer.hovered = None;
         s.drawer.more_hover = None;
         s.drawer.new_hover = false;
+        s.drawer.site_hover = false;
         s.drawer.renaming_uri = None;
         s.drawer.menu = None;
     }

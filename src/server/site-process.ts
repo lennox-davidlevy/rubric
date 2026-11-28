@@ -64,10 +64,12 @@ export function alive(pid: number | undefined): boolean {
   }
 }
 
-// The site's process, when one is running: it answers on its socket.
+// The site's process, when one is running for this folder: it answers on this folder's socket.
+// Checking `s.socket === socketPath(root)` keeps a moved site folder's stale serve.json from
+// matching the process still watching the old path.
 export async function running(root: string): Promise<Serving | undefined> {
   const s = readServing(root);
-  if (!s?.socket || !alive(s.pid)) return undefined;
+  if (!s?.socket || s.socket !== socketPath(root) || !alive(s.pid)) return undefined;
   return (await reachable(s.socket)) ? s : undefined;
 }
 
@@ -175,6 +177,18 @@ export async function runSite(root: string, opts: SiteOptions): Promise<RunningS
     unlock();
   }
 
+  // If this folder was moved while its previous process was still running at the old path,
+  // stop that old process first so it releases Hugo's port and does not linger.
+  const prev = readServing(root);
+  if (prev?.socket && prev.socket !== socket && prev.pid && alive(prev.pid) && (await reachable(prev.socket))) {
+    try {
+      process.kill(prev.pid, "SIGTERM");
+      for (const end = Date.now() + 3000; alive(prev.pid) && Date.now() < end; ) await Bun.sleep(25);
+    } catch {
+      // Already exited.
+    }
+  }
+
   const { port, relay } = await ports(root);
   const relayPort = relay.port;
 
@@ -208,6 +222,9 @@ export async function runSite(root: string, opts: SiteOptions): Promise<RunningS
     problem = found.error;
     say(problem);
   } else {
+    // Ensure `static/` exists before Hugo starts so Hugo watches it and immediately serves
+    // cover images added to `static/images/` during the session.
+    mkdirSync(join(root, "static"), { recursive: true });
     // In memory: on disk it would write public/, over what `rubric build`
     // made there, with pages that work only through this server.
     hugo = spawn(found.path, ["server", ...(await hugoSiteArgs(root)), "--buildDrafts", "--renderToMemory", "--port", String(port), "--bind", "127.0.0.1"], {

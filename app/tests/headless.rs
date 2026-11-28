@@ -3946,3 +3946,317 @@ fn unsaved_writing_kept_offers_open_and_discard_and_removes_kept_file_after_save
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+// ---------------------------------------------------------------------------
+// Shell, part 2 — Sitting 6: Sites and Cover
+// ---------------------------------------------------------------------------
+
+fn make_temp_site(root: &std::path::Path, dir_name: &str, site_name: &str, theme: &str, post_title: &str) -> PathBuf {
+    let site = root.join(dir_name);
+    std::fs::create_dir_all(site.join("pages/posts")).unwrap();
+    std::fs::write(site.join("rubric.md"), format!("::: theme {theme}\n")).unwrap();
+    std::fs::write(
+        site.join("hugo.toml"),
+        format!("# keep comment\nbaseURL = \"/\"\ntitle = \"{site_name}\"\n\n[params.rubric]\ntheme = \"{theme}\"\n"),
+    ).unwrap();
+    std::fs::write(
+        site.join("pages/_index.md"),
+        format!("---\n# home comment\ntitle: \"{site_name}\"\n---\n\nHome body.\n"),
+    ).unwrap();
+    std::fs::write(
+        site.join("pages/posts/first.md"),
+        format!("---\ntitle: \"{post_title}\"\ndate: 2026-06-12\n---\n\nBody of {post_title}.\n"),
+    ).unwrap();
+    site
+}
+
+#[test]
+fn starting_with_nothing_picks_last_valid_site_or_opens_empty_sites_screen_without_back_button() {
+    let root = std::env::temp_dir().join(format!("rubric-app-s6-start-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let cfg = root.join("config");
+    std::fs::create_dir_all(&cfg).unwrap();
+
+    // Empty list -> startup_site is None, State::open_sites draws empty Sites screen with no back button.
+    assert_eq!(rubric_app::sites::startup_site(&[]), None);
+    let mut s = State::open_sites(Vec::new(), Some(cfg.clone()));
+    s.width = 1000.0;
+    s.height = 700.0;
+    let mut rt = Runtime::with_text(s, rubric_app::view, (1000.0, 700.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.frame(0.0);
+
+    assert!(rt.state.sites.open);
+    assert!(rt.find("sites-back").is_none(), "no back button when no site is open");
+    assert!(rt.find("sites-empty-new").is_some(), "empty Sites screen shows New site");
+    assert!(rt.find("sites-open-folder").is_some(), "empty Sites screen shows Open folder…");
+
+    // Esc does nothing when no site is open.
+    press(&mut rt, Key::Escape);
+    assert!(rt.state.sites.open);
+
+    // With a missing newest site and a valid older site, startup_site picks the valid site.
+    let valid = make_temp_site(&root, "low-tide", "Low Tide", "paper", "Coast walk");
+    let list = vec![
+        rubric_app::sites::SiteRecord { path: root.join("gone"), name: "Gone".into(), opened: 200 },
+        rubric_app::sites::SiteRecord { path: valid.clone(), name: "Low Tide".into(), opened: 100 },
+    ];
+    assert_eq!(rubric_app::sites::startup_site(&list), Some(valid));
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn ctrl_shift_o_and_drawer_header_open_sites_arrows_move_and_choosing_site_saves_and_switches() {
+    let root = std::env::temp_dir().join(format!("rubric-app-s6-switch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let cfg = root.join("config");
+    std::fs::create_dir_all(&cfg).unwrap();
+    let site_a = make_temp_site(&root, "low-tide", "Low Tide", "paper", "Coast walk");
+    let site_b = make_temp_site(&root, "kiln", "Kiln & Clay", "terminal", "Ash glaze");
+    let post_a = site_a.join("pages/posts/first.md");
+
+    let mut list = Vec::new();
+    rubric_app::sites::upsert_site(&mut list, site_a.clone(), "Low Tide".into(), 200);
+    rubric_app::sites::upsert_site(&mut list, site_b.clone(), "Kiln & Clay".into(), 100);
+    rubric_app::sites::save_list(Some(&cfg), &list).unwrap();
+
+    let (client, sent) = rubric_app::lsp::Client::recording();
+    let mut s = State::open(post_a.clone(), std::fs::read_to_string(&post_a).unwrap());
+    s.width = 1200.0;
+    s.height = 800.0;
+    s.sites.config_dir = Some(cfg.clone());
+    s.page_url = Some("http://127.0.0.1:1415/".into());
+    s.page_path = Some("/posts/first/".into());
+    rubric_app::state::connected(&mut s, client);
+    let switches = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(Option<PathBuf>, PathBuf, u64)>::new()));
+    let sw_rec = switches.clone();
+    s.on_switch_site = Some(Box::new(move |old, new, site_gen| {
+        sw_rec.lock().unwrap().push((old, new, site_gen));
+    }));
+
+    let mut rt = Runtime::with_text(s, rubric_app::view, (1200.0, 800.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.poll = Some(rubric_app::state::poll);
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.frame(0.0);
+    while sent.try_recv().is_ok() {}
+
+    // Make an unsaved edit in site A.
+    rt.ime(Ime::Commit("Unsaved line.\n".into()));
+    rt.frame(1.0 / 60.0);
+    assert!(!std::fs::read_to_string(&post_a).unwrap().contains("Unsaved line."));
+
+    // Open Sites via Ctrl+Shift+O: back button shows, page parked, tiles rendered.
+    cmd_key(&mut rt, 'o', true);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.sites.open);
+    assert!(rt.find("sites-back").is_some(), "back button shows when returning to an open site");
+    assert!(rt.find("site-tile-new").is_some());
+    assert!(rt.find("site-tile-0").is_some());
+    assert!(rt.find("site-tile-1").is_some());
+    assert_eq!(rt.state.sites.selected, 1, "starts on current site (tile 0 -> slot 1)");
+
+    // Esc closes Sites and returns to the post.
+    press(&mut rt, Key::Escape);
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.sites.open);
+    assert!(editor_focused(&rt));
+
+    // Drawer's site header (`drawer-site`) also opens Sites.
+    cmd_key(&mut rt, 'o', false);
+    settle(&mut rt);
+    assert!(rt.state.drawer.open);
+    let (hx, hy) = rt.find("drawer-site").unwrap();
+    rt.pointer_down(hx, hy);
+    rt.pointer_up(hx, hy);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.sites.open);
+    assert!(!rt.state.drawer.open);
+
+    // Arrow Right moves from slot 1 (Low Tide) to slot 2 (Kiln & Clay); Return switches site.
+    press(&mut rt, Key::Right);
+    assert_eq!(rt.state.sites.selected, 2);
+    press(&mut rt, Key::Enter);
+    rt.frame(1.0 / 60.0);
+
+    assert!(!rt.state.sites.open);
+    assert!(std::fs::read_to_string(&post_a).unwrap().contains("Unsaved line."), "saved open post before switching");
+    assert!(rt.state.waiting_for_page);
+    assert_eq!(rt.state.page_url, None, "old page_url cleared so new site loads even on same port");
+    assert_eq!(rt.state.page_path, None);
+    assert_eq!(rt.state.current_site, Some(std::fs::canonicalize(&site_b).unwrap()));
+    let msgs: Vec<Value> = std::iter::from_fn(|| sent.try_recv().ok()).collect();
+    assert!(msgs.iter().any(|m| m["method"] == "textDocument/didClose"), "didClose sent on old server");
+    let rec = switches.lock().unwrap();
+    assert_eq!(rec.len(), 1);
+    assert_eq!(rec[0].0, Some(std::fs::canonicalize(&site_a).unwrap()));
+    assert_eq!(rec[0].1, std::fs::canonicalize(&site_b).unwrap());
+    assert_eq!(rec[0].2, 1);
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn sites_tile_rename_and_remove_and_sheets_work_without_touching_files_on_remove() {
+    let root = std::env::temp_dir().join(format!("rubric-app-s6-ops-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let cfg = root.join("config");
+    let non_site = root.join("notes-folder");
+    std::fs::create_dir_all(&cfg).unwrap();
+    std::fs::create_dir_all(&non_site).unwrap();
+    let site_a = make_temp_site(&root, "low-tide", "Low Tide", "paper", "Coast walk");
+    let site_b = make_temp_site(&root, "kiln", "Kiln & Clay", "terminal", "Ash glaze");
+
+    let mut list = Vec::new();
+    rubric_app::sites::upsert_site(&mut list, site_a.clone(), "Low Tide".into(), 200);
+    rubric_app::sites::upsert_site(&mut list, site_b.clone(), "Kiln & Clay".into(), 100);
+    rubric_app::sites::save_list(Some(&cfg), &list).unwrap();
+
+    let mut s = State::open_sites(list, Some(cfg.clone()));
+    s.width = 1200.0;
+    s.height = 800.0;
+    s.sites.default_parent = root.clone();
+    let mut rt = Runtime::with_text(s, rubric_app::view, (1200.0, 800.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.frame(0.0);
+
+    // 1. Tile menu -> Rename rewrites pages/_index.md and hugo.toml only, keeping comments.
+    rt.update(|s, tx| rubric_app::sites::open_tile_menu(s, 0, tx));
+    rt.frame(1.0 / 60.0);
+    assert!(rubric_app::sites::menu_open(&rt.state));
+    press(&mut rt, Key::Enter); // Rename is first row
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.sites.renaming, Some(0));
+    rt.ime(Ime::Commit("High Tide".into()));
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, Key::Enter);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.sites.renaming, None);
+    assert!(std::fs::read_to_string(site_a.join("pages/_index.md")).unwrap().contains("# home comment\ntitle: \"High Tide\""));
+    assert!(std::fs::read_to_string(site_a.join("hugo.toml")).unwrap().contains("# keep comment\nbaseURL = \"/\"\ntitle = \"High Tide\""));
+
+    // 2. Tile menu -> Remove from list drops site_b from sites.json and leaves every file in site_b untouched.
+    let kiln_index_before = std::fs::read_to_string(site_b.join("pages/_index.md")).unwrap();
+    rt.update(|s, tx| rubric_app::sites::open_tile_menu(s, 1, tx));
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, Key::Down); // Show folder
+    press(&mut rt, Key::Down); // Remove from list
+    press(&mut rt, Key::Enter);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.sites.tiles.len(), 1);
+    assert_eq!(rubric_app::sites::load_list(Some(&cfg)).len(), 1);
+    assert_eq!(std::fs::read_to_string(site_b.join("pages/_index.md")).unwrap(), kiln_index_before, "Remove touches no file on disk");
+
+    // 3. New site sheet detects an existing site ("Already a site" -> Open <name>).
+    rt.update(|s, tx| rubric_app::sites::open_new_site_sheet(s, tx));
+    rt.frame(1.0 / 60.0);
+    rt.ime(Ime::Commit("Low Tide".into()));
+    rt.frame(1.0 / 60.0);
+    // Target is `<root>/low-tide` which has rubric.md -> submit button says "Open High Tide".
+    assert_eq!(text_of(&rt, "sites-new-submit-text").as_deref(), Some("Open High Tide"));
+    press(&mut rt, Key::Escape);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.sites.sheet.is_none());
+
+    // 4. Choosing a non-site folder shows "Not a Rubric site" with "Make a site here".
+    let non_site_clone = non_site.clone();
+    rt.update(move |s, tx| {
+        rubric_app::sites::handle_folder_picked(s, rubric_app::sites::FolderPurpose::OpenFolder, non_site_clone, tx);
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(matches!(rt.state.sites.sheet, Some(rubric_app::sites::Sheet::NotASite { .. })));
+    assert!(rt.find("sites-make-here").is_some());
+
+    // 5. Manual folder fallback (when no portal answers) opens valid site on submit.
+    rt.update(|s, tx| rubric_app::sites::open_manual_folder(s, rubric_app::sites::FolderPurpose::OpenFolder, tx));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("sites-manual-folder").is_some());
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn post_panel_cover_row_resolves_static_or_copies_image_and_falls_back_to_field_without_portal() {
+    let root = std::env::temp_dir().join(format!("rubric-app-s6-cover-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let site = make_temp_site(&root, "coast-site", "Low Tide", "paper", "Walk");
+    let static_img = site.join("static/images/cliff.jpg");
+    std::fs::create_dir_all(static_img.parent().unwrap()).unwrap();
+    std::fs::write(&static_img, b"jpg-bytes").unwrap();
+
+    // Image inside `<site>/static/` strips `<site>/static` cleanly.
+    assert_eq!(rubric_app::post::cover_url_for(&site, &static_img).unwrap(), "/images/cliff.jpg");
+
+    // Image outside `<site>/static/` copies into `<site>/static/images/` with a unique filename.
+    let outside = root.join("cliff.jpg");
+    std::fs::write(&outside, b"outside-jpg").unwrap();
+    let copied_url = rubric_app::post::cover_url_for(&site, &outside).unwrap();
+    assert_eq!(copied_url, "/images/cliff-2.jpg");
+    assert_eq!(std::fs::read(site.join("static/images/cliff-2.jpg")).unwrap(), b"outside-jpg");
+
+    // Post panel includes the Cover row with `Change…` chip; fallback field edits `cover:`.
+    let post_path = site.join("pages/posts/first.md");
+    let mut s = State::open(post_path.clone(), std::fs::read_to_string(&post_path).unwrap());
+    s.width = 1000.0;
+    s.height = 700.0;
+    let mut rt = Runtime::with_text(s, rubric_app::view, (1000.0, 700.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.frame(0.0);
+
+    cmd_key(&mut rt, 'i', true);
+    rt.frame(1.0 / 60.0);
+    assert!(rubric_app::post::open(&rt.state));
+    assert!(rt.state.panels[0].rows.iter().any(|r| r.id() == Some("cover")), "Post panel has Cover row");
+    assert!(rt.find("row-post-cover").is_some());
+
+    // Simulate fallback mode (when no XDG portal answers): Cover becomes a text field and updates front matter.
+    rt.update(|s, tx| {
+        s.cover_fallback = true;
+        if let Some(mut p) = rubric_app::post::panel(s) {
+            p.focus("cover");
+            s.panels = vec![p];
+            rubric_app::look::sync_field(s);
+            rubric_app::look::give_field(s, tx);
+        }
+    });
+    rt.frame(1.0 / 60.0);
+    rt.ime(Ime::Commit("/images/cliff.jpg".into()));
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, Key::Enter);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.post.details().unwrap().cover.as_deref(), Some("/images/cliff.jpg"));
+    assert!(rubric_app::state::full_text(&rt.state).contains("cover: /images/cliff.jpg"));
+    assert!(rubric_app::post::quiet_text(&rt.state).unwrap().contains("cliff.jpg"));
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn clicking_low_down_on_a_blank_writing_page_focuses_editor_at_end_for_typing() {
+    let mut rt = runtime("---\ntitle: Blank post\n---\n\n", 0);
+    rt.frame(1.0 / 60.0);
+
+    // Move focus to the title first, then click far below the single blank line in the writing pane.
+    let (tx, ty) = rt.find("post-title").unwrap();
+    rt.pointer_down(tx, ty);
+    rt.pointer_up(tx, ty);
+    rt.frame(1.0 / 60.0);
+    assert!(title_focused(&rt));
+
+    // Click low down inside the writing pane (y = 550, well below the empty body line).
+    rt.pointer_down(250.0, 550.0);
+    rt.pointer_up(250.0, 550.0);
+    rt.frame(1.0 / 60.0);
+    assert!(editor_focused(&rt), "clicking below the writing focuses the editor");
+
+    rt.ime(Ime::Commit("First words.".into()));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.edit.text, "First words.");
+
+    // Clicking the quiet line still opens the Post panel (not hijacked by the writing pane press).
+    let (qx, qy) = rt.find("post-quiet").unwrap();
+    rt.pointer_down(qx, qy);
+    rt.pointer_up(qx, qy);
+    rt.frame(1.0 / 60.0);
+    assert!(rubric_app::post::open(&rt.state));
+}
