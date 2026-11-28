@@ -575,12 +575,13 @@ pub fn mark_color(status: &Status, p: &crate::theme::Palette) -> rune::Color {
     }
 }
 
-/// Width of a line of writing in points, measured with the compiled-in Literata face.
-pub fn writing_width(line: &str) -> f32 {
+/// Width of a line of writing in points at writing zoom `scale`, measured with the compiled-in
+/// Literata face.
+pub fn writing_width(line: &str, scale: f32) -> f32 {
     thread_local! {
         static TEXT: std::cell::RefCell<rune::text::TextSystem> = std::cell::RefCell::new(crate::fonts::text_system());
     }
-    TEXT.with(|t| t.borrow_mut().measure(line, crate::fonts::writing(), 1.0).0)
+    TEXT.with(|t| t.borrow_mut().measure(line, crate::fonts::writing_at(scale), 1.0).0)
 }
 
 /// Width of a 12-point caption label, cached by string so idle/scrolling views measure nothing.

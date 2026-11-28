@@ -13,6 +13,8 @@ pub enum PageCmd {
     MediaOff,
     /// The address the view had, loaded again.
     Reload,
+    /// Web view zoom factor (1.0 = 100%).
+    Zoom(f64),
     /// Whether the page holds keyboard input (true after a press in the page, false after the
     /// next press in the app).
     Keys(bool),
@@ -117,6 +119,7 @@ mod linux {
         /// the web view's process ends (a crash, or the system ending it) with the reason,
         /// `pressed` when a pointer press lands in the page (giving it keys), and `key` for every
         /// key event delivered to the page's X11 window while the page does not hold keys.
+        #[allow(clippy::too_many_arguments)]
         pub fn attach(
             parent_x11_window: u32,
             url: &str,
@@ -417,6 +420,9 @@ mod linux {
                         PageCmd::Reload => {
                             let _ = owned.view.reload();
                         }
+                        PageCmd::Zoom(z) => {
+                            let _ = owned.view.zoom(z);
+                        }
                         PageCmd::Keys(on) => {
                             owned.keys_held.set(on);
                         }
@@ -475,6 +481,23 @@ mod linux {
                 gdk_key_to_rune(GKey::from_unicode('w'), false, true, false, false, false),
                 Some(KeyEvent { key: Key::Command('w'), mods: Mods { cmd: true, ctrl: true, ..Mods::default() } }),
             );
+            // Zoom and width chords over the page: Ctrl+Alt+=, Ctrl+Alt+-, Ctrl+Alt+0, Ctrl+Shift+M.
+            assert_eq!(
+                gdk_key_to_rune(GKey::from_unicode('='), false, true, true, false, false),
+                Some(KeyEvent { key: Key::Command('='), mods: Mods { cmd: true, ctrl: true, alt: true, ..Mods::default() } }),
+            );
+            assert_eq!(
+                gdk_key_to_rune(GKey::from_unicode('-'), false, true, true, false, false),
+                Some(KeyEvent { key: Key::Command('-'), mods: Mods { cmd: true, ctrl: true, alt: true, ..Mods::default() } }),
+            );
+            assert_eq!(
+                gdk_key_to_rune(GKey::from_unicode('0'), false, true, true, false, false),
+                Some(KeyEvent { key: Key::Command('0'), mods: Mods { cmd: true, ctrl: true, alt: true, ..Mods::default() } }),
+            );
+            assert_eq!(
+                gdk_key_to_rune(GKey::from_unicode('M'), true, true, false, false, false),
+                Some(KeyEvent { key: Key::Command('m'), mods: Mods { shift: true, cmd: true, ctrl: true, ..Mods::default() } }),
+            );
             // Named keys, Shift+Tab (ISO_Left_Tab), numpad, function keys.
             assert_eq!(
                 gdk_key_to_rune(k::ISO_Left_Tab, true, false, false, false, false),
@@ -513,6 +536,7 @@ pub struct Page;
 
 #[cfg(not(target_os = "linux"))]
 impl Page {
+    #[allow(clippy::too_many_arguments)]
     pub fn attach(
         _parent_x11_window: u32,
         _url: &str,

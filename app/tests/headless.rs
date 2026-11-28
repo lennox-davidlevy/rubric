@@ -2472,9 +2472,9 @@ fn at_760_wide_open_in_browser_moves_to_view_popover_and_title_does_not_cross_an
     rt.pointer_up(vx, vy);
     settle(&mut rt);
     let rows = &rt.state.panels[0].rows;
-    assert_eq!(rows.len(), 5, "3 pane items + separator + Open in browser");
-    assert!(matches!(rows[3], rubric_app::panel::Row::Sep));
-    assert_eq!(rows[4].id(), Some("open"));
+    assert_eq!(rows.len(), 11, "3 pane items + sep + 2 steppers + sep + 2 widths + sep + Open in browser");
+    assert!(matches!(rows[9], rubric_app::panel::Row::Sep));
+    assert_eq!(rows[10].id(), Some("open"));
 
     let (ox, oy) = rt.find("row-view-open").unwrap();
     rt.pointer_down(ox, oy);
@@ -4259,4 +4259,411 @@ fn clicking_low_down_on_a_blank_writing_page_focuses_editor_at_end_for_typing() 
     rt.pointer_up(qx, qy);
     rt.frame(1.0 / 60.0);
     assert!(rubric_app::post::open(&rt.state));
+}
+
+// ── Sitting 7: zoom and the page's widths ──────────────────────────────────────────────────
+
+#[test]
+fn writing_and_page_zoom_step_up_down_reset_and_dim_the_ends() {
+    use rubric_app::panel::Row;
+    use rubric_app::toolbar::{PAGE_STEPS, PageZoom, WRITING_STEPS};
+
+    let mut rt = runtime("---\ntitle: Zoom\n---\n\nThe path leaves St Dogmaels.\n", 0);
+    rt.frame(1.0 / 60.0);
+
+    // Open View popover.
+    let (vx, vy) = rt.find("toolbar-view").unwrap();
+    rt.pointer_down(vx, vy);
+    rt.pointer_up(vx, vy);
+    rt.frame(1.0 / 60.0);
+    assert!(rubric_app::toolbar::view_open(&rt.state));
+
+    let step_row = |rt: &Runtime<State>, id: &str| -> (String, bool, bool, bool) {
+        rt.state.panels[0].rows.iter().find_map(|r| match r {
+            Row::Step { id: rid, value, changed, can_dec, can_inc, .. } if rid == id => {
+                Some((value.clone(), *changed, *can_dec, *can_inc))
+            }
+            _ => None,
+        }).expect("stepper row")
+    };
+
+    // Walk writing zoom down to 80% (dimmed dec), then all the way up to 200% (dimmed inc), then reset.
+    let cmd_key = |c: char, alt: bool| KeyEvent {
+        key: Key::Command(c),
+        mods: Mods { cmd: true, ctrl: true, alt, ..Mods::default() },
+    };
+    assert_eq!(step_row(&rt, "writing-zoom"), ("100%".into(), false, true, true));
+    for &expected in &[90u16, 80, 80] {
+        rt.key(cmd_key('-', false));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.writing_zoom, expected);
+    }
+    assert_eq!(step_row(&rt, "writing-zoom"), ("80%".into(), true, false, true));
+
+    for &expected in &WRITING_STEPS[1..] {
+        rt.key(cmd_key('=', false));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.writing_zoom, expected);
+    }
+    rt.key(cmd_key('=', false));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.writing_zoom, 200);
+    assert_eq!(step_row(&rt, "writing-zoom"), ("200%".into(), true, true, false));
+
+    // Clicking the dimmed `+` at 200% (L3) must keep the View popover open and leave zoom at 200%.
+    let (px, py) = rt.find("row-view-writing-zoom-inc").unwrap();
+    rt.pointer_down(px, py);
+    rt.pointer_up(px, py);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.writing_zoom, 200);
+    assert!(rubric_app::toolbar::view_open(&rt.state), "clicking dimmed + must not close View");
+
+    rt.key(cmd_key('0', false));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.writing_zoom, 100);
+    assert_eq!(step_row(&rt, "writing-zoom"), ("100%".into(), false, true, true));
+
+    // Walk page zoom down to 50% (dimmed dec), then all the way up to 150% (dimmed inc), then reset.
+    assert_eq!(step_row(&rt, "page-zoom"), ("100%".into(), false, true, true));
+    for &expected in &[PageZoom::Fit, PageZoom::Percent(50), PageZoom::Percent(50)] {
+        rt.key(cmd_key('-', true));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.page_zoom, expected);
+    }
+    assert_eq!(step_row(&rt, "page-zoom"), ("50%".into(), true, false, true));
+
+    // Clicking the dimmed `−` at 50% must also keep View open.
+    let (mx, my) = rt.find("row-view-page-zoom-dec").unwrap();
+    rt.pointer_down(mx, my);
+    rt.pointer_up(mx, my);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.page_zoom, PageZoom::Percent(50));
+    assert!(rubric_app::toolbar::view_open(&rt.state), "clicking dimmed - must not close View");
+
+    for &expected in &PAGE_STEPS[1..] {
+        rt.key(cmd_key('=', true));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.page_zoom, expected);
+    }
+    rt.key(cmd_key('=', true));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.page_zoom, PageZoom::Percent(150));
+    assert_eq!(step_row(&rt, "page-zoom"), ("150%".into(), true, true, false));
+
+    rt.key(cmd_key('0', true));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.page_zoom, PageZoom::Percent(100));
+    assert_eq!(step_row(&rt, "page-zoom"), ("100%".into(), false, true, true));
+
+    // Clicking the stepper's `+` button works and keeps View open.
+    let (px, py) = rt.find("row-view-writing-zoom-inc").unwrap();
+    rt.pointer_down(px, py);
+    rt.pointer_up(px, py);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.writing_zoom, 110);
+    assert!(rubric_app::toolbar::view_open(&rt.state));
+}
+
+#[test]
+fn writing_zoom_keeps_caret_anchored_in_view_on_a_long_post() {
+    let mut body = String::new();
+    for i in 0..80 {
+        body.push_str(&format!("Paragraph {i} along the coast path with enough words to fill a full line.\n\n"));
+    }
+    let text = format!("---\ntitle: Long walk\n---\n\n{body}");
+    let caret = body.find("Paragraph 45").unwrap();
+    let mut rt = runtime(&text, caret);
+    rt.frame(1.0 / 60.0);
+
+    // Scroll so paragraph 45 sits cleanly near the middle of the writing pane.
+    let initial_line = rt.text_line("editor", caret).expect("line at 100%");
+    let pane_top = rt.state.pane[1];
+    let pane_h = rt.state.pane[3];
+    let desired_y = pane_top + pane_h * 0.45;
+    let cur_scroll = (pane_top - rect_of(&rt, "writing-body")[1]).max(0.0);
+    let init_scroll = (cur_scroll + initial_line.rect[1] + initial_line.rect[3] * 0.5 - desired_y).max(0.0);
+    rt.update(|_, tx| tx.scroll_to_y("writing", init_scroll));
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+
+    let caret_screen_y = |rt: &Runtime<State>| -> f32 {
+        let l = rt.text_line("editor", caret).unwrap();
+        l.rect[1] + l.rect[3] * 0.5
+    };
+    let anchor_y = caret_screen_y(&rt);
+    assert!((anchor_y - desired_y).abs() < 6.0, "pre-zoom caret near target: {anchor_y} vs {desired_y}");
+
+    // Zoom in and out through several stops: caret stays anchored at `anchor_y` on screen!
+    for &target_zoom in &[125u16, 150, 200, 100, 80] {
+        rt.update(|s, tx| {
+            rubric_app::state::set_writing_zoom(s, target_zoom, Some(tx));
+        });
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+        let y = caret_screen_y(&rt);
+        assert!((y - anchor_y).abs() < 8.0, "at {target_zoom}% caret jumped: {y} vs anchor {anchor_y}");
+    }
+}
+
+#[test]
+fn writing_zoom_at_125_percent_keeps_same_words_per_line_and_updates_in_one_frame() {
+    use rubric_app::lsp::Incoming;
+    let body = "The path leaves St Dogmaels behind a row of garages and does not announce itself by the first stile the estuary is already below.\n\n::: new: tide table\n:::\n\n::: a quote";
+    let text = format!("---\ntitle: Three days on the coast path\ndate: 2026-06-12\n---\n\n{body}");
+    let caret = body.len();
+    let mut s = State::open(PathBuf::from("/tmp/zoom-col.md"), text);
+    s.edit.set_caret(caret);
+    s.split = 1.0; // Writing-only at 1400 wide so 540 * 1.25 = 675 pt fits with room to spare.
+    s.width = 1400.0;
+    s.height = 900.0;
+    let (client, sent) = rubric_app::lsp::Client::recording();
+    rubric_app::state::connected(&mut s, client);
+    let mut rt = Runtime::with_text(s, rubric_app::view, (1400.0, 900.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+    // Deliver a ghost pick for `::: a quote`.
+    let ask_id = std::iter::from_fn(|| sent.try_recv().ok())
+        .find(|m| m["method"] == "textDocument/inlineCompletion")
+        .unwrap()["id"].as_i64().unwrap();
+    rt.update(|s, _| {
+        rubric_app::state::incoming(s, Incoming::Response {
+            id: ask_id,
+            result: Ok(serde_json::json!({ "items": [{ "insertText": "::: quote", "rubric": { "show": "Quote", "acts": true } }] })),
+        });
+    });
+    rt.frame(1.0 / 60.0);
+
+    let rect_of = |rt: &Runtime<State>, key: &str| -> [f32; 4] {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no element {key}")).rect
+    };
+    // Measure first wrapped line byte break, draft edge box, title height, and ghost position at 100%.
+    let line0_100 = rt.text_line("editor", 0).expect("line 0 at 100%");
+    let title_100 = rect_of(&rt, "post-title");
+    let ghost_100 = rect_of(&rt, "ghost");
+    let edge_100 = rect_of(&rt, "draft-edge-2");
+
+    // Step writing zoom to 125% (110% then 125%) and check after a SINGLE frame!
+    rt.update(|s, tx| {
+        rubric_app::state::set_writing_zoom(s, 125, Some(tx));
+    });
+    rt.frame(1.0 / 60.0);
+
+    let line0_125 = rt.text_line("editor", 0).expect("line 0 at 125%");
+    let title_125 = rect_of(&rt, "post-title");
+    let ghost_125 = rect_of(&rt, "ghost");
+    let edge_125 = rect_of(&rt, "draft-edge-2");
+
+    // Same words on line 0 (exact same wrap break byte at 125% as at 100%).
+    assert_eq!(line0_125.next, line0_100.next, "125% column wraps at the same word boundary as 100%");
+    assert!((title_125[3] / title_100[3] - 1.25).abs() < 0.08, "title scaled ~1.25x: {} -> {}", title_100[3], title_125[3]);
+    // Zero frames at the old size: ghost and draft edge already moved to 125% coordinates on Frame 1!
+    assert!(ghost_125[1] > ghost_100[1] + 15.0, "ghost moved on the very first frame: {} -> {}", ghost_100[1], ghost_125[1]);
+    assert!(edge_125[1] > edge_100[1] + 5.0 && edge_125[3] > edge_100[3] + 2.0,
+        "draft edge updated on the very first frame: {edge_100:?} -> {edge_125:?}");
+}
+
+#[test]
+fn page_bounds_for_fit_desktop_canvas_phone_width_and_zoom_steps() {
+    use rubric_app::page::PageCmd;
+    use rubric_app::state::SHEET_PAD;
+    use rubric_app::toolbar::{DESKTOP_WIDTH, PageWidth, PageZoom};
+
+    let mut s = State::open(PathBuf::from("/tmp/sheet.md"), "---\ntitle: Sheet\n---\n\nBody.\n".into());
+    s.width = 1400.0;
+    s.height = 900.0;
+    let mut rt = Runtime::with_text(s, rubric_app::view, (1400.0, 900.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.on_key = Some(rubric_app::editor::window_key);
+    // Window is 1400 x 900; divider = 6 -> left = 697, page pane = [703, 40, 697, 860].
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.bounds.get(), Some((703, 40, 697, 860)));
+
+    // Fit in Desktop width: scales the real 1200 pt desktop layout to fit inside 697 - 2*16 = 665 pt.
+    rt.update(|s, tx| {
+        let cmds = rubric_app::state::set_page_zoom(s, PageZoom::Fit, tx.scale());
+        let expected_z = ((697.0 - 2.0 * SHEET_PAD) / DESKTOP_WIDTH) as f64;
+        assert!(cmds.iter().any(|c| matches!(c, PageCmd::Zoom(z) if (*z - expected_z).abs() < 1e-4)));
+    });
+    rt.frame(1.0 / 60.0);
+    let bfit = rt.state.bounds.get().unwrap();
+    assert_eq!(bfit.2, 665, "Fit fills pane minus 2*SHEET_PAD");
+    assert_eq!(bfit.0, 703 + 16, "Fit centered on ground");
+    assert_eq!(bfit.3, 860);
+    assert!(rt.find("page-frame").is_some(), "hairline frame drawn on ground");
+
+    // 50% in Desktop width: 1200 * 0.5 = 600 pt wide centered on ground.
+    rt.update(|s, tx| {
+        let cmds = rubric_app::state::set_page_zoom(s, PageZoom::Percent(50), tx.scale());
+        assert!(cmds.iter().any(|c| matches!(c, PageCmd::Zoom(z) if (*z - 0.5).abs() < 1e-4)));
+    });
+    rt.frame(1.0 / 60.0);
+    let b50 = rt.state.bounds.get().unwrap();
+    assert_eq!(b50.2, 600, "50% of 1200 desktop canvas is 600");
+    assert_eq!(b50.0, 703 + (697 - 600) / 2, "centered on ground");
+
+    // Fit in Page-only view (pane width = 1394): 1200 pt desktop sheet at 100% centered on ground.
+    rt.update(|s, tx| {
+        s.split = 0.0;
+        s.view_slide.set(None);
+        rubric_app::state::set_page_zoom(s, PageZoom::Fit, tx.scale());
+        rubric_app::state::page_laid_out(s, [6.0, 40.0, 1394.0, 860.0], tx.scale());
+    });
+    let bfit_wide = rt.state.bounds.get().unwrap();
+    assert_eq!(bfit_wide.2, 1200, "Fit in Page-only never exceeds 100% of 1200 desktop width");
+    assert!((rt.state.page_zoom_sent.get() - 1.0).abs() < 1e-4);
+
+    // Phone width at 100%, 50%, and 125%: 390, 195, and 488 pt wide centered without reflowing.
+    rt.update(|s, tx| {
+        rubric_app::state::set_page_zoom(s, PageZoom::Percent(100), tx.scale());
+        rubric_app::state::set_page_width(s, PageWidth::Phone, tx.scale());
+    });
+    assert_eq!(rt.state.bounds.get().unwrap().2, 390);
+    rt.update(|s, tx| {
+        rubric_app::state::set_page_zoom(s, PageZoom::Percent(50), tx.scale());
+    });
+    assert_eq!(rt.state.bounds.get().unwrap().2, 195);
+    assert!((rt.state.page_zoom_sent.get() - 0.5).abs() < 1e-4);
+    rt.update(|s, tx| {
+        rubric_app::state::set_page_zoom(s, PageZoom::Percent(125), tx.scale());
+    });
+    assert_eq!(rt.state.bounds.get().unwrap().2, 488);
+    assert!((rt.state.page_zoom_sent.get() - 1.25).abs() < 1e-4);
+}
+
+#[test]
+fn zooms_persist_in_app_json_and_width_resets_to_desktop_at_start() {
+    use rubric_app::toolbar::{PageWidth, PageZoom};
+
+    let dir = std::env::temp_dir().join(format!("rubric-zoom-persist-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let mut s = State::open(PathBuf::from("/tmp/z.md"), "---\ntitle: Z\n---\n\nHi.\n".into());
+    s.look = rubric_app::theme::Look::load(Some(dir.clone()), None, None);
+    let mut rt = Runtime::with_text(s, rubric_app::view, (1000.0, 700.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.frame(0.0);
+
+    // Change writing zoom to 150%, page zoom to Fit, and width to Phone.
+    rt.update(|s, tx| {
+        rubric_app::state::set_writing_zoom(s, 150, Some(tx));
+        rubric_app::state::set_page_zoom(s, PageZoom::Fit, tx.scale());
+        rubric_app::state::set_page_width(s, PageWidth::Phone, tx.scale());
+    });
+
+    // Next start loads zooms back from app.json, while width starts Desktop.
+    let mut next = State::open(PathBuf::from("/tmp/z.md"), "---\ntitle: Z\n---\n\nHi.\n".into());
+    rubric_app::state::load_saved_zooms(&mut next, Some(&dir));
+    assert_eq!(next.writing_zoom, 150);
+    assert_eq!(next.page_zoom, PageZoom::Fit);
+    assert_eq!(next.page_width, PageWidth::Desktop, "width always starts Desktop");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ctrl_alt_equals_over_the_page_reaches_the_app_and_zooms_the_page() {
+    use rubric_app::toolbar::PageZoom;
+
+    let mut rt = runtime("---\ntitle: Keys\n---\n\nBody.\n", 0);
+    rt.frame(1.0 / 60.0);
+    // Simulate pointer click in the page so the page holds keys.
+    rt.update(|s, _| {
+        rubric_app::state::page_pressed(s);
+    });
+    assert!(rt.state.page_has_keys);
+
+    let ev = KeyEvent {
+        key: Key::Command('='),
+        mods: Mods { cmd: true, ctrl: true, alt: true, ..Mods::default() },
+    };
+    // `window_chord` forwards Ctrl+Alt+= from the GTK page handler back to the app.
+    assert!(rubric_app::toolbar::window_chord(&ev));
+    rt.update(|s, tx| {
+        s.page_has_keys = false;
+        tx.send_key(ev.clone());
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.page_zoom, PageZoom::Percent(125));
+    assert!((rt.state.page_zoom_sent.get() - 1.25).abs() < 1e-4);
+}
+
+#[test]
+fn view_and_drawer_slides_hold_in_phone_width_and_zoomed_out_page() {
+    use rubric_app::toolbar::{PageWidth, PageZoom};
+
+    let mut s = State::open(PathBuf::from("/tmp/slide.md"), "---\ntitle: Slide\n---\n\nBody.\n".into());
+    s.width = 1400.0;
+    s.height = 900.0;
+    let mut rt = Runtime::with_text(s, rubric_app::view, (1400.0, 900.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+
+    // Phone width (390 wide centered in [703..1400]): Ctrl+1 -> Ctrl+3 keeps width 390 and glides to center of [6..1400].
+    rt.update(|s, tx| {
+        rubric_app::state::set_page_width(s, PageWidth::Phone, tx.scale());
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.bounds.get().unwrap().2, 390);
+
+    cmd_key(&mut rt, '3', false);
+    for _ in 0..120 {
+        let more = rt.frame(1.0 / 60.0);
+        if let Some((rect, _)) = rt.presented("page") {
+            rubric_app::state::page_presented(&rt.state, rect, 1.0);
+        }
+        let b = rt.state.bounds.get().unwrap();
+        assert_eq!(b.2, 390, "Phone width never changes width mid-slide");
+        if !more && rt.state.view_slide.get().is_none() {
+            break;
+        }
+    }
+    assert_eq!(rt.state.bounds.get(), Some((6 + (1394 - 390) / 2, 40, 390, 860)));
+
+    // Open drawer in page-only Phone width: web view glides right of x=300 without ever overlapping [0..300].
+    cmd_key(&mut rt, 'o', false);
+    for _ in 0..60 {
+        let more = rt.frame(1.0 / 60.0);
+        if let Some((rect, _)) = rt.presented("page") {
+            rubric_app::state::page_presented(&rt.state, rect, 1.0);
+        }
+        let b = rt.state.bounds.get().unwrap();
+        assert_eq!(b.2, 390);
+        assert!(b.0 >= 300, "Phone sheet never overlaps open drawer: x={}", b.0);
+        if !more && rt.state.view_slide.get().is_none() {
+            break;
+        }
+    }
+    assert_eq!(rt.state.bounds.get(), Some((300 + (1100 - 390) / 2, 40, 390, 860)));
+
+    // Desktop Fit: Ctrl+3 (1200 @ 1.0) -> Ctrl+1 slides smoothly at 1200 @ 1.0 and settles once to 665 @ ~0.55 centered in [703..1400].
+    press(&mut rt, Key::Escape);
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+        if let Some((rect, _)) = rt.presented("page") {
+            rubric_app::state::page_presented(&rt.state, rect, 1.0);
+        }
+    }
+    rt.update(|s, tx| {
+        rubric_app::state::set_page_width(s, PageWidth::Desktop, tx.scale());
+        rubric_app::state::set_page_zoom(s, PageZoom::Fit, tx.scale());
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.bounds.get().unwrap().2, 1200);
+    assert!((rt.state.page_zoom_sent.get() - 1.0).abs() < 1e-4);
+
+    cmd_key(&mut rt, '1', false);
+    for _ in 0..120 {
+        let more = rt.frame(1.0 / 60.0);
+        if let Some((rect, _)) = rt.presented("page") {
+            rubric_app::state::page_presented(&rt.state, rect, 1.0);
+        }
+        if !more && rt.state.view_slide.get().is_none() {
+            break;
+        }
+    }
+    assert_eq!(rt.state.bounds.get(), Some((703 + 16, 40, 665, 860)));
+    assert!((rt.state.page_zoom_sent.get() - (665.0 / 1200.0)).abs() < 1e-3);
 }

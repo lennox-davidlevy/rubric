@@ -437,6 +437,33 @@ Before starting, build the release binary: `cargo build --release --manifest-pat
 
 **After section K:** close the app, stop any temp site process (`bun src/cli.ts stop /tmp/rubric-k-moved` / `harbor-log`), remove `$TMP_CFG`, `/tmp/rubric-k-test`, and `/tmp/rubric-k-moved`, and run `app/scripts/clean-test.sh` if `sites/app-slice` was touched.
 
+## L. The shell, sitting 7: zoom and the page's widths (branch `shell-2`)
+
+Start the release build natively on `sites/app-slice` (stub, no Jev key needed): `cargo build --release --manifest-path app/Cargo.toml`, then `app/target/release/rubric-app sites/app-slice/pages/posts/long.md` (use a temporary `XDG_CONFIG_HOME` if you want to keep your own saved zoom untouched).
+
+| # | Do | Expect |
+|---|---|---|
+| L1 | Click the View button | View popover shows `Both panes`, `Writing only`, `Page only`, hairline, `Writing` stepper (`−` `100%` `+` `Ctrl+0`), `Page` stepper (`−` `100%` `+` `Ctrl+Alt+0`), hairline, `Desktop width` (ticked), and `Phone width` (`Ctrl+Shift+M`). |
+| L2 | Click `+` twice on `Writing` inside the View popover | Popover stays open; `Writing` reads **125%** in bold, the View button stays filled, and the title, quiet line, headings, body, and caret scale together while the page stays at 100%. |
+| L3 | Keep clicking `+` on `Writing` until `200%`, then click the dimmed `+` one more time | Stops at `200%` and dims `+`; clicking the dimmed `+` does nothing and keeps the View popover open. |
+| L4 | Press `Ctrl+0` (or click `Ctrl+0` on the `Writing` row) | Writing returns to `100%` (unbolded). |
+| L5 | Press `Ctrl+-` repeatedly | Writing steps `90%` -> `80%`, dims `−` at `80%`, and clicking the dimmed `−` leaves View open. |
+| L6 | Scroll midway down `long.md`, click inside a paragraph, and press `Ctrl+=` twice then `Ctrl+-` twice | The writing column widens/narrows cleanly while keeping the caret anchored at the same vertical spot in view instead of losing your place. |
+| L7 | At `125%` writing zoom, type a few words on a `::: new: a brass clock` line and press `Ctrl+=` to `150%` | The draft edge bar on the left, `Not started` label on the right, caret, and pick ghost text stay aligned to the line with no frame at the old size. |
+| L8 | Click `−` once on `Page` in the View popover (or press `Ctrl+Alt+-`) | Popover stays open; `Page` reads **Fit** in bold; the right pane shows the real `1200`-point desktop layout scaled cleanly to fit inside the split pane on the darker ground with left and right hairlines. |
+| L9 | Click `−` on `Page` one more time (`50%`), then click the dimmed `−` again | `Page` reads **50%** in bold (`600`-point wide sheet of the `1200`-point desktop layout) with `−` dimmed; clicking the dimmed `−` leaves View open. |
+| L10 | Step `Page` up to `Fit` and press `Ctrl+3` (Page only), then `Ctrl+1` (Both panes) | In Page only, `Fit` expands smoothly to the full `1200`-point desktop sheet at 100% centered on ground; `Ctrl+1` glides smoothly back to the fitted split-pane sheet with no blank frame. |
+| L11 | Press `Ctrl+Alt+0` | Page returns to `100%` filling the pane cleanly with no ground border. |
+| L12 | Press `Ctrl+Alt+=` repeatedly up to `150%` | Page steps `125%` -> `150%`, filling the pane at every step above `100%` and dimming `+` at `150%`. |
+| L13 | Press `Ctrl+Alt+0`, then press `Ctrl+Shift+M` (or click `Phone width` in View) | Page narrows to a 390-point sheet centered on the ground with left and right hairlines; View button stays filled and `Phone width` is ticked in the View popover. |
+| L14 | In Phone width, press `Ctrl+Alt+-` twice (`50%`), then `Ctrl+Alt+0`, then `Ctrl+Alt+=` (`125%`) | At `50%` the mobile sheet is 195 points wide (`390 × 0.5`) centered on the ground; at `125%` it scales cleanly to 488 points wide without reflowing. |
+| L15 | Press `Ctrl+Alt+0`, click inside the live page, and press `Ctrl+Alt+=`, `Ctrl+Alt+-`, `Ctrl+=`, and `Ctrl+Shift+M` | Every shortcut reaches the app (changing Page zoom, Writing zoom, and Desktop/Phone width) instead of zooming WebKitGTK on its own. |
+| L16 | Switch to the Ink theme (`Ctrl+T`), turn on `Phone width` (`Ctrl+Shift+M`), then press `Ctrl+3`, `Ctrl+O`, `Esc`, `Ctrl+1`, and `Ctrl+2` | Every view switch and drawer slide glides cleanly over `#0c0c0b` ground with no blank page frame, no stray floating hairlines, and no overlap onto the drawer. |
+| L17 | Repeat `Ctrl+3` -> `Ctrl+1` in Ink with Desktop width and Page on `Fit` | The sheet glides smoothly between the full `1200`-point page-only desktop view and the fitted split-pane desktop sheet on `#0c0c0b` ground with no blank frame or stray hairline. |
+| L18 | Set Writing to `125%`, Page to `Fit`, and `Phone width`, then close the app (`Ctrl+W`) and start it again | Writing opens at `125%` and Page opens on `Fit` (read from `$XDG_CONFIG_HOME/rubric/app.json`), while width resets to `Desktop width`. |
+
+**After section L, put the site back:** close the app, press `Ctrl+0` / `Ctrl+Alt+0` (or remove the temporary `XDG_CONFIG_HOME`), and run `app/scripts/clean-test.sh`.
+
 ## Notes
 App starts well
 A2 - so there is a bit of a delay in the typing, and if we can get it instant or as close to that woudl be a priority.
@@ -614,3 +641,16 @@ K16 - after moving the folder, and finding it in the sites, the writing panel op
 K19 - seleted a png as cover, shows as selected, cover not rendered, no image on page.
 
 Random - on a blank page, if i click low down in the page the cursor dissapears, and typing doesnt bring it back. i have to find the line below the title where the cursor changes to an inster text cursor and click and then i am able to type. If the user clicks onto a blank page, the cursor should appear at the place where it can right, not necessarly where the cursor clicked. Like i would expect the cursor to be where the line that is available to write is.
+
+## L notes
+
+L3 - kept clicking until 200, but once the plus disappears, clicking again makes the view panel dissapear, which it shouldnt.
+
+Zooming with keys ie ctrl-+, i am not sure what direction it is zooming in, but i zooms somewhere and is not focused on the cursor, so i lose my spot when i zoom in or out. the zoom should keep the view cenetered, right? either on the cursor or whatever.
+
+
+L9 - i am not sure what "whole" means, but the view on page is not representative of the page. It doesnt show the whole page, and I wonder if it would make sense for the zoom in out to look more like mural or figma ect, so zooming out isnt reducing or increasing the font size once we get below 100% but rather zooms out on the page itself... does that make sense?
+
+I am skipping L10 because it is def not representative of what should be shown, so seeing paragraphs wont help
+
+I think view / zoom for the page needs to be reworked. 

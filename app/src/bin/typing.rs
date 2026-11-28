@@ -91,6 +91,29 @@ fn main() {
         println!("METRIC case={case} metric=wall_ms median={m:.4} p95={p:.4} max={x:.4} n={samples}");
     }
 
+    // Sitting 7: typing at 200% writing zoom (budget p95 < 0.4 ms).
+    {
+        let mut rt = runtime(&text, mid);
+        rt.update(|s, tx| {
+            rubric_app::state::set_writing_zoom(s, 200, Some(tx));
+        });
+        rt.frame(1.0 / 120.0);
+        for _ in 0..3 {
+            rt.ime(Ime::Commit("w".into()));
+            rt.frame(1.0 / 120.0);
+        }
+        let mut cpu = Vec::new();
+        for i in 0..samples {
+            let ch = ["a", "b", "c", " "][i % 4];
+            let c0 = rune::thread_cpu_ms();
+            rt.ime(Ime::Commit(ch.into()));
+            rt.frame(1.0 / 120.0);
+            cpu.push(rune::thread_cpu_ms() - c0);
+        }
+        let (m, p, x) = stats(cpu);
+        println!("METRIC case=type_200_pct metric=cpu_ms median={m:.4} p95={p:.4} max={x:.4} n={samples}");
+    }
+
     // Slice 2. Typing on a `new:` line, where the status line is drawn too.
     let new = format!("{text}\n::: new: a tide clock");
     let mut rt = runtime(&new, new.len());

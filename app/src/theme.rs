@@ -129,7 +129,7 @@ impl File {
 /// number that is no color, a key OpenCode adds later) does not cost the writer the theme.
 const USED: &[&str] = &[
     "background", "backgroundPanel", "backgroundElement", "text", "textMuted", "textFaint", "line", "borderSubtle",
-    "border", "hover", "primary", "accent", "onAccent", "error",
+    "border", "hover", "primary", "accent", "onAccent", "error", "ground",
 ];
 
 /// Every role of a theme for one mode; `None` is transparent. A color with an alpha channel
@@ -210,6 +210,8 @@ pub struct Tokens {
     pub accent: Rgb,
     pub on: Rgb,
     pub fail: Rgb,
+    /// Ground behind a zoomed-out or phone-width page.
+    pub ground: Rgb,
 }
 
 /// The tokens from a theme's roles. OpenCode's `background` is where the work is, so it is the
@@ -224,8 +226,12 @@ pub fn tokens(roles: &HashMap<String, Option<Rgb>>, mode: Mode) -> Tokens {
     let accent = role("primary").or_else(|| role("accent")).unwrap_or_else(|| hex("#4257d0"));
     let (white, black) = (hex("#ffffff"), hex("#111111"));
     let far = |c: Rgb| (c.luminance() - accent.luminance()).abs();
+    let bg = role("backgroundPanel").unwrap_or_else(|| pane.mix(ink, 0.04));
+    let ground = role("ground").unwrap_or_else(|| {
+        if dark { bg.mix(Rgb([0, 0, 0]), 0.35) } else { bg.mix(ink, 0.08) }
+    });
     Tokens {
-        bg: role("backgroundPanel").unwrap_or_else(|| pane.mix(ink, 0.04)),
+        bg,
         pane,
         pop: role("backgroundElement").unwrap_or_else(|| if dark { pane.mix(ink, 0.08) } else { pane }),
         ink,
@@ -236,6 +242,7 @@ pub fn tokens(roles: &HashMap<String, Option<Rgb>>, mode: Mode) -> Tokens {
         accent,
         on: role("onAccent").unwrap_or(if far(white) >= far(black) { white } else { black }),
         fail: role("error").unwrap_or_else(|| hex("#e07a7a")),
+        ground,
     }
 }
 
@@ -253,6 +260,7 @@ pub struct Palette {
     pub accent: Color,
     pub on: Color,
     pub fail: Color,
+    pub ground: Color,
 }
 
 impl From<Tokens> for Palette {
@@ -260,7 +268,7 @@ impl From<Tokens> for Palette {
         Palette {
             bg: t.bg.color(), pane: t.pane.color(), pop: t.pop.color(), ink: t.ink.color(), ink2: t.ink2.color(),
             ink3: t.ink3.color(), line: t.line.color(), hover: t.hover.color(), accent: t.accent.color(), on: t.on.color(),
-            fail: t.fail.color(),
+            fail: t.fail.color(), ground: t.ground.color(),
         }
     }
 }
@@ -401,6 +409,45 @@ pub fn save(config: &Path, name: &str, mode: Mode) -> std::io::Result<()> {
     crate::markdown::save(&path, &text)
 }
 
+/// The writing and page zooms kept in `<config>/app.json`, if valid.
+pub fn saved_zooms(config: &Path) -> (Option<u16>, Option<crate::toolbar::PageZoom>) {
+    let Some(v) = std::fs::read_to_string(config.join("app.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else {
+        return (None, None);
+    };
+    let writing = v.get("writingZoom")
+        .and_then(Value::as_u64)
+        .and_then(|n| u16::try_from(n).ok())
+        .filter(|n| crate::toolbar::WRITING_STEPS.contains(n));
+    let page = match v.get("pageZoom") {
+        Some(Value::String(s)) if s == "fit" || s == "whole" => Some(crate::toolbar::PageZoom::Fit),
+        Some(Value::Number(n)) => n.as_u64()
+            .and_then(|n| u16::try_from(n).ok())
+            .map(crate::toolbar::PageZoom::Percent)
+            .filter(|z| crate::toolbar::PAGE_STEPS.contains(z)),
+        _ => None,
+    };
+    (writing, page)
+}
+
+/// Keeps `writing_zoom` and `page_zoom` in `<config>/app.json`, every other key as it was;
+/// written whole.
+pub fn save_zooms(config: &Path, writing_zoom: u16, page_zoom: crate::toolbar::PageZoom) -> std::io::Result<()> {
+    let path = config.join("app.json");
+    let mut settings = std::fs::read_to_string(&path).ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    settings.insert("writingZoom".into(), Value::Number(writing_zoom.into()));
+    let page_val = match page_zoom {
+        crate::toolbar::PageZoom::Fit => Value::String("fit".into()),
+        crate::toolbar::PageZoom::Percent(p) => Value::Number(p.into()),
+    };
+    settings.insert("pageZoom".into(), page_val);
+    std::fs::create_dir_all(config)?;
+    let text = serde_json::to_string_pretty(&Value::Object(settings)).expect("json") + "\n";
+    crate::markdown::save(&path, &text)
+}
+
 /// The themes, the one drawn, and where the choice is kept.
 #[derive(Clone, Debug)]
 pub struct Look {
@@ -492,6 +539,10 @@ mod tests {
             ["#1e232b", "#252b35", "#2c333f", "#e3e7ee", "#98a2b3", "#687386", "#3b424e", "#323843", "#86c5cd", "#e58f7c"]);
         assert_eq!(bundled("paper", Mode::Light).on.hex(), "#ffffff");
         assert_eq!(bundled("fjord", Mode::Dark).on.hex(), "#10151c");
+        assert_eq!(bundled("paper", Mode::Light).ground.hex(), "#e4e3de");
+        assert_eq!(bundled("ink", Mode::Dark).ground.hex(), "#0c0c0b");
+        assert_eq!(bundled("sepia", Mode::Light).ground.hex(), "#e3d9c6");
+        assert_eq!(bundled("fjord", Mode::Dark).ground.hex(), "#161a20");
     }
 
     #[test]
@@ -633,5 +684,24 @@ mod tests {
     fn a_name_reads_as_words() {
         let e = Entry { name: "catppuccin-frappe".into(), file: file(r#"{ "theme": {} }"#), own: false };
         assert_eq!(e.label(), "Catppuccin frappe");
+    }
+
+    #[test]
+    fn zooms_are_kept_in_app_json_and_read_back_without_clobbering_other_keys() {
+        use crate::toolbar::PageZoom;
+        let d = temp("zooms");
+        save(&d, "ink", Mode::Dark).unwrap();
+        save_zooms(&d, 125, PageZoom::Percent(50)).unwrap();
+        assert_eq!(saved_zooms(&d), (Some(125), Some(PageZoom::Percent(50))));
+        assert_eq!(saved(&d), (Some("ink".into()), Some(Mode::Dark)));
+
+        save_zooms(&d, 200, PageZoom::Fit).unwrap();
+        assert_eq!(saved_zooms(&d), (Some(200), Some(PageZoom::Fit)));
+        assert_eq!(saved(&d), (Some("ink".into()), Some(Mode::Dark)));
+
+        // Unknown zoom values are ignored safely.
+        std::fs::write(d.join("app.json"), r#"{ "writingZoom": 133, "pageZoom": 42 }"#).unwrap();
+        assert_eq!(saved_zooms(&d), (None, None));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

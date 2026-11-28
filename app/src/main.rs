@@ -50,10 +50,12 @@ fn init() -> State {
     };
     s.width = SIZE.0;
     s.height = SIZE.1;
-    // The app's theme: RUBRIC_APP_THEME for one run, else the one kept, else Paper.
+    // The app's theme and saved zooms from `<config>/app.json`.
+    let config = rubric_app::theme::config_dir();
     let wanted = std::env::var("RUBRIC_APP_THEME").ok().filter(|v| !v.is_empty());
-    let look = rubric_app::theme::Look::load(rubric_app::theme::config_dir(), wanted, rubric_app::theme::Mode::from_env());
+    let look = rubric_app::theme::Look::load(config.clone(), wanted, rubric_app::theme::Mode::from_env());
     state::set_look(&mut s, look);
+    state::load_saved_zooms(&mut s, config.as_deref());
     s
 }
 
@@ -253,9 +255,14 @@ fn main() {
         };
         // The web view starts at once, empty; the page's address comes from the server.
         // With the time since the top of `main`, for task 5's measure.
+        let load_handle = handle.clone();
         let loaded = move |url: String| {
             if url != "about:blank" {
                 eprintln!("page loaded {url} {} ms", begun.elapsed().as_millis());
+                load_handle.update_if(|s, _| {
+                    state::page_loaded(s);
+                    false
+                });
             }
         };
         let deaths = handle.clone();

@@ -35,9 +35,14 @@ pub enum SlideCurve {
 pub struct ViewSlide {
     pub target_x: i32,
     pub target_y: i32,
+    pub target_pane_x: i32,
+    pub target_pane_w: i32,
     pub slide_size: (u32, u32),
     pub final_size: (u32, u32),
+    pub final_zoom: f64,
     pub leaving: bool,
+    pub on_ground: bool,
+    pub offset_x: i32,
     pub curve: SlideCurve,
     pub last_pos: Option<(i32, i32)>,
     /// While covering the writing pane (e.g. Ctrl+1→Ctrl+3 or Ctrl+2→Ctrl+3), keep writing laid
@@ -55,10 +60,27 @@ pub struct ViewSlide {
 
 impl ViewSlide {
     /// Whether clearing this slide at rest needs one instant view rebuild to unmount a held
-    /// writing pane, drawer, or cover column that sat underneath the closing page.
+    /// writing pane, drawer, cover column, or restore a ground sheet's hairline border.
     pub fn holds_under(&self) -> bool {
-        self.under_left.is_some() || self.hold_drawer || self.hold_cover > 0.0
+        self.under_left.is_some() || self.hold_drawer || self.hold_cover > 0.0 || self.on_ground
     }
+}
+
+/// Horizontal margin reserved around a fitted page sheet on `--ground`, in points.
+pub const SHEET_PAD: f32 = 16.0;
+/// Minimum zoom factor for WebKitGTK (below 0.50, WebCore's built-in 9 px minimum logical font
+/// size clamps body text while headings keep shrinking, distorting page proportions).
+pub const FIT_MIN: f32 = 0.50;
+
+/// Web view geometry and zoom factor derived from the page pane rectangle and current zoom/width.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PageSheet {
+    /// Web view rectangle `[x, y, w, h]` in window points.
+    pub rect: [f32; 4],
+    /// Web view zoom scale (`WebView::zoom`).
+    pub zoom: f64,
+    /// Whether the pane shows `--ground` around the web view.
+    pub on_ground: bool,
 }
 /// What the top row shows beside the post's title.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -285,8 +307,26 @@ pub struct State {
     pub draft_marks: Vec<crate::draft::Mark>,
     /// Each draft line's vertical box relative to `"editor"`'s top, keyed by line number.
     pub draft_boxes: HashMap<u32, DraftBox>,
-    /// `(version, editor_w_tenths, editor_h_tenths, marks_sig)` for which `draft_boxes` were asked.
-    pub draft_boxes_for: (i32, i32, i32, u64),
+    /// `(version, editor_w_tenths, editor_h_tenths, writing_zoom, marks_sig)` for which `draft_boxes` were asked.
+    pub draft_boxes_for: (i32, i32, i32, u16, u64),
+    /// Monotonic batch counter for `sync_draft_boxes` so in-flight `text_line` callbacks drop when superseded.
+    pub draft_boxes_seq: u64,
+    /// Writing zoom in percent (80..=200, default 100); persisted in `app.json`.
+    pub writing_zoom: u16,
+    /// Writing zoom percent last synchronized against `"editor"`'s laid-out rect and draft boxes.
+    pub writing_zoom_synced: u16,
+    /// Screen Y (in window points) to keep the writing caret anchored at across a writing-zoom change.
+    pub writing_zoom_anchor: Option<f32>,
+    /// Last laid-out top Y of `"writing-body"` (used to compute scroll offset when anchoring zoom).
+    pub writing_body_y: f32,
+    /// Page zoom (`Fit` or 25..=150%, default 100%); persisted in `app.json`.
+    pub page_zoom: crate::toolbar::PageZoom,
+    /// Page layout width (`Desktop` or `Phone`, always starts `Desktop`).
+    pub page_width: crate::toolbar::PageWidth,
+    /// Last laid-out rectangle `[x, y, w, h]` of the `"page"` pane in window points.
+    pub page_pane: [f32; 4],
+    /// Last zoom factor sent to the web view.
+    pub page_zoom_sent: std::cell::Cell<f64>,
     /// What to say once the server has answered a request, by its id: a label and a fact.
     pub said_on: HashMap<i64, (String, String)>,
     /// The theme and mode drawn when the list of themes opened, to go back to.
@@ -397,7 +437,7 @@ impl State {
             bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_url: None, page_path: None, ghost: None, asked: None, height: 0.0,
             view: None, choice: None, drafts: Vec::new(), flash: None, now_ms: draft::now_ms(),
             pending: HashMap::new(), looked: std::cell::Cell::new(None), looked_sent: None, looked_server_ms: 0.0, sent_at: HashMap::new(), ticker: None, look, title, pane: [0.0; 4],
-            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, setting: false, insert: None, drafter: None, focus_field: false, focus_editor: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 0), said_on: HashMap::new(), theme_before: None, page_life: crate::page::Life::default(), page_has_keys: false,
+            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, setting: false, insert: None, drafter: None, focus_field: false, focus_editor: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), said_on: HashMap::new(), theme_before: None, page_life: crate::page::Life::default(), page_has_keys: false,
             view_btn_rect: [0.0; 4], toolbar_hover: None,
             current_site, site_gen: 0, sites: crate::sites::Sites::default(), cover_fallback: false, on_switch_site: None,
         };
@@ -430,6 +470,29 @@ impl State {
         crate::sites::refresh_tiles(&mut s);
         s
     }
+}
+
+impl State {
+    /// Current writing zoom as a linear factor (e.g. `125` -> `1.25`).
+    pub fn writing_scale(&self) -> f32 {
+        self.writing_zoom as f32 / 100.0
+    }
+}
+
+/// Loads saved writing and page zooms from `<config>/app.json`, rebuilding Markdown spans if
+/// writing zoom differs from 100%. Width always starts at `Desktop`.
+pub fn load_saved_zooms(s: &mut State, config: Option<&std::path::Path>) {
+    let Some(dir) = config else { return };
+    let (w, p) = crate::theme::saved_zooms(dir);
+    if let Some(w) = w {
+        s.writing_zoom = w;
+        s.writing_zoom_synced = w;
+        s.spans = spans(s);
+    }
+    if let Some(p) = p {
+        s.page_zoom = p;
+    }
+    s.page_width = crate::toolbar::PageWidth::Desktop;
 }
 
 /// The full file text: front matter (if present) joined with the body in `s.edit`.
@@ -539,7 +602,7 @@ pub fn open_document(s: &mut State, path: PathBuf, text: String) {
     s.spans = spans(s);
     s.draft_marks = draft::marks(s);
     s.draft_boxes.clear();
-    s.draft_boxes_for = (0, 0, 0, 0);
+    s.draft_boxes_for = (0, 0, 0, s.writing_zoom, 0);
     s.title = display_title(s);
     if let Some(t) = &s.ticker {
         t.rest();
@@ -619,7 +682,7 @@ pub fn open_unsaved_kept(s: &mut State, tx: &mut Tx) -> bool {
     s.spans = spans(s);
     s.draft_marks = draft::marks(s);
     s.draft_boxes.clear();
-    s.draft_boxes_for = (0, 0, 0, 0);
+    s.draft_boxes_for = (0, 0, 0, s.writing_zoom, 0);
     s.title = display_title(s);
     if clean(s) {
         if let Some(kept) = s.unsaved_remove_on_save.take() {
@@ -684,7 +747,7 @@ fn apply_disk_text(s: &mut State, text: String, stamp: Option<DiskStamp>, keep_l
     s.spans = spans(s);
     s.draft_marks = draft::marks(s);
     s.draft_boxes.clear();
-    s.draft_boxes_for = (0, 0, 0, 0);
+    s.draft_boxes_for = (0, 0, 0, s.writing_zoom, 0);
     s.title = display_title(s);
     if s.client.is_some() && !s.waiting_for_page {
         let full = full_text(s);
@@ -770,10 +833,104 @@ pub fn marks(p: &crate::theme::Palette) -> markdown::Theme {
     markdown::Theme { dim: p.ink3, accent: p.accent, warn: p.fail }
 }
 
-/// The Markdown styles for the text as it is, the `new:` lines by their drafts.
+/// The Markdown styles for the text as it is, scaled to `s.writing_zoom`, the `new:` lines by
+/// their drafts.
 pub fn spans(s: &State) -> Vec<Span> {
     let tones: Vec<(u32, draft::Tone)> = s.drafts.iter().map(|(l, st)| (*l, st.tone())).collect();
-    markdown::spans(&s.edit.text, &marks(&s.look.palette), &tones)
+    markdown::spans_at(&s.edit.text, &marks(&s.look.palette), &tones, s.writing_scale())
+}
+
+/// Sets writing zoom to `pct` (must be in `WRITING_STEPS`), updates spans, invalidates cached
+/// panel anchors, persists to `app.json`, and captures the caret's vertical screen position so
+/// `writing_zoom_mounted` keeps the caret anchored in view without jumping.
+pub fn set_writing_zoom(s: &mut State, pct: u16, tx: Option<&mut Tx>) -> bool {
+    if !crate::toolbar::WRITING_STEPS.contains(&pct) || s.writing_zoom == pct {
+        return false;
+    }
+    s.writing_zoom = pct;
+    s.anchor = None;
+    s.spans = spans(s);
+    if let Some(tx) = tx {
+        tx.instant();
+        if s.title_edit.focused {
+            s.writing_zoom_anchor = None;
+            tx.scroll_to_y("writing", 0.0);
+        } else if s.pane[3] > 0.0 {
+            let caret = s.edit.range().1;
+            let pane_top = s.pane[1];
+            let pane_h = s.pane[3];
+            // Reads queued here execute in `run_pick_reads` against the OLD layout right before
+            // `commit_for` lays out the new font size, capturing the caret's screen Y before zoom.
+            tx.text_line("editor", caret, move |s: &mut State, line, _| {
+                let center = pane_top + pane_h * 0.5;
+                let target = if let Some(line) = line {
+                    let screen_y = line.rect[1] + line.rect[3] * 0.5;
+                    if screen_y >= pane_top && screen_y <= pane_top + pane_h {
+                        screen_y
+                    } else {
+                        center
+                    }
+                } else {
+                    center
+                };
+                s.writing_zoom_anchor = Some(target);
+            });
+        }
+    }
+    if let Some(config) = &s.look.config {
+        if let Err(e) = crate::theme::save_zooms(config, s.writing_zoom, s.page_zoom) {
+            eprintln!("zoom not kept: {e}");
+        }
+    }
+    true
+}
+
+/// Steps writing zoom down (`-1`), up (`1`), or resets to 100% (`0`).
+pub fn step_writing_zoom(s: &mut State, delta: i8, tx: &mut Tx) -> bool {
+    let next = crate::toolbar::step_writing_zoom(s.writing_zoom, delta);
+    set_writing_zoom(s, next, Some(tx))
+}
+
+/// Runs inside Rune's same-frame `deliver_mounts` immediately after `"editor"`, `"post-title"`,
+/// and `"post-quiet"` lay out at a new writing zoom: restores the scroll offset so the caret stays
+/// anchored at its pre-zoom screen position, and refreshes `editor_rect`, `quiet_rect`, and draft
+/// boxes before the frame paints (zero frames at the old size).
+pub fn writing_zoom_mounted(s: &mut State, tx: &mut Tx) {
+    s.writing_zoom_synced = s.writing_zoom;
+    s.anchor = None;
+    tx.read_layout("writing-body", |s: &mut State, rect, _| {
+        if let Some(rect) = rect {
+            s.writing_body_y = rect[1];
+        }
+    });
+    tx.read_layout("editor", |s: &mut State, rect, _| {
+        if let Some(rect) = rect {
+            s.editor_rect = rect;
+        }
+    });
+    tx.read_layout("post-quiet", |s: &mut State, rect, _| {
+        if let Some(rect) = rect {
+            s.quiet_rect = rect;
+        }
+    });
+    if let Some(target_y) = s.writing_zoom_anchor.take() {
+        let caret = s.edit.range().1;
+        tx.text_line("editor", caret, move |s: &mut State, line, tx| {
+            if let Some(line) = line {
+                let cur_scroll = (s.pane[1] - s.writing_body_y).max(0.0);
+                let new_y = line.rect[1] + line.rect[3] * 0.5;
+                let next_scroll = (cur_scroll + (new_y - target_y)).max(0.0);
+                let shift = next_scroll - cur_scroll;
+                if shift.abs() > 0.5 {
+                    tx.scroll_to_y("writing", next_scroll);
+                    s.writing_body_y -= shift;
+                    s.editor_rect[1] -= shift;
+                    s.quiet_rect[1] -= shift;
+                }
+            }
+        });
+    }
+    sync_draft_boxes(s, tx);
 }
 
 /// The app drawn in another look: the writing's colors follow.
@@ -1010,11 +1167,11 @@ pub fn editor_laid_out(s: &mut State, rect: [f32; 4], tx: &mut Tx) {
     }
 }
 
-/// Refreshes `s.draft_boxes` via `Tx::text_line` when the text, draft lines, or editor size
-/// changed since the last query. Does nothing while idle or scrolling.
+/// Refreshes `s.draft_boxes` via `Tx::text_line` when the text, draft lines, writing zoom, or
+/// editor size changed since the last query. Does nothing while idle or scrolling.
 pub fn sync_draft_boxes(s: &mut State, tx: &mut Tx) {
     let sig = marks_sig(&s.draft_marks);
-    let stamp = (s.version, (s.editor_rect[2] * 10.0).round() as i32, (s.editor_rect[3] * 10.0).round() as i32, sig);
+    let stamp = (s.version, (s.editor_rect[2] * 10.0).round() as i32, (s.editor_rect[3] * 10.0).round() as i32, s.writing_zoom, sig);
     if s.draft_marks.is_empty() {
         s.draft_boxes.clear();
         s.draft_boxes_for = stamp;
@@ -1024,13 +1181,16 @@ pub fn sync_draft_boxes(s: &mut State, tx: &mut Tx) {
         return;
     }
     s.draft_boxes_for = stamp;
+    s.draft_boxes_seq = s.draft_boxes_seq.wrapping_add(1);
+    let seq = s.draft_boxes_seq;
     let keep: Vec<u32> = s.draft_marks.iter().map(|m| m.line).collect();
     s.draft_boxes.retain(|l, _| keep.contains(l));
+    let scale = s.writing_scale();
     for m in s.draft_marks.clone() {
-        let text_w = draft::writing_width(&s.edit.text[m.start..m.end]);
+        let text_w = draft::writing_width(&s.edit.text[m.start..m.end], scale);
         let (line_no, m_start, m_end) = (m.line, m.start, m.end);
         tx.text_line("editor", m_start, move |s: &mut State, box_, _| {
-            if s.draft_boxes_for != stamp {
+            if s.draft_boxes_seq != seq {
                 return;
             }
             if let Some(box_) = box_ {
@@ -1599,6 +1759,121 @@ pub fn page_target_rect(s: &State) -> [f32; 4] {
     [x, crate::TITLE, w, h]
 }
 
+/// Computes the web view's sheet rectangle and zoom scale inside `pane` (`[x, y, w, h]` in window
+/// points) for the current `page_zoom` and `page_width`.
+///
+/// - Desktop at `100%`, `125%`, `150%`: fills the pane width cleanly so text is crisp while writing.
+/// - Desktop at `Fit` and `50%`: renders a real `1200`-point desktop browser canvas scaled down
+///   as a centered sheet on `--ground` with left and right hairlines.
+/// - Phone at any zoom: renders a real `390`-point mobile browser canvas scaled without reflowing,
+///   centered on `--ground` whenever narrower than the pane.
+pub fn page_sheet(s: &State, pane: [f32; 4]) -> PageSheet {
+    use crate::toolbar::{DESKTOP_WIDTH, PHONE_WIDTH, PageWidth, PageZoom};
+    let [px, py, pw, ph] = pane;
+    if pw < 1.0 || ph < 1.0 {
+        return PageSheet { rect: pane, zoom: 1.0, on_ground: false };
+    }
+    let phone = s.page_width == PageWidth::Phone;
+    let avail_w = (pw - 2.0 * SHEET_PAD).max(1.0);
+    match s.page_zoom {
+        PageZoom::Fit => {
+            let base_w = if phone { PHONE_WIDTH } else { DESKTOP_WIDTH };
+            let scale = (avail_w / base_w).clamp(FIT_MIN, 1.0);
+            let w = (base_w * scale).round().clamp(1.0, pw);
+            let x = px + ((pw - w) * 0.5).floor();
+            PageSheet { rect: [x, py, w, ph], zoom: scale as f64, on_ground: true }
+        }
+        PageZoom::Percent(pct) if pct < 100 => {
+            let base_w = if phone { PHONE_WIDTH } else { DESKTOP_WIDTH };
+            let target_scale = pct as f32 / 100.0;
+            let scale = target_scale.min((avail_w / base_w).max(FIT_MIN));
+            let w = (base_w * scale).round().clamp(1.0, pw);
+            let x = px + ((pw - w) * 0.5).floor();
+            PageSheet { rect: [x, py, w, ph], zoom: scale as f64, on_ground: true }
+        }
+        PageZoom::Percent(pct) => {
+            let scale = pct as f32 / 100.0;
+            if phone {
+                let w = (PHONE_WIDTH * scale).round().clamp(1.0, pw);
+                let x = px + ((pw - w) * 0.5).floor();
+                PageSheet { rect: [x, py, w, ph], zoom: scale as f64, on_ground: w < pw }
+            } else {
+                PageSheet { rect: [px, py, pw.round().max(1.0), ph], zoom: scale as f64, on_ground: false }
+            }
+        }
+    }
+}
+
+/// Applies the current `page_zoom` and `page_width` to the web view's bounds and zoom level.
+pub fn apply_page_view(s: &mut State, scale: f32) -> Vec<crate::page::PageCmd> {
+    use crate::page::PageCmd;
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+    let pane = if s.page_pane[2] > 0.0 && s.page_pane[3] > 0.0 { s.page_pane } else { page_target_rect(s) };
+    let mut cmds = Vec::new();
+    if s.sites.open || s.split >= 1.0 || pane[2] < 1.0 || pane[3] < 1.0 {
+        return cmds;
+    }
+    let sheet = page_sheet(s, pane);
+    if s.view_slide.get().is_none() {
+        let px = |v: f32| (v * scale).round();
+        let b = (px(sheet.rect[0]) as i32, px(sheet.rect[1]) as i32, px(sheet.rect[2]) as u32, px(sheet.rect[3]) as u32);
+        let prev = s.bounds.get();
+        if prev != Some(b) {
+            s.bounds.set(Some(b));
+            let cmd = match prev {
+                Some((_, _, old_w, old_h)) if old_w == b.2 && old_h == b.3 => PageCmd::Move { x: b.0, y: b.1 },
+                _ => PageCmd::Bounds { x: b.0, y: b.1, w: b.2, h: b.3 },
+            };
+            cmds.push(cmd);
+        }
+    }
+    if (s.page_zoom_sent.get() - sheet.zoom).abs() > 1e-4 {
+        s.page_zoom_sent.set(sheet.zoom);
+        cmds.push(PageCmd::Zoom(sheet.zoom));
+    }
+    send_page(s, cmds)
+}
+
+/// Sets page zoom, persists it in `app.json`, and updates the web view.
+pub fn set_page_zoom(s: &mut State, zoom: crate::toolbar::PageZoom, scale: f32) -> Vec<crate::page::PageCmd> {
+    if !crate::toolbar::PAGE_STEPS.contains(&zoom) || s.page_zoom == zoom {
+        return Vec::new();
+    }
+    s.page_zoom = zoom;
+    if let Some(config) = &s.look.config {
+        if let Err(e) = crate::theme::save_zooms(config, s.writing_zoom, s.page_zoom) {
+            eprintln!("zoom not kept: {e}");
+        }
+    }
+    apply_page_view(s, scale)
+}
+
+/// Steps page zoom down (`-1`), up (`1`), or resets to 100% (`0`).
+pub fn step_page_zoom(s: &mut State, delta: i8, scale: f32) -> Vec<crate::page::PageCmd> {
+    let next = s.page_zoom.step(delta);
+    set_page_zoom(s, next, scale)
+}
+
+/// Sets page layout width (`Desktop` or `Phone`, never persisted across starts) and updates the web view.
+pub fn set_page_width(s: &mut State, width: crate::toolbar::PageWidth, scale: f32) -> Vec<crate::page::PageCmd> {
+    if s.page_width == width {
+        return Vec::new();
+    }
+    s.page_width = width;
+    apply_page_view(s, scale)
+}
+
+/// The web view finished loading a page: reapplies the active zoom level.
+pub fn page_loaded(s: &mut State) -> Vec<crate::page::PageCmd> {
+    use crate::page::PageCmd;
+    let mut cmds = Vec::new();
+    let z = s.page_zoom_sent.get();
+    if (z - 1.0).abs() > 1e-4 {
+        cmds.push(PageCmd::Zoom(z));
+    }
+    send_page(s, cmds)
+}
+
 /// Starts a view-switch slide synchronously when `s.split` changes from `old_split` to `s.split`:
 /// the web view slides at the larger of its old and new sizes (resized once at the start when
 /// growing or entering from off-window, or resized once at rest when shrinking; zero resizes when
@@ -1609,19 +1884,26 @@ pub fn begin_view_slide(s: &mut State, old_split: f32, scale: f32) -> Option<cra
     let room = (s.width - crate::DIVIDER).max(0.0);
     let old_left = (room * old_split).round();
     let new_left = (room * s.split).round();
-    let rect = page_target_rect(s);
+    let pane = page_target_rect(s);
     let px = |v: f32| (v * scale).round();
-    let target_y = px(rect[1]) as i32;
     let prev = s.bounds.get();
-    if s.split >= 1.0 || rect[2] < 1.0 || rect[3] < 1.0 {
+    if s.split >= 1.0 || pane[2] < 1.0 || pane[3] < 1.0 {
         let (w, h) = prev.map_or((1, 1), |(_, _, w, h)| (w.max(1), h.max(1)));
-        let target_x = px(s.width.max(rect[0])) as i32;
+        let old_pane_x = if s.page_pane[2] > 0.0 { s.page_pane[0] } else { old_left + crate::DIVIDER };
+        let offset_x = prev.map_or(0, |(old_x, _, _, _)| (old_x - px(old_pane_x) as i32).max(0));
+        let target_x = px(s.width.max(pane[0])) as i32 + offset_x;
+        let target_y = prev.map_or(px(pane[1]) as i32, |(_, old_y, _, _)| old_y);
         s.view_slide.set(Some(ViewSlide {
             target_x,
             target_y,
+            target_pane_x: px(s.width.max(pane[0])) as i32,
+            target_pane_w: 0,
             slide_size: (w, h),
             final_size: (w, h),
+            final_zoom: s.page_zoom_sent.get(),
             leaving: true,
+            on_ground: offset_x > 0 || s.page_width == crate::toolbar::PageWidth::Phone || s.page_zoom != crate::toolbar::PageZoom::Percent(100),
+            offset_x,
             curve: SlideCurve::Spring,
             last_pos: prev.map(|(x, y, _, _)| (x, y)),
             under_left: None,
@@ -1631,12 +1913,17 @@ pub fn begin_view_slide(s: &mut State, old_split: f32, scale: f32) -> Option<cra
         }));
         return None;
     }
-    let new_w = px(rect[2]) as u32;
-    let new_h = px(rect[3]) as u32;
-    let target_x = px(rect[0]) as i32;
+    let sheet = page_sheet(s, pane);
+    let new_w = px(sheet.rect[2]) as u32;
+    let new_h = px(sheet.rect[3]) as u32;
+    let target_x = px(sheet.rect[0]) as i32;
+    let target_y = px(sheet.rect[1]) as i32;
+    let target_pane_x = px(pane[0]) as i32;
+    let target_pane_w = px(pane[2]) as i32;
+    let offset_x = target_x - target_pane_x;
     let win_w = px(s.width) as i32;
     let was_hidden = prev.is_none_or(|(old_x, _, _, _)| old_x >= win_w);
-    let start_x = if was_hidden { win_w } else { prev.unwrap().0 };
+    let start_x = if was_hidden { win_w + offset_x } else { prev.unwrap().0 };
     let (slide_w, slide_h) = if was_hidden {
         (new_w, new_h)
     } else {
@@ -1659,9 +1946,14 @@ pub fn begin_view_slide(s: &mut State, old_split: f32, scale: f32) -> Option<cra
     s.view_slide.set(Some(ViewSlide {
         target_x,
         target_y,
+        target_pane_x,
+        target_pane_w,
         slide_size: (slide_w, slide_h),
         final_size: (new_w, new_h),
+        final_zoom: sheet.zoom,
         leaving: false,
+        on_ground: sheet.on_ground,
+        offset_x,
         curve: SlideCurve::Spring,
         last_pos: Some((start_x, target_y)),
         under_left,
@@ -1669,6 +1961,15 @@ pub fn begin_view_slide(s: &mut State, old_split: f32, scale: f32) -> Option<cra
         hold_drawer: false,
         hold_cover: 0.0,
     }));
+    // Apply target zoom now only when the web view is already at its final size (growing or entering);
+    // when shrinking, hold the previous zoom during the slide and apply `final_zoom` together with
+    // the one-time shrinking `Bounds` at rest so the sheet never reflows at the wrong width mid-slide.
+    if (slide_w, slide_h) == (new_w, new_h) && (s.page_zoom_sent.get() - sheet.zoom).abs() > 1e-4 {
+        s.page_zoom_sent.set(sheet.zoom);
+        if let Some(page) = &s.page {
+            page.send(PageCmd::Zoom(sheet.zoom));
+        }
+    }
     if let Some(cmd) = &cmd && let Some(page) = &s.page {
         page.send(cmd.clone());
     }
@@ -1681,18 +1982,21 @@ pub fn begin_view_slide(s: &mut State, old_split: f32, scale: f32) -> Option<cra
 pub fn begin_cover_slide(s: &mut State, scale: f32, had_drawer: bool, prev_cover: f32) -> Option<crate::page::PageCmd> {
     use crate::page::PageCmd;
     let scale = if scale > 0.0 { scale } else { 1.0 };
-    let rect = page_target_rect(s);
-    if s.split >= 1.0 || rect[2] < 1.0 || rect[3] < 1.0 {
+    let pane = page_target_rect(s);
+    if s.split >= 1.0 || pane[2] < 1.0 || pane[3] < 1.0 {
         return None;
     }
     let Some((old_x, old_y, old_w, old_h)) = s.bounds.get() else {
         return None;
     };
+    let sheet = page_sheet(s, pane);
     let px = |v: f32| (v * scale).round();
-    let target_x = px(rect[0]) as i32;
-    let target_y = px(rect[1]) as i32;
-    let new_w = px(rect[2]) as u32;
-    let new_h = px(rect[3]) as u32;
+    let target_x = px(sheet.rect[0]) as i32;
+    let target_y = px(sheet.rect[1]) as i32;
+    let target_pane_x = px(pane[0]) as i32;
+    let target_pane_w = px(pane[2]) as i32;
+    let new_w = px(sheet.rect[2]) as u32;
+    let new_h = px(sheet.rect[3]) as u32;
     if old_x == target_x && old_y == target_y && old_w == new_w && old_h == new_h {
         return None;
     }
@@ -1710,9 +2014,14 @@ pub fn begin_cover_slide(s: &mut State, scale: f32, had_drawer: bool, prev_cover
     s.view_slide.set(Some(ViewSlide {
         target_x,
         target_y,
+        target_pane_x,
+        target_pane_w,
         slide_size: (slide_w, slide_h),
         final_size: (new_w, new_h),
+        final_zoom: sheet.zoom,
         leaving: false,
+        on_ground: sheet.on_ground,
+        offset_x: target_x - target_pane_x,
         curve: if opening { SlideCurve::DrawerOpen } else { SlideCurve::DrawerClose },
         last_pos: Some((old_x, target_y)),
         under_left: None,
@@ -1720,6 +2029,12 @@ pub fn begin_cover_slide(s: &mut State, scale: f32, had_drawer: bool, prev_cover
         hold_drawer: !opening && had_drawer && s.split <= 0.0,
         hold_cover: if !opening && prev_cover > 0.0 { prev_cover } else { 0.0 },
     }));
+    if (slide_w, slide_h) == (new_w, new_h) && (s.page_zoom_sent.get() - sheet.zoom).abs() > 1e-4 {
+        s.page_zoom_sent.set(sheet.zoom);
+        if let Some(page) = &s.page {
+            page.send(PageCmd::Zoom(sheet.zoom));
+        }
+    }
     if let Some(cmd) = &cmd && let Some(page) = &s.page {
         page.send(cmd.clone());
     }
@@ -1748,53 +2063,74 @@ pub fn park_page_now(s: &State, scale: f32) {
 /// The page pane moved or resized: `rect` in points, `scale` pixels per point.
 ///
 /// While a slide is active (`s.view_slide` is `Some`), `begin_view_slide` / `begin_cover_slide`
-/// and `page_presented` own the web view's bounds so `on_layout` does nothing. Outside a slide
-/// (divider drag, window resize, first layout), it updates bounds in one step. Returns any
-/// command sent to the page (for tests).
+/// and `page_presented` own the web view's bounds so `on_layout` only records `page_pane`.
+/// Outside a slide (divider drag, window resize, first layout), it updates bounds and zoom.
 pub fn page_laid_out(s: &mut State, rect: [f32; 4], scale: f32) -> Option<crate::page::PageCmd> {
     use crate::page::PageCmd;
+    s.page_pane = rect;
     if s.view_slide.get().is_some() {
         return None;
     }
     let px = |v: f32| (v * scale).round();
+    let hidden = s.sites.open || s.split >= 1.0 || rect[2] < 1.0 || rect[3] < 1.0;
 
-    let b = if s.sites.open || s.split >= 1.0 || rect[2] < 1.0 || rect[3] < 1.0 {
+    let (b, zoom) = if hidden {
         let (w, h) = s.bounds.get().map_or((1, 1), |(_, _, w, h)| (w.max(1), h.max(1)));
         let off_x = px(s.width.max(rect[0])) as i32 + 64;
         let off_y = px(s.height.max(rect[1] + rect[3])) as i32 + 64;
-        (off_x, off_y, w, h)
+        ((off_x, off_y, w, h), None)
     } else {
-        (px(rect[0]) as i32, px(rect[1]) as i32, px(rect[2]) as u32, px(rect[3]) as u32)
+        let sheet = page_sheet(s, rect);
+        (
+            (px(sheet.rect[0]) as i32, px(sheet.rect[1]) as i32, px(sheet.rect[2]) as u32, px(sheet.rect[3]) as u32),
+            Some(sheet.zoom),
+        )
     };
     let prev = s.bounds.get();
-    if prev == Some(b) {
-        return None;
+    let mut primary = None;
+    if prev != Some(b) {
+        s.bounds.set(Some(b));
+        let cmd = match prev {
+            Some((_, _, old_w, old_h)) if old_w == b.2 && old_h == b.3 => PageCmd::Move { x: b.0, y: b.1 },
+            _ => PageCmd::Bounds { x: b.0, y: b.1, w: b.2, h: b.3 },
+        };
+        if let Some(page) = &s.page {
+            page.send(cmd.clone());
+        }
+        primary = Some(cmd);
     }
-    s.bounds.set(Some(b));
-    let cmd = match prev {
-        Some((_, _, old_w, old_h)) if old_w == b.2 && old_h == b.3 => PageCmd::Move { x: b.0, y: b.1 },
-        _ => PageCmd::Bounds { x: b.0, y: b.1, w: b.2, h: b.3 },
-    };
-    if let Some(page) = &s.page {
-        page.send(cmd.clone());
+    if let Some(z) = zoom && (s.page_zoom_sent.get() - z).abs() > 1e-4 {
+        s.page_zoom_sent.set(z);
+        if let Some(page) = &s.page {
+            page.send(PageCmd::Zoom(z));
+        }
     }
-    Some(cmd)
+    primary
 }
 
 /// Called from `App::on_frame_drawn` with `rt.presented("page")` on every frame while a slide is
-/// active: sends position-only `PageCmd::Move` updates at `slide_size` until `cur_x` reaches rest,
+/// active: sends position-only `PageCmd::Move` updates at `slide_size` until `"page"` reaches rest,
 /// then sends the one-time `PageCmd::Bounds` if the page shrank (`final_size != slide_size`) and
 /// clears `view_slide`.
 pub fn page_presented(s: &State, rect: [f32; 4], scale: f32) -> Option<crate::page::PageCmd> {
     use crate::page::PageCmd;
     let mut slide = s.view_slide.get()?;
     let px = |v: f32| (v * scale).round();
-    let cur_x = px(rect[0]) as i32;
-    let cur_y = px(rect[1]) as i32;
-    let settled = if slide.leaving {
-        cur_x >= slide.target_x && cur_y == slide.target_y
+    let pane_x = px(rect[0]) as i32;
+    let pane_w = px(rect[2]) as i32;
+    let (cur_x, cur_y, settled) = if slide.leaving {
+        let cx = pane_x + slide.offset_x;
+        let cy = slide.target_y;
+        (cx, cy, pane_x >= slide.target_pane_x)
+    } else if slide.on_ground {
+        let cx = pane_x + ((pane_w - slide.slide_size.0 as i32) / 2).max(0);
+        let cy = slide.target_y;
+        let done = pane_x == slide.target_pane_x && pane_w == slide.target_pane_w;
+        (cx, cy, done)
     } else {
-        cur_x == slide.target_x && cur_y == slide.target_y
+        let cx = pane_x;
+        let cy = px(rect[1]) as i32;
+        (cx, cy, cx == slide.target_x && cy == slide.target_y)
     };
     if settled {
         let (final_x, final_y) = if slide.leaving {
@@ -1818,6 +2154,12 @@ pub fn page_presented(s: &State, rect: [f32; 4], scale: f32) -> Option<crate::pa
         if let Some(cmd) = &cmd && let Some(page) = &s.page {
             page.send(cmd.clone());
         }
+        if !slide.leaving && (s.page_zoom_sent.get() - slide.final_zoom).abs() > 1e-4 {
+            s.page_zoom_sent.set(slide.final_zoom);
+            if let Some(page) = &s.page {
+                page.send(PageCmd::Zoom(slide.final_zoom));
+            }
+        }
         return cmd;
     }
     if slide.last_pos == Some((cur_x, cur_y)) {
@@ -1834,8 +2176,8 @@ pub fn page_presented(s: &State, rect: [f32; 4], scale: f32) -> Option<crate::pa
 }
 
 /// The web view exists: it takes the last bounds the pane had (or parks immediately off-window
-/// when the Sites screen is open or writing-only is active), and loads the page's address if the
-/// server gave it first.
+/// when the Sites screen is open or writing-only is active), applies any saved page zoom, and
+/// loads the page's address if the server gave it first.
 pub fn page_attached(s: &mut State, page: crate::page::Page) {
     if s.sites.open || s.split >= 1.0 {
         let off_x = s.width.max(1400.0).round() as i32 + 64;
@@ -1846,6 +2188,10 @@ pub fn page_attached(s: &mut State, page: crate::page::Page) {
         page.send(crate::page::PageCmd::Bounds { x: b.0, y: b.1, w: b.2, h: b.3 });
     } else if let Some(b) = s.bounds.get() {
         page.send(crate::page::PageCmd::Bounds { x: b.0, y: b.1, w: b.2, h: b.3 });
+    }
+    let z = s.page_zoom_sent.get();
+    if (z - 1.0).abs() > 1e-4 {
+        page.send(crate::page::PageCmd::Zoom(z));
     }
     if let Some(url) = &s.page_url {
         page.send(crate::page::PageCmd::Load(url.clone()));

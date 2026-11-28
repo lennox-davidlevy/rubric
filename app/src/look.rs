@@ -79,6 +79,22 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> Taken {
         crate::post::close(s, tx);
         return Taken::Closed;
     }
+    // Zoom shortcuts while the View popover is open update it in place without closing it.
+    if top == crate::toolbar::VIEW
+        && let Some(sc) = crate::toolbar::shortcut(ev)
+        && matches!(
+            sc,
+            crate::toolbar::Shortcut::WritingZoomOut
+                | crate::toolbar::Shortcut::WritingZoomIn
+                | crate::toolbar::Shortcut::WritingZoomReset
+                | crate::toolbar::Shortcut::PageZoomOut
+                | crate::toolbar::Shortcut::PageZoomIn
+                | crate::toolbar::Shortcut::PageZoomReset
+        )
+    {
+        crate::toolbar::key(s, ev, tx);
+        return Taken::Moved;
+    }
     // Return on the mode keeps the theme drawn, as on its row.
     if top == THEMES && ev.key == rune::Key::Enter && !ev.mods.cmd && !ev.mods.shift && !ev.mods.alt && s.panels.last().and_then(Panel::active_id) == Some(MODE) {
         let taken = Taken::Chose(s.look.name.clone());
@@ -413,6 +429,23 @@ fn keys_home(s: &State, tx: &mut Tx) {
     if !s.field_live && !s.drawer.open && !s.sites.open && s.split > 0.0 {
         tx.focus("editor", false);
     }
+}
+
+/// A press on a stepper's `-` (`-1`), `+` (`1`), or reset (`0`) control.
+pub fn step_pressed(s: &mut State, depth: usize, i: usize, delta: i8, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    while s.panels.len() > depth + 1 {
+        back(s, tx);
+    }
+    let Some(p) = s.panels.get_mut(depth) else { return };
+    let Some(Row::Step { id, can_dec, can_inc, .. }) = p.rows.get(i) else { return };
+    if (delta < 0 && !*can_dec) || (delta > 0 && !*can_inc) {
+        return;
+    }
+    let (pid, rid) = (p.id.clone(), id.clone());
+    p.active = i;
+    act(s, &pid, Taken::Step(rid, delta), tx);
+    keys_home(s, tx);
 }
 
 /// A press on an item's chip: the chip's panel.

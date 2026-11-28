@@ -21,19 +21,36 @@ pub const WRITING: Family = Family::Named("Literata");
 pub const BODY: f32 = 17.0;
 pub const LINE: f32 = 29.0;
 
-/// The writing: Literata 17/1.7.
+/// The writing: Literata 17/1.7 (scaled by writing zoom).
 pub fn writing() -> TextStyle {
-    TextStyle { family: WRITING, ..TextStyle::new(BODY, 400.0).lh(LINE) }
+    writing_at(1.0)
 }
 
-/// The post's title above the writing: Literata 30/1.25 at weight 600.
+pub fn writing_at(scale: f32) -> TextStyle {
+    TextStyle { family: WRITING, ..TextStyle::new(BODY * scale, 400.0).lh(LINE * scale) }
+}
+
+/// The writing's line height at `scale`.
+pub fn line_at(scale: f32) -> f32 {
+    LINE * scale
+}
+
+/// The post's title above the writing: Literata 30/1.25 at weight 600 (scaled by writing zoom).
 pub fn title() -> TextStyle {
-    TextStyle { family: WRITING, ..TextStyle::new(30.0, 600.0).lh(37.5) }
+    title_at(1.0)
 }
 
-/// The quiet details line under the title: Instrument Sans 12.5/1.4.
+pub fn title_at(scale: f32) -> TextStyle {
+    TextStyle { family: WRITING, ..TextStyle::new(30.0 * scale, 600.0).lh(37.5 * scale) }
+}
+
+/// The quiet details line under the title: Instrument Sans 12.5/1.4 (scaled by writing zoom).
 pub fn quiet() -> TextStyle {
-    TextStyle::new(12.5, 400.0).lh(17.5)
+    quiet_at(1.0)
+}
+
+pub fn quiet_at(scale: f32) -> TextStyle {
+    TextStyle::new(12.5 * scale, 400.0).lh(17.5 * scale)
 }
 
 /// The interface: Instrument Sans 13, and captions at 12.

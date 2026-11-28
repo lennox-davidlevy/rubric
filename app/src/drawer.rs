@@ -535,6 +535,13 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             | Shortcut::BothPanes
             | Shortcut::WritingOnly
             | Shortcut::PageOnly
+            | Shortcut::WritingZoomOut
+            | Shortcut::WritingZoomIn
+            | Shortcut::WritingZoomReset
+            | Shortcut::PageZoomOut
+            | Shortcut::PageZoomIn
+            | Shortcut::PageZoomReset
+            | Shortcut::TogglePageWidth
             | Shortcut::OpenInBrowser
             | Shortcut::Save => crate::toolbar::key(s, ev, tx),
             Shortcut::ReloadPage if s.page_life.stopped => crate::toolbar::key(s, ev, tx),

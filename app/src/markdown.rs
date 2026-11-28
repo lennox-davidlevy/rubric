@@ -22,11 +22,16 @@ pub struct Theme {
 pub const BODY: f32 = crate::fonts::BODY;
 const HEADINGS: [f32; 3] = [30.0, 22.0, 19.0];
 
-/// Styles for the whole text: ATX headings, `**bold**`, `*italic*`, the colons of `:::` lines,
-/// and fenced code, inside which nothing else is styled. A `::: new:` line's colons are dim
-/// until `drafts` (line, tone) says where its draft is. Runs over the whole text; no
-/// incremental pass.
+/// Styles for the whole text at 100% writing zoom.
 pub fn spans(text: &str, theme: &Theme, drafts: &[(u32, Tone)]) -> Vec<Span> {
+    spans_at(text, theme, drafts, 1.0)
+}
+
+/// Styles for the whole text at writing zoom `scale`: ATX headings, `**bold**`, `*italic*`, the
+/// colons of `:::` lines, and fenced code, inside which nothing else is styled. A `::: new:`
+/// line's colons are dim until `drafts` (line, tone) says where its draft is. Runs over the whole
+/// text; no incremental pass.
+pub fn spans_at(text: &str, theme: &Theme, drafts: &[(u32, Tone)], scale: f32) -> Vec<Span> {
     let mut out = Vec::new();
     let mut fence: Option<(u8, usize)> = None;
     let mut start = 0;
@@ -56,7 +61,7 @@ pub fn spans(text: &str, theme: &Theme, drafts: &[(u32, Tone)]) -> Vec<Span> {
                 Tone::Warn => theme.warn,
             }));
         } else if let Some(level) = heading_level(rest) {
-            let size = HEADINGS.get(level - 1).copied().unwrap_or(BODY);
+            let size = HEADINGS.get(level - 1).copied().unwrap_or(BODY) * scale;
             let marks = start + lead + level;
             out.push(Span::new(start + lead, marks).size(size).color(theme.dim));
             if marks < end {

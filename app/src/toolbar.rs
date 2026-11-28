@@ -10,10 +10,94 @@ use crate::{TITLE, fonts};
 
 /// The View popover's panel id.
 pub const VIEW: &str = "view";
-/// The View popover's width in points.
-pub const VIEW_WIDTH: f32 = 240.0;
-/// Left column yielded by the page when the View popover (or drawer in sitting 3) is open.
+/// The View popover's width in points (`44 + 252 = 296 <= LEFT_COVER`, keeping the 300-point
+/// yielded column exact while comfortably fitting `Ctrl+Alt+0` on Linux).
+pub const VIEW_WIDTH: f32 = 252.0;
+/// Left column yielded by the page when the View popover or drawer is open.
 pub const LEFT_COVER: f32 = 300.0;
+/// Desktop canvas width in points when zoomed out or in `Fit` (real desktop browser layout,
+/// above every skin breakpoint including 72rem / 1152px sidenotes).
+pub const DESKTOP_WIDTH: f32 = 1200.0;
+/// Phone width in points (centered on `--ground` at any pane width).
+pub const PHONE_WIDTH: f32 = 390.0;
+/// Writing zoom steps, in percent.
+pub const WRITING_STEPS: &[u16] = &[80, 90, 100, 110, 125, 150, 175, 200];
+
+/// Page zoom setting: `Fit` (scales the full desktop/phone sheet to fit the pane width, <= 100%)
+/// or a fixed percent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageZoom {
+    Fit,
+    Percent(u16),
+}
+
+impl Default for PageZoom {
+    fn default() -> Self {
+        PageZoom::Percent(100)
+    }
+}
+
+/// Page zoom steps from smallest (`50%`, WebKitGTK's undistorted floor above WebCore's 9 px
+/// minimum logical font size) to largest (`150%`), with `Fit` right below `100%`.
+pub const PAGE_STEPS: &[PageZoom] = &[
+    PageZoom::Percent(50),
+    PageZoom::Fit,
+    PageZoom::Percent(100),
+    PageZoom::Percent(125),
+    PageZoom::Percent(150),
+];
+
+impl PageZoom {
+    pub fn label(self) -> String {
+        match self {
+            PageZoom::Fit => "Fit".into(),
+            PageZoom::Percent(p) => format!("{p}%"),
+        }
+    }
+
+    pub fn step(self, delta: i8) -> PageZoom {
+        if delta == 0 {
+            return PageZoom::Percent(100);
+        }
+        let idx = PAGE_STEPS.iter().position(|&z| z == self).unwrap_or(2);
+        let next = if delta > 0 {
+            (idx + 1).min(PAGE_STEPS.len() - 1)
+        } else {
+            idx.saturating_sub(1)
+        };
+        PAGE_STEPS[next]
+    }
+
+    pub fn can_dec(self) -> bool {
+        self != PAGE_STEPS[0]
+    }
+
+    pub fn can_inc(self) -> bool {
+        self != PAGE_STEPS[PAGE_STEPS.len() - 1]
+    }
+}
+
+/// Steps writing zoom percent down (`-1`), up (`1`), or resets to `100` (`0`).
+pub fn step_writing_zoom(current: u16, delta: i8) -> u16 {
+    if delta == 0 {
+        return 100;
+    }
+    let idx = WRITING_STEPS.iter().position(|&z| z == current).unwrap_or(2);
+    let next = if delta > 0 {
+        (idx + 1).min(WRITING_STEPS.len() - 1)
+    } else {
+        idx.saturating_sub(1)
+    };
+    WRITING_STEPS[next]
+}
+
+/// Page layout width: full pane (`Desktop`) or 390-point phone sheet (`Phone`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum PageWidth {
+    #[default]
+    Desktop,
+    Phone,
+}
 /// The resize strip width at each edge and corner of the borderless Linux window, in points.
 pub const EDGE: f32 = 4.0;
 /// Window width at or below which the toolbar enters its narrow form (the design's 760 px).
@@ -84,6 +168,13 @@ pub enum Shortcut {
     BothPanes,
     WritingOnly,
     PageOnly,
+    WritingZoomOut,
+    WritingZoomIn,
+    WritingZoomReset,
+    PageZoomOut,
+    PageZoomIn,
+    PageZoomReset,
+    TogglePageWidth,
     OpenInBrowser,
     CloseWindow,
     Drawer,
@@ -96,35 +187,52 @@ pub enum Shortcut {
     Sites,
 }
 
-/// The single source of truth for window-wide shortcuts: `(action, key, shift)`.
-pub const SHORTCUTS: &[(Shortcut, char, bool)] = &[
-    (Shortcut::BothPanes, '1', false),
-    (Shortcut::WritingOnly, '2', false),
-    (Shortcut::PageOnly, '3', false),
-    (Shortcut::OpenInBrowser, 'b', true),
-    (Shortcut::CloseWindow, 'w', false),
-    (Shortcut::Drawer, 'o', false),
-    (Shortcut::Save, 's', false),
-    (Shortcut::Themes, 't', false),
-    (Shortcut::ThemesComma, ',', false),
-    (Shortcut::ReloadPage, 'r', true),
-    (Shortcut::PostDetails, 'i', true),
-    (Shortcut::NewPost, 'n', false),
-    (Shortcut::Sites, 'o', true),
+/// The single source of truth for window-wide shortcuts: `(action, key, shift, alt)`.
+pub const SHORTCUTS: &[(Shortcut, char, bool, bool)] = &[
+    (Shortcut::BothPanes, '1', false, false),
+    (Shortcut::WritingOnly, '2', false, false),
+    (Shortcut::PageOnly, '3', false, false),
+    (Shortcut::WritingZoomOut, '-', false, false),
+    (Shortcut::WritingZoomIn, '=', false, false),
+    (Shortcut::WritingZoomReset, '0', false, false),
+    (Shortcut::PageZoomOut, '-', false, true),
+    (Shortcut::PageZoomIn, '=', false, true),
+    (Shortcut::PageZoomReset, '0', false, true),
+    (Shortcut::TogglePageWidth, 'm', true, false),
+    (Shortcut::OpenInBrowser, 'b', true, false),
+    (Shortcut::CloseWindow, 'w', false, false),
+    (Shortcut::Drawer, 'o', false, false),
+    (Shortcut::Save, 's', false, false),
+    (Shortcut::Themes, 't', false, false),
+    (Shortcut::ThemesComma, ',', false, false),
+    (Shortcut::ReloadPage, 'r', true, false),
+    (Shortcut::PostDetails, 'i', true, false),
+    (Shortcut::NewPost, 'n', false, false),
+    (Shortcut::Sites, 'o', true, false),
 ];
+
+fn make_chord(ch: char, shift: bool, alt: bool) -> Chord {
+    Chord { key: Key::Command(ch), shift, alt, bare: false }
+}
 
 /// The `Chord` for a window-wide shortcut from `SHORTCUTS`.
 pub fn chord(action: Shortcut) -> Chord {
-    let &(_, ch, shift) = SHORTCUTS.iter().find(|(a, _, _)| *a == action).expect("every Shortcut is in SHORTCUTS");
-    if shift { Chord::cmd_shift(Key::Command(ch)) } else { Chord::cmd(Key::Command(ch)) }
+    let &(_, ch, shift, alt) = SHORTCUTS.iter().find(|(a, _, _, _)| *a == action).expect("every Shortcut is in SHORTCUTS");
+    make_chord(ch, shift, alt)
 }
 
 /// Which window-wide shortcut `ev` matches, if any.
 pub fn shortcut(ev: &KeyEvent) -> Option<Shortcut> {
-    SHORTCUTS.iter().find_map(|&(action, ch, shift)| {
-        let c = if shift { Chord::cmd_shift(Key::Command(ch)) } else { Chord::cmd(Key::Command(ch)) };
-        c.matches(ev).then_some(action)
-    })
+    if let Some(found) = SHORTCUTS.iter().find_map(|&(action, ch, shift, alt)| {
+        make_chord(ch, shift, alt).matches(ev).then_some(action)
+    }) {
+        return Some(found);
+    }
+    // Also accept `+` (numpad `+` or Shift+= on US keyboards) for zoom-in.
+    if ev.mods.cmd && ev.key == Key::Command('+') {
+        return Some(if ev.mods.alt { Shortcut::PageZoomIn } else { Shortcut::WritingZoomIn });
+    }
+    None
 }
 
 /// Computes whether Open in browser fits and the widest the centered title can grow without
@@ -191,19 +299,41 @@ pub fn view_open(s: &State) -> bool {
     s.panels.first().is_some_and(|p| p.id == VIEW)
 }
 
-/// The View popover's rows: the three pane choices with their keys and a tick on the one shown;
-/// when the toolbar is too narrow for Open in browser, it becomes the last item under a hairline.
+/// The View popover's rows (picture 89 & 96): pane choices, Writing and Page zoom steppers,
+/// Desktop/Phone width choices, and (when narrow) Open in browser under a hairline.
 pub fn view_panel(s: &State) -> Panel {
     let cur = panes(s);
-    let item = |id: &str, label: &str, sc: Shortcut, on: bool| {
+    let item = |id: &str, label: &str, sc: Option<Shortcut>, on: bool| {
         let mut i = Item::new(id, label).check(on);
-        i.key = Some(chord(sc));
+        i.key = sc.map(chord);
         Row::Item(i)
     };
     let mut rows = vec![
-        item("both", "Both panes", Shortcut::BothPanes, cur == Panes::Both),
-        item("write", "Writing only", Shortcut::WritingOnly, cur == Panes::Write),
-        item("page", "Page only", Shortcut::PageOnly, cur == Panes::Page),
+        item("both", "Both panes", Some(Shortcut::BothPanes), cur == Panes::Both),
+        item("write", "Writing only", Some(Shortcut::WritingOnly), cur == Panes::Write),
+        item("page", "Page only", Some(Shortcut::PageOnly), cur == Panes::Page),
+        Row::Sep,
+        Row::Step {
+            id: "writing-zoom".into(),
+            label: "Writing".into(),
+            value: format!("{}%", s.writing_zoom),
+            changed: s.writing_zoom != 100,
+            can_dec: s.writing_zoom > WRITING_STEPS[0],
+            can_inc: s.writing_zoom < WRITING_STEPS[WRITING_STEPS.len() - 1],
+            key: Some(chord(Shortcut::WritingZoomReset)),
+        },
+        Row::Step {
+            id: "page-zoom".into(),
+            label: "Page".into(),
+            value: s.page_zoom.label(),
+            changed: s.page_zoom != PageZoom::Percent(100),
+            can_dec: s.page_zoom.can_dec(),
+            can_inc: s.page_zoom.can_inc(),
+            key: Some(chord(Shortcut::PageZoomReset)),
+        },
+        Row::Sep,
+        item("desktop", "Desktop width", None, s.page_width == PageWidth::Desktop),
+        item("phone", "Phone width", Some(Shortcut::TogglePageWidth), s.page_width == PageWidth::Phone),
     ];
     let lay = layout(s.width, cfg!(target_os = "linux"));
     if !lay.show_open {
@@ -222,6 +352,19 @@ pub fn view_panel(s: &State) -> Panel {
         Panes::Page => "page",
     });
     p
+}
+
+/// Refreshes the open View popover in place (preserving the focused row) after a zoom or width change.
+pub fn refresh_view_panel(s: &mut State) {
+    if !view_open(s) {
+        return;
+    }
+    let active_id = s.panels[0].active_id().map(str::to_string);
+    let mut fresh = view_panel(s);
+    if let Some(id) = active_id {
+        fresh.focus(&id);
+    }
+    s.panels[0] = fresh;
 }
 
 /// The View popover's rectangle `[x, y, w, h]`, hung from the View button.
@@ -271,13 +414,31 @@ pub fn toggle_view(s: &mut State, tx: &mut Tx) {
     crate::state::begin_cover_slide(s, tx.scale(), had_drawer, prev_cover);
 }
 
-/// Handles a choice or dismissal from the View popover.
+/// Handles a choice, step, or dismissal from the View popover.
 pub fn act(s: &mut State, taken: Taken, tx: &mut Tx) {
     match taken {
         Taken::Chose(id) => match id.as_str() {
             "both" => set_panes(s, Panes::Both, tx),
             "write" => set_panes(s, Panes::Write, tx),
             "page" => set_panes(s, Panes::Page, tx),
+            "desktop" => {
+                crate::state::set_page_width(s, PageWidth::Desktop, tx.scale());
+                let prev_cover = s.left_cover;
+                crate::look::close_panels(s);
+                crate::state::begin_cover_slide(s, tx.scale(), false, prev_cover);
+                if s.split > 0.0 {
+                    tx.focus("editor", false);
+                }
+            }
+            "phone" => {
+                crate::state::set_page_width(s, PageWidth::Phone, tx.scale());
+                let prev_cover = s.left_cover;
+                crate::look::close_panels(s);
+                crate::state::begin_cover_slide(s, tx.scale(), false, prev_cover);
+                if s.split > 0.0 {
+                    tx.focus("editor", false);
+                }
+            }
             "open" => {
                 let prev_cover = s.left_cover;
                 crate::look::close_panels(s);
@@ -286,6 +447,17 @@ pub fn act(s: &mut State, taken: Taken, tx: &mut Tx) {
                 if s.split > 0.0 {
                     tx.focus("editor", false);
                 }
+            }
+            _ => {}
+        },
+        Taken::Step(id, delta) => match id.as_str() {
+            "writing-zoom" => {
+                crate::state::step_writing_zoom(s, delta, tx);
+                refresh_view_panel(s);
+            }
+            "page-zoom" => {
+                crate::state::step_page_zoom(s, delta, tx.scale());
+                refresh_view_panel(s);
             }
             _ => {}
         },
@@ -347,6 +519,45 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             set_panes(s, Panes::Page, tx);
             true
         }
+        Some(Shortcut::WritingZoomOut) if !s.sites.open => {
+            crate::state::step_writing_zoom(s, -1, tx);
+            refresh_view_panel(s);
+            true
+        }
+        Some(Shortcut::WritingZoomIn) if !s.sites.open => {
+            crate::state::step_writing_zoom(s, 1, tx);
+            refresh_view_panel(s);
+            true
+        }
+        Some(Shortcut::WritingZoomReset) if !s.sites.open => {
+            crate::state::step_writing_zoom(s, 0, tx);
+            refresh_view_panel(s);
+            true
+        }
+        Some(Shortcut::PageZoomOut) if !s.sites.open => {
+            crate::state::step_page_zoom(s, -1, tx.scale());
+            refresh_view_panel(s);
+            true
+        }
+        Some(Shortcut::PageZoomIn) if !s.sites.open => {
+            crate::state::step_page_zoom(s, 1, tx.scale());
+            refresh_view_panel(s);
+            true
+        }
+        Some(Shortcut::PageZoomReset) if !s.sites.open => {
+            crate::state::step_page_zoom(s, 0, tx.scale());
+            refresh_view_panel(s);
+            true
+        }
+        Some(Shortcut::TogglePageWidth) if !s.sites.open => {
+            let next = match s.page_width {
+                PageWidth::Desktop => PageWidth::Phone,
+                PageWidth::Phone => PageWidth::Desktop,
+            };
+            crate::state::set_page_width(s, next, tx.scale());
+            refresh_view_panel(s);
+            true
+        }
         Some(Shortcut::OpenInBrowser) => {
             open_in_browser(s, tx);
             true
@@ -387,7 +598,20 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             }
             true
         }
-        Some(Shortcut::Themes | Shortcut::ThemesComma | Shortcut::ReloadPage | Shortcut::PostDetails) | None => false,
+        Some(
+            Shortcut::Themes
+            | Shortcut::ThemesComma
+            | Shortcut::ReloadPage
+            | Shortcut::PostDetails
+            | Shortcut::WritingZoomOut
+            | Shortcut::WritingZoomIn
+            | Shortcut::WritingZoomReset
+            | Shortcut::PageZoomOut
+            | Shortcut::PageZoomIn
+            | Shortcut::PageZoomReset
+            | Shortcut::TogglePageWidth,
+        )
+        | None => false,
     }
 }
 
@@ -441,8 +665,13 @@ pub fn bar(s: &State) -> El {
         .child(icon(&DRAWER_ICON, 16.0).color(p.ink));
 
     // View button (height 26, 6 horizontal padding, icon + small chevron). Filled while hovered,
-    // popover open, or one pane hidden. Tip sits inside the toolbar to its right.
-    let view_on = s.toolbar_hover == Some(Hover::View) || view_open(s) || panes(s) != Panes::Both;
+    // popover open, one pane hidden, either pane zoomed, or Phone width active.
+    let view_on = s.toolbar_hover == Some(Hover::View)
+        || view_open(s)
+        || panes(s) != Panes::Both
+        || s.writing_zoom != 100
+        || s.page_zoom != PageZoom::Percent(100)
+        || s.page_width != PageWidth::Desktop;
     let view_bg = if view_on { p.hover } else { p.bg.alpha(0.0) };
     let mut view_btn = row().key("toolbar-view").h(26.0).px(6.0).gap(4.0).radius(6.0).center_y()
         .fill(view_bg)
@@ -626,8 +855,12 @@ mod tests {
         let cmd = |c: char| KeyEvent { key: Key::Command(c), mods: Mods { cmd: true, ctrl: true, ..Mods::default() } };
         let cmd_shift = |c: char| KeyEvent { key: Key::Command(c), mods: Mods { cmd: true, ctrl: true, shift: true, ..Mods::default() } };
 
+        let cmd_alt = |c: char| KeyEvent { key: Key::Command(c), mods: Mods { cmd: true, ctrl: true, alt: true, ..Mods::default() } };
+
         for ev in [
-            cmd('1'), cmd('2'), cmd('3'), cmd_shift('b'), cmd('w'),
+            cmd('1'), cmd('2'), cmd('3'), cmd('-'), cmd('='), cmd('+'), cmd('0'),
+            cmd_alt('-'), cmd_alt('='), cmd_alt('+'), cmd_alt('0'), cmd_shift('m'),
+            cmd_shift('b'), cmd('w'),
             cmd('o'), cmd('s'), cmd('t'), cmd(','), cmd_shift('r'), cmd_shift('i'), cmd('n'), cmd_shift('o'),
         ] {
             assert!(window_chord(&ev), "expected window_chord for {ev:?}");

@@ -26,3 +26,4 @@ testing/static/images/*
 testing/parts/*
 testing/pages/posts/moms-blog.md
 measure/
+.pathlight/
