@@ -206,6 +206,7 @@ The bus came fifty minutes later. It was warm, as promised. We sat at the back a
 
 ## What I took from it, a year later
 
+
 I have tried to work out why that day stays with me when so many others have faded. Part of it is the river, and part of it is the tea. But mostly I think it is that we did not know how it would go, and we went anyway, and it went fine. Not perfectly. Fine.
 
 1. Leave early, before you can talk yourself out of it.

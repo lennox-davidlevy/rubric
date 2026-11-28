@@ -21,6 +21,9 @@ pub const MENU_WIDTH: f32 = WIDTH - 16.0;
 /// Slide duration in seconds (140 ms in and 140 ms out).
 pub const SLIDE_SECS: f32 = 0.14;
 
+/// Height reserved by the drawer's foot (1-pt hairline + 6-pt top padding + 30-pt `Site settings` row).
+pub const FOOT_HEIGHT: f32 = 37.0;
+
 /// Panel IDs for a post's menu and its Delete confirmation step inside the drawer.
 pub const POST_MENU: &str = "drawer-post-menu";
 pub const POST_DELETE: &str = "drawer-post-delete";
@@ -62,6 +65,8 @@ pub struct Drawer {
     pub new_hover: bool,
     /// Whether the pointer is hovering over the site header (`Sites` button).
     pub site_hover: bool,
+    /// Whether the pointer is hovering over `Site settings` in the drawer's foot.
+    pub foot_hover: bool,
     /// Whether the user has moved the keyboard focus since the drawer opened.
     pub moved: bool,
     /// Laid-out window rectangles of drawer rows, keyed by URI, for anchoring a post's menu.
@@ -84,6 +89,7 @@ impl Default for Drawer {
             more_hover: None,
             new_hover: false,
             site_hover: false,
+            foot_hover: false,
             moved: false,
             row_rects: HashMap::new(),
             menu: None,
@@ -173,6 +179,7 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     s.drawer.more_hover = None;
     s.drawer.new_hover = false;
     s.drawer.site_hover = false;
+    s.drawer.foot_hover = false;
     s.drawer.menu = None;
     s.drawer.renaming_uri = None;
     s.drawer.moved = false;
@@ -207,6 +214,7 @@ pub fn close_no_focus(s: &mut State, tx: &mut Tx) {
     s.drawer.more_hover = None;
     s.drawer.new_hover = false;
     s.drawer.site_hover = false;
+    s.drawer.foot_hover = false;
     s.drawer.menu = None;
     s.drawer.renaming_uri = None;
     crate::toolbar::sync_cover(s);
@@ -302,7 +310,7 @@ pub fn menu_rect(row_rect: [f32; 4], drawer_h: f32, menu_h: f32) -> [f32; 4] {
     let x = 8.0;
     let w = MENU_WIDTH;
     let top = TITLE + 4.0;
-    let bottom = (TITLE + drawer_h - 4.0).max(top);
+    let bottom = (TITLE + drawer_h - FOOT_HEIGHT - 12.0).max(top);
     let h = menu_h.min((bottom - top).max(0.0));
     let below = row_rect[1] + row_rect[3] + 2.0;
     let y = if below + h <= bottom {
@@ -543,9 +551,10 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             | Shortcut::PageZoomReset
             | Shortcut::TogglePageWidth
             | Shortcut::OpenInBrowser
-            | Shortcut::Save => crate::toolbar::key(s, ev, tx),
+            | Shortcut::Save
+            | Shortcut::Settings => crate::toolbar::key(s, ev, tx),
             Shortcut::ReloadPage if s.page_life.stopped => crate::toolbar::key(s, ev, tx),
-            Shortcut::Themes | Shortcut::ThemesComma | Shortcut::ReloadPage | Shortcut::PostDetails => true,
+            Shortcut::Themes | Shortcut::ReloadPage | Shortcut::PostDetails => true,
         };
     }
     if is_duplicate_chord(ev) {
@@ -745,6 +754,29 @@ pub fn view(s: &State) -> Vec<El> {
     let viewport = col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).instant_changes().child(list);
     let scrolled = rune_kit::scroll_bar(&kit, "drawer-list", "drawer-scroll", viewport).w_full().grow(1.0).min_h(0.0);
 
+    // Drawer foot (picture 65): hairline and one row, `Site settings`.
+    let foot = col().key("drawer-foot").w_full().pt(6.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.line)
+        .child(
+            row().key("drawer-site-settings")
+                .w_full()
+                .h(30.0)
+                .px(10.0)
+                .center_y()
+                .radius(6.0)
+                .fill(if s.drawer.foot_hover { p.hover } else { p.pop.alpha(0.0) })
+                .cursor(Cursor::Pointer)
+                .preserve_focus_on_press(true)
+                .on_hover_change(|s: &mut State, on, tx| {
+                    tx.color_motion(Spring::NONE);
+                    s.drawer.foot_hover = on;
+                })
+                .on_press_tx(|s: &mut State, tx| {
+                    crate::settings::open_site_settings(s, tx);
+                })
+                .child(text("Site settings").font(fonts::ui(400.0)).color(p.ink)),
+        );
+
     let mut drawer = col().key("drawer")
         .absolute(0.0, TITLE)
         .w(WIDTH)
@@ -756,7 +788,8 @@ pub fn view(s: &State) -> Vec<El> {
         .pb(8.0)
         .child(header)
         .child(new_post_row)
-        .child(scrolled);
+        .child(scrolled)
+        .child(foot);
 
     if under_page {
         drawer = drawer.transition(Transition::none()).instant_changes();

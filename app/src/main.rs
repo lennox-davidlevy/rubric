@@ -50,12 +50,13 @@ fn init() -> State {
     };
     s.width = SIZE.0;
     s.height = SIZE.1;
-    // The app's theme and saved zooms from `<config>/app.json`.
+    // The app's theme, zooms, and settings from `<config>/app.json`.
     let config = rubric_app::theme::config_dir();
     let wanted = std::env::var("RUBRIC_APP_THEME").ok().filter(|v| !v.is_empty());
     let look = rubric_app::theme::Look::load(config.clone(), wanted, rubric_app::theme::Mode::from_env());
     state::set_look(&mut s, look);
     state::load_saved_zooms(&mut s, config.as_deref());
+    state::load_saved_settings(&mut s, config.as_deref());
     s
 }
 
@@ -154,7 +155,7 @@ fn main() {
     }
     let _ = OPENED.set(target);
 
-    let app = App::new(AppSpec::<State> {
+    let mut app = App::new(AppSpec::<State> {
         fonts: rubric_app::fonts::FONTS,
         families: rubric_app::fonts::FAMILIES,
         // For `--snap out.png --scene themes` in a debug build: the list of themes, drawn headless.
@@ -167,7 +168,94 @@ fn main() {
     });
     // On Linux, no system frame: the toolbar row moves the window and the edges resize it.
     #[cfg(target_os = "linux")]
-    let app = app.window_options(rune::WindowOptions { borderless: true, ..Default::default() });
+    {
+        app = app.window_options(rune::WindowOptions { borderless: true, ..Default::default() });
+    }
+
+    // Settings secondary window (Ctrl+,): starts windowless (zero startup cost), takes keys
+    // independently, closes by hiding without quitting the app, and exits with the main window.
+    let settings_app = App::new(AppSpec::<rubric_app::settings::SettingsState> {
+        fonts: rubric_app::fonts::FONTS,
+        families: rubric_app::fonts::FAMILIES,
+        on_key: Some(rubric_app::settings::key),
+        ..AppSpec::new(
+            "Settings",
+            (rubric_app::settings::WINDOW_WIDTH, rubric_app::settings::WINDOW_HEIGHT),
+            rubric_app::settings::SettingsState::default,
+            rubric_app::settings::view,
+        )
+    })
+    .windowless()
+    .on_close(|s, _| s.on_closed());
+    let settings_opts = rune::WindowOptions {
+        borderless: cfg!(target_os = "linux"),
+        resizable: false,
+        visible: false,
+        min_size: Some((rubric_app::settings::WINDOW_WIDTH, 420.0)),
+        ..Default::default()
+    };
+    let (settings_handle, _settings_win) = app.window(
+        rune::WindowSpec::from_app("settings", settings_app).options(settings_opts),
+    );
+
+    // Wire bidirectional handles between the main window and the Settings window.
+    {
+        let open_h = settings_handle.clone();
+        let sync_h = settings_handle.clone();
+        app.handle().update(move |s, _| {
+            let oh = open_h.clone();
+            s.on_open_settings = Some(Box::new(move |s: &State| {
+                let snap = state::settings_snapshot(s);
+                oh.update(move |st, tx| { st.apply_snapshot(snap, tx); st.reveal_model(tx); });
+                oh.open();
+            }));
+            let sh = sync_h.clone();
+            s.on_sync_settings = Some(Box::new(move |s: &State| {
+                if sh.is_visible() {
+                    let snap = state::settings_snapshot(s);
+                    sh.update(move |st, tx| st.apply_snapshot(snap, tx));
+                }
+            }));
+        });
+        let main_h = app.handle();
+        settings_handle.update(move |st, _| {
+            let h1 = main_h.clone();
+            st.on_theme = Some(Box::new(move |choice| {
+                h1.update(move |s, tx| {
+                    tx.color_motion(rune::Spring::NONE);
+                    state::apply_theme_choice(s, choice);
+                });
+            }));
+            let h2 = main_h.clone();
+            st.on_markdown = Some(Box::new(move |mode| {
+                h2.update(move |s, tx| {
+                    tx.color_motion(rune::Spring::NONE);
+                    state::set_markdown_mode(s, mode);
+                });
+            }));
+            let h3 = main_h.clone();
+            st.on_drafter_query = Some(Box::new(move |harness, model, auto_apply| {
+                h3.update_if(move |s, _| {
+                    state::query_settings_drafter(s, harness, model, auto_apply);
+                    false
+                });
+            }));
+            let h4 = main_h.clone();
+            st.on_set_drafter = Some(Box::new(move |harness, model, effort| {
+                h4.update_if(move |s, _| {
+                    state::apply_settings_drafter(s, harness, model, effort);
+                    false
+                });
+            }));
+            let h5 = main_h.clone();
+            st.on_new_sites_in = Some(Box::new(move |dir| {
+                h5.update_if(move |s, _| {
+                    s.sites.default_parent = dir;
+                    false
+                });
+            }));
+        });
+    }
 
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("app/ is in the repo").to_path_buf();
     // Wire site switching: stops the previous site's process and starts the new site's server.

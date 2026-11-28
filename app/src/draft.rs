@@ -78,6 +78,22 @@ pub fn statuses(params: &Value) -> Vec<(u32, Status)> {
     }).collect()
 }
 
+/// Parses `jev-error` diagnostics from `textDocument/publishDiagnostics`, returning `(line, message)`.
+pub fn jev_errors(params: &Value) -> Vec<(u32, String)> {
+    let Some(list) = params.get("diagnostics").and_then(Value::as_array) else { return Vec::new() };
+    list.iter().filter_map(|d| {
+        if d.get("source").and_then(Value::as_str) != Some("rubric") {
+            return None;
+        }
+        if d.get("code").and_then(Value::as_str) != Some("jev-error") {
+            return None;
+        }
+        let line = d.get("range")?.get("start")?.get("line")?.as_u64()? as u32;
+        let msg = d.get("message")?.as_str()?.to_string();
+        Some((line, msg))
+    }).collect()
+}
+
 /// What follows `new:` on a line that opens a new part (`^\s*:::+\s*new:`, as the Lua), trimmed.
 pub fn new_words(line: &str) -> Option<&str> {
     let t = line.trim_start();
@@ -462,7 +478,33 @@ pub fn line(s: &State) -> Option<Said> {
     if s.page_life.stopped {
         return Some(Said { label: "Page stopped".into(), tone: Tone::Warn, fact: String::new(), actions: vec![("Reload".into(), Some(reload_chord()))] });
     }
+    if let Some(said) = caret_jev_error(s) {
+        return Some(said);
+    }
     caret_status(s).map(|(_, _, said, _)| said)
+}
+
+/// What a `jev-error` diagnostic on the caret's line says in the status line: `"No Jev key"`
+/// when no key is set (with Settings action), or `"Could not reach Jev"` with the server's error.
+fn caret_jev_error(s: &State) -> Option<Said> {
+    let (line, _) = caret_line(s);
+    let (_, msg) = s.jev_errors.iter().find(|(l, _)| *l == line)?;
+    if msg.contains("TYPESAFE_API_KEY is not set") {
+        Some(Said {
+            label: "No Jev key".into(),
+            tone: Tone::Warn,
+            fact: "Parts not suggested".into(),
+            actions: vec![("Settings".into(), Some(crate::toolbar::chord(crate::toolbar::Shortcut::Settings)))],
+        })
+    } else {
+        let detail = msg.strip_prefix("could not reach Jev: ").unwrap_or(msg).trim();
+        Some(Said {
+            label: "Could not reach Jev".into(),
+            tone: Tone::Warn,
+            fact: readable(detail),
+            actions: Vec::new(),
+        })
+    }
 }
 
 /// Whether the status line claims a full-width strip at the window's foot in page-only view.
@@ -610,6 +652,7 @@ pub fn diagnostics(s: &mut State, params: &Value) {
         return;
     }
     s.drafts = statuses(params);
+    s.jev_errors = jev_errors(params);
     s.now_ms = now_ms();
     s.spans = state::spans(s);
     s.draft_marks = marks(s);
@@ -1014,6 +1057,12 @@ pub fn status_pressed(s: &mut State, idx: usize, tx: &mut Tx) {
     if s.page_life.stopped {
         if idx == 0 {
             state::reload_page(s);
+        }
+        return;
+    }
+    if let Some(said) = caret_jev_error(s) {
+        if idx == 0 && !said.actions.is_empty() {
+            state::open_settings(s);
         }
         return;
     }

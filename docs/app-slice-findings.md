@@ -816,3 +816,68 @@ Release build (`cargo run --release --manifest-path app/Cargo.toml --features be
   - **Keys over the page & persistence (`08_page_over_zoom_key.png`, `09_persisted_relaunch.png`):** clicking inside the live WebKitGTK page and pressing `Ctrl+Alt+=` and `Ctrl+=` zoomed Page to `125%` and Writing to `110%` and wrote `{"pageZoom": 125, "writingZoom": 110}` to `$XDG_CONFIG_HOME/rubric/app.json`; relaunching restored `110%` / `125%` and reset width to `Desktop width`.
   - **Ink ~15 ms motion (`ink-fit-motion/` 80 frames across `Ctrl+3`, `Ctrl+1` in `Fit`; `ink-phone-motion/` 119 frames across `Ctrl+3`, `Ctrl+O`, `Esc`, `Ctrl+1` in Phone width):** zero blank frames, zero stray hairlines (`"page-frame"` has `Transition::none()`), and deferred `final_zoom` on shrinking slides keeps `Fit` crisp from Page-only back to Both panes.
 - **Still unseen:** native Hyprland / XWayland HiDPI (`GDK_SCALE=2`) rendering of `Fit`, `50%`, and Phone sheets, interactive window resize / divider drag under Hyprland, and macOS build/runtime.
+
+### Sitting 8: Settings, a site's settings and the drawer's foot
+
+Built on `shell-2` off `66e5d40`.
+
+#### Found out first
+
+1. **Whether Rune opens a second window that takes keys and closes alone.**
+   - **Yes.** Verified in Rune `9396dcb` (`crates/rune/src/app.rs:704-719`, `crates/rune/src/window/spec.rs:754-775`, `crates/rune/tests/secondary_window.rs`, and `crates/rune/tests/integration/multi_state_windows.rs`):
+     - `App::window<T>(&mut self, spec: WindowSpec<T>) -> (AppHandle<T>, WindowHandle)` attaches an independent secondary window with its own state type `T` to the main event loop.
+     - Constructing the secondary `App` with `.windowless()` defers native window and GPU device creation until `settings_handle.open()` is called (`Ctrl+,`), so startup pays zero extra cost while Settings stays closed.
+     - Focus, keyboard events (`AppSpec::on_key`), text inputs, timers, and redraws remain window-local; closing the secondary window (`Tx::close_window()`, close button, `Esc`, `Ctrl+W`, or `AppHandle::close()`) hides it and runs its `on_close` without quitting the app, and reopening preserves its state.
+     - The secondary window never keeps the process alive on its own: closing the main window closes Settings with it and terminates the process.
+     - Both windows exchange state updates on the same event loop via `AppHandle::update` / `AppHandle::update_if`, and system light/dark mode is exposed natively via `Cx::system_dark()` (backed by the XDG Settings portal `color-scheme` on Linux and system appearance on macOS/Windows; `Runtime::set_system_dark` in headless tests).
+   - Therefore, Settings is built as **a window of its own** (540 points wide, borderless on Linux with a 36-point `window_drag` bar and circular close button, native titlebar on macOS, matching pictures 103–108), while Site settings is a full-window screen in the main window like Sites (pictures 109–110).
+2. **What the server sends when the Jev key is missing or refused.**
+   - Checked `src/jev.ts`, `src/server/workspace.ts`, `src/server/main.ts`, and `app/src/draft.rs`:
+     - **Missing key:** `src/jev.ts` (`ask` line 93, `refine` line 141) returns `outcome: "error"` / `{ error }` with message `"could not reach Jev: TYPESAFE_API_KEY is not set"` (and `rankThemes`/`traits`/`shown`/`askRaw` throw the same message).
+     - **Refused key or network error:** `call()` (`src/jev.ts:69-78`) returns `{ ok: false, message: "could not reach Jev: HTTP <status> <detail>" }` (or `"could not reach Jev: <err.message>"`).
+     - **Server LSP output (`src/server/workspace.ts:1751-1753, 2068-2070, 2088`):** `Workspace` keeps the error in `#errors` (never caching it in `.rubric/cache.json`), returns no inline completion ghosts for that line, and publishes a `textDocument/publishDiagnostics` warning diagnostic with `source: "rubric"`, `code: "jev-error"`, and `message: "could not reach Jev: ..."`.
+     - **App side (`app/src/draft.rs`):** `draft::statuses` previously parsed only `new-part`, `drafting`, `draft-ready`, and `draft-failed`, ignoring `jev-error`. No new server protocol or key-validation endpoint is needed: the app reads the server's existing `jev-error` diagnostic on the caret's line and displays `"No Jev key"` (when the message reports no key set, with a `Settings` action) or `"Could not reach Jev"` with the server's own error detail in the status line.
+
+#### Numbers
+
+Release build, same command and post as Sitting 7 (`long.md`, 19,937 bytes). Sitting 8 adds no work to typing, and every budget is still met:
+
+| Metric | Budget | Sitting 7 | Sitting 8 | Status |
+|---|---|---|---|---|
+| `cargo test` / `-- --ignored` / `bun test` | all pass | 248 / 8 / 335 | 258 (121 unit + 137 headless) / 8 / 336 | met |
+| One typed char at start (`type_start`, CPU) | p95 0.4 ms | median 0.188 ms, p95 0.251 ms | median 0.181 ms, p95 0.238 ms | met |
+| One typed char in middle (`type_mid`, CPU) | p95 0.4 ms | median 0.296 ms, p95 0.350 ms | median 0.290 ms, p95 0.328 ms | met |
+| One typed char at end (`type_end`, CPU) | p95 0.4 ms | median 0.162 ms, p95 0.234 ms | median 0.163 ms, p95 0.174 ms | met |
+| One typed char at 200% writing zoom (`type_200_pct`, CPU) | p95 0.4 ms | median 0.282 ms, p95 0.355 ms | median 0.281 ms, p95 0.331 ms | met |
+| One typed char on `new:` line (`type_new_line`, CPU) | p95 0.4 ms | median 0.246 ms, p95 0.289 ms | median 0.250 ms, p95 0.292 ms | met |
+| Return on row to new 20 KB post drawn (`drawer_switch`, wall) | 50 ms | median 0.302 ms, p95 0.328 ms | median 0.307 ms, p95 0.360 ms | met |
+| Tab to menu: stub server's two answers (`server_tab_to_answers`, wall) | 50 ms | median 0.135 ms, p95 0.275 ms | median 0.147 ms, p95 0.405 ms | met |
+
+#### On Xvfb
+
+The release app ran on a private Xvfb `:93` (1400×900, Arch lavapipe, `GDK_SCALE=1`, a `DBUS_SESSION_BUS_ADDRESS` pointing nowhere, so no portal), on a copy of `sites/app-slice` with a temp `XDG_CONFIG_HOME` and `XDG_RUNTIME_DIR`. Hugo was listening before the app started. Only the stub ran, and Jev was never called. Every screenshot was looked at:
+
+- **The drawer's foot:** a hairline and `Site settings`, alone at the drawer's bottom.
+- **Site settings:** a full-window screen with `‹ The long walk  Esc`, Name read from the home page's title, and Address `lowtide.blog` (from `baseURL = "https://lowtide.blog/"`). After typing `North Coast` and `northcoast.blog` and pressing Esc, the app was back on the post with the page header reading `North Coast`. `diff` on `hugo.toml` showed only the `baseURL` and `title` lines changed (the comment, `languageCode` and `[params]` were untouched), and `pages/_index.md` read `title: "North Coast"`.
+- **Settings window:** a separate 540×604 X window titled `Settings`. Plain took effect in the main window at once (headings at body size, marks in ink) and wrote `"markdown": "plain"`. OpenCode replaced the model list with OpenCode's own models and wrote the suggested model to `app.json`. Ink turned both windows dark together and wrote `"theme": "ink", "mode": "dark"`. After a restart with the same config, the drafter came back and the chosen model was checked and in view.
+- **The Jev key:** `Change…` and `Return` wrote `jev.key` at mode `600`, shown as `tsk_••••••••a91f`. `Show` revealed the whole key. `Remove…` opened a confirmation with `Keep` focused, and the window grew to fit it. `Keep` left the file, and `Remove key` deleted it and shrank the window back.
+- **New sites in:** with no portal, `Change…` fell back to an inline field. `~/Writing/Sites` was saved as `/home/…/Writing/Sites`, and no folder was created.
+- **Closing:** Esc closed Settings while the main window stayed. `Ctrl+T` still opened the quick theme list. With Settings open, `Ctrl+W` on the main window ended the process.
+- **Ink motion at ~15 ms a frame** (146 frames at 66 fps: `Ctrl+O`, `Site settings`, `Esc`). The drawer slid over 10 frames, and Site settings went in and out in a single frame each, as Sites does. One frame after Esc, the page pane is empty before the page returns. Sites does exactly the same (55 frames, `Ctrl+Shift+O`, `Esc`), so this is older behavior both screens share, not something this sitting added.
+
+#### Found and fixed during the check
+
+- **The chosen model could be out of view.** The model list is a 92-point box, and OpenCode lists many models. The chosen one (`openai/gpt-6.1-terra-fast`, the bench's suggestion) sat below the visible rows with nothing to show it was chosen. `SettingsState::reveal_model` now scrolls the list so the chosen row is in the middle when Settings opens and whenever the list or the choice changes from the main window. A headless test with 20 models and the 16th chosen fails without it.
+- **The no-key status line repeated itself.** `No Jev key` · `Add a Jev key in Settings.` · `[Settings]` gave the fix twice. The sentence now reads `Parts not suggested`.
+- **`app/scripts/clean-test.sh`** now also restores `sites/app-slice/hugo.toml` and `pages/_index.md`, which Site settings rewrites (section M).
+
+- **Site settings stopped the page following the writing (David, 2026-11-28).** Both fields saved on every keystroke, so typing an Address rewrote `hugo.toml` once per character. Each write makes Hugo 0.169 reload its whole config. When writes keep arriving during a reload, Hugo starts the next reload and never finishes it, and from then on it rebuilds nothing. The server kept writing `content/`, but the page stayed as it was until the site's process restarted. David's `site.log` shows reload #10 done and #11 started at 18:17:10 with nothing after. Reproduced without the app: eleven `hugo.toml` writes 180 ms apart left reload #2 unfinished and new content unserved. Two or three writes 0.5–3 s apart are fine. Site settings is now a form (David: nothing is written without a confirm). `Cancel` and `Save` appear once a row differs from disk, and only Save, Return or Ctrl+S write. Esc with edits does what Cancel does, and leaving drops unsaved edits. The Site settings test types the Address a key at a time and checks that nothing is written while typing, on Cancel, on Esc with edits, or on leaving with edits, and that Save writes only the two lines. It fails if leaving saves again. In the release app on Xvfb, typing `dumbbunn.io`, then Return, gave one reload, and the next word typed in the post reached the page.
+
+#### Still unseen
+
+- Keyboard focus in the Settings window under a real window manager. Xvfb has no window manager, so a click does not focus the window and typing went to the main window until focus was given explicitly. Hyprland gives focus on click (M9).
+- A Hugo that has stopped rebuilding is not noticed or restarted by the server. Avoiding write bursts is the fix here, but a theme or catalog change that writes config often could hit the same stall.
+- `System` following a real light or dark switch through the XDG portal (M3), and the native folder chooser for New sites in (M13).
+- `Set outside the app` and `No Jev key` drawn natively. Both are covered by headless tests only (M15, M20).
+- A key typed in Settings reaching Jev (M21, M22: David's alone, since they need a real key).
+- macOS: the native titlebar on the Settings window, and the system appearance.

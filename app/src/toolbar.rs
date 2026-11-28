@@ -180,7 +180,7 @@ pub enum Shortcut {
     Drawer,
     Save,
     Themes,
-    ThemesComma,
+    Settings,
     ReloadPage,
     PostDetails,
     NewPost,
@@ -204,7 +204,7 @@ pub const SHORTCUTS: &[(Shortcut, char, bool, bool)] = &[
     (Shortcut::Drawer, 'o', false, false),
     (Shortcut::Save, 's', false, false),
     (Shortcut::Themes, 't', false, false),
-    (Shortcut::ThemesComma, ',', false, false),
+    (Shortcut::Settings, ',', false, false),
     (Shortcut::ReloadPage, 'r', true, false),
     (Shortcut::PostDetails, 'i', true, false),
     (Shortcut::NewPost, 'n', false, false),
@@ -574,8 +574,12 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             crate::state::save(s);
             true
         }
-        Some(Shortcut::Themes | Shortcut::ThemesComma) if s.split > 0.0 => {
+        Some(Shortcut::Themes) if s.split > 0.0 && !s.sites.open && !s.site_settings.open => {
             crate::look::open_themes(s, tx);
+            true
+        }
+        Some(Shortcut::Settings) => {
+            crate::state::open_settings(s);
             true
         }
         Some(Shortcut::ReloadPage) if s.page_life.stopped => {
@@ -600,7 +604,6 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Some(
             Shortcut::Themes
-            | Shortcut::ThemesComma
             | Shortcut::ReloadPage
             | Shortcut::PostDetails
             | Shortcut::WritingZoomOut

@@ -464,6 +464,41 @@ Start the release build natively on `sites/app-slice` (stub, no Jev key needed):
 
 **After section L, put the site back:** close the app, press `Ctrl+0` / `Ctrl+Alt+0` (or remove the temporary `XDG_CONFIG_HOME`), and run `app/scripts/clean-test.sh`.
 
+## M. The shell, sitting 8: Settings, a site's settings and the drawer's foot (branch `shell-2`)
+
+Build the release app (`cargo build --release --manifest-path app/Cargo.toml`), make a fresh config (`TMP_CFG=$(mktemp -d)`), and start `XDG_CONFIG_HOME="$TMP_CFG" app/target/release/rubric-app sites/app-slice/pages/posts/long.md` (the stub; no key needed) unless a row says otherwise. **M20–M22** need `--live` and start from a stopped site: `bun src/cli.ts stop sites/app-slice` first. **M21 and M22 use your real Jev key and are yours alone.**
+
+| # | Do | Expect |
+|---|---|---|
+| M1 | Press `Ctrl+,` | A separate Settings window opens: App theme (System, Paper, Ink, Sepia, Fjord), Markdown, Drafting tool, Model, Effort, Jev key `Not set`, New sites in `~/Sites`. |
+| M2 | Click `Ink` | Both windows turn Ink at once. |
+| M3 | Click `System`, then switch Omarchy between a light and a dark theme | The app follows the system: light gives Paper, dark gives Ink. |
+| M4 | Click `Plain` under Markdown | Headings drop to the writing's size and weight, with their marks in ink. `Styled` brings the sizes back. |
+| M5 | Click `OpenCode` | The model list changes to OpenCode's models, with one checked and scrolled into view. |
+| M6 | Pick another model and `Medium`, close Settings, then press Tab on a `::: new: a brass clock` line | The draft entry's chip names that model and `medium`. Press Esc without drafting. |
+| M7 | Press `Esc` in Settings | Settings closes and the main window keeps working. |
+| M8 | Press `Ctrl+T` | The quick theme list still opens. |
+| M9 | In Settings, click Jev key `Change…`, type `test_1234567890_abcd`, press `Return` | The row shows `test••••••••abcd` with `Show`, `Change…`, `Remove…`. `stat -c %a "$TMP_CFG/rubric/jev.key"` prints `600`. |
+| M10 | Click `Show`, then `Hide` | The whole key shows, then masks again. |
+| M11 | Click `Remove…`, then `Keep` | A confirmation opens with `Keep` focused. After `Keep`, the key stays. |
+| M12 | Click `Remove…`, then `Remove key` | The row reads `Not set` and `$TMP_CFG/rubric/jev.key` is gone. |
+| M13 | Click New sites in `Change…` and pick a folder | The native folder chooser opens and the row shows the folder. `+ New site` on Sites (`Ctrl+Shift+O`) starts there. |
+| M14 | Close the app (`Ctrl+W`) and start it again with the same `TMP_CFG` | Theme, Markdown, drafter and New sites in come back as set. |
+| M15 | Close the app and start it with `TYPESAFE_API_KEY=anything` before the command, then open Settings | Jev key reads `Set outside the app`, with `Change…` only. |
+| M16 | Press `Ctrl+O` | The drawer's foot is a hairline and one row, `Site settings`. |
+| M17 | Click `Site settings` | A full-window screen with Name and Address (`baseURL` without `https://`), and `‹ The long walk` with `Esc` at the top left. No buttons until something changes. |
+| M18 | Type in Address | `Cancel` and `Save` appear. `git diff sites/app-slice` shows nothing yet. |
+| M18a | Click `Cancel` | Address goes back and the buttons go. Nothing is written. |
+| M18b | Type in Address again, then press `Esc` | Address goes back and the screen stays. A second `Esc` returns to the post. Nothing is written. |
+| M18c | Change Name and Address, then click `Save` (or press `Return`) | The buttons go. `git diff sites/app-slice` shows only `title` and `baseURL` changed in `hugo.toml`, plus the home page's `title:`. |
+| M18d | Press `Esc`, then type a word in the post | The page header shows the new name, and the word appears on the page within a second. |
+| M19 | Open Settings, then press `Ctrl+W` in the main window | Both windows close and the app exits. |
+| M20 | With no `jev.key`, start `TYPESAFE_API_KEY= XDG_CONFIG_HOME="$TMP_CFG" app/target/release/rubric-app --live sites/app-slice/pages/posts/long.md`, then type `::: a quote from the walk` | The status line reads `No Jev key` with `Settings`. Clicking it opens Settings. No call to Jev is made. |
+| M21 | **David only, real key:** in that same run, Jev key `Change…`, paste your key, `Return` | The row shows its first and last four characters. |
+| M22 | **David only, real key:** type a new line `::: a pull quote about the rain` | Jev's pick appears as ghost text without a restart: the server read the key from `jev.key`. |
+
+**After section M:** close the app, `bun src/cli.ts stop sites/app-slice`, remove `$TMP_CFG` (it holds your key after M21), and run `app/scripts/clean-test.sh`.
+
 ## Notes
 App starts well
 A2 - so there is a bit of a delay in the typing, and if we can get it instant or as close to that woudl be a priority.
@@ -654,3 +689,7 @@ L9 - i am not sure what "whole" means, but the view on page is not representativ
 I am skipping L10 because it is def not representative of what should be shown, so seeing paragraphs wont help
 
 I think view / zoom for the page needs to be reworked. 
+
+## L Notes fix
+
+I think we have to still work on view of the page, there are issues with it, the way it looks, the differences between in the app and in the borwser itself, the way zoom out feels etc. I think this will have to be done later, in its own slice. For now i will commit.

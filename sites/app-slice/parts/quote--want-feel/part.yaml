@@ -1,0 +1,24 @@
+name: quote--want-feel
+group: Writing
+description: i want to feel like this came from my grandma imagine a way to make it seem like my grandma said it
+children: true
+body: |
+  The words, as they were said or written.
+settings:
+  size:
+    type: choice
+    default: normal
+    values:
+      normal: the same size as the prose
+      large: noticeably larger than the prose, a pull quote
+    already:
+      large:
+        text: bigger
+  align:
+    type: choice
+    default: left
+    values:
+      left: aligned with the prose
+      center: centered on the page
+  cite:
+    type: text

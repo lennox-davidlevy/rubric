@@ -102,6 +102,9 @@ pub fn field_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
 /// Window-wide key handler (`AppSpec::on_key`): handles Sites, the open drawer, open panels, and window
 /// shortcuts even when the writing pane is hidden (page-only view) and no field has focus.
 pub fn window_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if crate::settings::site_settings_key(s, ev, tx) {
+        return true;
+    }
     if crate::sites::key(s, ev, tx) {
         return true;
     }
@@ -126,6 +129,9 @@ pub fn window_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
 /// or Down at the title's end moves the caret to the writing's start; never inserts a line break.
 pub fn title_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     crate::trace::say(|| format!("key    title  {:?} {:?}", ev.key, ev.mods));
+    if crate::settings::site_settings_key(s, ev, tx) {
+        return true;
+    }
     if crate::sites::key(s, ev, tx) {
         return true;
     }
@@ -168,6 +174,9 @@ pub fn title_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
 /// always consumed, so focus never leaves the writing.
 pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     crate::trace::say(|| format!("key    editor {:?} {:?}", ev.key, ev.mods));
+    if crate::settings::site_settings_key(s, ev, tx) {
+        return true;
+    }
     if crate::sites::key(s, ev, tx) {
         return true;
     }

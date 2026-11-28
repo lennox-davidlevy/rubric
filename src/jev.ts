@@ -6,6 +6,8 @@
 // used"), and the writing path wants one fast attempt, not retries. The SDK's
 // types are still used for the questions and answers.
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   buildQuestions, buildState, detailQuestions, SHOWN, shownQuestion, THEME_CHOICE, themeQuestion, traitQuestions, TRAITS, lookQuestions, MODEL, PART, partQuestion, refineQuestions, refineState, resolve, resolveRefine,
   type Answers, type Catalog, type PageKind, type Question, type Refined, type Resolution,
@@ -13,6 +15,29 @@ import {
 
 const ENDPOINT = "https://api.typesafe.ai/v1/systemone";
 const TIMEOUT_MS = 10_000;
+
+// Where the app keeps a Jev key written in Settings: `$XDG_CONFIG_HOME/rubric/jev.key`
+// (or `~/.config/rubric/jev.key`).
+export function jevKeyPath(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const xdg = env.XDG_CONFIG_HOME?.trim();
+  const base = xdg || (env.HOME ? join(env.HOME, ".config") : undefined);
+  return base ? join(base, "rubric", "jev.key") : undefined;
+}
+
+// The Jev key for a request: `TYPESAFE_API_KEY` from the environment first, as before,
+// otherwise the app's key file, read fresh so a change in Settings takes effect at once.
+export function resolveJevKey(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const fromEnv = env.TYPESAFE_API_KEY?.trim();
+  if (fromEnv) return fromEnv;
+  const path = jevKeyPath(env);
+  if (!path) return undefined;
+  try {
+    const fromFile = readFileSync(path, "utf8").trim();
+    return fromFile || undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 type Request = { model: string; state: unknown; questions: Record<string, Question>; assets?: Record<string, { type: "image"; format: "png"; data_base64: string }> };
 
@@ -85,7 +110,7 @@ async function call(request: Request, key: string): Promise<Called> {
 // settings, so both requests stay small whatever the catalog's size. The
 // resolver reads the same answers either way.
 export async function ask(
-  catalog: Catalog, directive: string, page: PageKind, key = process.env.TYPESAFE_API_KEY, steps: 1 | 2 = 1,
+  catalog: Catalog, directive: string, page: PageKind, key = resolveJevKey(), steps: 1 | 2 = 1,
 ): Promise<Asked> {
   const state = buildState(directive, page);
   const request: Request = { model: MODEL, state, questions: steps === 1 ? buildQuestions(catalog) : partQuestion(catalog) };
@@ -131,7 +156,7 @@ export interface Refining {
 // The second pass: words after a pinned part's ":", asked only about that
 // part's settings, in one small request.
 export async function refine(
-  catalog: Catalog, part: string, words: string, page: PageKind, key = process.env.TYPESAFE_API_KEY,
+  catalog: Catalog, part: string, words: string, page: PageKind, key = resolveJevKey(),
 ): Promise<Refining> {
   const request: Request = {
     model: MODEL,
@@ -152,7 +177,7 @@ export async function refine(
 // the editor's list in order. One small request; a failure is thrown, and
 // the list is shown in its own order.
 export async function rankThemes(
-  themes: { name: string; description: string }[], words: string, key = process.env.TYPESAFE_API_KEY,
+  themes: { name: string; description: string }[], words: string, key = resolveJevKey(),
 ): Promise<{ order: Record<string, number>; request: Request; response?: unknown; model?: string; ms: number }> {
   const request: Request = { model: MODEL, state: buildState(words, "site"), questions: themeQuestion(themes) };
   if (!key) throw new Error("could not reach Jev: TYPESAFE_API_KEY is not set");
@@ -167,7 +192,7 @@ export async function rankThemes(
 // two places. One small request beside the draft; a failure is thrown, and
 // the draft's record goes without.
 export async function traits(
-  words: string, key = process.env.TYPESAFE_API_KEY,
+  words: string, key = resolveJevKey(),
 ): Promise<{ traits: Record<string, number>; request: Request; response?: unknown; model?: string; ms: number }> {
   const request: Request = { model: MODEL, state: { request: words }, questions: traitQuestions() };
   if (!key) throw new Error("could not reach Jev: TYPESAFE_API_KEY is not set");
@@ -184,7 +209,7 @@ export async function traits(
 
 // How likely a PNG of a drafted part shows the thing named, for the bench.
 // Jev takes pictures 280 to 1568 pixels a side. A failure is thrown.
-export async function shown(png: Uint8Array, thing: string, key = process.env.TYPESAFE_API_KEY): Promise<number> {
+export async function shown(png: Uint8Array, thing: string, key = resolveJevKey()): Promise<number> {
   const request: Request = {
     model: MODEL, state: { picture: "part-picture" }, questions: shownQuestion(thing),
     assets: { "part-picture": { type: "image", format: "png", data_base64: Buffer.from(png).toString("base64") } },
@@ -200,7 +225,7 @@ export async function shown(png: Uint8Array, thing: string, key = process.env.TY
 // Any questions about any state, answered as they come: for probes trying
 // questions before they join questions.ts. A failure is thrown.
 export async function askRaw(
-  state: unknown, questions: Record<string, Question>, key = process.env.TYPESAFE_API_KEY,
+  state: unknown, questions: Record<string, Question>, key = resolveJevKey(),
 ): Promise<{ answers: Answers; request: Request; response: unknown; model: string; ms: number }> {
   const request: Request = { model: MODEL, state, questions };
   if (!key) throw new Error("could not reach Jev: TYPESAFE_API_KEY is not set");

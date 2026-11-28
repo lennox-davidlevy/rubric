@@ -13,12 +13,9 @@ pub const THEMES: &str = "themes";
 pub const MODE: &str = "mode";
 const WIDTH: f32 = 250.0;
 
-/// The key that opens and closes the list of themes: Cmd+T or Cmd+, (Ctrl off the Mac).
+/// The key that opens and closes the list of themes: Cmd+T (Ctrl+T off the Mac).
 pub fn themes_key(ev: &KeyEvent) -> bool {
-    matches!(
-        crate::toolbar::shortcut(ev),
-        Some(crate::toolbar::Shortcut::Themes | crate::toolbar::Shortcut::ThemesComma)
-    )
+    matches!(crate::toolbar::shortcut(ev), Some(crate::toolbar::Shortcut::Themes))
 }
 
 /// Opens the list with the theme drawn now under the focus.
@@ -45,7 +42,7 @@ pub fn show_themes(s: &mut State) {
     let mut p = Panel::new(THEMES, "Themes", WIDTH, rows.collect()).as_list();
     p.wraps = true;
     p.focus(&s.look.name);
-    s.theme_before = Some((s.look.name.clone(), s.look.mode));
+    s.theme_before = Some((s.look.name.clone(), s.look.mode, s.look.follow_system));
     s.panels = vec![p];
 }
 
@@ -245,7 +242,7 @@ pub fn typed_on_field(s: &mut State, tx: &mut Tx) -> bool {
 fn follow(s: &mut State, was_field: bool, tx: &mut Tx) {
     if was_field && !(s.field_live && on_field(s)) {
         s.field_live = false;
-        if !s.drawer.open && !s.sites.open {
+        if !s.drawer.open && !s.sites.open && !s.site_settings.open {
             tx.focus("editor", false);
         }
     }
@@ -297,6 +294,7 @@ fn themes(s: &mut State, taken: Taken) {
             mark_modes(s);
         }
         Taken::Chose(name) => {
+            s.look.follow_system = false;
             state::show_theme(s, &name);
             // Kept with the mode it is drawn in.
             if let Some(m) = s.look.themes.iter().find(|e| e.name == name).and_then(|e| e.only()) {
@@ -307,6 +305,7 @@ fn themes(s: &mut State, taken: Taken) {
             }
             s.theme_before = None;
             s.panels.clear();
+            state::sync_settings(s);
         }
         Taken::Closed | Taken::Passed => restore(s),
         _ => {}
@@ -330,7 +329,8 @@ fn mark_modes(s: &mut State) {
 
 /// The theme list closed without a choice: the theme before it comes back.
 fn restore(s: &mut State) {
-    if let Some((name, mode)) = s.theme_before.take() {
+    if let Some((name, mode, follow_system)) = s.theme_before.take() {
+        s.look.follow_system = follow_system;
         s.look.mode = mode;
         state::show_theme(s, &name);
     }
@@ -426,7 +426,7 @@ pub fn pressed(s: &mut State, depth: usize, i: usize, segment: Option<usize>, tx
 /// After a press in a panel the keys go where they would after a key: the field that has them,
 /// or the writing.
 fn keys_home(s: &State, tx: &mut Tx) {
-    if !s.field_live && !s.drawer.open && !s.sites.open && s.split > 0.0 {
+    if !s.field_live && !s.drawer.open && !s.sites.open && !s.site_settings.open && s.split > 0.0 {
         tx.focus("editor", false);
     }
 }

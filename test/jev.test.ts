@@ -2,7 +2,7 @@
 // answers. Tests assert outcomes, never exact probabilities.
 
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -303,5 +303,71 @@ describe("atPlace", () => {
     expect(Object.keys(atPlace(u, "site").parts)).toContain("header");
     expect(Object.keys(atPlace(u, "site").parts)).not.toContain("quote");
     expect(Object.keys(atPlace(u, "writing").parts)).not.toContain("header");
+  });
+});
+
+describe("Jev key resolution", () => {
+  test("prefers TYPESAFE_API_KEY over jev.key, falls back to jev.key, re-reads changes, and gives no-key error when neither exists", async () => {
+    const { ask, jevKeyPath, resolveJevKey } = await import("../src/jev.ts");
+    const dir = mkdtempSync(join(tmpdir(), "rubric-jev-key-"));
+    const prevKey = process.env.TYPESAFE_API_KEY;
+    const prevXdg = process.env.XDG_CONFIG_HOME;
+    const realFetch = globalThis.fetch;
+    const auths: string[] = [];
+    globalThis.fetch = (async (_url: string, init: { headers?: Record<string, string>; body: string }) => {
+      auths.push(init.headers?.authorization ?? "");
+      const ids = Object.keys(JSON.parse(init.body).questions);
+      return new Response(JSON.stringify({
+        model: "jev-1.14.0",
+        answers: Object.fromEntries(ids.map((id) => [id, id === PART
+          ? { type: "choice", probabilities: { quote: 0.9, callout: 0.06, section: 0.04 } }
+          : { type: "noul", noul: 0.9 }])),
+      }));
+    }) as unknown as typeof fetch;
+    try {
+      process.env.XDG_CONFIG_HOME = dir;
+      delete process.env.TYPESAFE_API_KEY;
+
+      // Neither env nor file: existing no-key error, zero fetch calls.
+      expect(jevKeyPath()).toBe(join(dir, "rubric", "jev.key"));
+      expect(resolveJevKey()).toBeUndefined();
+      const missing = await ask(catalog, "a quote", "post");
+      expect(missing.resolution).toEqual({ outcome: "error", message: "could not reach Jev: TYPESAFE_API_KEY is not set" });
+      expect(auths).toEqual([]);
+
+      // File alone: reads key from $XDG_CONFIG_HOME/rubric/jev.key.
+      mkdirSync(join(dir, "rubric"), { recursive: true });
+      const keyFile = join(dir, "rubric", "jev.key");
+      writeFileSync(keyFile, "jev_file_first_1111\n", { mode: 0o600 });
+      expect(resolveJevKey()).toBe("jev_file_first_1111");
+      await ask(catalog, "a quote", "post");
+      expect(auths[auths.length - 1]).toBe("Bearer jev_file_first_1111");
+
+      // Re-reads when file changes on disk.
+      writeFileSync(keyFile, "jev_file_second_2222\n", { mode: 0o600 });
+      expect(resolveJevKey()).toBe("jev_file_second_2222");
+      await ask(catalog, "a quote", "post");
+      expect(auths[auths.length - 1]).toBe("Bearer jev_file_second_2222");
+
+      // Environment takes precedence over the file.
+      process.env.TYPESAFE_API_KEY = "jev_env_override_9999";
+      expect(resolveJevKey()).toBe("jev_env_override_9999");
+      await ask(catalog, "a quote", "post");
+      expect(auths[auths.length - 1]).toBe("Bearer jev_env_override_9999");
+
+      // Deleting the key file after clearing env returns the no-key error again.
+      delete process.env.TYPESAFE_API_KEY;
+      rmSync(keyFile);
+      expect(resolveJevKey()).toBeUndefined();
+      const removed = await ask(catalog, "a quote", "post");
+      expect(removed.resolution).toEqual({ outcome: "error", message: "could not reach Jev: TYPESAFE_API_KEY is not set" });
+    } finally {
+      globalThis.fetch = realFetch;
+      if (prevKey === undefined) delete process.env.TYPESAFE_API_KEY;
+      else process.env.TYPESAFE_API_KEY = prevKey;
+      if (prevXdg === undefined) delete process.env.XDG_CONFIG_HOME;
+      else process.env.XDG_CONFIG_HOME = prevXdg;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

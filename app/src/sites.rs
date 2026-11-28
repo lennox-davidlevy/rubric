@@ -837,6 +837,7 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     tx.color_motion(Spring::NONE);
     crate::look::close_panels(s);
     crate::drawer::close_no_focus(s, tx);
+    s.site_settings.open = false;
     s.view_slide.set(None);
     let cfg = s.sites.config_dir.clone();
     s.sites.list = load_list(cfg.as_deref());
@@ -1368,7 +1369,7 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if let Some(sc) = crate::toolbar::shortcut(ev) {
         use crate::toolbar::Shortcut;
         return match sc {
-            Shortcut::CloseWindow => crate::toolbar::key(s, ev, tx),
+            Shortcut::CloseWindow | Shortcut::Settings => crate::toolbar::key(s, ev, tx),
             Shortcut::Sites => {
                 close(s, tx);
                 true

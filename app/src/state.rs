@@ -250,6 +250,8 @@ pub struct State {
     pub choice: Option<(String, draft::Choice)>,
     /// Each `new:` line's status, from the server's diagnostics: line, status.
     pub drafts: Vec<(u32, draft::Status)>,
+    /// `jev-error` diagnostics from the server: `(body_line, message)`.
+    pub jev_errors: Vec<(u32, String)>,
     /// Something that just happened, said at the bottom of the writing until the time in ms.
     pub flash: Option<(draft::Said, u64)>,
     /// The time the status line counts from, in ms; set by what changes it and by the ticker.
@@ -329,8 +331,36 @@ pub struct State {
     pub page_zoom_sent: std::cell::Cell<f64>,
     /// What to say once the server has answered a request, by its id: a label and a fact.
     pub said_on: HashMap<i64, (String, String)>,
-    /// The theme and mode drawn when the list of themes opened, to go back to.
-    pub theme_before: Option<(String, crate::theme::Mode)>,
+    /// The theme, mode, and follow-system state drawn when the list of themes opened, to go back to.
+    pub theme_before: Option<(String, crate::theme::Mode, bool)>,
+    /// Markdown styling in the writing pane (`Styled` or `Plain`), persisted in `app.json`.
+    pub markdown_mode: crate::markdown::MarkdownMode,
+    /// Last system light/dark flag observed from Rune (`Cx::system_dark()`).
+    pub system_dark: bool,
+    /// Full-window Site settings screen state (sitting 8).
+    pub site_settings: crate::settings::SiteSettings,
+    /// Cached drafting tools `(name, installed)` from `rubric/harnesses` for Settings.
+    pub settings_tools: Vec<(String, bool)>,
+    /// Active/saved drafter preference for Settings and server initialization.
+    pub settings_drafter: crate::settings::SavedDrafter,
+    /// Whether `settings_drafter` was loaded from `app.json` (sent to server on connect).
+    pub has_saved_drafter: bool,
+    /// Cached model list from `rubric/drafter` for Settings.
+    pub settings_models: Vec<String>,
+    /// Cached effort list from `rubric/drafter` for Settings.
+    pub settings_efforts: Vec<String>,
+    /// Error from `rubric/drafter`, if any.
+    pub settings_drafter_error: Option<String>,
+    /// In-flight `rubric/harnesses` request id for Settings.
+    pub settings_harnesses_req: Option<i64>,
+    /// In-flight `rubric/drafter` request id for Settings and whether to auto-apply via `setDrafter`.
+    pub settings_drafter_req: Option<(i64, bool)>,
+    /// In-flight `rubric/setDrafter` request id for Settings.
+    pub settings_set_drafter_req: Option<i64>,
+    /// Hook run when opening Settings (`Ctrl+,`).
+    pub on_open_settings: Option<Box<dyn Fn(&State)>>,
+    /// Hook run when pushing updated state (theme, drafter list) to an open Settings window.
+    pub on_sync_settings: Option<Box<dyn Fn(&State)>>,
     /// The page's process over the run: media off, restarted, stopped.
     pub page_life: crate::page::Life,
     /// Whether the page currently holds keyboard input (after a press inside it, until the next
@@ -435,9 +465,9 @@ impl State {
             drawer: crate::drawer::Drawer::default(), switched: std::cell::Cell::new(None),
             page: None, width: 0.0,
             bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_url: None, page_path: None, ghost: None, asked: None, height: 0.0,
-            view: None, choice: None, drafts: Vec::new(), flash: None, now_ms: draft::now_ms(),
+            view: None, choice: None, drafts: Vec::new(), jev_errors: Vec::new(), flash: None, now_ms: draft::now_ms(),
             pending: HashMap::new(), looked: std::cell::Cell::new(None), looked_sent: None, looked_server_ms: 0.0, sent_at: HashMap::new(), ticker: None, look, title, pane: [0.0; 4],
-            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, setting: false, insert: None, drafter: None, focus_field: false, focus_editor: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), said_on: HashMap::new(), theme_before: None, page_life: crate::page::Life::default(), page_has_keys: false,
+            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, setting: false, insert: None, drafter: None, focus_field: false, focus_editor: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: vec![("claude".into(), true), ("opencode".into(), true)], settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
             view_btn_rect: [0.0; 4], toolbar_hover: None,
             current_site, site_gen: 0, sites: crate::sites::Sites::default(), cover_fallback: false, on_switch_site: None,
         };
@@ -493,6 +523,122 @@ pub fn load_saved_zooms(s: &mut State, config: Option<&std::path::Path>) {
         s.page_zoom = p;
     }
     s.page_width = crate::toolbar::PageWidth::Desktop;
+}
+
+/// Loads saved app settings (`markdown`, `newSitesIn`, `drafter`) from `<config>/app.json`.
+pub fn load_saved_settings(s: &mut State, config: Option<&std::path::Path>) {
+    let Some(dir) = config else { return };
+    let cfg = crate::settings::load_app_settings(dir);
+    s.markdown_mode = cfg.markdown;
+    s.sites.default_parent = cfg.new_sites_in;
+    if let Some(d) = cfg.drafter {
+        s.settings_drafter = d;
+        s.has_saved_drafter = true;
+    }
+    s.spans = spans(s);
+}
+
+/// Applies the OS light/dark appearance when `System` app theme is active.
+pub fn apply_system_dark(s: &mut State, dark: bool) {
+    s.system_dark = dark;
+    if s.look.apply_system_dark(dark) {
+        s.spans = spans(s);
+        sync_settings(s);
+    }
+}
+
+/// Applies a theme choice from the Settings window.
+pub fn apply_theme_choice(s: &mut State, choice: crate::settings::ThemeChoice) {
+    match choice {
+        crate::settings::ThemeChoice::System => s.look.set_system(s.system_dark),
+        crate::settings::ThemeChoice::Named(name) => {
+            s.look.set_named(&name);
+        }
+    }
+    s.spans = spans(s);
+}
+
+/// Applies a Markdown display mode (`Styled` or `Plain`) from the Settings window.
+pub fn set_markdown_mode(s: &mut State, mode: crate::markdown::MarkdownMode) {
+    if s.markdown_mode == mode {
+        return;
+    }
+    s.markdown_mode = mode;
+    s.spans = spans(s);
+}
+
+/// Builds a snapshot of main-window state for the Settings window.
+pub fn settings_snapshot(s: &State) -> crate::settings::Snapshot {
+    crate::settings::Snapshot {
+        look: s.look.clone(),
+        markdown: s.markdown_mode,
+        new_sites_in: s.sites.default_parent.clone(),
+        config_dir: s.look.config.clone(),
+        has_server: s.client.is_some(),
+        tools: s.settings_tools.clone(),
+        harness: s.settings_drafter.harness.clone(),
+        model: s.settings_drafter.model.clone(),
+        effort: s.settings_drafter.effort.clone(),
+        models: s.settings_models.clone(),
+        efforts: s.settings_efforts.clone(),
+        drafter_error: s.settings_drafter_error.clone(),
+    }
+}
+
+/// Pushes current state to an open Settings window, if wired.
+pub fn sync_settings(s: &State) {
+    if let Some(cb) = &s.on_sync_settings {
+        cb(s);
+    }
+}
+
+/// Opens Settings (`Ctrl+,`), querying `rubric/harnesses` and `rubric/drafter` if connected.
+pub fn open_settings(s: &mut State) {
+    if s.client.is_some() {
+        s.settings_harnesses_req = request(s, "rubric/harnesses", json!({}));
+        let mut p = json!({ "harness": s.settings_drafter.harness });
+        if let Some(m) = &s.settings_drafter.model {
+            p["model"] = json!(m);
+        }
+        s.settings_drafter_req = request(s, "rubric/drafter", p).map(|id| (id, false));
+    }
+    if let Some(cb) = &s.on_open_settings {
+        cb(s);
+    }
+}
+
+/// Asks the server for a drafting tool's models and efforts (and optionally applies the tool's
+/// suggested/first model via `rubric/setDrafter` when switching tools).
+pub fn query_settings_drafter(s: &mut State, harness: String, model: Option<String>, auto_apply: bool) {
+    s.settings_drafter.harness = harness.clone();
+    if auto_apply {
+        s.settings_drafter.model = None;
+    } else if let Some(m) = &model {
+        s.settings_drafter.model = Some(m.clone());
+    }
+    s.settings_drafter_error = None;
+    let mut p = json!({ "harness": harness });
+    if let Some(m) = model {
+        p["model"] = json!(m);
+    }
+    s.settings_drafter_req = request(s, "rubric/drafter", p).map(|id| (id, auto_apply));
+}
+
+/// Persists the chosen drafter to `app.json` and sends `rubric/setDrafter` to the server.
+pub fn apply_settings_drafter(s: &mut State, harness: String, model: Option<String>, effort: Option<String>) {
+    s.settings_drafter = crate::settings::SavedDrafter { harness: harness.clone(), model: model.clone(), effort: effort.clone() };
+    s.has_saved_drafter = true;
+    if let Some(cfg) = &s.look.config {
+        let _ = crate::settings::save_drafter(cfg, &s.settings_drafter);
+    }
+    let mut p = json!({ "harness": harness });
+    if let Some(m) = model {
+        p["model"] = json!(m);
+    }
+    if let Some(e) = effort {
+        p["effort"] = json!(e);
+    }
+    s.settings_set_drafter_req = request(s, "rubric/setDrafter", p);
 }
 
 /// The full file text: front matter (if present) joined with the body in `s.edit`.
@@ -577,6 +723,7 @@ pub fn open_document(s: &mut State, path: PathBuf, text: String) {
     s.view = None;
     s.choice = None;
     s.drafts.clear();
+    s.jev_errors.clear();
     s.flash = None;
     s.pending.clear();
     s.looked.set(None);
@@ -834,10 +981,10 @@ pub fn marks(p: &crate::theme::Palette) -> markdown::Theme {
 }
 
 /// The Markdown styles for the text as it is, scaled to `s.writing_zoom`, the `new:` lines by
-/// their drafts.
+/// their drafts, honoring `s.markdown_mode` (`Styled` or `Plain`).
 pub fn spans(s: &State) -> Vec<Span> {
     let tones: Vec<(u32, draft::Tone)> = s.drafts.iter().map(|(l, st)| (*l, st.tone())).collect();
-    markdown::spans_at(&s.edit.text, &marks(&s.look.palette), &tones, s.writing_scale())
+    markdown::spans_with_mode(&s.edit.text, &marks(&s.look.palette), &tones, s.writing_scale(), s.markdown_mode)
 }
 
 /// Sets writing zoom to `pct` (must be in `WRITING_STEPS`), updates spans, invalidates cached
@@ -1224,7 +1371,7 @@ fn marks_sig(marks: &[draft::Mark]) -> u64 {
 pub fn follow_up(s: &mut State, tx: &mut Tx) {
     if std::mem::take(&mut s.focus_field) {
         crate::look::give_field(s, tx);
-    } else if std::mem::take(&mut s.focus_editor) && s.split > 0.0 && !s.drawer.open && !s.sites.open {
+    } else if std::mem::take(&mut s.focus_editor) && s.split > 0.0 && !s.drawer.open && !s.sites.open && !s.site_settings.open {
         tx.focus("editor", false);
     }
     schedule_save(s, tx);
@@ -1284,6 +1431,18 @@ pub fn showing(s: &State) -> Option<&ghost::Ghost> {
 /// started on a site folder), and say where the caret is.
 pub fn connected(s: &mut State, client: crate::lsp::Client) {
     s.client = Some(client);
+    if s.has_saved_drafter {
+        let d = s.settings_drafter.clone();
+        let mut p = json!({ "harness": d.harness });
+        if let Some(m) = d.model {
+            p["model"] = json!(m);
+        }
+        if let Some(e) = d.effort {
+            p["effort"] = json!(e);
+        }
+        s.settings_set_drafter_req = request(s, "rubric/setDrafter", p);
+    }
+    sync_settings(s);
     if s.waiting_for_page {
         s.pages_req = request(s, "rubric/pages", json!({}));
         return;
@@ -1308,6 +1467,87 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
         // Only the answer to the last question, for the version and line it was asked about.
         Incoming::Response { id, result } => {
             let shift = s.req_shift.remove(&id).unwrap_or_else(|| line_shift(s));
+            if s.settings_harnesses_req == Some(id) {
+                s.settings_harnesses_req = None;
+                if let Ok(v) = result
+                    && let Some(arr) = v.as_array()
+                {
+                    s.settings_tools = arr.iter().filter_map(|item| {
+                        let name = item.get("name")?.as_str()?.to_string();
+                        let installed = item.get("version").is_some_and(|ver| !ver.is_null());
+                        Some((name, installed))
+                    }).collect();
+                    sync_settings(s);
+                }
+                return false;
+            }
+            if let Some((req_id, auto_apply)) = s.settings_drafter_req
+                && req_id == id
+            {
+                s.settings_drafter_req = None;
+                if let Ok(v) = result {
+                    let list = |k: &str| {
+                        v.get(k)
+                            .and_then(serde_json::Value::as_array)
+                            .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect::<Vec<_>>())
+                            .unwrap_or_default()
+                    };
+                    let text = |k: &str| v.get(k).and_then(serde_json::Value::as_str).map(str::to_string);
+                    s.settings_models = list("models");
+                    s.settings_efforts = list("efforts");
+                    s.settings_drafter_error = text("error");
+                    if let Some(short) = text("short") {
+                        s.drafter = Some(short);
+                    }
+                    if auto_apply {
+                        let suggested = text("suggested");
+                        let picked_model = suggested
+                            .filter(|m| s.settings_models.contains(m))
+                            .or_else(|| s.settings_models.first().cloned());
+                        let picked_effort = s.settings_drafter.effort.clone()
+                            .filter(|e| s.settings_efforts.contains(e))
+                            .or_else(|| s.settings_efforts.first().cloned());
+                        s.settings_drafter.model = picked_model.clone();
+                        s.settings_drafter.effort = picked_effort.clone();
+                        let harness = s.settings_drafter.harness.clone();
+                        apply_settings_drafter(s, harness, picked_model, picked_effort);
+                    } else {
+                        if let Some(h) = text("harness") && s.settings_drafter.harness.is_empty() {
+                            s.settings_drafter.harness = h;
+                        }
+                        if s.settings_drafter.model.is_none() {
+                            s.settings_drafter.model = text("model")
+                                .or_else(|| text("suggested"))
+                                .or_else(|| s.settings_models.first().cloned());
+                        }
+                        if s.settings_drafter.effort.is_none()
+                            || (!s.settings_efforts.is_empty()
+                                && !s.settings_drafter.effort.as_ref().is_some_and(|e| s.settings_efforts.contains(e)))
+                        {
+                            s.settings_drafter.effort = text("effort")
+                                .filter(|e| s.settings_efforts.is_empty() || s.settings_efforts.contains(e))
+                                .or_else(|| s.settings_efforts.first().cloned());
+                        }
+                    }
+                    sync_settings(s);
+                }
+                return false;
+            }
+            if s.settings_set_drafter_req == Some(id) {
+                s.settings_set_drafter_req = None;
+                if let Ok(v) = result {
+                    if let Some(short) = v.get("short").and_then(serde_json::Value::as_str) {
+                        s.drafter = Some(short.to_string());
+                    }
+                    if let Some(err) = v.get("error").and_then(serde_json::Value::as_str) {
+                        s.settings_drafter_error = Some(err.to_string());
+                    } else {
+                        s.settings_drafter_error = None;
+                    }
+                    sync_settings(s);
+                }
+                return false;
+            }
             if s.pages_req == Some(id) {
                 s.pages_req = None;
                 match result {
@@ -2072,7 +2312,7 @@ pub fn page_laid_out(s: &mut State, rect: [f32; 4], scale: f32) -> Option<crate:
         return None;
     }
     let px = |v: f32| (v * scale).round();
-    let hidden = s.sites.open || s.split >= 1.0 || rect[2] < 1.0 || rect[3] < 1.0;
+    let hidden = s.sites.open || s.site_settings.open || s.split >= 1.0 || rect[2] < 1.0 || rect[3] < 1.0;
 
     let (b, zoom) = if hidden {
         let (w, h) = s.bounds.get().map_or((1, 1), |(_, _, w, h)| (w.max(1), h.max(1)));
@@ -2179,7 +2419,7 @@ pub fn page_presented(s: &State, rect: [f32; 4], scale: f32) -> Option<crate::pa
 /// when the Sites screen is open or writing-only is active), applies any saved page zoom, and
 /// loads the page's address if the server gave it first.
 pub fn page_attached(s: &mut State, page: crate::page::Page) {
-    if s.sites.open || s.split >= 1.0 {
+    if s.sites.open || s.site_settings.open || s.split >= 1.0 {
         let off_x = s.width.max(1400.0).round() as i32 + 64;
         let off_y = s.height.max(900.0).round() as i32 + 64;
         let (w, h) = s.bounds.get().map_or((1, 1), |(_, _, w, h)| (w.max(1), h.max(1)));

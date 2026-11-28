@@ -858,7 +858,7 @@ fn moving_in_the_theme_list_draws_the_app_in_that_theme_and_esc_goes_back() {
     let dir = config("themes-esc");
     let mut rt = themed(&dir);
     let paper = fill_of(&rt, "writing-pane");
-    cmd(&mut rt, Key::Command(','));
+    cmd(&mut rt, Key::Command('t'));
     assert_eq!(rt.state.panels.len(), 1);
     assert!(rt.find("panel-0").is_some(), "the list is drawn");
     // Ink, which has no light, is passed over.
@@ -951,7 +951,7 @@ fn the_theme_list_wraps() {
 fn a_typed_letter_closes_the_theme_list_restores_the_theme_and_lands_in_the_text() {
     let dir = config("themes-type");
     let mut rt = themed(&dir);
-    cmd(&mut rt, Key::Command(','));
+    cmd(&mut rt, Key::Command('t'));
     press(&mut rt, Key::Down);
     rt.ime(Ime::Commit("x".into()));
     rt.frame(1.0 / 60.0);
@@ -1053,7 +1053,7 @@ fn in_a_narrow_pane_the_second_panel_replaces_the_first_and_its_back_row_goes_ba
 fn a_still_pointer_under_the_theme_list_chooses_nothing() {
     let dir = config("themes-still");
     let mut rt = themed(&dir);
-    cmd(&mut rt, Key::Command(','));
+    cmd(&mut rt, Key::Command('t'));
     for _ in 0..20 {
         rt.frame(1.0 / 60.0);
     }
@@ -1061,7 +1061,7 @@ fn a_still_pointer_under_the_theme_list_chooses_nothing() {
     press(&mut rt, Key::Escape);
     rt.pointer_move(x, y);
     rt.frame(1.0 / 60.0);
-    cmd(&mut rt, Key::Command(','));
+    cmd(&mut rt, Key::Command('t'));
     for _ in 0..20 {
         rt.frame(1.0 / 60.0);
     }
@@ -1092,7 +1092,7 @@ fn the_mode_in_the_theme_list_redraws_at_once_is_kept_with_return_and_restored_b
     let dir = config("themes-mode");
     let mut rt = themed(&dir);
     let light = fill_of(&rt, "writing-pane");
-    cmd(&mut rt, Key::Command(','));
+    cmd(&mut rt, Key::Command('t'));
     press(&mut rt, Key::Up);
     assert_eq!(rt.state.panels[0].active_id(), Some(rubric_app::look::MODE), "the mode is the list's first row");
     press(&mut rt, Key::Right);
@@ -1103,7 +1103,7 @@ fn the_mode_in_the_theme_list_redraws_at_once_is_kept_with_return_and_restored_b
     assert_eq!(fill_of(&rt, "writing-pane"), light);
     assert!(!dir.join("app.json").exists(), "nothing written");
 
-    cmd(&mut rt, Key::Command(','));
+    cmd(&mut rt, Key::Command('t'));
     press(&mut rt, Key::Up);
     press(&mut rt, Key::Right);
     press(&mut rt, Key::Down);
@@ -1118,9 +1118,9 @@ fn the_mode_in_the_theme_list_redraws_at_once_is_kept_with_return_and_restored_b
 fn the_key_that_opens_the_theme_list_closes_it() {
     let dir = config("themes-toggle");
     let mut rt = themed(&dir);
-    cmd(&mut rt, Key::Command(','));
+    cmd(&mut rt, Key::Command('t'));
     press(&mut rt, Key::Down);
-    cmd(&mut rt, Key::Command(','));
+    cmd(&mut rt, Key::Command('t'));
     assert!(rt.state.panels.is_empty());
     assert_eq!(rt.state.look.name, "paper", "the theme before comes back");
     std::fs::remove_dir_all(&dir).unwrap();
@@ -4666,4 +4666,473 @@ fn view_and_drawer_slides_hold_in_phone_width_and_zoomed_out_page() {
     }
     assert_eq!(rt.state.bounds.get(), Some((703 + 16, 40, 665, 860)));
     assert!((rt.state.page_zoom_sent.get() - (665.0 / 1200.0)).abs() < 1e-3);
+}
+
+// ===========================================================================
+// Sitting 8: Settings window, Jev key file, Site settings, and drawer foot
+// ===========================================================================
+
+fn settings_runtime(cfg: &std::path::Path, env_key: bool) -> Runtime<rubric_app::settings::SettingsState> {
+    let mut rt = Runtime::with_text(
+        rubric_app::settings::SettingsState::for_config(Some(cfg.to_path_buf()), env_key),
+        rubric_app::settings::view,
+        (rubric_app::settings::WINDOW_WIDTH, rubric_app::settings::WINDOW_HEIGHT),
+        Env::new(false, 1.0),
+        rubric_app::fonts::text_system(),
+    );
+    rt.on_key = Some(rubric_app::settings::key);
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+    rt
+}
+
+fn s8_connected_rt(text: &str) -> (Runtime<State>, std::sync::mpsc::Receiver<Value>) {
+    let (client, sent) = rubric_app::lsp::Client::recording();
+    let mut rt = runtime(text, 0);
+    rt.update(move |s, _| rubric_app::state::connected(s, client));
+    rt.frame(1.0 / 60.0);
+    (rt, sent)
+}
+
+fn click_settings(rt: &mut Runtime<rubric_app::settings::SettingsState>, key: &str) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no element {key:?}"));
+    rt.pointer_down(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn settings_persists_theme_system_markdown_and_new_sites_in_and_restores_on_start() {
+    use rubric_app::markdown::MarkdownMode;
+    use rubric_app::settings::{self, ThemeChoice};
+    let dir = config("s8-persist");
+    let mut rt = settings_runtime(&dir, false);
+    let themes_seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<ThemeChoice>::new()));
+    let md_seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<MarkdownMode>::new()));
+    let folder_seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<PathBuf>::new()));
+    {
+        let ts = themes_seen.clone();
+        let ms = md_seen.clone();
+        let fs = folder_seen.clone();
+        rt.update(|s, _| {
+            s.on_theme = Some(Box::new(move |c| ts.lock().unwrap().push(c)));
+            s.on_markdown = Some(Box::new(move |m| ms.lock().unwrap().push(m)));
+            s.on_new_sites_in = Some(Box::new(move |p| fs.lock().unwrap().push(p)));
+        });
+    }
+    rt.frame(1.0 / 60.0);
+
+    // Choose System theme, flip system dark -> Ink, flip light -> Paper.
+    click_settings(&mut rt, "settings-theme-system");
+    assert!(rt.state.look.follow_system);
+    assert_eq!(rt.state.look.name, "paper");
+    rt.set_system_dark(true);
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.look.name, "ink", "System follows dark mode");
+    rt.set_system_dark(false);
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.look.name, "paper", "System follows light mode");
+
+    // Choose Sepia explicitly.
+    click_settings(&mut rt, "settings-theme-sepia");
+    assert!(!rt.state.look.follow_system);
+    assert_eq!(rt.state.look.name, "sepia");
+
+    // Choose Plain markdown.
+    click_settings(&mut rt, "settings-md-plain");
+    assert_eq!(rt.state.markdown, MarkdownMode::Plain);
+    assert_eq!(*md_seen.lock().unwrap(), vec![MarkdownMode::Plain]);
+
+    // Change `New sites in` (apply directly as folder dialog / fallback does).
+    let custom_sites = dir.join("WorkSites");
+    rt.update({
+        let p = custom_sites.clone();
+        move |s, tx| settings::apply_new_sites_in(s, p, tx)
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.new_sites_in, custom_sites);
+    assert_eq!(*folder_seen.lock().unwrap(), vec![custom_sites.clone()]);
+
+    // Fresh start reads every setting back from app.json.
+    let look_back = Look::load(Some(dir.clone()), None, None);
+    assert_eq!(look_back.name, "sepia");
+    let mut fresh = State::open(PathBuf::from("/p.md"), "# Heading\n\nBody".into());
+    rubric_app::state::set_look(&mut fresh, look_back);
+    rubric_app::state::load_saved_settings(&mut fresh, Some(&dir));
+    assert_eq!(fresh.markdown_mode, MarkdownMode::Plain);
+    assert!(fresh.spans.is_empty(), "Plain draws no heading sizes");
+    assert_eq!(fresh.sites.default_parent, custom_sites);
+
+    // Switching back to Styled draws heading size spans again.
+    rubric_app::state::set_markdown_mode(&mut fresh, MarkdownMode::Styled);
+    assert!(fresh.spans.iter().any(|sp| sp.size.is_some_and(|sz| sz > rubric_app::fonts::BODY)));
+
+    // Esc in Settings closes the Settings window cleanly.
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.shell_request, Some(rune::Shell::Close));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn settings_jev_key_file_mode_600_mask_show_change_remove_and_env_fallback() {
+    use rubric_app::settings;
+    let dir = config("s8-jev-key");
+
+    // 1. With env key and no file: shows "Set outside the app" and Change… alone (no Show / Remove…).
+    let mut rt = settings_runtime(&dir, true);
+    let val = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("settings-jev-value")).and_then(|e| e.text).unwrap();
+    assert_eq!(val, "Set outside the app");
+    assert!(rt.find("settings-jev-change").is_some());
+    assert!(rt.find("settings-jev-show").is_none());
+    assert!(rt.find("settings-jev-remove").is_none());
+    assert!(!settings::jev_key_path(&dir).exists());
+
+    // 2. Toggle show when no file exists never creates jev.key.
+    rt.update(|s, tx| settings::toggle_show_key(s, tx));
+    assert!(!settings::jev_key_path(&dir).exists(), "Show never creates jev.key");
+
+    // 3. Click Change…, type a key, click Save key -> writes jev.key at mode 600, masked to 8 chars.
+    click_settings(&mut rt, "settings-jev-change");
+    assert!(rt.state.key_editing);
+    let sample = "jev_test_01234567_a91f";
+    rt.ime(Ime::Commit(sample.into()));
+    rt.frame(1.0 / 60.0);
+    click_settings(&mut rt, "settings-jev-save");
+    assert!(!rt.state.key_editing);
+    let key_path = settings::jev_key_path(&dir);
+    assert!(key_path.is_file());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&key_path).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    let masked = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("settings-jev-value")).and_then(|e| e.text).unwrap();
+    assert_eq!(masked, "jev_••••••••a91f");
+
+    // 4. Show reveals the full key and Hide masks it again.
+    click_settings(&mut rt, "settings-jev-show");
+    let shown = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("settings-jev-value")).and_then(|e| e.text).unwrap();
+    assert_eq!(shown, sample);
+    click_settings(&mut rt, "settings-jev-show");
+    let re_masked = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("settings-jev-value")).and_then(|e| e.text).unwrap();
+    assert_eq!(re_masked, "jev_••••••••a91f");
+
+    // 5. Remove… shows confirmation with Keep first; Keep leaves jev.key untouched.
+    click_settings(&mut rt, "settings-jev-remove");
+    assert!(rt.state.key_removing);
+    assert!(rt.find("settings-jev-keep").is_some());
+    assert!(rt.find("settings-jev-confirm-remove").is_some());
+    let (kx, _) = rt.find("settings-jev-keep").unwrap();
+    let (rx, _) = rt.find("settings-jev-confirm-remove").unwrap();
+    assert!(kx < rx, "Keep sits before Remove key");
+    click_settings(&mut rt, "settings-jev-keep");
+    assert!(!rt.state.key_removing);
+    assert!(key_path.is_file(), "Keep leaves jev.key on disk");
+
+    // 6. Remove… -> Remove key deletes jev.key and falls back to env key message.
+    click_settings(&mut rt, "settings-jev-remove");
+    click_settings(&mut rt, "settings-jev-confirm-remove");
+    assert!(!rt.state.key_removing);
+    assert!(!key_path.exists(), "Remove key deletes jev.key");
+    let back = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("settings-jev-value")).and_then(|e| e.text).unwrap();
+    assert_eq!(back, "Set outside the app");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn settings_drafter_model_list_follows_tool_and_sends_set_drafter() {
+    let dir = config("s8-drafter");
+    let (mut rt, sent) = s8_connected_rt("# Post\n\nBody");
+    rt.update({
+        let cfg = dir.clone();
+        move |s, _| {
+            rubric_app::state::set_look(s, Look::load(Some(cfg), None, None));
+        }
+    });
+    let opened = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    {
+        let o = opened.clone();
+        rt.update(move |s, _| {
+            s.on_open_settings = Some(Box::new(move |_| { o.fetch_add(1, std::sync::atomic::Ordering::SeqCst); }));
+        });
+    }
+    // Drain initial didOpen/cursor.
+    while sent.try_recv().is_ok() {}
+
+    // Ctrl+, opens Settings (NOT the quick themes panel) and queries harnesses + drafter.
+    cmd(&mut rt, Key::Command(','));
+    assert_eq!(opened.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert!(rt.state.panels.is_empty(), "Ctrl+, opens Settings instead of quick themes panel");
+    let msgs: Vec<Value> = std::iter::from_fn(|| sent.try_recv().ok()).collect();
+    let h_id = msgs.iter().find(|m| m["method"] == "rubric/harnesses").expect("harnesses requested")["id"].as_i64().unwrap();
+    let d_id = msgs.iter().find(|m| m["method"] == "rubric/drafter").expect("drafter requested")["id"].as_i64().unwrap();
+
+    // Server answers harnesses and claude models.
+    rt.update(move |s, _| {
+        rubric_app::state::incoming(s, Incoming::Response {
+            id: h_id,
+            result: Ok(json!([
+                { "name": "claude", "version": "2.1.0" },
+                { "name": "opencode", "version": "1.2.0" }
+            ])),
+        });
+        rubric_app::state::incoming(s, Incoming::Response {
+            id: d_id,
+            result: Ok(json!({
+                "harness": "claude",
+                "model": "opus",
+                "effort": "low",
+                "short": "opus, low",
+                "models": ["opus", "sonnet"],
+                "suggested": "opus",
+                "efforts": ["low", "medium", "high"]
+            })),
+        });
+    });
+    assert_eq!(rt.state.settings_models, vec!["opus", "sonnet"]);
+
+    // Switching tool to OpenCode asks rubric/drafter { harness: "opencode" }, populates OpenCode models, and sends rubric/setDrafter.
+    rt.update(|s, _| rubric_app::state::query_settings_drafter(s, "opencode".into(), None, true));
+    let q = sent.try_recv().expect("drafter query for opencode");
+    assert_eq!(q["method"], "rubric/drafter");
+    assert_eq!(q["params"]["harness"], "opencode");
+    let q_id = q["id"].as_i64().unwrap();
+
+    rt.update(move |s, _| {
+        rubric_app::state::incoming(s, Incoming::Response {
+            id: q_id,
+            result: Ok(json!({
+                "harness": "claude",
+                "model": "opus",
+                "effort": "low",
+                "short": "opus, low",
+                "models": ["anthropic/claude-opus-4-5", "anthropic/claude-sonnet-4-5", "openai/gpt-5.1-codex"],
+                "suggested": "anthropic/claude-sonnet-4-5",
+                "efforts": ["low", "medium", "high"]
+            })),
+        });
+    });
+    assert_eq!(rt.state.settings_models, vec!["anthropic/claude-opus-4-5", "anthropic/claude-sonnet-4-5", "openai/gpt-5.1-codex"]);
+    let set_msg = sent.try_recv().expect("rubric/setDrafter sent");
+    assert_eq!(set_msg["method"], "rubric/setDrafter");
+    assert_eq!(set_msg["params"]["harness"], "opencode");
+    assert_eq!(set_msg["params"]["model"], "anthropic/claude-sonnet-4-5");
+    assert_eq!(set_msg["params"]["effort"], "low");
+
+    // Saved drafter is persisted in app.json and restored on next start.
+    let loaded = rubric_app::settings::load_app_settings(&dir);
+    assert_eq!(loaded.drafter, Some(rubric_app::settings::SavedDrafter {
+        harness: "opencode".into(),
+        model: Some("anthropic/claude-sonnet-4-5".into()),
+        effort: Some("low".into()),
+    }));
+
+    // Verify Settings UI renders OpenCode's models and sends pick callbacks.
+    let mut srt = settings_runtime(&dir, false);
+    let snap = rubric_app::state::settings_snapshot(&rt.state);
+    srt.update(move |s, tx| s.apply_snapshot(snap, tx));
+    srt.frame(1.0 / 60.0);
+    assert!(srt.find("settings-model-0").is_some());
+    assert!(srt.find("settings-model-2").is_some());
+    let chosen = std::sync::Arc::new(std::sync::Mutex::new(None));
+    {
+        let ch = chosen.clone();
+        srt.update(move |s, _| {
+            s.on_set_drafter = Some(Box::new(move |h, m, e| *ch.lock().unwrap() = Some((h, m, e))));
+        });
+    }
+    click_settings(&mut srt, "settings-model-2");
+    assert_eq!(*chosen.lock().unwrap(), Some(("opencode".into(), Some("openai/gpt-5.1-codex".into()), Some("low".into()))));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn settings_model_list_scrolls_to_the_chosen_model() {
+    let dir = config("s8-model-reveal");
+    let (rt, _sent) = s8_connected_rt("Hello.\n");
+    let mut snap = rubric_app::state::settings_snapshot(&rt.state);
+    snap.has_server = true;
+    snap.harness = "opencode".into();
+    snap.models = (0..20).map(|i| format!("openai/model-{i}")).collect();
+    snap.model = Some("openai/model-15".into());
+    let mut srt = settings_runtime(&dir, false);
+    srt.update(move |s, tx| s.apply_snapshot(snap, tx));
+    srt.frame(1.0 / 60.0);
+    srt.frame(1.0 / 60.0);
+    let rect = |key: &str| srt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}")).rect;
+    let (list, row) = (rect("settings-models-scroll"), rect("settings-model-15"));
+    assert!(row[1] >= list[1] && row[1] + row[3] <= list[1] + list[3], "chosen row {row:?} outside the list {list:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn drawer_foot_opens_site_settings_edits_hugo_toml_and_esc_returns_to_post() {
+    let dir = config("s8-site-settings");
+    let site = dir.join("low-tide");
+    std::fs::create_dir_all(site.join("pages/posts")).unwrap();
+    std::fs::write(site.join("rubric.md"), "::: theme paper\n").unwrap();
+    std::fs::write(
+        site.join("hugo.toml"),
+        "# keep comment\nbaseURL = \"https://lowtide.blog/\"\ntitle = \"Low Tide\"\nlanguageCode = \"en-us\"\n\n[params]\n  note = \"stay\"\n",
+    ).unwrap();
+    std::fs::write(site.join("pages/_index.md"), "---\n# home comment\ntitle: \"Low Tide\"\n---\n\nHome.\n").unwrap();
+    let post_path = site.join("pages/posts/coast.md");
+    let post_text = "---\ntitle: \"Three days on the coast path\"\ndate: 2026-06-12\n---\n\nBody text.\n";
+    std::fs::write(&post_path, post_text).unwrap();
+
+    let (client, _sent) = rubric_app::lsp::Client::recording();
+    let mut s = State::open(post_path.clone(), post_text.into());
+    s.sites.config_dir = Some(dir.clone());
+    s.width = 1400.0;
+    s.height = 900.0;
+    rubric_app::state::connected(&mut s, client);
+    let mut rt = Runtime::with_text(s, rubric_app::view, (1400.0, 900.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+
+    // Open drawer: foot shows only `Site settings` (no Theme, Parts, or Publish).
+    cmd(&mut rt, Key::Command('o'));
+    for _ in 0..15 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.find("drawer-site-settings").is_some());
+    let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(texts.iter().any(|t| t == "Site settings"));
+    assert!(!texts.iter().any(|t| t == "Theme" || t == "Parts" || t == "Publish"));
+
+    // Click `Site settings`: drawer closes, Site settings screen opens with Name & Address (no Publishes to).
+    click(&mut rt, "drawer-site-settings");
+    assert!(rt.state.site_settings.open);
+    assert!(!rt.state.drawer.open);
+    assert!(rt.find("site-settings-window").is_some());
+    assert_eq!(rt.state.site_settings.name_edit.text, "Low Tide");
+    assert_eq!(rt.state.site_settings.address_edit.text, "lowtide.blog");
+    let ss_texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(!ss_texts.iter().any(|t| t == "Publishes to"), "Publishes to is not drawn");
+
+    // Nothing is written until Save: no Save or Cancel before a change.
+    let before = std::fs::read_to_string(site.join("hugo.toml")).unwrap();
+    let index_before = std::fs::read_to_string(site.join("pages/_index.md")).unwrap();
+    assert!(rt.find("site-settings-save").is_none() && rt.find("site-settings-cancel").is_none());
+    let unchanged = |rt: &Runtime<State>| {
+        rt.state.site_settings.open
+            && std::fs::read_to_string(site.join("hugo.toml")).unwrap() == before
+            && std::fs::read_to_string(site.join("pages/_index.md")).unwrap() == index_before
+    };
+
+    // Typing a key at a time writes nothing and shows Save and Cancel.
+    rt.update(|s, tx| {
+        s.site_settings.address_edit = rune::TextEdit::new("");
+        tx.focus("site-settings-address", false);
+    });
+    rt.frame(1.0 / 60.0);
+    for ch in "northcoast.blog".chars() {
+        rt.ime(Ime::Commit(ch.to_string()));
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(unchanged(&rt), "nothing written while typing");
+    assert!(rt.find("site-settings-save").is_some() && rt.find("site-settings-cancel").is_some());
+
+    // Cancel puts the fields back and writes nothing.
+    click(&mut rt, "site-settings-cancel");
+    assert_eq!(rt.state.site_settings.address_edit.text, "lowtide.blog");
+    assert!(unchanged(&rt), "Cancel writes nothing");
+    assert!(rt.find("site-settings-save").is_none());
+
+    // Esc with edits drops them and stays; leaving with edits writes nothing.
+    rt.update(|s, _| s.site_settings.address_edit = rune::TextEdit::new("elsewhere.blog"));
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, Key::Escape);
+    assert_eq!(rt.state.site_settings.address_edit.text, "lowtide.blog");
+    assert!(unchanged(&rt), "Esc with edits drops them and stays");
+    rt.update(|s, _| s.site_settings.address_edit = rune::TextEdit::new("elsewhere.blog"));
+    rt.frame(1.0 / 60.0);
+    click(&mut rt, "site-settings-back");
+    assert!(!rt.state.site_settings.open);
+    assert_eq!(std::fs::read_to_string(site.join("hugo.toml")).unwrap(), before, "leaving writes nothing");
+
+    // Save writes both lines at once.
+    cmd(&mut rt, Key::Command('o'));
+    for _ in 0..15 {
+        rt.frame(1.0 / 60.0);
+    }
+    click(&mut rt, "drawer-site-settings");
+    rt.update(|s, _| {
+        s.site_settings.name_edit = rune::TextEdit::new("North Coast");
+        s.site_settings.address_edit = rune::TextEdit::new("northcoast.blog");
+    });
+    rt.frame(1.0 / 60.0);
+    click(&mut rt, "site-settings-save");
+    let toml = std::fs::read_to_string(site.join("hugo.toml")).unwrap();
+    assert_eq!(
+        toml,
+        "# keep comment\nbaseURL = \"https://northcoast.blog/\"\ntitle = \"North Coast\"\nlanguageCode = \"en-us\"\n\n[params]\n  note = \"stay\"\n",
+        "only title and baseURL lines rewritten"
+    );
+    let idx = std::fs::read_to_string(site.join("pages/_index.md")).unwrap();
+    assert_eq!(idx, "---\n# home comment\ntitle: \"North Coast\"\n---\n\nHome.\n");
+    assert!(rt.find("site-settings-save").is_none(), "Save and Cancel go once saved");
+
+    // Esc with nothing unsaved returns to the post with the editor focused.
+    press(&mut rt, Key::Escape);
+    assert!(!rt.state.site_settings.open);
+    assert!(rt.state.edit.focused);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn jev_error_diagnostic_surfaces_no_jev_key_and_server_errors_in_status_line() {
+    let (mut rt, _sent) = s8_connected_rt("::: a quote\n:::");
+    let uri = rt.state.uri.clone();
+
+    // Missing key diagnostic -> "No Jev key" with Settings action.
+    rt.update({
+        let uri = uri.clone();
+        move |s, _| {
+            rubric_app::state::incoming(s, Incoming::Notification {
+                method: "textDocument/publishDiagnostics".into(),
+                params: json!({
+                    "uri": uri,
+                    "diagnostics": [{
+                        "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 11 } },
+                        "severity": 2,
+                        "code": "jev-error",
+                        "source": "rubric",
+                        "message": "could not reach Jev: TYPESAFE_API_KEY is not set"
+                    }]
+                }),
+            });
+        }
+    });
+    rt.frame(1.0 / 60.0);
+    let said = rubric_app::draft::line(&rt.state).expect("status shown");
+    assert_eq!(said.label, "No Jev key");
+    assert_eq!(said.actions.len(), 1);
+    assert_eq!(said.actions[0].0, "Settings");
+
+    // Refused key diagnostic -> "Could not reach Jev" with server error detail.
+    rt.update(move |s, _| {
+        rubric_app::state::incoming(s, Incoming::Notification {
+            method: "textDocument/publishDiagnostics".into(),
+            params: json!({
+                "uri": uri,
+                "diagnostics": [{
+                    "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 11 } },
+                    "severity": 2,
+                    "code": "jev-error",
+                    "source": "rubric",
+                    "message": "could not reach Jev: HTTP 401 Invalid API key"
+                }]
+            }),
+        });
+    });
+    rt.frame(1.0 / 60.0);
+    let said = rubric_app::draft::line(&rt.state).expect("status shown");
+    assert_eq!(said.label, "Could not reach Jev");
+    assert!(said.fact.contains("HTTP 401"), "fact: {}", said.fact);
 }

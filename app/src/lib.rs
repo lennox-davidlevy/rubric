@@ -15,6 +15,7 @@ pub mod part;
 pub mod position;
 pub mod post;
 pub mod posts;
+pub mod settings;
 pub mod sites;
 pub mod split;
 pub mod state;
@@ -66,11 +67,29 @@ pub fn kit(p: &Palette) -> Kit {
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    let sys_dark = cx.system_dark();
     let p = s.look.palette;
     cx.help_look(toolbar::help_look(&p));
+    let sync_sys = |mut w: El| -> El {
+        if s.system_dark != sys_dark {
+            w = w.child(
+                el().key(format!("sys-dark-{sys_dark}")).absolute(0.0, 0.0).w(0.0).h(0.0)
+                    .on_mount(move |s: &mut State, tx| {
+                        tx.color_motion(Spring::NONE);
+                        state::apply_system_dark(s, sys_dark);
+                    }),
+            );
+        }
+        w
+    };
     if s.sites.open {
         let (window, layer) = sites::view(s);
-        return rune_kit::root(window, layer)
+        return rune_kit::root(sync_sys(window), layer)
+            .on_window_focus(|s: &mut State, focused, tx| state::window_focused(s, focused, tx));
+    }
+    if s.site_settings.open {
+        let (window, layer) = settings::site_settings_view(s);
+        return rune_kit::root(sync_sys(window), layer)
             .on_window_focus(|s: &mut State, focused, tx| state::window_focused(s, focused, tx));
     }
     let scale = cx.env().scale;
@@ -320,7 +339,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             layer.push(panel_view(s, p, first + n, *rect, back));
         }
     }
-    rune_kit::root(window, layer)
+    rune_kit::root(sync_sys(window), layer)
         .on_window_focus(|s: &mut State, focused, tx| state::window_focused(s, focused, tx))
 }
 

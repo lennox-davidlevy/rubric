@@ -452,9 +452,12 @@ pub fn save_zooms(config: &Path, writing_zoom: u16, page_zoom: crate::toolbar::P
 #[derive(Clone, Debug)]
 pub struct Look {
     pub themes: Vec<Entry>,
-    /// The name drawn now.
+    /// The name drawn now (`"paper"`, `"ink"`, etc.).
     pub name: String,
     pub mode: Mode,
+    /// When true, follows the system's light or dark appearance (`Paper` in light, `Ink` in dark)
+    /// and persists `"theme": "system"` in `app.json`.
+    pub follow_system: bool,
     pub palette: Palette,
     /// `None`: nothing is read or written (the tests).
     pub config: Option<PathBuf>,
@@ -462,15 +465,34 @@ pub struct Look {
 
 impl Look {
     /// The theme from `wanted` (`RUBRIC_APP_THEME`), else the one kept in `config`, else Paper;
-    /// a name that is not there is Paper too. The mode is `mode` (`RUBRIC_APP_MODE`), else the
-    /// one kept with the theme, else light.
+    /// a name that is not there is Paper too. `"system"` follows the system's light or dark
+    /// appearance (`Paper` / `Ink`). The mode is `mode` (`RUBRIC_APP_MODE`), else the one kept
+    /// with the theme, else light.
     pub fn load(config: Option<PathBuf>, wanted: Option<String>, mode: Option<Mode>) -> Look {
         let themes = load(config.as_deref());
         let (kept, kept_mode) = config.as_deref().map(saved).unwrap_or_default();
-        let mode = mode.or(kept_mode).unwrap_or(Mode::Light);
-        let mut look = Look { themes, name: String::new(), mode, palette: Palette::from(paper(mode)), config };
+        let effective_mode = mode.or(kept_mode).unwrap_or(Mode::Light);
+        let follow_system = match wanted.as_deref() {
+            Some("system") => true,
+            Some(_) => false,
+            None => kept.as_deref() == Some("system"),
+        };
+        let mut look = Look {
+            themes,
+            name: String::new(),
+            mode: effective_mode,
+            follow_system,
+            palette: Palette::from(paper(effective_mode)),
+            config,
+        };
+        if follow_system {
+            let dark = effective_mode == Mode::Dark;
+            look.mode = if dark { Mode::Dark } else { Mode::Light };
+            look.show(if dark { "ink" } else { "paper" });
+            return look;
+        }
         for name in [wanted, kept, Some(DEFAULT.to_string())].into_iter().flatten() {
-            if look.show(&name) {
+            if name != "system" && look.show(&name) {
                 break;
             }
         }
@@ -485,6 +507,42 @@ impl Look {
         true
     }
 
+    /// Switches to `System` (following light/dark) and applies `system_dark` immediately.
+    pub fn set_system(&mut self, system_dark: bool) {
+        self.follow_system = true;
+        self.mode = if system_dark { Mode::Dark } else { Mode::Light };
+        self.show(if system_dark { "ink" } else { "paper" });
+    }
+
+    /// Switches to one of the named bundled/custom themes, disabling `follow_system`.
+    pub fn set_named(&mut self, name: &str) -> bool {
+        let mode = self.themes.iter().find(|e| e.name == name).and_then(Entry::only).unwrap_or(self.mode);
+        let prev_mode = self.mode;
+        self.mode = mode;
+        if self.show(name) {
+            self.follow_system = false;
+            true
+        } else {
+            self.mode = prev_mode;
+            false
+        }
+    }
+
+    /// Updates the drawn theme when `follow_system` is active and the OS appearance changes.
+    /// Returns true if the drawn palette or mode changed.
+    pub fn apply_system_dark(&mut self, system_dark: bool) -> bool {
+        if !self.follow_system {
+            return false;
+        }
+        let target_mode = if system_dark { Mode::Dark } else { Mode::Light };
+        let target_name = if system_dark { "ink" } else { "paper" };
+        if self.mode == target_mode && self.name == target_name {
+            return false;
+        }
+        self.mode = target_mode;
+        self.show(target_name)
+    }
+
     /// Draws the theme shown now in `mode`.
     pub fn set_mode(&mut self, mode: Mode) {
         let old = self.mode;
@@ -495,10 +553,10 @@ impl Look {
         }
     }
 
-    /// Keeps the theme drawn now, and its mode.
+    /// Keeps the theme drawn now (or `"system"`), and its mode.
     pub fn keep(&self) -> std::io::Result<()> {
         match &self.config {
-            Some(c) => save(c, &self.name, self.mode),
+            Some(c) => save(c, if self.follow_system { "system" } else { &self.name }, self.mode),
             None => Ok(()),
         }
     }
