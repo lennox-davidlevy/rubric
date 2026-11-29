@@ -427,3 +427,53 @@ test("a copy of a running site's folder starts its own process and leaves the or
   await leave(first);
   await leave(second);
 }, 20_000);
+
+// An editor straight on the site's socket, as the bridge is, so a test can end its connection
+// however it likes.
+async function onSocket(root: string): Promise<{ conn: MessageConnection; sock: import("node:net").Socket }> {
+  const { createConnection: connectTo } = await import("node:net");
+  const sock = connectTo(socketPath(root, env));
+  await new Promise<void>((ok, fail) => { sock.once("connect", () => ok()); sock.once("error", fail); });
+  const conn = createMessageConnection(new StreamMessageReader(sock), new StreamMessageWriter(sock));
+  conn.onNotification(() => {});
+  conn.onRequest(() => null);
+  conn.onError(() => {});
+  conn.listen();
+  await conn.sendRequest("initialize", { processId: process.pid, rootUri: pathToFileURL(root).href, capabilities: {} });
+  await conn.sendNotification("initialized", {});
+  return { conn, sock };
+}
+
+test("editors whose connections die uncleanly leave a process that stops by itself, Hugo with it", async () => {
+  const root = join(tmp, "unclean");
+  newSite(root);
+  const hugo = pidHugo("unclean");
+  const extra = { RUBRIC_HUGO: hugo.path, RUBRIC_IDLE_MS: "400" };
+  // The first editor starts the process; it is killed outright, as an app that crashed.
+  const first = await editor(root, ["--stub"], extra);
+  const pid = readServing(root)!.pid!;
+  pids.push(pid);
+  expect(await until(() => hugoPids(hugo.pids).length === 1)).toBe(true);
+  const [hugoPid] = hugoPids(hugo.pids);
+  const page = join(root, "pages/posts/first.md");
+  const text = "---\ntitle: First\n---\n\n::: quote size=huge\nSaid.\n:::\n";
+
+  // One on the socket, destroyed mid-session with a page open.
+  const a = await onSocket(root);
+  await a.conn.sendNotification("textDocument/didOpen", { textDocument: { uri: pathToFileURL(page).href, languageId: "markdown", version: 1, text } });
+  await Bun.sleep(200);
+  a.sock.destroy();
+  // One destroyed while the server is sending to it: every change is answered with notes.
+  const b = await onSocket(root);
+  const uri = pathToFileURL(page).href;
+  await b.conn.sendNotification("textDocument/didOpen", { textDocument: { uri, languageId: "markdown", version: 1, text } });
+  for (let v = 2; v < 40; v++) {
+    await b.conn.sendNotification("textDocument/didChange", { textDocument: { uri, version: v }, contentChanges: [{ text: text.replace("huge", v % 2 ? "large" : "huge") }] });
+  }
+  void b.conn.sendRequest("rubric/pages", {}).catch(() => {});
+  b.sock.destroy();
+  first.proc.kill("SIGKILL");
+
+  expect(await until(() => !alive(pid) && !alive(hugoPid), 5000)).toBe(true);
+  expect(existsSync(socketPath(root, env))).toBe(false);
+}, 20_000);
