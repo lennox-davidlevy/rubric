@@ -3,7 +3,7 @@
 // waits, so nothing is served and nothing is asked of Jev (--stub).
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -39,8 +39,8 @@ interface Editor {
   notes: Map<string, { code?: string | number }[]>;
 }
 
-async function editor(root: string, flags: string[] = ["--stub"]): Promise<Editor> {
-  const proc = Bun.spawn(["bun", join(repo, "src/cli.ts"), "lsp", ...flags], { cwd: repo, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+async function editor(root: string, flags: string[] = ["--stub"], extra: Record<string, string> = {}): Promise<Editor> {
+  const proc = Bun.spawn(["bun", join(repo, "src/cli.ts"), "lsp", ...flags], { cwd: repo, env: { ...env, ...extra }, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   const { Readable, Writable } = await import("node:stream");
   const conn = createMessageConnection(
     new StreamMessageReader(Readable.fromWeb(proc.stdout as never)),
@@ -56,6 +56,12 @@ async function editor(root: string, flags: string[] = ["--stub"]): Promise<Edito
   await conn.sendRequest("initialize", { processId: process.pid, rootUri: pathToFileURL(root).href, capabilities: {} });
   await conn.sendNotification("initialized", {});
   return { conn, proc, notes };
+}
+
+// The app switching sites: it says `rubric/leave`, then goes as any editor does.
+async function leaveSite(e: Editor): Promise<void> {
+  await e.conn.sendNotification("rubric/leave").catch(() => {});
+  await leave(e);
 }
 
 async function leave(e: Editor): Promise<void> {
@@ -111,6 +117,20 @@ test("two editors share one process; each gets the notes of the pages it has ope
   expect(existsSync(socketPath(root, env))).toBe(false);
   // The ports stay for the next start.
   expect(readServing(root)).toEqual({ root, port: serving.port, relay: serving.relay });
+}, 20_000);
+
+test("rubric/jevKey says where the server's key comes from and never the key", async () => {
+  const root = join(tmp, "jev-source");
+  newSite(root);
+  const config = join(tmp, "jev-source-config");
+  mkdirSync(join(config, "rubric"), { recursive: true });
+  writeFileSync(join(config, "rubric", "jev.key"), "jev_file_5555\n", { mode: 0o600 });
+  const e = await editor(root, ["--stub"], { XDG_CONFIG_HOME: config, TYPESAFE_API_KEY: "jev_env_6666" });
+  pids.push(readServing(root)!.pid!);
+  const answer = await e.conn.sendRequest("rubric/jevKey", {});
+  expect(answer).toEqual({ source: "environment" });
+  expect(JSON.stringify(answer)).not.toContain("jev_");
+  await leave(e);
 }, 20_000);
 
 test("a live bridge refuses a site whose running process is the stub", async () => {
@@ -323,67 +343,87 @@ test("moving a site folder while its server runs starts a fresh server at the ne
   await leave(second);
 }, 20_000);
 
-test("site process ensures static/ exists before Hugo starts so newly added cover images render and return HTTP 200", async () => {
-  const untilAsync = async (f: () => Promise<boolean>, ms = 5000) => {
-    for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(50)) if (await f()) return true;
-    return false;
-  };
-  const root = join(tmp, "cover-live");
+test("Hugo is started after static/ exists, so cover images added while it runs are watched", async () => {
+  const root = join(tmp, "static-first");
   newSite(root);
+  rmSync(join(root, "static"), { recursive: true, force: true });
+  const seen = join(tmp, "static-seen");
+  const lookingHugo = join(tmp, "looking-hugo");
+  // Run in the site's folder, as Hugo is: notes whether static/ is there as it starts.
+  writeFileSync(lookingHugo, `#!/bin/sh\nif [ -d static ]; then echo yes; else echo no; fi > ${JSON.stringify(seen)}\nexec sleep 600\n`);
+  chmodSync(lookingHugo, 0o755);
+  const e = await editor(root, ["--stub"], { RUBRIC_HUGO: lookingHugo });
+  pids.push(readServing(root)!.pid!);
+  expect(await until(() => existsSync(seen))).toBe(true);
+  expect(readFileSync(seen, "utf8").trim()).toBe("yes");
+  await leave(e);
+}, 20_000);
 
-  // Use real Hugo (unset fake RUBRIC_HUGO from test env).
-  const realEnv: Record<string, string | undefined> = { ...env };
-  delete realEnv.RUBRIC_HUGO;
+// The stand-in Hugo noting its own pid, so a test can see it go.
+function pidHugo(name: string): { path: string; pids: string } {
+  const path = join(tmp, `${name}-hugo`);
+  const pidsFile = join(tmp, `${name}-hugo-pids`);
+  writeFileSync(path, `#!/bin/sh\necho $$ >> ${JSON.stringify(pidsFile)}\nexec sleep 600\n`);
+  chmodSync(path, 0o755);
+  return { path, pids: pidsFile };
+}
+const hugoPids = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map(Number) : []);
 
-  const realProc = Bun.spawn(["bun", join(repo, "src/cli.ts"), "lsp", "--stub"], {
-    cwd: repo,
-    env: realEnv,
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const { Readable, Writable } = await import("node:stream");
-  const conn = createMessageConnection(
-    new StreamMessageReader(Readable.fromWeb(realProc.stdout as never)),
-    new StreamMessageWriter(new Writable({ write: (chunk, _, done) => { realProc.stdin.write(chunk); done(); } })),
-  );
-  let servingUrl = "";
-  conn.onNotification("rubric/serving", (p: { url?: string }) => {
-    if (p.url) servingUrl = p.url;
-  });
-  conn.onNotification(() => {});
-  conn.onRequest(() => null);
-  conn.listen();
-  await conn.sendRequest("initialize", { processId: process.pid, rootUri: pathToFileURL(root).href, capabilities: {} });
-  await conn.sendNotification("initialized", {});
-  const srv = readServing(root)!;
-  pids.push(srv.pid!);
-  expect(await until(() => servingUrl.length > 0)).toBe(true);
-  expect(existsSync(join(root, "static"))).toBe(true);
+test("rubric/leave from the last editor stops the site's process and its Hugo at once", async () => {
+  const root = join(tmp, "leave-last");
+  newSite(root);
+  const hugo = pidHugo("leave-last");
+  // A long idle wait, so only the leave can stop it within the second.
+  const e = await editor(root, ["--stub"], { RUBRIC_HUGO: hugo.path, RUBRIC_IDLE_MS: "60000" });
+  const pid = readServing(root)!.pid!;
+  pids.push(pid);
+  expect(await until(() => hugoPids(hugo.pids).length === 1)).toBe(true);
+  const [hugoPid] = hugoPids(hugo.pids);
+  const t0 = Date.now();
+  await leaveSite(e);
+  expect(await until(() => !alive(pid) && !alive(hugoPid), 1000)).toBe(true);
+  console.log(`rubric/leave: process and Hugo gone in ${Date.now() - t0} ms`);
+}, 20_000);
 
-  // Wait for Hugo to answer, then add a cover image to static/images/ and set `cover:` in front matter.
-  expect(await untilAsync(async () => (await fetch(`${servingUrl}posts/first/`).catch(() => null))?.status === 200, 8000)).toBe(true);
-  mkdirSync(join(root, "static/images"), { recursive: true });
-  writeFileSync(join(root, "static/images/coast.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
-  const postPath = join(root, "pages/posts/first.md");
-  const uri = pathToFileURL(postPath).href;
-  await conn.sendNotification("textDocument/didOpen", {
-    textDocument: {
-      uri,
-      languageId: "markdown",
-      version: 1,
-      text: "---\ntitle: \"The first post\"\ndate: 2026-11-27\ncover: /images/coast.png\n---\n\nBody.\n",
-    },
-  });
+test("rubric/leave while another editor is connected leaves the site's process running", async () => {
+  const root = join(tmp, "leave-shared");
+  newSite(root);
+  const hugo = pidHugo("leave-shared");
+  const extra = { RUBRIC_HUGO: hugo.path, RUBRIC_IDLE_MS: "60000" };
+  const nvim = await editor(root, ["--stub"], extra);
+  const pid = readServing(root)!.pid!;
+  pids.push(pid);
+  const app = await editor(root, ["--stub"], extra);
+  await leaveSite(app);
+  await Bun.sleep(500);
+  expect(alive(pid)).toBe(true);
+  // The editor still there is still served.
+  const pages = (await nvim.conn.sendRequest("rubric/pages", {})) as { pages: unknown[] };
+  expect(pages.pages.length).toBeGreaterThan(0);
+  // Its own leave, the last, stops it.
+  await leaveSite(nvim);
+  expect(await until(() => !alive(pid), 1000)).toBe(true);
+}, 20_000);
 
-  expect(await untilAsync(async () => (await fetch(`${servingUrl}images/coast.png`).catch(() => null))?.status === 200, 5000)).toBe(true);
-  expect(
-    await untilAsync(async () => {
-      const res = await fetch(`${servingUrl}posts/first/`).catch(() => null);
-      const html = res ? await res.text() : "";
-      return html.includes("part-cover") && html.includes("/images/coast.png");
-    }, 5000),
-  ).toBe(true);
+test("a copy of a running site's folder starts its own process and leaves the original's running", async () => {
+  const orig = join(tmp, "copy-orig");
+  const copy = join(tmp, "copy-dest");
+  newSite(orig);
+  const first = await editor(orig);
+  const origPid = readServing(orig)!.pid!;
+  pids.push(origPid);
+  // The copy carries the original's serve.json, naming the original's process.
+  cpSync(orig, copy, { recursive: true });
+  expect(readServing(copy)!.pid).toBe(origPid);
 
-  await leave({ conn, proc: realProc, notes: new Map() });
-}, 25_000);
+  const second = await editor(copy);
+  const copyPid = readServing(copy)!.pid!;
+  pids.push(copyPid);
+  expect(copyPid).not.toBe(origPid);
+  await Bun.sleep(300);
+  expect(alive(origPid)).toBe(true);
+  const pages = (await first.conn.sendRequest("rubric/pages", {})) as { pages: { uri: string }[] };
+  expect(pages.pages.every((p) => p.uri.includes("copy-orig"))).toBe(true);
+  await leave(first);
+  await leave(second);
+}, 20_000);

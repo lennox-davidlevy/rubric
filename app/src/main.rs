@@ -75,18 +75,10 @@ fn site_of(file: &Path) -> Option<PathBuf> {
     file.ancestors().skip(1).find(|d| d.join("rubric.md").is_file()).map(Path::to_path_buf)
 }
 
-fn spawn_site_server(
-    handle: rune::AppHandle<State>,
-    repo: PathBuf,
-    old_site: Option<PathBuf>,
-    site: PathBuf,
-    live: bool,
-    site_gen: u64,
-) {
+/// Starts `site`'s server from a thread of its own. The site left behind is not stopped here: its
+/// client said `rubric/leave` as it went, and its process stops only if no other editor is on it.
+fn spawn_site_server(handle: rune::AppHandle<State>, repo: PathBuf, site: PathBuf, live: bool, site_gen: u64) {
     std::thread::spawn(move || {
-        if let Some(old) = old_site {
-            rubric_app::sites::stop_site_process(&repo, &old);
-        }
         let to_ui = handle.clone();
         let started = Client::start(&repo, &site, !live, move |m| to_ui.update_if(move |s, tx| {
             if s.site_gen != site_gen {
@@ -97,14 +89,13 @@ fn spawn_site_server(
             changed
         }));
         match started {
-            Ok(client) => handle.update(move |s, _| {
-                if s.site_gen == site_gen {
-                    state::connected(s, client);
-                } else {
-                    client.stop();
-                }
-            }),
-            Err(e) => eprintln!("server: {e}"),
+            Ok(client) => handle.update(move |s, _| state::client_arrived(s, client, &site, site_gen)),
+            Err(e) => {
+                eprintln!("server: {e}");
+                handle.update(move |s, _| {
+                    state::site_not_started(s, site_gen);
+                });
+            }
         }
     });
 }
@@ -247,6 +238,13 @@ fn main() {
                     false
                 });
             }));
+            let h6 = main_h.clone();
+            st.on_key_changed = Some(Box::new(move || {
+                h6.update_if(|s, _| {
+                    state::ask_jev_key_source(s);
+                    false
+                });
+            }));
             let h5 = main_h.clone();
             st.on_new_sites_in = Some(Box::new(move |dir| {
                 h5.update_if(move |s, _| {
@@ -258,15 +256,15 @@ fn main() {
     }
 
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("app/ is in the repo").to_path_buf();
-    // Wire site switching: stops the previous site's process and starts the new site's server.
+    // Wire site switching (and Retry): starts the new site's server.
     {
         let switch_handle = app.handle();
         let switch_repo = repo.clone();
         app.handle().update(move |s, _| {
             let h = switch_handle.clone();
             let r = switch_repo.clone();
-            s.on_switch_site = Some(Box::new(move |old_site, new_site, site_gen| {
-                spawn_site_server(h.clone(), r.clone(), old_site, new_site, live, site_gen);
+            s.on_switch_site = Some(Box::new(move |_old_site, new_site, site_gen| {
+                spawn_site_server(h.clone(), r.clone(), new_site, live, site_gen);
             }));
         });
     }
@@ -274,7 +272,7 @@ fn main() {
     // The server, from a thread of its own, so the first frame never waits on it.
     match site {
         Some(site) => {
-            spawn_site_server(app.handle(), repo, None, site, live, 0);
+            spawn_site_server(app.handle(), repo, site, live, 0);
         }
         None => {}
     }

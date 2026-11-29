@@ -138,6 +138,9 @@ pub fn sync_field(s: &mut State) {
         Some(Row::Field { id, value, .. }) => Some(((p.id.clone(), id.clone()), value.clone())),
         _ => None,
     });
+    if s.date_typed.is_some() && at.as_ref().map(|(k, _)| k) != s.field_of.as_ref() {
+        crate::post::leave_date(s);
+    }
     match at {
         Some((key, value)) if s.field_of.as_ref() != Some(&key) => {
             s.field = rune::TextEdit::new(value);
@@ -338,6 +341,8 @@ fn restore(s: &mut State) {
 
 /// Closes every panel as Esc would, its owner told.
 pub fn close_panels(s: &mut State) {
+    // Text typed in the Date field is read as the panel goes.
+    crate::post::leave_date(s);
     // The next panel to open hangs from its own line.
     s.anchor = None;
     s.anchor_wait = false;

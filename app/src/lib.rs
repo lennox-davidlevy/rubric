@@ -484,10 +484,11 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
                 .child(controls)
                 .on_pointer_move_local(hover)
         }
-        Row::Field { label, placeholder, value, .. } if depth + 1 < s.panels.len() || !on => {
+        Row::Field { id, label, placeholder, value } if depth + 1 < s.panels.len() || !on => {
             // Not the one typed in (under a second panel, or another row has the focus): its
             // text, not a field.
-            let shown = if value.is_empty() { (placeholder.clone(), c.ink3) } else { (value.clone(), c.ink) };
+            let ink = if p.id == post::PANEL && id == "date" && post::date_unread(s, value) { c.fail } else { c.ink };
+            let shown = if value.is_empty() { (placeholder.clone(), c.ink3) } else { (value.clone(), ink) };
             let boxed = row().grow(1.0).h(30.0).px(9.0).center_y().radius(6.0).fill(c.pane).border(1.0, c.line)
                 .child(text(shown.0).font(fonts::ui(400.0)).color(shown.1).truncate().shrink());
             let mut line = row().w_full().h(panel::FIELD).py(3.0).px(2.0).gap(8.0).center_y();
@@ -499,12 +500,13 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
             }
             line.child(boxed)
         }
-        Row::Field { label, placeholder, .. } => {
+        Row::Field { id, label, placeholder, .. } => {
+            let ink = if p.id == post::PANEL && id == "date" && post::date_unread(s, &s.field.text) { c.fail } else { c.ink };
             let input = text_input(&s.field, fonts::ui(400.0))
                 .key("panel-field")
                 .label(placeholder.clone())
                 .w_full()
-                .color(c.ink)
+                .color(ink)
                 .caret(c.accent, c.accent.alpha(0.25))
                 .placeholder(placeholder.clone(), c.ink3)
                 .on_edit(|s: &mut State| &mut s.field)
@@ -637,6 +639,8 @@ fn writing(s: &State, show_status: bool) -> El {
         .key("editor")
         .on_layout_tx(|s: &mut State, rect, tx| state::editor_laid_out(s, rect, tx))
         .label("Writing")
+        // Until a page is open there is nothing to save writing into.
+        .disabled(s.waiting_for_page)
         .w_full()
         .color(p.ink)
         .caret(p.accent, p.accent.alpha(0.25))
@@ -673,6 +677,7 @@ fn writing(s: &State, show_status: bool) -> El {
         let title_field = text_input(&s.title_edit, fonts::title_at(z))
             .key("post-title")
             .label("Title")
+            .disabled(s.waiting_for_page)
             .w_full()
             .color(p.ink)
             .caret(p.accent, p.accent.alpha(0.25))
@@ -734,11 +739,30 @@ fn writing(s: &State, show_status: bool) -> El {
     }
     let inner_h = s.pane[3].max((s.height - TITLE).max(0.0));
     let inner = col().key("writing-body").grow(1.0).min_w(0.0).min_h(inner_h).items_center().pt(TOP).pb(48.0)
-        .on_press_tx(|s: &mut State, tx| {
+        // A click in the margins places the caret where a click on that line's text would; only
+        // below the last line does it go to the end. A background press: the column is no button.
+        .on_background_press_tx(|s: &mut State, tx| {
+            if s.waiting_for_page {
+                return;
+            }
             let end = s.edit.text.len();
-            s.edit.set_caret(end);
-            tx.focus("editor", false);
-            state::moved(s);
+            let Some(p) = tx.press_point() else {
+                s.edit.set_caret(end);
+                tx.focus("editor", false);
+                state::moved(s);
+                return;
+            };
+            let below = std::rc::Rc::new(std::cell::Cell::new(false));
+            let seen = below.clone();
+            tx.text_line("editor", end, move |_: &mut State, line, _| {
+                seen.set(line.is_some_and(|l| p.window_y >= l.rect[1] + l.rect[3]));
+            });
+            tx.text_offset_at("editor", p.window_x, p.window_y, move |s: &mut State, at, tx| {
+                let end = s.edit.text.len();
+                s.edit.set_caret(if below.get() { end } else { at.unwrap_or(end) });
+                tx.focus("editor", false);
+                state::moved(s);
+            });
         })
         .child(column);
     let scroll = col().key("writing").w_full().grow(1.0).min_h(0.0).fill(p.pane).scroll(ScrollSpec { stick_bottom: false })

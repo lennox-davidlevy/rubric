@@ -27,11 +27,24 @@ pub fn date_from_unix_days(days: i64) -> (i32, u32, u32) {
     ((y + i64::from(m <= 2)) as i32, m as u32, d as u32)
 }
 
-/// Today's date in ISO `YYYY-MM-DD` (UTC).
+/// Today's date in ISO `YYYY-MM-DD`: the writer's own day (local time), not UTC's, so an evening
+/// post is never dated tomorrow.
 pub fn today_iso() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
+    local_day(secs)
+}
+
+/// The local calendar day of Unix time `secs`, through `localtime_r`; UTC's day if it fails.
+pub fn local_day(secs: i64) -> String {
+    let t: libc::time_t = secs as libc::time_t;
+    // SAFETY: `tm` is plain data that `localtime_r` fills; both pointers are valid for the call.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let ok = unsafe { !libc::localtime_r(&t, &mut tm).is_null() };
+    if ok {
+        return format!("{:04}-{:02}-{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
+    }
     let (y, m, d) = date_from_unix_days(secs.div_euclid(86_400));
     format!("{y:04}-{m:02}-{d:02}")
 }
@@ -175,8 +188,15 @@ pub fn rename_title(path: &Path, new_title: &str) -> io::Result<Option<String>> 
     Ok(Some(full))
 }
 
-/// Duplicates `path` beside it as `<name>-copy.md` (`<name>-copy-2.md`, …), setting `draft: true`
-/// and appending ` copy` to its title. Uses `source_text` when provided, otherwise reads `path`.
+/// Whether the post at `path` opens raw (its front matter cannot be read), so has no Duplicate.
+pub fn opens_raw(path: &Path) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|t| !post::split(&t).0.is_managed())
+}
+
+/// Duplicates `path` beside it as `<name>-copy.md` (`<name>-copy-2.md`, …), setting `draft: true`,
+/// appending ` copy` to its title, and dropping `slug`, `url` and `aliases` so the copy has an
+/// address of its own. Uses `source_text` when provided, otherwise reads `path`. A post that
+/// opens raw is refused: its copy would not be a draft.
 pub fn duplicate(path: &Path, source_text: Option<&str>) -> io::Result<(PathBuf, String)> {
     let parent = path.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "post has no parent folder"))?;
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("post");
@@ -194,9 +214,12 @@ pub fn duplicate(path: &Path, source_text: Option<&str>) -> io::Result<(PathBuf,
         };
         fm.set_title(&next_title);
         fm.set_draft(true);
+        for key in ["slug", "url", "aliases"] {
+            fm.drop_key_block(key);
+        }
         post.join(&body)
     } else {
-        raw
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "Its front matter cannot be read."));
     };
     let dest = unique_md(parent, &format!("{stem}-copy"));
     crate::markdown::save(&dest, &full)?;
@@ -206,9 +229,14 @@ pub fn duplicate(path: &Path, source_text: Option<&str>) -> io::Result<(PathBuf,
 /// Moves `path` to `<site>/.rubric/trash/<name>.md` (appending `-2`, `-3`, … if already taken),
 /// never unlinking the file.
 pub fn trash(site: &Path, path: &Path) -> io::Result<PathBuf> {
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("post");
+    trash_as(site, path, stem)
+}
+
+/// Moves `path` into `<site>/.rubric/trash/` as `<stem>.md` (or `<stem>-2.md` and so on).
+fn trash_as(site: &Path, path: &Path, stem: &str) -> io::Result<PathBuf> {
     let dir = site.join(".rubric").join("trash");
     std::fs::create_dir_all(&dir)?;
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("post");
     let dest = unique_md(&dir, stem);
     match std::fs::rename(path, &dest) {
         Ok(()) => Ok(dest),
@@ -455,12 +483,29 @@ pub fn delete_post(s: &mut State, path: PathBuf, tx: &mut Tx) -> bool {
         && !s.uri.is_empty()
         && target_bytes == state::unescaped(&s.uri);
 
+    // The open post's writing reaches its file first, so the trash holds what was typed; a save
+    // that fails or meets a change on disk deletes nothing.
+    if is_open && (!state::clean(s) || s.save_error.is_some() || s.disk_conflict) && !state::save(s) {
+        crate::draft::flash(s, "Post not deleted", crate::draft::Tone::Warn, "Its writing could not be saved first.");
+        return false;
+    }
+
     let next_path = if is_open { pick_after_delete(s, &site, &target_bytes) } else { None };
 
     if let Err(e) = trash(&site, &path) {
         eprintln!("trash {} failed: {e}", path.display());
         crate::draft::flash(s, "Post not deleted", crate::draft::Tone::Warn, state::save_error_sentence(&e));
         return false;
+    }
+
+    // Writing rescued for this post in `.rubric/unsaved/` goes to the trash with it.
+    let stem = path.file_stem().and_then(|n| n.to_str()).unwrap_or("post").to_string();
+    for kept in state::unsaved_copies(&path) {
+        let _ = trash_as(&site, &kept, &format!("{stem}-unsaved"));
+    }
+    if is_open {
+        s.unsaved_kept = None;
+        s.unsaved_remove_on_save = None;
     }
 
     if let Some(sp) = &mut s.site_pages {
@@ -499,6 +544,24 @@ mod tests {
         std::fs::create_dir_all(dir.join("pages/posts")).unwrap();
         std::fs::write(dir.join("rubric.md"), "").unwrap();
         dir
+    }
+
+    /// 03:00 UTC on 28 November 2026 is the evening of the 27th in New York. The time zone is
+    /// read once per process, so the check runs in a child of this test binary with `TZ` set.
+    #[test]
+    fn a_new_posts_day_is_the_writers_own_not_utcs() {
+        if std::env::var_os("RUBRIC_TZ_CHILD").is_some() {
+            assert_eq!(local_day(1_795_834_800), "2026-11-27");
+            return;
+        }
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "posts::tests::a_new_posts_day_is_the_writers_own_not_utcs", "--nocapture"])
+            .env("RUBRIC_TZ_CHILD", "1")
+            .env("TZ", "America/New_York")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+        assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"));
     }
 
     #[test]
@@ -547,6 +610,25 @@ mod tests {
         post2.front_matter_mut().unwrap().set_draft(false);
         assert_eq!(rename_untitled_on_leave(&p2, &post2).unwrap(), None);
 
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn duplicate_drops_the_address_keys_and_refuses_a_raw_post() {
+        let dir = temp_site("dup-address");
+        let src = dir.join("pages/posts/coast.md");
+        std::fs::write(&src, "---\ntitle: Coast\nslug: the-coast\nurl: /coast/\naliases:\n  - /old-coast/\n  - /older/\ntags: [sea]\n---\n\nBody.\n").unwrap();
+        let (_, text) = duplicate(&src, None).unwrap();
+        assert!(!text.contains("slug:") && !text.contains("url:") && !text.contains("aliases:") && !text.contains("/old-coast/"), "{text:?}");
+        assert!(text.contains("tags: [sea]\n") && text.contains("draft: true\n"));
+
+        let raw = dir.join("pages/posts/raw.md");
+        std::fs::write(&raw, "+++\ntitle = \"Raw\"\n+++\n\nBody.\n").unwrap();
+        assert!(opens_raw(&raw));
+        assert!(duplicate(&raw, None).is_err());
+        assert!(!dir.join("pages/posts/raw-copy.md").exists());
+        assert!(crate::drawer::post_menu_panel(true).rows.iter().all(|r| r.id() != Some("duplicate")));
+        assert!(crate::drawer::post_menu_panel(false).rows.iter().any(|r| r.id() == Some("duplicate")));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -448,6 +448,14 @@ fn caret_status(s: &State) -> Option<(u32, String, Said, &'static str)> {
 /// What the bottom of the writing pane (or the window's foot in page-only view) says: a failed
 /// save or disk conflict takes precedence over drafts, flashes, and page status.
 pub fn line(s: &State) -> Option<Said> {
+    if s.site_failed {
+        return Some(Said {
+            label: "Site not started".into(),
+            tone: Tone::Warn,
+            fact: "Its server did not answer.".into(),
+            actions: vec![("Retry".into(), None)],
+        });
+    }
     if let Some(msg) = &s.save_error {
         return Some(Said {
             label: "Post not saved".into(),
@@ -509,7 +517,8 @@ fn caret_jev_error(s: &State) -> Option<Said> {
 
 /// Whether the status line claims a full-width strip at the window's foot in page-only view.
 pub fn wide_status(s: &State) -> bool {
-    s.save_error.is_some()
+    s.site_failed
+        || s.save_error.is_some()
         || s.disk_conflict
         || s.unsaved_kept.is_some()
         || s.page_life.stopped
@@ -1017,6 +1026,12 @@ pub fn status_key(s: &mut State, ev: &KeyEvent) -> bool {
 
 /// A press on action `idx` of the status line.
 pub fn status_pressed(s: &mut State, idx: usize, tx: &mut Tx) {
+    if s.site_failed {
+        if idx == 0 {
+            state::retry_site(s);
+        }
+        return;
+    }
     if s.save_error.is_some() {
         if idx == 0 {
             state::save(s);

@@ -499,6 +499,37 @@ Build the release app (`cargo build --release --manifest-path app/Cargo.toml`), 
 
 **After section M:** close the app, `bun src/cli.ts stop sites/app-slice`, remove `$TMP_CFG` (it holds your key after M21), and run `app/scripts/clean-test.sh`.
 
+## N. The shell, sitting 9: the review's fixes (branch `shell-2`)
+
+Build the release app (`cargo build --release --manifest-path app/Cargo.toml`), make a fresh config (`TMP_CFG=$(mktemp -d)`), and start `XDG_CONFIG_HOME="$TMP_CFG" app/target/release/rubric-app sites/app-slice/pages/posts/long.md` (the stub) unless a row says otherwise. N1–N6 are in the Post panel (`Ctrl+Shift+I`), on the Date row; watch `git diff sites/app-slice/pages/posts/long.md`.
+
+| # | Do | Expect |
+|---|---|---|
+| N1 | Type `12 June 2026` in Date, press `Return` | `date: 2026-06-12`. |
+| N2 | Type `6/14/2026`, press `Down` | `date: 2026-06-14`, written as Date is left, not while typing. |
+| N3 | Type `06/15/2026`, press `Esc` | `date: 2026-06-15`. |
+| N4 | Type `early summer`, press `Return` | The text stays in Date in the failed color; `date:` keeps its last value. |
+| N5 | Type `13/40/2026`, press `Return` | As N4. |
+| N6 | Type `6/1` and stop | Nothing is written while typing. |
+| N7 | Put `date: 2026-06-15T08:30:00+01:00` in the file, reopen it, press `Return` in Date without changing it | The line keeps its time. |
+| N8 | After 19:00 your time, `Ctrl+N` | The new post's `date:` is today, not tomorrow. |
+|  N9 | Type a sentence in a post, then delete that post from the drawer at once | `.rubric/trash/<name>.md` holds the sentence. |
+| N10 | Start with bun off the path: `PATH=/usr/bin:/bin XDG_CONFIG_HOME="$TMP_CFG" app/target/release/rubric-app sites/app-slice`, then type | The status line says `Site not started` with `Retry`; nothing typed appears. `Retry` tries again. |
+| N11 | Open `sites/app-slice/pages/posts/long.md` in Neovim, then switch the app to another site (`Ctrl+Shift+O`) | Neovim keeps its notes and picks; `pgrep -af 'cli.ts.*app-slice'` still lists the site's process. |
+| N12 | Quit Neovim, open app-slice in the app, switch to another site | Within a second, `pgrep -af 'cli.ts.*app-slice'` and its Hugo are gone. |
+| N13 | While the app runs on app-slice, `cp -r sites/app-slice /tmp/slice-copy` and open the copy from Sites (`Open folder…`) | The copy opens. Back on app-slice, its page still follows the writing. Remove `/tmp/slice-copy` after. |
+| N14 | Copy a picture to `sites/app-slice/static/images/coast.jpg` and add `cover: /images/coast.jpg` to `long.md` (Paper) | The cover spans the wide column, cropped 21 by 9, as a `::: cover` line in `rubric.md` draws it. |
+| N15 | Change `rubric.md` to `::: theme papermod` | Same crop and width as PaperMod's framed cover. Put `rubric.md` back after. |
+| N16 | In `long.md`, click in the left margin beside a line halfway down | The caret goes to that line, not to the end. |
+| N17 | Click below the last line | The caret goes to the end. |
+| N18 | Start with `TYPESAFE_API_KEY=anything` and a saved `jev.key`, open Settings | Jev key reads `Set outside the app`. |
+| N19 | In Jev key `Change…`, type a key | Dots, until `Show`. |
+| N20 | Open the home page, type a word in it, then Site settings, change Name, `Save` | `pages/_index.md` holds the word and the new title. |
+| N21 | `Ctrl+O` | The open post's title is bold; no accent bar. |
+| N22 | In `long.md`, put the caret mid-post, press `Ctrl+=` three times, then `Ctrl+-` three times | The caret's line stays where it was on screen at every step. |
+
+**After section N:** close the app, `bun src/cli.ts stop sites/app-slice`, remove `$TMP_CFG` and `sites/app-slice/static/images/coast.jpg`, and run `app/scripts/clean-test.sh`.
+
 ## Notes
 App starts well
 A2 - so there is a bit of a delay in the typing, and if we can get it instant or as close to that woudl be a priority.

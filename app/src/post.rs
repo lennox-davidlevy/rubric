@@ -236,6 +236,23 @@ impl FrontMatter {
         }
     }
 
+    /// Takes out a top-level key with the lines that belong to it (an indented block or a `- `
+    /// list under it). Returns whether anything was taken out.
+    pub fn drop_key_block(&mut self, key: &str) -> bool {
+        let Some(i) = self.find_key(key) else { return false };
+        let mut end = i + 1;
+        while end < self.lines.len() {
+            let line = strip_eol(&self.lines[end]);
+            if line.starts_with([' ', '\t']) || line.starts_with("- ") || line == "-" {
+                end += 1;
+            } else {
+                break;
+            }
+        }
+        self.lines.drain(i..end);
+        true
+    }
+
     /// Rewrites `title` in place (or adds `title:` if absent), keeping double quotes when the
     /// existing line was double-quoted or when YAML requires them. Returns whether anything changed.
     pub fn set_title(&mut self, raw: &str) -> bool {
@@ -269,17 +286,17 @@ impl FrontMatter {
             }
             return had;
         }
-        let stored = parse_date(&trimmed).unwrap_or(trimmed);
-        if self.present && self.details.date.as_deref() == Some(stored.as_str()) && self.find_key("date").is_some() {
+        // Only a date that can be read is written: Hugo refuses a page whose date it cannot read.
+        let Some(day) = parse_date(&trimmed) else { return false };
+        // The same day as the date there: its line (and any time of day on it) is kept.
+        if self.present
+            && self.find_key("date").is_some()
+            && self.details.date.as_deref().and_then(parse_date).as_deref() == Some(day.as_str())
+        {
             return false;
         }
-        let formatted = if parse_date(&stored).is_some() || !needs_yaml_quotes(&stored) {
-            stored.clone()
-        } else {
-            quote_yaml_double(&stored)
-        };
-        self.details.date = Some(stored);
-        self.set_or_insert_line("date", format!("date: {formatted}"));
+        self.details.date = Some(day.clone());
+        self.set_or_insert_line("date", format!("date: {day}"));
         true
     }
 
@@ -358,6 +375,10 @@ impl FrontMatter {
 ///   keys, or any of the five managed keys written in a form the app does not write such as a
 ///   multi-line list or block scalar): `Post::Raw` with `body = text`.
 pub fn split(text: &str) -> (Post, String) {
+    // A byte order mark hides the opening `---`: never guess, open the file as it is.
+    if text.starts_with('\u{FEFF}') {
+        return (Post::Raw, text.to_string());
+    }
     let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let first_end = text.find('\n').map_or(text.len(), |i| i + 1);
     let first_line = &text[..first_end];
@@ -803,8 +824,8 @@ fn quote_yaml_double(s: &str) -> String {
     out
 }
 
-/// Parses `YYYY-MM-DD`, `YYYY-MM-DDT...`, `12 June 2026`, `12 Jun 2026`, `June 12, 2026`, or
-/// `Jun 12 2026` into canonical `YYYY-MM-DD`. Returns `None` if unreadable or not a valid calendar date.
+/// Parses `YYYY-MM-DD`, `YYYY-MM-DDT...`, `12 June 2026`, `12 Jun 2026`, `June 12, 2026`,
+/// `Jun 12 2026`, or `6/12/2026` (month, day, year) into canonical `YYYY-MM-DD`. Returns `None` if unreadable or not a valid calendar date.
 pub fn parse_date(raw: &str) -> Option<String> {
     let s = raw.trim();
     if s.is_empty() {
@@ -824,6 +845,21 @@ pub fn parse_date(raw: &str) -> Option<String> {
             if valid_date(y, m, d) {
                 return Some(format!("{y:04}-{m:02}-{d:02}"));
             }
+        }
+        return None;
+    }
+
+    // `6/12/2026` and `06/12/2026`: month, day, year.
+    if s.contains('/') {
+        let parts: Vec<&str> = s.split('/').collect();
+        if let [m, d, y] = parts[..]
+            && y.len() == 4
+            && (1..=2).contains(&m.len())
+            && (1..=2).contains(&d.len())
+            && let (Ok(m), Ok(d), Ok(y)) = (m.parse::<u32>(), d.parse::<u32>(), y.parse::<i32>())
+            && valid_date(y, m, d)
+        {
+            return Some(format!("{y:04}-{m:02}-{d:02}"));
         }
         return None;
     }
@@ -1244,6 +1280,20 @@ pub fn typed(s: &mut State, tx: &mut Tx) {
     apply_field(s, &row_id, &val, false, tx);
 }
 
+/// Leaving the Date field (another row, a click elsewhere, or the panel closing): the text typed
+/// there is read now, written only when it can be read, and left in the field otherwise.
+pub fn leave_date(s: &mut State) {
+    let Some(raw) = s.date_typed.take() else { return };
+    if s.post.front_matter_mut().is_some_and(|fm| fm.set_date(&raw)) {
+        state::details_changed_quiet(s);
+    }
+}
+
+/// Whether the Date field shows text that was left or submitted and cannot be read.
+pub fn date_unread(s: &State, value: &str) -> bool {
+    s.date_typed.is_none() && !value.trim().is_empty() && parse_date(value).is_none()
+}
+
 /// Handles choices, submissions, and dismissal in the Post panel.
 pub fn act(s: &mut State, taken: Taken, tx: &mut Tx) {
     match taken {
@@ -1280,7 +1330,15 @@ fn apply_field(s: &mut State, row_id: &str, raw: &str, normalize_display: bool, 
             }
             s.post.front_matter_mut().is_some_and(|fm| fm.set_title(&clean))
         }
-        "date" => s.post.front_matter_mut().is_some_and(|fm| fm.set_date(raw)),
+        // Typing only holds the text; Return (or leaving the field) reads it.
+        "date" if !normalize_display => {
+            s.date_typed = Some(raw.to_string());
+            false
+        }
+        "date" => {
+            s.date_typed = None;
+            s.post.front_matter_mut().is_some_and(|fm| fm.set_date(raw))
+        }
         "tags" => s.post.front_matter_mut().is_some_and(|fm| fm.set_tags_str(raw)),
         "cover" => s.post.front_matter_mut().is_some_and(|fm| fm.set_cover(raw)),
         _ => false,
@@ -1297,6 +1355,8 @@ fn apply_field(s: &mut State, row_id: &str, raw: &str, normalize_display: bool, 
                 *value = if normalize_display {
                     match row_id {
                         "title" => s.post.details().map(|d| d.title.clone()).unwrap_or_default(),
+                        // What cannot be read stays as typed, drawn in the failed color.
+                        "date" if !raw.trim().is_empty() && parse_date(raw).is_none() => raw.to_string(),
                         "date" => s.post.details().and_then(|d| d.date.as_deref()).map(panel_date).unwrap_or_default(),
                         "tags" => s.post.details().map(|d| d.tags.join(", ")).unwrap_or_default(),
                         "cover" => s.post.details().and_then(|d| d.cover.clone()).unwrap_or_default(),
@@ -1350,6 +1410,55 @@ mod tests {
                 out.push(p);
             }
         }
+    }
+
+    /// Splits `text`, checks it joins back to the same bytes, and returns the body and whether the
+    /// front matter was read.
+    fn round_trip(text: &str) -> (String, bool) {
+        let (post, body) = split(text);
+        assert_eq!(post.join(&body), text, "round trip of {text:?}");
+        assert!(post.matches_full(&body, text));
+        let read = post.details().is_some() && matches!(&post, Post::Managed(fm) if fm.present);
+        (body, read)
+    }
+
+    #[test]
+    fn split_and_join_keep_every_byte_at_the_edges() {
+        // CRLF throughout: the body starts after the blank line, line endings kept.
+        let (body, read) = round_trip("---\r\ntitle: Fog\r\ndate: 2026-05-19\r\n---\r\n\r\nMist.\r\nCliffs.\r\n");
+        assert!(read);
+        assert_eq!(body, "Mist.\r\nCliffs.\r\n");
+        // No final newline.
+        let (body, read) = round_trip("---\ntitle: Fog\n---\n\nMist.");
+        assert!(read);
+        assert_eq!(body, "Mist.");
+        // Front matter only, with and without a newline after the closing line.
+        let (body, read) = round_trip("---\ntitle: Fog\n---\n");
+        assert!(read);
+        assert_eq!(body, "");
+        let (body, read) = round_trip("---\ntitle: Fog\n---");
+        assert!(read);
+        assert_eq!(body, "");
+        // An empty body after the blank line.
+        let (body, read) = round_trip("---\ntitle: Fog\n---\n\n");
+        assert!(read);
+        assert_eq!(body, "");
+        // `---` inside the body is the body's.
+        let (body, read) = round_trip("---\ntitle: Fog\n---\n\nAbove.\n\n---\n\nBelow.\n");
+        assert!(read);
+        assert_eq!(body, "Above.\n\n---\n\nBelow.\n");
+        // Typing into an empty body after front matter only adds the blank line once.
+        let (post, _) = split("---\ntitle: Fog\n---\n");
+        assert_eq!(post.join("Words."), "---\ntitle: Fog\n---\nWords.");
+    }
+
+    #[test]
+    fn a_post_that_starts_with_a_byte_order_mark_opens_raw() {
+        let text = "\u{FEFF}---\ntitle: Fog\n---\n\nMist.\n";
+        let (post, body) = split(text);
+        assert!(matches!(post, Post::Raw), "never guessed at");
+        assert_eq!(body, text, "the whole file, mark and all, is the writing");
+        assert_eq!(post.join(&body), text);
     }
 
     #[test]
@@ -1486,6 +1595,29 @@ mod tests {
         let minimal = Details { date: Some("early summer".into()), ..Details::default() };
         assert_eq!(quiet_line(&minimal, 2026), "early summer");
         assert_eq!(quiet_line(&Details::default(), 2026), "");
+    }
+
+    #[test]
+    fn set_date_writes_only_a_date_it_can_read_and_keeps_a_same_day_line_with_its_time() {
+        assert_eq!(parse_date("6/12/2026").as_deref(), Some("2026-06-12"));
+        assert_eq!(parse_date("06/12/2026").as_deref(), Some("2026-06-12"));
+        assert_eq!(parse_date("13/12/2026"), None);
+        assert_eq!(parse_date("6/12/26"), None);
+        assert_eq!(parse_date("6/12"), None);
+
+        let text = "---\ntitle: Walk\ndate: 2026-06-12T08:30:00+01:00\n---\n\nBody.\n";
+        let (mut post, body) = split(text);
+        let fm = post.front_matter_mut().unwrap();
+        assert!(!fm.set_date("12 June 2026"), "the same day leaves the line as it is");
+        assert!(!fm.set_date("6/12/2026"));
+        assert!(!fm.set_date("early summer"), "a date that cannot be read is not written");
+        assert!(!fm.set_date("6/1"), "nor a partly typed one");
+        assert_eq!(post.join(&body), text);
+
+        assert!(post.front_matter_mut().unwrap().set_date("7/4/2026"));
+        assert!(post.join(&body).contains("date: 2026-07-04\n"));
+        assert!(post.front_matter_mut().unwrap().set_date(""));
+        assert!(!post.join(&body).contains("date:"));
     }
 
     #[test]

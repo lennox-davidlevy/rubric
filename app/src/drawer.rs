@@ -279,14 +279,15 @@ fn is_duplicate_chord(ev: &KeyEvent) -> bool {
     Chord::cmd(Key::Command('d')).matches(ev)
 }
 
-/// Builds a post's menu panel (Rename, Duplicate, Delete…).
-pub fn post_menu_panel() -> Panel {
-    Panel::new(POST_MENU, "Post", MENU_WIDTH, vec![
-        Row::Item(Item::new("rename", "Rename")),
-        Row::Item(Item::new("duplicate", "Duplicate").key(Key::Command('d'))),
-        Row::Sep,
-        Row::Item(Item::new("delete", "Delete…").key(delete_key()).danger()),
-    ])
+/// Builds a post's menu panel (Rename, Duplicate, Delete…); a post that opens raw has no Duplicate.
+pub fn post_menu_panel(raw: bool) -> Panel {
+    let mut rows = vec![Row::Item(Item::new("rename", "Rename"))];
+    if !raw {
+        rows.push(Row::Item(Item::new("duplicate", "Duplicate").key(Key::Command('d'))));
+    }
+    rows.push(Row::Sep);
+    rows.push(Row::Item(Item::new("delete", "Delete…").key(delete_key()).danger()));
+    Panel::new(POST_MENU, "Post", MENU_WIDTH, rows)
 }
 
 /// Builds the Delete confirmation step panel (Keep first with Esc, Delete in the failed color).
@@ -351,7 +352,9 @@ pub fn open_post_menu(s: &mut State, idx: usize, tx: &mut Tx) {
         draft: entry.draft,
         row_rect,
     });
-    s.panels = vec![post_menu_panel()];
+    let is_open = !s.waiting_for_page && state::unescaped(&entry.uri) == state::unescaped(&s.uri);
+    let raw = if is_open { !s.post.is_managed() } else { state::uri_path(&entry.uri).is_some_and(|p| crate::posts::opens_raw(&p)) };
+    s.panels = vec![post_menu_panel(raw)];
     tx.blur();
 }
 
@@ -836,9 +839,6 @@ fn row_el(
     let is_renaming = s.drawer.renaming_uri.as_ref().is_some_and(|u| state::unescaped(u) == entry_bytes);
     let is_hovered = !is_renaming && s.drawer.hovered == Some(idx);
 
-    let bar = el().key(format!("drawer-open-{idx}")).w(2.0).radius(1.0)
-        .fill(if is_open { p.accent } else { p.pop.alpha(0.0) });
-
     let mut content = col().grow(1.0).min_w(0.0).gap(1.0);
     if is_renaming {
         let input = text_input(&s.drawer.rename_edit, fonts::ui(if is_open { 600.0 } else { 400.0 }))
@@ -866,6 +866,7 @@ fn row_el(
     } else {
         content = content.child(
             text(row_label(entry).to_string())
+                .key(format!("drawer-title-{idx}"))
                 .font(fonts::ui(if is_open { 600.0 } else { 400.0 }))
                 .color(p.ink)
                 .truncate()
@@ -876,8 +877,9 @@ fn row_el(
         content = content.child(text(sub).font(fonts::caption(400.0)).color(p.ink2).truncate().shrink());
     }
 
-    let mut left = row().grow(1.0).min_w(0.0).gap(8.0).items_stretch()
-        .child(bar)
+    // The open post is its title at weight 600, nothing else; the text keeps the inset the
+    // old 2-point bar and its gap gave it.
+    let mut left = row().grow(1.0).min_w(0.0).pl(10.0).items_stretch()
         .child(content);
     if !is_renaming {
         left = left
@@ -980,7 +982,7 @@ mod tests {
 
     #[test]
     fn post_menu_rect_stays_inside_drawer_and_flips_upward_near_bottom() {
-        let h = post_menu_panel().height();
+        let h = post_menu_panel(false).height();
         let drawer_h = 660.0; // window 700 - TITLE 40
 
         // First post row near the top opens below the row.

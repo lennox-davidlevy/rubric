@@ -1,6 +1,9 @@
 {{ define "main" }}
 {{ partial "rubric/frame.html" (dict "page" . "slot" "before-title") }}
-{{- if and (not (partial "rubric/frame-has.html" (dict "page" . "part" "cover"))) (not (in (.Params.hide | default slice) "cover")) }}
+{{- /* A post's own cover where the frame has none; from `cover` only (the
+     frame's cover part also reads `image`). baseof.html loads its CSS on the
+     same condition. */}}
+{{- if and .Params.cover (not (partial "rubric/frame-has.html" (dict "page" . "part" "cover"))) (not (in (.Params.hide | default slice) "cover")) }}
 {{ partial "parts/cover.html" (dict "page" .) }}
 {{- end }}
 <header class="page-header">

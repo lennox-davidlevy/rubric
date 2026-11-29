@@ -397,13 +397,34 @@ pub fn saved(config: &Path) -> (Option<String>, Option<Mode>) {
 
 /// Keeps `name` and `mode` in `<config>/app.json`, every other key as it was; written whole.
 pub fn save(config: &Path, name: &str, mode: Mode) -> std::io::Result<()> {
+    edit_app_json(config, |settings| {
+        settings.insert("theme".into(), Value::String(name.into()));
+        settings.insert("mode".into(), Value::String(mode.key().into()));
+    })
+}
+
+/// The one writer of `<config>/app.json`: reads it, lets `edit` change its keys, and writes it
+/// whole. A file that cannot be read is never written over; one that does not parse is moved
+/// aside (`app.json.corrupt`, as `sites.json` is) and a new one begun, never silently replaced.
+pub fn edit_app_json(config: &Path, edit: impl FnOnce(&mut serde_json::Map<String, Value>)) -> std::io::Result<()> {
     let path = config.join("app.json");
-    let mut settings = std::fs::read_to_string(&path).ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
-    settings.insert("theme".into(), Value::String(name.into()));
-    settings.insert("mode".into(), Value::String(mode.key().into()));
+    let mut settings = match std::fs::read_to_string(&path) {
+        Ok(t) => match serde_json::from_str::<Value>(&t).ok().and_then(|v| v.as_object().cloned()) {
+            Some(map) => map,
+            None => {
+                let aside = (1..)
+                    .map(|n| path.with_file_name(if n == 1 { "app.json.corrupt".to_string() } else { format!("app.json.corrupt-{n}") }))
+                    .find(|p| !p.exists())
+                    .expect("a free name");
+                std::fs::rename(&path, &aside)?;
+                eprintln!("app.json did not parse; kept as {}", aside.display());
+                serde_json::Map::new()
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
+        Err(e) => return Err(e),
+    };
+    edit(&mut settings);
     std::fs::create_dir_all(config)?;
     let text = serde_json::to_string_pretty(&Value::Object(settings)).expect("json") + "\n";
     crate::markdown::save(&path, &text)
@@ -432,20 +453,14 @@ pub fn saved_zooms(config: &Path) -> (Option<u16>, Option<crate::toolbar::PageZo
 /// Keeps `writing_zoom` and `page_zoom` in `<config>/app.json`, every other key as it was;
 /// written whole.
 pub fn save_zooms(config: &Path, writing_zoom: u16, page_zoom: crate::toolbar::PageZoom) -> std::io::Result<()> {
-    let path = config.join("app.json");
-    let mut settings = std::fs::read_to_string(&path).ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
-    settings.insert("writingZoom".into(), Value::Number(writing_zoom.into()));
-    let page_val = match page_zoom {
-        crate::toolbar::PageZoom::Fit => Value::String("fit".into()),
-        crate::toolbar::PageZoom::Percent(p) => Value::Number(p.into()),
-    };
-    settings.insert("pageZoom".into(), page_val);
-    std::fs::create_dir_all(config)?;
-    let text = serde_json::to_string_pretty(&Value::Object(settings)).expect("json") + "\n";
-    crate::markdown::save(&path, &text)
+    edit_app_json(config, |settings| {
+        settings.insert("writingZoom".into(), Value::Number(writing_zoom.into()));
+        let page_val = match page_zoom {
+            crate::toolbar::PageZoom::Fit => Value::String("fit".into()),
+            crate::toolbar::PageZoom::Percent(p) => Value::Number(p.into()),
+        };
+        settings.insert("pageZoom".into(), page_val);
+    })
 }
 
 /// The themes, the one drawn, and where the choice is kept.
@@ -569,6 +584,36 @@ fn paper(mode: Mode) -> Tokens {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn an_app_json_that_does_not_parse_is_moved_aside_and_one_that_cannot_be_read_is_kept() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("rubric-app-s9-appjson-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("app.json");
+        std::fs::write(&path, "{ \"theme\": \"paper\", broken").unwrap();
+        save_zooms(&dir, 120, crate::toolbar::PageZoom::Fit).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("app.json.corrupt")).unwrap(), "{ \"theme\": \"paper\", broken");
+        let now: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(now["writingZoom"], 120);
+
+        // Every writer goes through the one place.
+        std::fs::write(&path, "not json").unwrap();
+        save(&dir, "ink", Mode::Dark).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("app.json.corrupt-2")).unwrap(), "not json");
+        std::fs::write(&path, "[1, 2]").unwrap();
+        crate::settings::save_markdown_mode(&dir, crate::markdown::MarkdownMode::Plain).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("app.json.corrupt-3")).unwrap(), "[1, 2]");
+
+        // One that cannot be read is not written over.
+        std::fs::write(&path, "{\"theme\":\"kept\"}").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(save_zooms(&dir, 100, crate::toolbar::PageZoom::Fit).is_err());
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"theme\":\"kept\"}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
     use super::*;
 
     fn file(json: &str) -> File {

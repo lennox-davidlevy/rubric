@@ -3374,6 +3374,7 @@ name = "rubric-app"
 version = "0.0.1"
 dependencies = [
  "gtk",
+ "libc",
  "raw-window-handle",
  "rune",
  "rune-kit",

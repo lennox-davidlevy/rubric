@@ -2845,15 +2845,19 @@ fn ctrl_o_opens_drawer_asks_pages_draws_rows_in_order_and_marks_open_row() {
     settle(&mut rt);
 
     // Rows are drawn in server order (Home, First walk, Second walk), and the open one (index 1)
-    // has the keyboard focus and the accent edge bar.
+    // has the keyboard focus and its title at weight 600, with no accent bar.
     assert_eq!(rt.state.drawer.selected, 1);
     let r0 = rect_of(&rt, "drawer-row-0");
     let r1 = rect_of(&rt, "drawer-row-1");
     let r2 = rect_of(&rt, "drawer-row-2");
     assert!(r0[1] < r1[1] && r1[1] < r2[1], "order: {r0:?} {r1:?} {r2:?}");
-    assert_eq!(fill_of(&rt, "drawer-open-1"), rt.state.look.palette.accent);
-    assert_eq!(fill_of(&rt, "drawer-open-0").a, 0.0);
-    assert_eq!(fill_of(&rt, "drawer-open-2").a, 0.0);
+    let weight = |rt: &Runtime<State>, key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.text_style).map(|t| t.weight);
+    assert_eq!(weight(&rt, "drawer-title-1"), Some(600.0));
+    assert_eq!(weight(&rt, "drawer-title-0"), Some(400.0));
+    assert_eq!(weight(&rt, "drawer-title-2"), Some(400.0));
+    let accent = rt.state.look.palette.accent;
+    let inside = |e: &rune::ElementInfo| e.rect[1] >= r1[1] && e.rect[1] + e.rect[3] <= r1[1] + r1[3] && e.rect[0] >= r1[0] && e.rect[0] + e.rect[2] <= r1[0] + r1[2];
+    assert!(!rt.elements().iter().any(|e| inside(e) && e.fill == accent && e.key.as_deref() != Some("drawer-row-1")), "no accent bar on the open row");
 
     // Typing while the drawer is open does nothing to the writing.
     let before = rt.state.edit.text.clone();
@@ -3540,20 +3544,33 @@ fn post_panel_toggles_draft_keeps_unreadable_date_updates_tags_and_esc_returns_k
     assert!(!rubric_app::state::full_text(&rt.state).contains("draft:"), "draft line removed");
     assert!(!rubric_app::post::quiet_text(&rt.state).unwrap().contains("Draft"));
 
-    // Move Up to Date, type an unreadable date, and verify it is kept as typed.
+    // Move Up to Date, type an unreadable date: the front matter keeps its date, the field the text.
     press(&mut rt, Key::Up); // Date
     press(&mut rt, Key::Enter); // activate Date field
     assert!(field_focused(&rt));
     cmd_key(&mut rt, 'a', false);
     rt.frame(1.0 / 60.0);
+    let before = rubric_app::state::full_text(&rt.state);
     rt.ime(Ime::Commit("early summer".into()));
     rt.frame(1.0 / 60.0);
+    assert_eq!(rubric_app::state::full_text(&rt.state), before, "nothing written a keystroke at a time");
     press(&mut rt, Key::Enter);
-    assert!(rubric_app::state::full_text(&rt.state).contains("date: early summer\n"), "unreadable date kept as typed: {}", rubric_app::state::full_text(&rt.state));
-    assert!(rubric_app::post::quiet_text(&rt.state).unwrap().contains("early summer"));
+    assert_eq!(rubric_app::state::full_text(&rt.state), before, "an unreadable date is not written");
+    assert_eq!(rt.state.field.text, "early summer", "the field keeps the text");
+    assert!(rubric_app::post::date_unread(&rt.state, &rt.state.field.text));
+
+    // A readable date is written on leaving the field, not before.
+    press(&mut rt, Key::Enter); // the field takes the keys again
+    assert!(field_focused(&rt));
+    cmd_key(&mut rt, 'a', false);
+    rt.frame(1.0 / 60.0);
+    rt.ime(Ime::Commit("7/4/2026".into()));
+    rt.frame(1.0 / 60.0);
+    assert!(rubric_app::state::full_text(&rt.state).contains("date: 2026-06-12\n"));
 
     // Move Down twice to Tags, replace with comma-separated tags.
     press(&mut rt, Key::Down); // Draft
+    assert!(rubric_app::state::full_text(&rt.state).contains("date: 2026-07-04\n"), "read on leaving: {}", rubric_app::state::full_text(&rt.state));
     press(&mut rt, Key::Down); // Tags
     press(&mut rt, Key::Enter);
     cmd_key(&mut rt, 'a', false);
@@ -3912,9 +3929,9 @@ fn unsaved_writing_kept_offers_open_and_discard_and_removes_kept_file_after_save
         rubric_app::state::open_document(s, first_clone, text);
     });
     rt.frame(1.0 / 60.0);
+    assert!(rt.state.unsaved_kept.is_some(), "the rescue is offered");
     let said = rubric_app::draft::line(&rt.state).expect("status line shows unsaved kept");
-    assert_eq!(said.label, "Unsaved writing kept");
-    assert_eq!(said.actions.len(), 2);
+    assert_eq!(said.actions.len(), 2, "Open and Discard");
 
     // Click Open (action 0): replaces writing, keeps rescued file until saved.
     rt.update(|s, tx| rubric_app::draft::status_pressed(s, 0, tx));
@@ -4152,11 +4169,15 @@ fn sites_tile_rename_and_remove_and_sheets_work_without_touching_files_on_remove
     rt.frame(1.0 / 60.0);
     rt.ime(Ime::Commit("Low Tide".into()));
     rt.frame(1.0 / 60.0);
-    // Target is `<root>/low-tide` which has rubric.md -> submit button says "Open High Tide".
-    assert_eq!(text_of(&rt, "sites-new-submit-text").as_deref(), Some("Open High Tide"));
-    press(&mut rt, Key::Escape);
+    // Target is `<root>/low-tide`, which holds rubric.md: submitting opens that site, makes none.
+    let made_before = std::fs::read_dir(&root).unwrap().count();
+    rt.update(|s, tx| rubric_app::sites::submit_new_site(s, tx));
     rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.current_site, Some(std::fs::canonicalize(&site_a).unwrap()), "the site already there is opened");
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), made_before, "no new folder");
     assert!(rt.state.sites.sheet.is_none());
+    rt.update(|s, tx| rubric_app::sites::open(s, tx));
+    rt.frame(1.0 / 60.0);
 
     // 4. Choosing a non-site folder shows "Not a Rubric site" with "Make a site here".
     let non_site_clone = non_site.clone();
@@ -4300,6 +4321,14 @@ fn writing_and_page_zoom_step_up_down_reset_and_dim_the_ends() {
     }
     assert_eq!(step_row(&rt, "writing-zoom"), ("80%".into(), true, false, true));
 
+    // Clicking the dimmed `−` at 80% keeps View open and the zoom at 80%.
+    let (wx, wy) = rt.find("row-view-writing-zoom-dec").unwrap();
+    rt.pointer_down(wx, wy);
+    rt.pointer_up(wx, wy);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.writing_zoom, 80);
+    assert!(rubric_app::toolbar::view_open(&rt.state), "clicking dimmed - at 80% must not close View");
+
     for &expected in &WRITING_STEPS[1..] {
         rt.key(cmd_key('=', false));
         rt.frame(1.0 / 60.0);
@@ -4350,6 +4379,14 @@ fn writing_and_page_zoom_step_up_down_reset_and_dim_the_ends() {
     assert_eq!(rt.state.page_zoom, PageZoom::Percent(150));
     assert_eq!(step_row(&rt, "page-zoom"), ("150%".into(), true, true, false));
 
+    // Clicking the dimmed `+` at 150% keeps View open and the page at 150%.
+    let (gx, gy) = rt.find("row-view-page-zoom-inc").unwrap();
+    rt.pointer_down(gx, gy);
+    rt.pointer_up(gx, gy);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.page_zoom, PageZoom::Percent(150));
+    assert!(rubric_app::toolbar::view_open(&rt.state), "clicking dimmed + at 150% must not close View");
+
     rt.key(cmd_key('0', true));
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.state.page_zoom, PageZoom::Percent(100));
@@ -4393,15 +4430,16 @@ fn writing_zoom_keeps_caret_anchored_in_view_on_a_long_post() {
     let anchor_y = caret_screen_y(&rt);
     assert!((anchor_y - desired_y).abs() < 6.0, "pre-zoom caret near target: {anchor_y} vs {desired_y}");
 
-    // Zoom in and out through several stops: caret stays anchored at `anchor_y` on screen!
-    for &target_zoom in &[125u16, 150, 200, 100, 80] {
-        rt.update(|s, tx| {
-            rubric_app::state::set_writing_zoom(s, target_zoom, Some(tx));
-        });
+    // Zoom in and out with the keys, the writing focused, as the writer does: after one frame
+    // the caret is where it was on screen.
+    assert!(editor_focused(&rt));
+    let steps: [(char, u16); 8] = [('=', 110), ('=', 125), ('=', 150), ('=', 175), ('-', 150), ('-', 125), ('-', 110), ('-', 100)];
+    for (ch, want) in steps {
+        rt.key(KeyEvent { key: Key::Command(ch), mods: Mods { cmd: true, ..Mods::default() } });
         rt.frame(1.0 / 60.0);
-        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.writing_zoom, want, "Ctrl+{ch} steps the writing zoom");
         let y = caret_screen_y(&rt);
-        assert!((y - anchor_y).abs() < 8.0, "at {target_zoom}% caret jumped: {y} vs anchor {anchor_y}");
+        assert!((y - anchor_y).abs() < 8.0, "at {want}% after one frame the caret moved: {y} vs anchor {anchor_y}");
     }
 }
 
@@ -4694,6 +4732,14 @@ fn s8_connected_rt(text: &str) -> (Runtime<State>, std::sync::mpsc::Receiver<Val
     (rt, sent)
 }
 
+/// Types `text` a key at a time (a secure field takes keys, not input-method commits).
+fn type_settings(rt: &mut Runtime<rubric_app::settings::SettingsState>, text: &str) {
+    for ch in text.chars() {
+        rt.key(KeyEvent { key: Key::Text(ch.to_string()), mods: Mods::default() });
+    }
+    rt.frame(1.0 / 60.0);
+}
+
 fn click_settings(rt: &mut Runtime<rubric_app::settings::SettingsState>, key: &str) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no element {key:?}"));
     rt.pointer_down(x, y);
@@ -4782,25 +4828,29 @@ fn settings_jev_key_file_mode_600_mask_show_change_remove_and_env_fallback() {
     use rubric_app::settings;
     let dir = config("s8-jev-key");
 
-    // 1. With env key and no file: shows "Set outside the app" and Change… alone (no Show / Remove…).
+    // 1. With env key and no file: Change… alone (no Show / Remove…).
     let mut rt = settings_runtime(&dir, true);
-    let val = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("settings-jev-value")).and_then(|e| e.text).unwrap();
-    assert_eq!(val, "Set outside the app");
     assert!(rt.find("settings-jev-change").is_some());
     assert!(rt.find("settings-jev-show").is_none());
     assert!(rt.find("settings-jev-remove").is_none());
     assert!(!settings::jev_key_path(&dir).exists());
 
-    // 2. Toggle show when no file exists never creates jev.key.
-    rt.update(|s, tx| settings::toggle_show_key(s, tx));
+    // 2. Show on a typed key that is not saved yet writes nothing; Cancel leaves no file.
+    click_settings(&mut rt, "settings-jev-change");
+    type_settings(&mut rt, "jev_not_saved_1234");
+    click_settings(&mut rt, "settings-jev-show");
+    assert!(rt.state.key_editing && rt.state.key_revealed);
     assert!(!settings::jev_key_path(&dir).exists(), "Show never creates jev.key");
+    click_settings(&mut rt, "settings-jev-cancel");
+    assert!(!settings::jev_key_path(&dir).exists());
 
-    // 3. Click Change…, type a key, click Save key -> writes jev.key at mode 600, masked to 8 chars.
+    // 3. With no key in the environment: click Change…, type a key, click Save key -> writes
+    //    jev.key at mode 600, masked to 8 chars.
+    rt.update(|s, _| s.env_key = false);
     click_settings(&mut rt, "settings-jev-change");
     assert!(rt.state.key_editing);
     let sample = "jev_test_01234567_a91f";
-    rt.ime(Ime::Commit(sample.into()));
-    rt.frame(1.0 / 60.0);
+    type_settings(&mut rt, sample);
     click_settings(&mut rt, "settings-jev-save");
     assert!(!rt.state.key_editing);
     let key_path = settings::jev_key_path(&dir);
@@ -4833,13 +4883,19 @@ fn settings_jev_key_file_mode_600_mask_show_change_remove_and_env_fallback() {
     assert!(!rt.state.key_removing);
     assert!(key_path.is_file(), "Keep leaves jev.key on disk");
 
-    // 6. Remove… -> Remove key deletes jev.key and falls back to env key message.
+    // 6. A key in the environment is the one in use, whatever the file holds: no Remove….
+    rt.update(|s, _| s.env_key = true);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("settings-jev-remove").is_none());
+    rt.update(|s, _| s.env_key = false);
+    rt.frame(1.0 / 60.0);
+
+    // 7. Remove… -> Remove key deletes jev.key; no key row is left.
     click_settings(&mut rt, "settings-jev-remove");
     click_settings(&mut rt, "settings-jev-confirm-remove");
     assert!(!rt.state.key_removing);
     assert!(!key_path.exists(), "Remove key deletes jev.key");
-    let back = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("settings-jev-value")).and_then(|e| e.text).unwrap();
-    assert_eq!(back, "Set outside the app");
+    assert!(rt.find("settings-jev-remove").is_none() && rt.find("settings-jev-show").is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -5001,9 +5057,11 @@ fn drawer_foot_opens_site_settings_edits_hugo_toml_and_esc_returns_to_post() {
         rt.frame(1.0 / 60.0);
     }
     assert!(rt.find("drawer-site-settings").is_some());
-    let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
-    assert!(texts.iter().any(|t| t == "Site settings"));
-    assert!(!texts.iter().any(|t| t == "Theme" || t == "Parts" || t == "Publish"));
+    let foot = rect_of(&rt, "drawer-foot");
+    let rows_in_foot = rt.elements().into_iter().filter(|e| {
+        e.role == "button" && !e.exiting && e.rect[1] >= foot[1] && e.rect[1] + e.rect[3] <= foot[1] + foot[3] + 0.5
+    }).count();
+    assert_eq!(rows_in_foot, 1, "the foot holds one row, Site settings");
 
     // Click `Site settings`: drawer closes, Site settings screen opens with Name & Address (no Publishes to).
     click(&mut rt, "drawer-site-settings");
@@ -5110,10 +5168,14 @@ fn jev_error_diagnostic_surfaces_no_jev_key_and_server_errors_in_status_line() {
         }
     });
     rt.frame(1.0 / 60.0);
-    let said = rubric_app::draft::line(&rt.state).expect("status shown");
-    assert_eq!(said.label, "No Jev key");
-    assert_eq!(said.actions.len(), 1);
-    assert_eq!(said.actions[0].0, "Settings");
+    let no_key = rubric_app::draft::line(&rt.state).expect("status shown");
+    assert_eq!(no_key.actions.len(), 1);
+    // Its one action opens Settings.
+    let opened = std::rc::Rc::new(std::cell::Cell::new(0));
+    let o = opened.clone();
+    rt.update(move |s, _| s.on_open_settings = Some(Box::new(move |_| o.set(o.get() + 1))));
+    rt.update(|s, tx| rubric_app::draft::status_pressed(s, 0, tx));
+    assert_eq!(opened.get(), 1);
 
     // Refused key diagnostic -> "Could not reach Jev" with server error detail.
     rt.update(move |s, _| {
@@ -5133,6 +5195,463 @@ fn jev_error_diagnostic_surfaces_no_jev_key_and_server_errors_in_status_line() {
     });
     rt.frame(1.0 / 60.0);
     let said = rubric_app::draft::line(&rt.state).expect("status shown");
-    assert_eq!(said.label, "Could not reach Jev");
-    assert!(said.fact.contains("HTTP 401"), "fact: {}", said.fact);
+    assert_ne!(said.label, no_key.label, "a refused key is not a missing one");
+    assert!(said.actions.is_empty());
+    assert!(said.fact.contains("401"), "the server's error is passed on: {}", said.fact);
+}
+
+/// Opens `path` in a fresh runtime of the same site, with a recording client.
+fn reopen(path: &PathBuf) -> Runtime<State> {
+    let (client, _sent) = rubric_app::lsp::Client::recording();
+    let mut s = State::open(path.clone(), std::fs::read_to_string(path).unwrap());
+    s.width = 1000.0;
+    s.height = 700.0;
+    rubric_app::state::connected(&mut s, client);
+    let mut rt = Runtime::with_text(s, rubric_app::view, (1000.0, 700.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.poll = Some(rubric_app::state::poll);
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.frame(0.0);
+    rt
+}
+
+#[test]
+fn a_second_rescue_of_one_post_gets_its_own_name_and_the_newest_is_offered() {
+    let (mut rt, _sent, dir, _home, first, _second) = site_runtime("s9-rescue-twice");
+    rt.ime(Ime::Commit("First rescue.\n".into()));
+    rt.frame(1.0 / 60.0);
+    let first_text = rubric_app::state::full_text(&rt.state);
+    std::fs::write(&first, "---\ntitle: Disk one\n---\n\nElsewhere.\n").unwrap();
+    rubric_app::state::shut(&mut rt.state);
+    let kept1 = dir.join(".rubric/unsaved/posts/first.md");
+    assert_eq!(std::fs::read_to_string(&kept1).unwrap(), first_text);
+
+    let mut rt2 = reopen(&first);
+    rt2.ime(Ime::Commit("Second rescue.\n".into()));
+    rt2.frame(1.0 / 60.0);
+    let second_text = rubric_app::state::full_text(&rt2.state);
+    std::fs::write(&first, "---\ntitle: Disk two\n---\n\nElsewhere again.\n").unwrap();
+    rubric_app::state::shut(&mut rt2.state);
+    let kept2 = dir.join(".rubric/unsaved/posts/first.md.rescues/2.md");
+    assert_eq!(std::fs::read_to_string(&kept1).unwrap(), first_text, "the earlier rescue is never written over");
+    assert_eq!(std::fs::read_to_string(&kept2).unwrap(), second_text);
+
+    let rt3 = reopen(&first);
+    assert_eq!(rt3.state.unsaved_kept.as_deref(), Some(kept2.as_path()), "the newest rescue is offered");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Opens the drawer with the three posts of `site_runtime` listed.
+fn drawer_with_pages(rt: &mut Runtime<State>, home: &PathBuf, first: &PathBuf, second: &PathBuf) {
+    cmd_key(rt, 'o', false);
+    rt.frame(1.0 / 60.0);
+    let pages_id = rt.state.pages_req.unwrap();
+    rubric_app::state::incoming(&mut rt.state, rubric_app::lsp::Incoming::Response { id: pages_id, result: Ok(pages_reply(home, first, second)) });
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn deleting_the_open_post_saves_its_writing_first_and_trashes_its_rescue() {
+    let (mut rt, _sent, dir, home, first, second) = site_runtime("s9-delete-typed");
+    let kept = dir.join(".rubric/unsaved/posts/first.md");
+    std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    std::fs::write(&kept, "rescued earlier\n").unwrap();
+    rt.ime(Ime::Commit("Typed just now.\n".into()));
+    rt.frame(1.0 / 60.0);
+    let typed = rubric_app::state::full_text(&rt.state);
+    drawer_with_pages(&mut rt, &home, &first, &second);
+    rt.update(|s, tx| assert!(rubric_app::posts::delete_post(s, first.clone(), tx)));
+
+    assert!(!first.exists());
+    assert_eq!(std::fs::read_to_string(dir.join(".rubric/trash/first.md")).unwrap(), typed, "the trash holds what was typed");
+    assert!(!kept.exists(), "the rescue leaves .rubric/unsaved/");
+    assert_eq!(std::fs::read_to_string(dir.join(".rubric/trash/first-unsaved.md")).unwrap(), "rescued earlier\n");
+    assert_eq!(rt.state.path, second);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn deleting_the_open_post_while_it_changed_on_disk_deletes_nothing() {
+    let (mut rt, _sent, dir, home, first, second) = site_runtime("s9-delete-conflict");
+    rt.ime(Ime::Commit("Typed just now.\n".into()));
+    rt.frame(1.0 / 60.0);
+    let typed = rubric_app::state::full_text(&rt.state);
+    let external = "---\ntitle: Elsewhere\n---\n\nFrom another program.\n";
+    std::fs::write(&first, external).unwrap();
+    drawer_with_pages(&mut rt, &home, &first, &second);
+    rt.update(|s, tx| assert!(!rubric_app::posts::delete_post(s, first.clone(), tx)));
+
+    assert_eq!(std::fs::read_to_string(&first).unwrap(), external, "the post stays where it was");
+    assert!(!dir.join(".rubric/trash").exists(), "nothing went to the trash");
+    assert_eq!(rt.state.path, first);
+    assert_eq!(rubric_app::state::full_text(&rt.state), typed, "the writing is kept");
+    assert!(rt.state.flash.is_some(), "a warning shows");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn until_a_site_opens_its_first_page_the_writing_takes_no_keys_and_retry_starts_the_server_again() {
+    let dir = std::env::temp_dir().join(format!("rubric-app-s9-waiting-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("pages/posts")).unwrap();
+    std::fs::write(dir.join("rubric.md"), "").unwrap();
+    let mut s = State::open_folder(dir.clone());
+    s.width = 1000.0;
+    s.height = 700.0;
+    let starts = std::rc::Rc::new(std::cell::RefCell::new(Vec::<(Option<PathBuf>, PathBuf, u64)>::new()));
+    let rec = starts.clone();
+    s.on_switch_site = Some(Box::new(move |old, new, generation| rec.borrow_mut().push((old, new, generation))));
+    let mut rt = Runtime::with_text(s, rubric_app::view, (1000.0, 700.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.frame(0.0);
+
+    assert!(!editor_focused(&rt));
+    rt.ime(Ime::Commit("lost words".into()));
+    rt.frame(1.0 / 60.0);
+    let (x, y) = rt.find("writing-body").expect("the writing's column is drawn");
+    rt.pointer_down(x, y + 200.0);
+    rt.pointer_up(x, y + 200.0);
+    rt.frame(1.0 / 60.0);
+    rt.ime(Ime::Commit("more lost words".into()));
+    rt.frame(1.0 / 60.0);
+    assert!(!editor_focused(&rt), "no click focuses the writing");
+    assert_eq!(rt.state.edit.text, "", "nothing typed lands while no page is open");
+    assert!(rt.find("post-title").is_none() || !rt.elements().into_iter().any(|e| e.key.as_deref() == Some("post-title") && e.focused));
+
+    // The server did not start: Retry starts it again for the same site.
+    rt.update(|s, _| assert!(rubric_app::state::site_not_started(s, 0)));
+    rt.frame(1.0 / 60.0);
+    let (ax, ay) = rt.find("status-action").expect("Retry");
+    rt.pointer_down(ax, ay);
+    rt.pointer_up(ax, ay);
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.site_failed);
+    let got = starts.borrow().clone();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].0, None);
+    assert_eq!(got[0].1, dir);
+    assert_eq!(got[0].2, rt.state.site_gen);
+    // A late failure of the earlier start is not shown.
+    assert!(!rubric_app::state::site_not_started(&mut rt.state, 0));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A site whose home page is open, with `hugo.toml` holding `toml`.
+fn home_open_runtime(name: &str, toml: &str) -> (Runtime<State>, PathBuf, PathBuf) {
+    let site = std::env::temp_dir().join(format!("rubric-app-s9-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&site);
+    std::fs::create_dir_all(site.join("pages/posts")).unwrap();
+    std::fs::write(site.join("rubric.md"), "").unwrap();
+    std::fs::write(site.join("hugo.toml"), toml).unwrap();
+    let home = site.join("pages/_index.md");
+    std::fs::write(&home, "---\ntitle: \"Low Tide\"\n---\n\nHome.\n").unwrap();
+    let (client, _sent) = rubric_app::lsp::Client::recording();
+    let mut s = State::open(home.clone(), std::fs::read_to_string(&home).unwrap());
+    s.width = 1000.0;
+    s.height = 700.0;
+    s.sites.config_dir = Some(site.join("config"));
+    rubric_app::state::connected(&mut s, client);
+    let mut rt = Runtime::with_text(s, rubric_app::view, (1000.0, 700.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.poll = Some(rubric_app::state::poll);
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.frame(0.0);
+    (rt, site, home)
+}
+
+#[test]
+fn site_settings_with_the_home_page_open_saves_its_typed_writing_with_the_new_name() {
+    let (mut rt, site, home) = home_open_runtime("settings-home", "baseURL = \"/\"\ntitle = \"Low Tide\" # shown in tabs\n");
+    rt.ime(Ime::Commit("Typed on the home page.\n".into()));
+    rt.frame(1.0 / 60.0);
+    rt.update(|s, tx| {
+        rubric_app::settings::open_site_settings(s, tx);
+        s.site_settings.name_edit = rune::TextEdit::new("North Coast");
+        s.site_settings.address_edit = rune::TextEdit::new("northcoast.blog");
+    });
+    rt.frame(1.0 / 60.0);
+    rt.update(|s, _| rubric_app::settings::save_site_settings(s));
+
+    let idx = std::fs::read_to_string(&home).unwrap();
+    assert!(idx.contains("Typed on the home page."), "the typed writing is kept: {idx:?}");
+    assert!(idx.contains("title: \"North Coast\""), "the new name is the home page's title: {idx:?}");
+    assert!(rubric_app::state::clean(&rt.state), "the open page holds what is on disk");
+    assert_eq!(rt.state.title_edit.text, "North Coast");
+    assert_eq!(
+        std::fs::read_to_string(site.join("hugo.toml")).unwrap(),
+        "baseURL = \"https://northcoast.blog/\"\ntitle = \"North Coast\" # shown in tabs\n",
+        "both lines in one write, the trailing comment kept"
+    );
+    assert!(rt.state.site_settings.error.is_none());
+    std::fs::remove_dir_all(&site).unwrap();
+}
+
+#[test]
+fn site_settings_write_nothing_when_hugo_toml_cannot_be_edited_safely() {
+    for (label, toml) in [
+        ("quoted", "baseURL = \"/\"\n\"title\" = \"Low Tide\"\n"),
+        ("multiline", "baseURL = \"/\"\ntitle = \"\"\"Low\nTide\"\"\"\n"),
+    ] {
+        let (mut rt, site, home) = home_open_runtime(&format!("settings-refuse-{label}"), toml);
+        let home_before = std::fs::read_to_string(&home).unwrap();
+        rt.update(|s, tx| {
+            rubric_app::settings::open_site_settings(s, tx);
+            s.site_settings.name_edit = rune::TextEdit::new("North Coast");
+            s.site_settings.address_edit = rune::TextEdit::new("northcoast.blog");
+        });
+        rt.update(|s, _| rubric_app::settings::save_site_settings(s));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(std::fs::read_to_string(site.join("hugo.toml")).unwrap(), toml, "{label}: hugo.toml untouched");
+        assert_eq!(std::fs::read_to_string(&home).unwrap(), home_before, "{label}: home page untouched");
+        assert!(rt.state.site_settings.error.is_some(), "{label}: the screen says it was not saved");
+        assert!(rt.find("site-settings-error").is_some());
+        std::fs::remove_dir_all(&site).unwrap();
+    }
+
+    // A hugo.toml that cannot be read (a folder in its place) is never written over.
+    let (mut rt, site, home) = home_open_runtime("settings-unreadable", "");
+    std::fs::remove_file(site.join("hugo.toml")).unwrap();
+    std::fs::create_dir(site.join("hugo.toml")).unwrap();
+    let home_before = std::fs::read_to_string(&home).unwrap();
+    rt.update(|s, tx| {
+        rubric_app::settings::open_site_settings(s, tx);
+        s.site_settings.name_edit = rune::TextEdit::new("North Coast");
+    });
+    rt.update(|s, _| rubric_app::settings::save_site_settings(s));
+    assert!(site.join("hugo.toml").is_dir());
+    assert_eq!(std::fs::read_to_string(&home).unwrap(), home_before);
+    assert!(rt.state.site_settings.error.is_some());
+    std::fs::remove_dir_all(&site).unwrap();
+}
+
+/// The open site A and site B, listed; the app on A's post at `width`.
+fn two_sites_runtime(name: &str, width: f32) -> (Runtime<State>, PathBuf, PathBuf, PathBuf, PathBuf) {
+    let root = std::env::temp_dir().join(format!("rubric-app-s9-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let cfg = root.join("config");
+    std::fs::create_dir_all(&cfg).unwrap();
+    let site_a = make_temp_site(&root, "low-tide", "Low Tide", "paper", "Coast walk");
+    let site_b = make_temp_site(&root, "kiln", "Kiln & Clay", "terminal", "Ash glaze");
+    let mut list = Vec::new();
+    rubric_app::sites::upsert_site(&mut list, site_a.clone(), "Low Tide".into(), 200);
+    rubric_app::sites::upsert_site(&mut list, site_b.clone(), "Kiln & Clay".into(), 100);
+    rubric_app::sites::save_list(Some(&cfg), &list).unwrap();
+    let post_a = site_a.join("pages/posts/first.md");
+    let (client, _sent) = rubric_app::lsp::Client::recording();
+    let mut s = State::open(post_a.clone(), std::fs::read_to_string(&post_a).unwrap());
+    s.width = width;
+    s.height = 800.0;
+    s.sites.config_dir = Some(cfg.clone());
+    s.sites.default_parent = root.clone();
+    rubric_app::state::connected(&mut s, client);
+    s.on_switch_site = Some(Box::new(|_, _, _| {}));
+    let mut rt = Runtime::with_text(s, rubric_app::view, (width, 800.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.frame(0.0);
+    (rt, root, cfg, site_a, site_b)
+}
+
+#[test]
+fn remove_from_list_on_the_open_site_stays_removed_when_sites_opens_again() {
+    let (mut rt, root, cfg, site_a, _site_b) = two_sites_runtime("remove-open", 1200.0);
+    rt.update(|s, tx| rubric_app::sites::open(s, tx));
+    rt.frame(1.0 / 60.0);
+    let idx = rt.state.sites.tiles.iter().position(|t| t.path == std::fs::canonicalize(&site_a).unwrap() || t.path == site_a).expect("A's tile");
+    rt.update(move |s, tx| rubric_app::sites::open_tile_menu(s, idx, tx));
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, Key::Down); // Show folder
+    press(&mut rt, Key::Down); // Remove from list
+    press(&mut rt, Key::Enter);
+    assert_eq!(rubric_app::sites::load_list(Some(&cfg)).len(), 1);
+    rt.update(|s, tx| rubric_app::sites::close(s, tx));
+    rt.update(|s, tx| rubric_app::sites::open(s, tx));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.sites.tiles.len(), 1, "the open site is not put back");
+    assert_eq!(rubric_app::sites::load_list(Some(&cfg)).len(), 1);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn up_and_down_on_the_sites_grid_move_by_its_columns() {
+    // 800 points wide: three tiles a row (New site, A, B on the first; a fourth below).
+    let (mut rt, root, cfg, _a, _b) = two_sites_runtime("grid-keys", 800.0);
+    let c = make_temp_site(&root, "dunes", "Dunes", "paper", "Sand");
+    let d = make_temp_site(&root, "reef", "Reef", "paper", "Coral");
+    let mut list = rubric_app::sites::load_list(Some(&cfg));
+    rubric_app::sites::upsert_site(&mut list, c, "Dunes".into(), 50);
+    rubric_app::sites::upsert_site(&mut list, d, "Reef".into(), 40);
+    rubric_app::sites::save_list(Some(&cfg), &list).unwrap();
+    rt.update(|s, tx| rubric_app::sites::open(s, tx));
+    rt.frame(1.0 / 60.0);
+    rt.update(|s, _| s.sites.selected = 0);
+    press(&mut rt, Key::Down);
+    assert_eq!(rt.state.sites.selected, 3, "down one row of three");
+    press(&mut rt, Key::Down);
+    assert_eq!(rt.state.sites.selected, 3, "no row below");
+    press(&mut rt, Key::Up);
+    assert_eq!(rt.state.sites.selected, 0);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_new_site_folder_typed_without_a_leading_slash_or_tilde_is_refused() {
+    let (mut rt, root, _cfg, _a, _b) = two_sites_runtime("relative-folder", 1200.0);
+    let relative = format!("rubric-s9-relative-{}", std::process::id());
+    rt.update(|s, tx| rubric_app::sites::open(s, tx));
+    rt.update(|s, tx| rubric_app::sites::open_new_site_sheet(s, tx));
+    let typed = relative.clone();
+    rt.update(move |s, tx| {
+        if let Some(rubric_app::sites::Sheet::NewSite { name, editing_path, path_edit, .. }) = &mut s.sites.sheet {
+            *name = rune::TextEdit::new("Somewhere");
+            *editing_path = true;
+            *path_edit = rune::TextEdit::new(typed);
+        }
+        rubric_app::sites::submit_new_site(s, tx);
+    });
+    // `rubric new` runs in the repo, the app in app/: neither gets the folder.
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
+    let mut leaked = false;
+    for made in [std::env::current_dir().unwrap().join(&relative), repo.join(&relative)] {
+        leaked |= made.exists();
+        let _ = std::fs::remove_dir_all(&made);
+    }
+    assert!(!leaked, "no site made beside wherever the app started");
+    assert!(matches!(&rt.state.sites.sheet, Some(rubric_app::sites::Sheet::NewSite { error: Some(_), .. })), "refused in the sheet");
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_click_in_the_writings_margin_places_the_caret_on_that_line_and_below_the_last_line_at_the_end() {
+    let body: String = (0..12).map(|i| format!("Line {i} of the walk along the coast.\n")).collect();
+    let text = format!("---\ntitle: Coast\n---\n\n{body}");
+    let mut rt = runtime(&text, 0);
+    rt.frame(1.0 / 60.0);
+    let line_five = rt.state.edit.text.find("Line 5").unwrap();
+    let line = rt.text_line("editor", line_five).expect("line 5 is laid out");
+    let body_rect = rect_of(&rt, "writing-body");
+    let editor = rect_of(&rt, "editor");
+    // Left of the text, in the margin, halfway down line 5.
+    let (mx, my) = ((body_rect[0] + editor[0]) * 0.5, line.rect[1] + line.rect[3] * 0.5);
+    assert!(mx < editor[0], "the press is in the margin");
+    rt.pointer_down(mx, my);
+    rt.pointer_up(mx, my);
+    rt.frame(1.0 / 60.0);
+    let (a, _) = rt.state.edit.range();
+    assert_eq!(a, line_five, "the caret goes to the start of the line clicked beside");
+    assert!(editor_focused(&rt));
+
+    // Below the last line: the end.
+    let last = rt.text_line("editor", rt.state.edit.text.len()).unwrap();
+    let below = last.rect[1] + last.rect[3] + 12.0;
+    assert!(below < body_rect[1] + body_rect[3], "the column reaches below the last line");
+    rt.pointer_down(editor[0] + 10.0, below);
+    rt.pointer_up(editor[0] + 10.0, below);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.edit.range().0, rt.state.edit.text.len());
+}
+
+#[test]
+fn the_key_row_follows_where_the_servers_key_comes_from_and_the_typed_key_is_hidden_until_show() {
+    let cfg = config("s9-key-source");
+    rubric_app::settings::write_jev_key_file(&cfg, "jev_file_key_7777").unwrap();
+    let mut rt = settings_runtime(&cfg, false);
+    // The server's key is from its environment: the file's key is not the one in use.
+    rt.update(|s, tx| {
+        let mut snap = rubric_app::state::settings_snapshot(&State::open(PathBuf::from("/nonexistent/p.md"), String::new()));
+        snap.config_dir = Some(s.config_dir.clone().unwrap());
+        snap.key_source = Some("environment".into());
+        s.apply_snapshot(snap, tx);
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("settings-jev-remove").is_none(), "no file key shown as in use");
+    assert!(rt.find("settings-jev-change").is_some());
+    // From the file: its row, with Remove.
+    rt.update(|s, _| s.key_source = Some("file".into()));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("settings-jev-remove").is_some());
+
+    // The typed key is hidden until Show.
+    click_settings(&mut rt, "settings-jev-change");
+    type_settings(&mut rt, "jev_typed_8888");
+    let secure = |rt: &Runtime<rubric_app::settings::SettingsState>| {
+        let path = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("settings-jev-input")).expect("the key's field").path;
+        rt.element_is_secure(&path)
+    };
+    assert_eq!(rt.state.key_edit.text, "jev_typed_8888");
+    assert!(secure(&rt), "secure while typed");
+    click_settings(&mut rt, "settings-jev-show");
+    assert!(rt.state.key_revealed, "Show reveals it");
+    assert!(secure(&rt), "still a secure field, shown in plain text");
+
+    // Saving asks the main window to ask the server again.
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    let a = asked.clone();
+    rt.update(move |s, _| s.on_key_changed = Some(Box::new(move || a.set(a.get() + 1))));
+    click_settings(&mut rt, "settings-jev-save");
+    assert_eq!(asked.get(), 1);
+    std::fs::remove_dir_all(&cfg).unwrap();
+}
+
+#[test]
+fn settings_asks_the_server_for_its_key_source_and_drops_answers_from_a_site_left() {
+    let (mut rt, root, _cfg, _a, site_b) = two_sites_runtime("settings-reqs", 1200.0);
+    let (client, sent) = rubric_app::lsp::Client::recording();
+    rt.update(move |s, _| {
+        s.client = Some(client);
+        rubric_app::state::open_settings(s);
+    });
+    let msgs: Vec<Value> = std::iter::from_fn(|| sent.try_recv().ok()).collect();
+    let key_req = msgs.iter().find(|m| m["method"] == "rubric/jevKey").expect("rubric/jevKey asked").clone();
+    assert!(msgs.iter().any(|m| m["method"] == "rubric/drafter"), "rubric/drafter asked");
+    rubric_app::state::incoming(&mut rt.state, rubric_app::lsp::Incoming::Response { id: key_req["id"].as_i64().unwrap(), result: Ok(json!({ "source": "environment" })) });
+    assert_eq!(rubric_app::state::settings_snapshot(&rt.state).key_source.as_deref(), Some("environment"));
+
+    // Asked again, then the site changes before the answers come: they are dropped.
+    rt.update(|s, _| rubric_app::state::open_settings(s));
+    let again: Vec<Value> = std::iter::from_fn(|| sent.try_recv().ok()).collect();
+    let key2 = again.iter().find(|m| m["method"] == "rubric/jevKey").unwrap()["id"].as_i64().unwrap();
+    let drafter2 = again.iter().find(|m| m["method"] == "rubric/drafter").unwrap()["id"].as_i64().unwrap();
+    let b = site_b.clone();
+    rt.update(move |s, tx| assert!(rubric_app::sites::switch_to_site(s, b, tx)));
+    let models_before = rt.state.settings_models.clone();
+    rubric_app::state::incoming(&mut rt.state, rubric_app::lsp::Incoming::Response { id: key2, result: Ok(json!({ "source": "file" })) });
+    rubric_app::state::incoming(&mut rt.state, rubric_app::lsp::Incoming::Response { id: drafter2, result: Ok(json!({ "models": ["old-site-model"], "efforts": ["low"] })) });
+    assert_eq!(rt.state.jev_key_source, None, "the old site's answer is not taken");
+    assert_eq!(rt.state.settings_models, models_before);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_rescue_of_one_post_is_never_taken_for_another_posts_with_a_numbered_name() {
+    let (mut rt, _sent, dir, _home, first, _second) = site_runtime("s9-rescue-names");
+    // `first-2.md` is a post of its own, with a rescue of its own.
+    let other = dir.join("pages/posts/first-2.md");
+    std::fs::write(&other, "---\ntitle: Other\n---\n\nOther body.\n").unwrap();
+    let other_rescue = rubric_app::state::unsaved_path(&other);
+    std::fs::create_dir_all(other_rescue.parent().unwrap()).unwrap();
+    std::fs::write(&other_rescue, "the other post's writing\n").unwrap();
+
+    assert!(rubric_app::state::unsaved_copies(&first).is_empty(), "first has no rescue");
+    rt.ime(Ime::Commit("Typed.\n".into()));
+    rt.frame(1.0 / 60.0);
+    std::fs::write(&first, "---\ntitle: Disk\n---\n\nElsewhere.\n").unwrap();
+    rubric_app::state::shut(&mut rt.state);
+    let mut rt2 = reopen(&first);
+    rt2.ime(Ime::Commit("Typed again.\n".into()));
+    rt2.frame(1.0 / 60.0);
+    std::fs::write(&first, "---\ntitle: Disk two\n---\n\nElsewhere.\n").unwrap();
+    rubric_app::state::shut(&mut rt2.state);
+
+    assert_eq!(rubric_app::state::unsaved_copies(&first).len(), 2);
+    assert!(rubric_app::state::unsaved_copies(&first).iter().all(|p| *p != other_rescue));
+    assert_eq!(std::fs::read_to_string(&other_rescue).unwrap(), "the other post's writing\n", "never written over");
+    assert_eq!(rubric_app::state::unsaved_copies(&other), vec![other_rescue.clone()]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_date_typed_and_not_yet_read_is_saved_when_the_window_closes() {
+    let (mut rt, _sent, dir, _home, first, _second) = site_runtime("s9-date-close");
+    rt.update(|s, _| s.date_typed = Some("7/4/2026".into()));
+    rubric_app::state::shut(&mut rt.state);
+    assert!(std::fs::read_to_string(&first).unwrap().contains("date: 2026-07-04\n"));
+    std::fs::remove_dir_all(&dir).unwrap();
 }

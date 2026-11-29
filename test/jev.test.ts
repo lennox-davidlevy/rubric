@@ -307,6 +307,22 @@ describe("atPlace", () => {
 });
 
 describe("Jev key resolution", () => {
+  test("says where the key in use comes from, the environment before the file", async () => {
+    const { jevKeySource } = await import("../src/jev.ts");
+    const dir = mkdtempSync(join(tmpdir(), "rubric-jev-source-"));
+    try {
+      expect(jevKeySource({ XDG_CONFIG_HOME: dir })).toBe("none");
+      mkdirSync(join(dir, "rubric"), { recursive: true });
+      writeFileSync(join(dir, "rubric", "jev.key"), "jev_file_3333\n", { mode: 0o600 });
+      expect(jevKeySource({ XDG_CONFIG_HOME: dir })).toBe("file");
+      // A key in the environment is the one in use, whatever the file holds.
+      expect(jevKeySource({ XDG_CONFIG_HOME: dir, TYPESAFE_API_KEY: "jev_env_4444" })).toBe("environment");
+      expect(jevKeySource({ XDG_CONFIG_HOME: dir, TYPESAFE_API_KEY: "  " })).toBe("file");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("prefers TYPESAFE_API_KEY over jev.key, falls back to jev.key, re-reads changes, and gives no-key error when neither exists", async () => {
     const { ask, jevKeyPath, resolveJevKey } = await import("../src/jev.ts");
     const dir = mkdtempSync(join(tmpdir(), "rubric-jev-key-"));

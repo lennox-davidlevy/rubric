@@ -785,9 +785,8 @@ Built on `shell-2` off `00f7d4b`.
    - **Single-frame timing in Rune `9396dcb` (`runtime/frame.rs:530-567`, `runtime/frame/mount.rs:42-145`, `runtime/frame/latch.rs:62-64`):**
      - `cx.caret("editor")` (used by the pick `"ghost"` and panel anchors): `frame_step` sets `caret_watch = true` when read in `view()`, and after `commit_for` lays out the new font size, `frame.rs:565` checks `if self.edit.caret_watch && self.caret_moved(None)` and runs an immediate `Commit::Instant` re-commit in the **same frame** before painting — zero frames at the old size.
      - `s.editor_rect` (`on_layout`), `s.quiet_rect` (`on_layout`), and `s.draft_boxes` (`tx.text_line`): plain `on_layout` fires on the *next* frame, and `tx.text_line` invoked inside a key/button handler executes in `run_pick_reads` *before* `commit_for` lays out the new font size — which would draw draft edge bars and labels for one frame at the old coordinates. Mounting a keyed 0×0 sync element (`key("writing-zoom-{pct}")`) with `El::on_mount` runs inside `deliver_mounts` (`frame.rs:540`) *after* `commit_for` lays out `"editor"` at the new font size and *before* painting; `deliver_mounts` runs `latch_requests` -> `run_pick_reads` (resolving `tx.read_layout("editor", ...)`, `tx.read_layout("post-quiet", ...)`, and `tx.text_line("editor", m_start, ...)` in order against the new layout) and commits again in the **same frame** — zero frames at the old size for every element.
-2. **How the page's full height is read for Whole (web view script vs relay) and what it costs.**
-   - **Chose a script in the web view (`app/src/page.rs`), not the relay.** The relay path (`src/server/site-process.ts` + `rubric-live.js`) would touch server files outside Sitting 7's scope, add an HTTP + SSE + LSP round-trip, and fail before SSE connects or on non-Hugo pages.
-   - `wry 0.57.2` exposes `WebView::evaluate_script_with_callback` (`wry/src/webkitgtk/mod.rs:789`, backed by `webkit_web_view_run_javascript`) and `WebViewBuilder::with_initialization_script_for_main_only` (`wry/src/lib.rs:1033`) alongside the existing `with_ipc_handler`. A 5-line init script listens to `rubric:drawn` (already dispatched by `catalogs/universal/assets/js/rubric-live.js:164` after every live morph) and posts `"drawn"` over `window.ipc.postMessage`, causing zero work when not in `Whole` and triggering `PageCmd::MeasureHeight` whenever `Whole` is active and the page loads, morphs, resizes, or toggles Desktop/Phone width. Measuring `document.body`'s visible children bottoms (`r.bottom + scrollY + marginBottom`) plus body `paddingBottom` (falling back to `document.body.scrollHeight`) returns the true unscaled CSS content height even if a theme sets `min-height: 100vh`. Measured round-trip cost on live Xvfb WebKitGTK recorded in Numbers below.
+2. **How the page's full height would be read for Whole (web view script vs relay).**
+   - **Found out, not built.** A script in the web view (`wry`'s `evaluate_script_with_callback` with an init script listening to `rubric:drawn`) was the way found to measure the page's full height without the relay. Whole was then dropped in the rework after David's Section L notes (a long post became an unreadable sliver), in favor of a `1200`-point Desktop canvas with `Fit` and fixed steps, so no height measure is in the app and `page.rs` has no such script.
 
 #### Numbers
 
@@ -881,3 +880,51 @@ The release app ran on a private Xvfb `:93` (1400×900, Arch lavapipe, `GDK_SCAL
 - `Set outside the app` and `No Jev key` drawn natively. Both are covered by headless tests only (M15, M20).
 - A key typed in Settings reaching Jev (M21, M22: David's alone, since they need a real key).
 - macOS: the native titlebar on the Settings window, and the system appearance.
+
+### Sitting 9: the review's fixes
+
+Built on `shell-2` off `538b977`, after the review of part 2 (2026-11-28).
+
+#### Found during the sitting
+
+- **A `rubric/leave` could arrive after the connection had ended.** The app sends `rubric/leave`, `shutdown` and `exit` and closes the bridge's stdin at once. Under parallel tests the socket's `end` reached the server before its queued messages were handled, so the connection ended as an ordinary close and the old site's process waited a minute. The connection now leaves on its `exit`, or 100 ms after its stream ends. Five runs of the ignored tests in a row then stopped the old site, its bridge and its Hugo in about 11 ms.
+- **A moved folder comes back.** When a site folder is moved while its process runs, that process writes `content/` and `.rubric/` back at the old path before the moved copy's process checks it, so "the old folder is gone" means no `rubric.md` there, not no folder. The old process writing into a folder that has moved is itself not fixed.
+- **`bun test` is still over 30 s: 45.5 s.** Moving the real-Hugo test out did not bring it under: `test/nvim.test.ts` (a real headless Neovim) takes 27 s alone, the same with the server as it was before this sitting (26.4 s) and after (27.4 s). The next files are `drafts.test.ts` 6.8 s, `site-process.test.ts` 4.7 s and `workspace.test.ts` 4.3 s. The rule needs the Neovim tests moved to a slow suite, which this sitting did not do.
+- **Numbered rescues beside the first could be another post's.** The review found that `coast-copy-2.md` in `.rubric/unsaved/` is both the second rescue of `coast-copy.md` and the first of `coast-copy-2.md`, names the app itself makes. Later rescues now go in `<name>.md.rescues/`; a test with posts `first.md` and `first-2.md` checks neither takes the other's.
+- **A flaky run.** One full `bun test` failed `a copy of a running site's folder…` in 93 ms while the reviewer was running Bun tests at the same time; five later runs (three of the server files, two full) passed. Not explained.
+- **A secure field takes no input-method text.** Rune's secure input refuses composition, so the Jev key's field takes typed keys and paste; the headless tests type it a key at a time.
+- **The manual folder field wraps a long path over its box.** On the Sites screen with no portal, a long typed path wraps onto three lines drawn over and outside the field. Older than this sitting; not changed.
+- **The title row reads `Untitled` while a site has no page open** (for instance under `Site not started`). Older than this sitting; not changed.
+
+#### Numbers
+
+Release build (`cargo run --release --features bench --bin typing -- --server`, post `sites/app-slice/pages/posts/long.md`, 19,937 bytes):
+
+| Metric | Budget | Sitting 8 | Sitting 9 | Status |
+|---|---|---|---|---|
+| `cargo test` / `-- --ignored` / `bun test` | all pass | 258 / 7 of 8 / 336 | 282 (131 unit + 151 headless) / 10 of 10 / 342 | met |
+| `bun test`, wall | 30 s | about 43 s | 45.5 s (`nvim.test.ts` 27 s) | not met |
+| `rubric/leave` to the site's process and Hugo gone | 1 s | — | 27 ms (bun stand-in), about 11 ms (ignored, real Hugo), within 15 ms on Xvfb | met |
+| One typed char at start (`type_start`, CPU) | p95 0.4 ms | — | median 0.186 ms, p95 0.251 ms | met |
+| One typed char in middle (`type_mid`, CPU) | p95 0.4 ms | — | median 0.294 ms, p95 0.335 ms | met |
+| One typed char at end (`type_end`, CPU) | p95 0.4 ms | — | median 0.168 ms, p95 0.179 ms | met |
+| One typed char at 200% (`type_200_pct`, CPU) | p95 0.4 ms | — | median 0.285 ms, p95 0.353 ms | met |
+| One typed char on `new:` line (`type_new_line`, CPU) | p95 0.4 ms | — | median 0.255 ms, p95 0.299 ms | met |
+| Return on row to new 20 KB post drawn (`drawer_switch`, wall) | 50 ms | — | median 0.309 ms, p95 0.359 ms | met |
+| Tab to menu: stub server's two answers (`server_tab_to_answers`, wall) | 50 ms | — | median 0.120 ms, p95 0.345 ms | met |
+
+#### What was seen on Xvfb, and what no one saw
+
+The release app ran on a private Xvfb `:87` (1400×900, Arch lavapipe, `GDK_SCALE=1`, no portal), on a copy of `sites/app-slice` with a temp `XDG_CONFIG_HOME` and `XDG_RUNTIME_DIR`, its process (the stub) and Hugo started and answering before the app. Every screenshot was looked at:
+
+- **The margin (N16):** a click left of `window lit…` halfway down `long.md` put the caret at that line's start, and a typed `X` landed there.
+- **The date (N2–N4):** `early summer` with Return stayed in the field in the failed color and `date:` was untouched; `6/14/2026` wrote nothing while typed and `date: 2026-06-14` on Down; `06/15/2026` and Esc wrote `2026-06-15`.
+- **The drawer (N21):** the open post's title at 600, no accent bar.
+- **Zoom (N22):** `Ctrl+=` from 100% to 175% and `Ctrl+-` back to 110% with the caret mid-post: its line stayed at the same height in every shot. David's L note was not reproduced, here or headless.
+- **The cover (N14, N15):** a post with `cover:` and no cover in the frame, beside the same post with `::: cover` in `rubric.md`, in Paper and in PaperMod: the same width, 21:9 crop and corners in each, one cover each.
+- **The key (N18, N19):** with no key in the app's own environment, Settings read `Set outside the app`, from the server's answer (its process loads the repo's `.env`). A typed key showed as dots until `Show`; `Cancel` wrote no `jev.key`.
+- **Site settings with the home page open (N20):** a word typed on the home page and a new Name saved together into `pages/_index.md`; `hugo.toml` had only its `title` changed.
+- **Switching sites (N12):** the old site's process and its Hugo were gone within 15 ms of Return on the manual folder field, and the second site opened with its page.
+- **A site that does not start (N10):** with `bun` off the path, `Site not started` with `Retry`, nothing typed appeared, and `Retry` tried again.
+- **No motion was added**, so no Ink frames were taken.
+- **Still unseen:** Neovim on the old site while the app switches (N11) and a copied site (N13) in the real app (both by the Bun tests only); a new post's date in an American evening (N8; a test in a child process with `TZ=America/New_York`); deleting after typing (N9) and the time of day kept (N7) natively; Hyprland focus and HiDPI; macOS.

@@ -39,6 +39,13 @@ export function resolveJevKey(env: NodeJS.ProcessEnv = process.env): string | un
   }
 }
 
+// Where the key a request would use comes from, never the key: the environment (which for a
+// server run from the repo includes .env) before the app's file. Settings shows this.
+export function jevKeySource(env: NodeJS.ProcessEnv = process.env): "environment" | "file" | "none" {
+  if (env.TYPESAFE_API_KEY?.trim()) return "environment";
+  return resolveJevKey(env) ? "file" : "none";
+}
+
 type Request = { model: string; state: unknown; questions: Record<string, Question>; assets?: Record<string, { type: "image"; format: "png"; data_base64: string }> };
 
 export interface Asked {

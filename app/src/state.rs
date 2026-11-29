@@ -378,9 +378,17 @@ pub struct State {
     pub sites: crate::sites::Sites,
     /// Fallback text field in the Post panel's Cover row when no XDG portal FileChooser answers.
     pub cover_fallback: bool,
-    /// Hook run when switching sites `(old_site, new_site, site_gen)`: stops the old site process
-    /// and starts the new server (real app) or records the switch (headless tests).
+    /// Hook run when switching sites (and on Retry) `(old_site, new_site, site_gen)`: starts the new
+    /// site's server (real app) or records the switch (headless tests).
     pub on_switch_site: Option<Box<dyn Fn(Option<PathBuf>, PathBuf, u64)>>,
+    /// The site's server did not start: the status line says so and offers Retry.
+    pub site_failed: bool,
+    /// Text typed in the Post panel's Date field and not yet taken: it is read on Return or on
+    /// leaving the field, never a keystroke at a time.
+    pub date_typed: Option<String>,
+    /// Where the server's Jev key comes from (`rubric/jevKey`: `environment`, `file`, `none`).
+    pub jev_key_source: Option<String>,
+    pub jev_key_req: Option<i64>,
 }
 
 /// The line a panel hangs from, taken when it opens: which line, where it starts in the text,
@@ -452,8 +460,7 @@ impl State {
         edit.set_caret(0);
         let uri = file_uri(&path);
         let disk = DiskStamp::of(&path);
-        let kept = unsaved_path(&path);
-        let unsaved_kept = kept.is_file().then_some(kept);
+        let unsaved_kept = newest_unsaved(&path);
         let look = crate::theme::Look::load(None, None, None);
         let spans = markdown::spans(&edit.text, &marks(&look.palette), &[]);
         let title = display_title_for(&path, &post, &edit.text);
@@ -469,7 +476,7 @@ impl State {
             pending: HashMap::new(), looked: std::cell::Cell::new(None), looked_sent: None, looked_server_ms: 0.0, sent_at: HashMap::new(), ticker: None, look, title, pane: [0.0; 4],
             panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, setting: false, insert: None, drafter: None, focus_field: false, focus_editor: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: vec![("claude".into(), true), ("opencode".into(), true)], settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
             view_btn_rect: [0.0; 4], toolbar_hover: None,
-            current_site, site_gen: 0, sites: crate::sites::Sites::default(), cover_fallback: false, on_switch_site: None,
+            current_site, site_gen: 0, sites: crate::sites::Sites::default(), cover_fallback: false, on_switch_site: None, site_failed: false, date_typed: None, jev_key_source: None, jev_key_req: None,
         };
         s.draft_marks = draft::marks(&s);
         s
@@ -483,6 +490,9 @@ impl State {
         s.uri.clear();
         s.unsaved_kept = None;
         s.waiting_for_page = true;
+        // No page yet: nothing to type into, and no front matter of any post.
+        s.post = crate::post::Post::Raw;
+        s.edit.focused = false;
         s
     }
 
@@ -493,6 +503,7 @@ impl State {
         s.uri.clear();
         s.unsaved_kept = None;
         s.waiting_for_page = true;
+        s.post = crate::post::Post::Raw;
         s.edit.focused = false;
         s.sites.open = true;
         s.sites.config_dir = config_dir;
@@ -582,6 +593,14 @@ pub fn settings_snapshot(s: &State) -> crate::settings::Snapshot {
         models: s.settings_models.clone(),
         efforts: s.settings_efforts.clone(),
         drafter_error: s.settings_drafter_error.clone(),
+        key_source: s.jev_key_source.clone(),
+    }
+}
+
+/// Asks the server where its Jev key comes from (Settings opening, a key saved or removed).
+pub fn ask_jev_key_source(s: &mut State) {
+    if s.client.is_some() {
+        s.jev_key_req = request(s, "rubric/jevKey", json!({}));
     }
 }
 
@@ -602,6 +621,7 @@ pub fn open_settings(s: &mut State) {
         }
         s.settings_drafter_req = request(s, "rubric/drafter", p).map(|id| (id, false));
     }
+    ask_jev_key_source(s);
     if let Some(cb) = &s.on_open_settings {
         cb(s);
     }
@@ -704,8 +724,7 @@ pub fn open_document(s: &mut State, path: PathBuf, text: String) {
     s.uri = file_uri(&s.path);
     s.disk = DiskStamp::of(&s.path);
     s.disk_conflict = false;
-    let kept = unsaved_path(&s.path);
-    s.unsaved_kept = kept.is_file().then_some(kept);
+    s.unsaved_kept = newest_unsaved(&s.path);
     s.unsaved_remove_on_save = None;
     s.post = post;
     s.title_edit = title_edit;
@@ -745,6 +764,7 @@ pub fn open_document(s: &mut State, path: PathBuf, text: String) {
     s.save_error = None;
     s.save_arm = false;
     s.save_due = None;
+    s.date_typed = None;
     s.waiting_for_page = false;
     s.spans = spans(s);
     s.draft_marks = draft::marks(s);
@@ -1257,6 +1277,12 @@ pub fn title_changed(s: &mut State, tx: &mut Tx) {
 /// sends the whole file to the server, keeps cursor aligned if front-matter line count changed,
 /// and arms autosave without closing an open Post panel.
 pub fn details_changed(s: &mut State, tx: &mut Tx) {
+    details_changed_quiet(s);
+    schedule_save(s, tx);
+}
+
+/// `details_changed` without a transaction: autosave is armed and the next frame's `poll` times it.
+pub fn details_changed_quiet(s: &mut State) {
     s.version += 1;
     s.ghost = None;
     s.title = display_title(s);
@@ -1278,7 +1304,18 @@ pub fn details_changed(s: &mut State, tx: &mut Tx) {
         notify(s, "rubric/cursor", json!({ "uri": s.uri, "line": line }));
         s.cursor_line = Some(line);
     }
-    schedule_save(s, tx);
+}
+
+/// Sends the whole text at the current version to the server (front matter set outside the
+/// fields, such as the site's name on its home page).
+pub fn notify_full_text(s: &State) {
+    if s.client.is_some() && !s.waiting_for_page {
+        let full = full_text(s);
+        notify(s, "textDocument/didChange", json!({
+            "textDocument": { "uri": s.uri, "version": s.version },
+            "contentChanges": [{ "text": full }],
+        }));
+    }
 }
 
 fn sent(s: &mut State) {
@@ -1430,6 +1467,7 @@ pub fn showing(s: &State) -> Option<&ghost::Ghost> {
 /// The server answered initialize: open the document as it is now (or ask `rubric/pages` when
 /// started on a site folder), and say where the caret is.
 pub fn connected(s: &mut State, client: crate::lsp::Client) {
+    s.site_failed = false;
     s.client = Some(client);
     if s.has_saved_drafter {
         let d = s.settings_drafter.clone();
@@ -1458,6 +1496,43 @@ pub fn connected(s: &mut State, client: crate::lsp::Client) {
     ask(s);
 }
 
+/// A started client for `site` (site generation `site_gen`) is ready: it connects when that is
+/// still the site being opened. One that arrives for a site already left (a quick A, B, C switch)
+/// says `rubric/leave` and stops, so that site's process does not stay for nothing; not when the
+/// app is back on that site, whose newer client may already be connected.
+pub fn client_arrived(s: &mut State, client: crate::lsp::Client, site: &std::path::Path, site_gen: u64) {
+    if s.site_gen == site_gen {
+        connected(s, client);
+        return;
+    }
+    if s.current_site.as_deref() != Some(site) {
+        client.notify("rubric/leave", serde_json::Value::Null);
+    }
+    client.stop();
+}
+
+/// The server for site generation `site_gen` did not start: the status line offers Retry.
+/// Returns whether it was still the site being opened.
+pub fn site_not_started(s: &mut State, site_gen: u64) -> bool {
+    if s.site_gen != site_gen || s.client.is_some() {
+        return false;
+    }
+    s.site_failed = true;
+    true
+}
+
+/// Retry on `Site not started`: starts the open site's server again.
+pub fn retry_site(s: &mut State) -> bool {
+    let Some(site) = s.current_site.clone().filter(|_| s.site_failed) else { return false };
+    s.site_failed = false;
+    s.site_gen = s.site_gen.wrapping_add(1);
+    let site_gen = s.site_gen;
+    if let Some(cb) = &s.on_switch_site {
+        cb(None, site, site_gen);
+    }
+    true
+}
+
 /// What the server sent that the slice acts on. Returns whether anything the view reads may
 /// have changed, so `AppHandle::update_if` skips an idle redraw for dropped messages or the
 /// first half of a paired part+draft answer.
@@ -1467,6 +1542,12 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
         // Only the answer to the last question, for the version and line it was asked about.
         Incoming::Response { id, result } => {
             let shift = s.req_shift.remove(&id).unwrap_or_else(|| line_shift(s));
+            if s.jev_key_req == Some(id) {
+                s.jev_key_req = None;
+                s.jev_key_source = result.ok().and_then(|v| v.get("source").and_then(serde_json::Value::as_str).map(str::to_string));
+                sync_settings(s);
+                return false;
+            }
             if s.settings_harnesses_req == Some(id) {
                 s.settings_harnesses_req = None;
                 if let Ok(v) = result
@@ -1714,17 +1795,68 @@ pub fn unsaved_path(path: &std::path::Path) -> PathBuf {
     ensure_md(std::env::temp_dir().join("rubric-unsaved").join(name))
 }
 
+/// Every rescue of the post at `path` in `.rubric/unsaved/`, oldest first: `unsaved_path(path)`,
+/// then `<that name>.rescues/2.md`, `3.md`. The later ones are in a folder of their own: a name
+/// beside the first (`coast-copy-2.md`) could be another post's rescue, which the app's own names
+/// (`x-copy-2`, `untitled-2`) make likely.
+pub fn unsaved_copies(path: &std::path::Path) -> Vec<PathBuf> {
+    let base = unsaved_path(path);
+    let mut found: Vec<(u32, PathBuf)> = Vec::new();
+    if base.is_file() {
+        found.push((1, base.clone()));
+    }
+    if let Ok(entries) = std::fs::read_dir(rescues_dir(&base)) {
+        for e in entries.flatten() {
+            let name = e.file_name();
+            let Some(n) = name.to_str().and_then(|n| n.strip_suffix(".md")) else { continue };
+            if n.is_empty() || n.starts_with('0') || !n.bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            if let Ok(k) = n.parse::<u32>() && k >= 2 && e.path().is_file() {
+                found.push((k, e.path()));
+            }
+        }
+    }
+    found.sort_by_key(|(k, _)| *k);
+    found.into_iter().map(|(_, p)| p).collect()
+}
+
+/// The folder holding the later rescues of the post whose first rescue is `base`.
+fn rescues_dir(base: &std::path::Path) -> PathBuf {
+    let mut name = base.file_name().unwrap_or_default().to_os_string();
+    name.push(".rescues");
+    base.with_file_name(name)
+}
+
+/// The newest rescue of the post at `path`, the one the status line offers.
+pub fn newest_unsaved(path: &std::path::Path) -> Option<PathBuf> {
+    unsaved_copies(path).pop()
+}
+
+/// Where the next rescue of the post at `path` goes: `unsaved_path(path)` when free, else the
+/// first free `<that name>.rescues/N.md`, so an earlier rescue is never written over.
+pub fn next_unsaved_path(path: &std::path::Path) -> PathBuf {
+    let base = unsaved_path(path);
+    if !base.exists() {
+        return base;
+    }
+    let dir = rescues_dir(&base);
+    (2..).map(|k| dir.join(format!("{k}.md"))).find(|p| !p.exists()).expect("a free name")
+}
+
 /// The window is going: unsaved writing saves first. If a disk conflict blocks saving, the app's
-/// writing is rescued to `unsaved_path(&s.path)` without overwriting the post, and its path is
+/// writing is rescued to `next_unsaved_path(&s.path)` (never over an earlier rescue) without overwriting the post, and its path is
 /// printed; other save failures are printed and closing still completes.
 pub fn shut(s: &mut State) {
     if s.shut_done {
         return;
     }
     s.shut_done = true;
+    // A date typed in the Post panel and not yet read is read now, as leaving the field does.
+    crate::post::leave_date(s);
     if !s.waiting_for_page && (!clean(s) || s.save_error.is_some() || s.disk_conflict) {
         if !save(s) && s.disk_conflict && !clean(s) {
-            let dest = unsaved_path(&s.path);
+            let dest = next_unsaved_path(&s.path);
             let full = full_text(s);
             let res = dest.parent()
                 .map(std::fs::create_dir_all)

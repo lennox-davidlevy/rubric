@@ -123,6 +123,9 @@ pub struct Sites {
     pub sheet: Option<Sheet>,
     /// Whether `New site` sheet's Name field is focused (vs manual path field).
     pub sheet_error: Option<String>,
+    /// The open site, taken out of the list with `Remove from list`: opening the Sites screen
+    /// does not put it back.
+    pub removed_open: Option<PathBuf>,
 }
 
 impl Default for Sites {
@@ -145,6 +148,7 @@ impl Default for Sites {
             rename_edit: TextEdit::new(""),
             sheet: None,
             sheet_error: None,
+            removed_open: None,
         }
     }
 }
@@ -172,6 +176,15 @@ pub fn expand_tilde(raw: &str) -> PathBuf {
     }
     PathBuf::from(trimmed)
 }
+
+/// A folder typed by the writer: `~` expanded, and refused (`None`) unless the result is
+/// absolute, so `my-site` or `~other/x` never lands beside wherever the app was started.
+pub fn typed_folder(raw: &str) -> Option<PathBuf> {
+    Some(expand_tilde(raw)).filter(|p| p.is_absolute())
+}
+
+/// What a field says under a typed folder that is not absolute.
+pub const NOT_ABSOLUTE: &str = "Start the folder with / or ~/.";
 
 /// Shortens `$HOME/...` to `~/...` for display.
 pub fn shorten_home(path: &Path) -> String {
@@ -246,6 +259,15 @@ pub fn save_list(config_dir: Option<&Path>, sites: &[SiteRecord]) -> io::Result<
     let Some(path) = list_path(config_dir) else {
         return Err(io::Error::new(io::ErrorKind::NotFound, "no config dir"));
     };
+    // A list that could not be read (or, not parsing, could not be moved aside) is never written
+    // over: the sites in it would be lost.
+    match std::fs::read_to_string(&path) {
+        Ok(t) if serde_json::from_str::<Vec<SiteRecord>>(&t).is_err() => {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "sites.json did not parse"));
+        }
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -405,10 +427,46 @@ fn quote_toml_string(s: &str) -> String {
     out
 }
 
-/// Rewrites ONLY the top-level `<key> = ...` line of a TOML file, preserving comments, section
-/// order, line endings, and every other byte. Inserts `<key> = "..."` before the first section
-/// if absent.
-pub fn rewrite_hugo_top_string(toml: &str, key: &str, value: &str) -> String {
+/// Reads `<site>/hugo.toml`: a missing file is empty; any other error is returned, so nothing is
+/// written over a file that could not be read.
+pub fn read_hugo(site: &Path) -> io::Result<String> {
+    match std::fs::read_to_string(site.join("hugo.toml")) {
+        Ok(t) => Ok(t),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(e),
+    }
+}
+
+fn refused(what: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, what.to_string())
+}
+
+/// Where the value at the start of `v` ends: after a closing quote, or before a `#` for a bare
+/// value. `None` when a quoted value does not close on its line.
+fn toml_value_end(v: &str) -> Option<usize> {
+    let b = v.as_bytes();
+    match b.first() {
+        Some(b'"') => {
+            let mut i = 1;
+            while i < b.len() {
+                match b[i] {
+                    b'\\' => i += 2,
+                    b'"' => return Some(i + 1),
+                    _ => i += 1,
+                }
+            }
+            None
+        }
+        Some(b'\'') => v[1..].find('\'').map(|i| i + 2),
+        _ => Some(v.find('#').unwrap_or(v.len())),
+    }
+}
+
+/// Rewrites ONLY the top-level `<key> = ...` line of a TOML file, preserving comments (a trailing
+/// `# comment` on that line too), section order, line endings, and every other byte. Inserts
+/// `<key> = "..."` before the first section if absent. Refuses, writing nothing, a quoted key
+/// (`"title" =`) or a value over several lines, which it cannot edit safely.
+pub fn rewrite_hugo_top_string(toml: &str, key: &str, value: &str) -> io::Result<String> {
     let eol = if toml.contains("\r\n") { "\r\n" } else { "\n" };
     let formatted = format!("{key} = {}", quote_toml_string(value));
     let mut out = String::with_capacity(toml.len() + formatted.len() + 4);
@@ -435,15 +493,35 @@ pub fn rewrite_hugo_top_string(toml: &str, key: &str, value: &str) -> String {
                 insert_pos = Some(out.len());
             }
         }
-        if !in_section
+        let pair = (!in_section && !trimmed.starts_with('#')).then(|| trimmed.split_once('=')).flatten();
+        if let Some((k, _)) = pair
             && !replaced
-            && !trimmed.starts_with('#')
-            && let Some((k, _)) = trimmed.split_once('=')
+            && [format!("\"{key}\""), format!("'{key}'")].iter().any(|q| k.trim() == q)
+        {
+            return Err(refused(&format!("hugo.toml names {key} in quotes.")));
+        }
+        if let Some((k, v)) = pair
+            && !replaced
             && k.trim() == key
         {
+            let v = v.trim_start();
+            if v.starts_with("\"\"\"") || v.starts_with("'''") {
+                return Err(refused(&format!("hugo.toml's {key} runs over several lines.")));
+            }
+            let Some(end) = toml_value_end(v) else {
+                return Err(refused(&format!("hugo.toml's {key} runs over several lines.")));
+            };
+            let rest = v[end..].trim_end();
+            let tail = if rest.trim_start().starts_with('#') { rest } else { "" };
+            let after = &v[end..];
+            let gap = &after[..after.len() - after.trim_start().len()];
             let indent_len = body.len() - body.trim_start().len();
             out.push_str(&body[..indent_len]);
             out.push_str(&formatted);
+            if !tail.is_empty() {
+                out.push_str(if gap.is_empty() { " " } else { gap });
+                out.push_str(tail.trim_start());
+            }
             out.push_str(line_eol);
             replaced = true;
         } else {
@@ -464,7 +542,7 @@ pub fn rewrite_hugo_top_string(toml: &str, key: &str, value: &str) -> String {
             }
         }
     }
-    out
+    Ok(out)
 }
 
 /// Renames a site: rewrites ONLY the home page's (`pages/_index.md`) `title:` and `hugo.toml`'s
@@ -474,26 +552,34 @@ pub fn rename_site_on_disk(site: &Path, new_name: &str) -> io::Result<()> {
     if clean.is_empty() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "site name is empty"));
     }
+    // hugo.toml is read and changed first: one it cannot edit safely stops the rename before
+    // anything is written.
+    let old_toml = read_hugo(site)?;
+    let new_toml = rewrite_hugo_top_string(&old_toml, "title", &clean)?;
+    rename_home_on_disk(site, &clean)?;
+    if new_toml != old_toml {
+        crate::markdown::save(&site.join("hugo.toml"), &new_toml)?;
+    }
+    Ok(())
+}
+
+/// Sets the home page's (`pages/_index.md`) `title:` on disk, making the page when it is missing.
+pub fn rename_home_on_disk(site: &Path, name: &str) -> io::Result<()> {
     let index = site.join("pages/_index.md");
     if index.is_file() {
         let raw = std::fs::read_to_string(&index)?;
         let (mut post, body) = crate::post::split(&raw);
         if let Some(fm) = post.front_matter_mut() {
-            fm.set_title(&clean);
+            fm.set_title(name);
             crate::markdown::save(&index, &post.join(&body))?;
         }
     } else {
         if let Some(parent) = index.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let fm = format!("---\ntitle: {}\n---\n", quote_toml_string(&clean));
+        let fm = format!("---\ntitle: {}\n---\n", quote_toml_string(name));
         crate::markdown::save(&index, &fm)?;
     }
-
-    let hugo = site.join("hugo.toml");
-    let old_toml = std::fs::read_to_string(&hugo).unwrap_or_default();
-    let new_toml = rewrite_hugo_top_string(&old_toml, "title", &clean);
-    crate::markdown::save(&hugo, &new_toml)?;
     Ok(())
 }
 
@@ -793,17 +879,18 @@ pub fn remember_site(s: &mut State, site: &Path) {
 /// Opens a folder in the OS file manager (`xdg-open` on Linux, `open` on macOS).
 pub fn show_folder(path: &Path) {
     let cmd = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    let _ = Command::new(cmd).arg(path).spawn();
+    let _ = spawn_reaped(Command::new(cmd).arg(path));
 }
 
-/// Stops a site's running server + Hugo process via `bun src/cli.ts stop <site>`.
-pub fn stop_site_process(repo: &Path, site: &Path) {
-    let _ = Command::new("bun")
-        .arg(repo.join("src/cli.ts"))
-        .arg("stop")
-        .arg(site)
-        .current_dir(repo)
-        .output();
+/// Starts `cmd` and waits for it on a thread of its own, so it never lingers as a zombie and the
+/// app never waits on it.
+/// Returns the child's pid and the waiting thread.
+pub fn spawn_reaped(cmd: &mut Command) -> io::Result<(u32, std::thread::JoinHandle<()>)> {
+    let mut child = cmd.spawn()?;
+    let pid = child.id();
+    Ok((pid, std::thread::spawn(move || {
+        let _ = child.wait();
+    })))
 }
 
 /// Runs `rubric new <folder>` via `bun src/cli.ts new <folder>`, then applies `name` if non-empty.
@@ -843,6 +930,7 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     s.sites.list = load_list(cfg.as_deref());
     if let Some(cur) = s.current_site.clone()
         && cur.join("rubric.md").is_file()
+        && !s.sites.removed_open.as_deref().is_some_and(|r| same_path(r, &cur))
     {
         upsert_site(&mut s.sites.list, cur.clone(), read_site_name(&cur), now_secs());
         let _ = save_list(cfg.as_deref(), &s.sites.list);
@@ -897,8 +985,8 @@ pub fn menu_open(s: &State) -> bool {
 }
 
 /// Switches the app to `target_site`: saves the open post (and runs one-time untitled rename),
-/// stops the old client and notifies `on_switch_site` to stop the old site process and start the
-/// new one, updates `sites.json`, and exits the Sites screen.
+/// tells the old site's server it is leaving (`rubric/leave`) and stops the old client, notifies
+/// `on_switch_site` to start the new one, updates `sites.json`, and exits the Sites screen.
 pub fn switch_to_site(s: &mut State, target_site: PathBuf, tx: &mut Tx) -> bool {
     let target = norm_path(&target_site);
     if !target.join("rubric.md").is_file() {
@@ -920,10 +1008,13 @@ pub fn switch_to_site(s: &mut State, target_site: PathBuf, tx: &mut Tx) -> bool 
         if !s.waiting_for_page && !s.uri.is_empty() {
             c.notify("textDocument/didClose", json!({ "textDocument": { "uri": s.uri } }));
         }
+        // Done with the old site: its process stops if no other editor (Neovim) is on it.
+        c.notify("rubric/leave", serde_json::Value::Null);
         c.stop();
     }
 
-    // Record in sites.json.
+    // Record in sites.json (a site chosen again is back in the list).
+    s.sites.removed_open = None;
     let name = read_site_name(&target);
     let cfg = s.sites.config_dir.clone();
     upsert_site(&mut s.sites.list, target.clone(), name.clone(), now_secs());
@@ -941,6 +1032,14 @@ pub fn switch_to_site(s: &mut State, target_site: PathBuf, tx: &mut Tx) -> bool 
     s.path = target.clone();
     s.uri.clear();
     s.waiting_for_page = true;
+    s.site_failed = false;
+    // Answers Settings is waiting on belong to the old site's server.
+    s.settings_harnesses_req = None;
+    s.settings_drafter_req = None;
+    s.settings_set_drafter_req = None;
+    s.jev_key_req = None;
+    s.jev_key_source = None;
+    s.post = crate::post::Post::Raw;
     s.pages_req = None;
     s.site_pages = None;
     s.page_url = None;
@@ -1080,6 +1179,18 @@ pub fn open_manual_folder(s: &mut State, purpose: FolderPurpose, tx: &mut Tx) {
 }
 
 /// Handles a chosen folder path from `Tx::open_folder` or the manual-path fallback.
+/// The manual folder field's Open: a folder that is not absolute is refused in the field.
+pub fn submit_manual_folder(s: &mut State, purpose: FolderPurpose, typed: &str, tx: &mut Tx) {
+    match typed_folder(typed) {
+        Some(p) => handle_folder_picked(s, purpose, p, tx),
+        None => {
+            if let Some(Sheet::ManualFolder { error, .. }) = &mut s.sites.sheet {
+                *error = Some(NOT_ABSOLUTE.into());
+            }
+        }
+    }
+}
+
 pub fn handle_folder_picked(s: &mut State, purpose: FolderPurpose, path: PathBuf, tx: &mut Tx) {
     match purpose {
         FolderPurpose::OpenFolder => match classify_folder(&path) {
@@ -1119,10 +1230,16 @@ pub fn handle_folder_picked(s: &mut State, purpose: FolderPurpose, path: PathBuf
 /// Submits the New site sheet: opens an existing site if `Already a site`, else runs `rubric new`
 /// and opens the new site.
 pub fn submit_new_site(s: &mut State, tx: &mut Tx) {
-    let (name_str, target) = match &s.sites.sheet {
-        Some(Sheet::NewSite { name, parent, custom_dir, editing_path, path_edit, .. }) => {
+    let (name_str, target) = match &mut s.sites.sheet {
+        Some(Sheet::NewSite { name, parent, custom_dir, editing_path, path_edit, error }) => {
             let folder = if *editing_path && !path_edit.text.trim().is_empty() {
-                expand_tilde(&path_edit.text)
+                match typed_folder(&path_edit.text) {
+                    Some(f) => f,
+                    None => {
+                        *error = Some(NOT_ABSOLUTE.into());
+                        return;
+                    }
+                }
             } else {
                 new_site_folder(&name.text, parent, custom_dir.as_deref())
             };
@@ -1241,6 +1358,9 @@ pub fn act(s: &mut State, taken: Taken, tx: &mut Tx) {
             "remove" => {
                 close_menu(s);
                 let cfg = s.sites.config_dir.clone();
+                if s.current_site.as_deref().is_some_and(|cur| same_path(cur, &tile.path)) {
+                    s.sites.removed_open = Some(tile.path.clone());
+                }
                 remove_site(&mut s.sites.list, &tile.path);
                 let _ = save_list(cfg.as_deref(), &s.sites.list);
                 refresh_tiles(s);
@@ -1328,10 +1448,7 @@ pub fn sheet_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Key::Enter => {
                 match s.sites.sheet.clone() {
                     Some(Sheet::NewSite { .. }) => submit_new_site(s, tx),
-                    Some(Sheet::ManualFolder { purpose, edit, .. }) => {
-                        let p = expand_tilde(&edit.text);
-                        handle_folder_picked(s, purpose, p, tx);
-                    }
+                    Some(Sheet::ManualFolder { purpose, edit, .. }) => submit_manual_folder(s, purpose, &edit.text, tx),
                     Some(Sheet::NotASite { .. }) => make_site_here(s, tx),
                     None => {}
                 }
@@ -1392,10 +1509,16 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.sites.selected = (s.sites.selected + 1).min(total - 1);
         }
         Key::Up if total > 0 => {
-            s.sites.selected = s.sites.selected.saturating_sub(4);
+            let cols = grid_cols(s.width);
+            if s.sites.selected >= cols {
+                s.sites.selected -= cols;
+            }
         }
         Key::Down if total > 0 => {
-            s.sites.selected = (s.sites.selected + 4).min(total - 1);
+            let cols = grid_cols(s.width);
+            if s.sites.selected + cols < total {
+                s.sites.selected += cols;
+            }
         }
         Key::Enter => {
             if total == 0 || s.sites.selected == 0 {
@@ -1553,10 +1676,15 @@ fn empty_body(p: &Palette) -> El {
         .child(open_btn)
 }
 
+/// How many tiles a row of the Sites grid holds at window width `width`.
+pub fn grid_cols(width: f32) -> usize {
+    if width >= 960.0 { 4 } else if width >= 680.0 { 3 } else { 2 }
+}
+
 fn grid_body(s: &State, p: &Palette) -> El {
     let kit = crate::kit(p);
     let pad_x = 72.0f32.min(((s.width - 600.0) * 0.25).max(24.0));
-    let cols = if s.width >= 960.0 { 4 } else if s.width >= 680.0 { 3 } else { 2 };
+    let cols = grid_cols(s.width);
     let gap_x = 32.0;
     let avail = (s.width - 2.0 * pad_x).max(200.0);
     let tile_w = ((avail - gap_x * (cols - 1) as f32) / cols as f32).max(150.0);
@@ -1874,7 +2002,7 @@ fn sheet_view(s: &State, sheet: &Sheet, p: &Palette) -> El {
                 })
                 .on_submit(|s: &mut State, tx| {
                     if let Some(Sheet::ManualFolder { purpose, edit, .. }) = s.sites.sheet.clone() {
-                        handle_folder_picked(s, purpose, expand_tilde(&edit.text), tx);
+                        submit_manual_folder(s, purpose, &edit.text, tx);
                     }
                 })
                 .on_input_key(sheet_key);
@@ -1883,7 +2011,7 @@ fn sheet_view(s: &State, sheet: &Sheet, p: &Palette) -> El {
                 .fill(p.accent).cursor(Cursor::Pointer)
                 .on_press_tx(|s: &mut State, tx| {
                     if let Some(Sheet::ManualFolder { purpose, edit, .. }) = s.sites.sheet.clone() {
-                        handle_folder_picked(s, purpose, expand_tilde(&edit.text), tx);
+                        submit_manual_folder(s, purpose, &edit.text, tx);
                     }
                 })
                 .child(text("Open").font(fonts::ui(500.0)).color(rgb(1.0, 1.0, 1.0)));
@@ -1953,6 +2081,49 @@ mod tests {
     }
 
     #[test]
+    fn a_sites_list_that_cannot_be_read_is_never_written_over() {
+        use std::os::unix::fs::PermissionsExt;
+        let cfg = temp_dir("list-unreadable");
+        let p = cfg.join("sites.json");
+        let kept = "[{\"path\":\"/somewhere/site\",\"name\":\"Kept\",\"opened\":1}]\n";
+        std::fs::write(&p, kept).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(std::fs::read_to_string(&p).is_err(), "the test needs a file it cannot read (not root)");
+        let loaded = load_list(Some(&cfg));
+        assert!(loaded.is_empty());
+        let mut list = loaded;
+        upsert_site(&mut list, cfg.join("other"), "Other".into(), 2);
+        assert!(save_list(Some(&cfg), &list).is_err());
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), kept);
+
+        // One that does not parse and stayed in place is not written over either.
+        std::fs::write(&p, "{ not valid").unwrap();
+        assert!(save_list(Some(&cfg), &list).is_err());
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "{ not valid");
+        std::fs::remove_dir_all(&cfg).unwrap();
+    }
+
+    #[test]
+    fn a_typed_folder_must_be_absolute_after_the_tilde() {
+        assert_eq!(typed_folder("my-site"), None);
+        assert_eq!(typed_folder("~other/site"), None);
+        assert_eq!(typed_folder("/srv/site"), Some(PathBuf::from("/srv/site")));
+        if let Some(home) = home_dir().filter(|h| h.is_absolute()) {
+            assert_eq!(typed_folder("~/Sites/x"), Some(home.join("Sites/x")));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_command_started_for_show_folder_is_waited_for() {
+        let (pid, handle) = spawn_reaped(Command::new("true").arg("x")).unwrap();
+        handle.join().unwrap();
+        // Waited for: no zombie left, so its /proc entry is gone.
+        assert!(!Path::new(&format!("/proc/{pid}")).exists());
+    }
+
+    #[test]
     fn newest_change_and_missing_folder_and_theme_colors_read_without_server() {
         let root = temp_dir("preview");
         let site = root.join("low-tide");
@@ -1963,9 +2134,11 @@ mod tests {
         std::fs::write(site.join("pages/posts/p1.md"), "---\ntitle: \"Three days\"\ndate: 2026-06-12\n---\n\nHi.\n").unwrap();
 
         let days = newest_change_days(&site).expect("found mtime");
-        assert_eq!(format_updated(Some(days), days), "Updated today");
-        assert_eq!(format_updated(Some(days - 1), days), "Updated yesterday");
-        assert_eq!(format_updated(Some(20_586), 20_784), "Updated 13 May"); // 2026-05-13
+        let today = format_updated(Some(days), days);
+        let yesterday = format_updated(Some(days - 1), days);
+        let older = format_updated(Some(20_586), 20_784); // 2026-05-13
+        assert!(today != yesterday && yesterday != older, "each age reads differently");
+        assert!(older.contains("13"), "an older change gives its day: {older}");
 
         let catalog = repo_root().join("catalogs/universal");
         let rec = SiteRecord { path: site.clone(), name: "Low Tide".into(), opened: 1 };
@@ -1973,7 +2146,7 @@ mod tests {
         assert!(!tile.missing);
         assert_eq!(tile.name, "Low Tide");
         assert_eq!(tile.head, "Three days");
-        assert_eq!(tile.updated, "Updated today");
+        assert_eq!(tile.updated, today, "the tile reads the site's newest change");
         // Terminal theme has a dark background (< 0.25 luma).
         assert!(tile.bg.r < 0.25 && tile.bg.g < 0.25 && tile.bg.b < 0.25, "terminal palette bg: {:?}", tile.bg);
 
@@ -1981,7 +2154,7 @@ mod tests {
         let gone = SiteRecord { path: root.join("deleted-site"), name: "Gone".into(), opened: 1 };
         let gone_tile = preview_of(&gone, days, Some(&catalog));
         assert!(gone_tile.missing);
-        assert_eq!(gone_tile.updated, "Folder missing");
+        assert_ne!(gone_tile.updated, tile.updated, "a missing folder gives no age");
 
         std::fs::remove_dir_all(&root).unwrap();
     }

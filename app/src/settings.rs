@@ -90,7 +90,9 @@ pub fn load_app_settings(config: &Path) -> AppSettings {
         out.markdown = m;
     }
     if let Some(dir) = v.get("newSitesIn").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
-        out.new_sites_in = crate::sites::expand_tilde(dir);
+        if let Some(d) = crate::sites::typed_folder(dir) {
+            out.new_sites_in = d;
+        }
     }
     if let Some(d) = v.get("drafter").and_then(|v| serde_json::from_value::<SavedDrafter>(v.clone()).ok())
         && !d.harness.trim().is_empty()
@@ -101,16 +103,7 @@ pub fn load_app_settings(config: &Path) -> AppSettings {
 }
 
 fn update_app_json(config: &Path, edit: impl FnOnce(&mut serde_json::Map<String, Value>)) -> io::Result<()> {
-    let path = config.join("app.json");
-    let mut map = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
-    edit(&mut map);
-    std::fs::create_dir_all(config)?;
-    let text = serde_json::to_string_pretty(&Value::Object(map)).expect("json") + "\n";
-    crate::markdown::save(&path, &text)
+    crate::theme::edit_app_json(config, edit)
 }
 
 pub fn save_markdown_mode(config: &Path, mode: MarkdownMode) -> io::Result<()> {
@@ -231,10 +224,12 @@ pub fn format_base_url(typed: &str) -> String {
     if trimmed.is_empty() || trimmed == "/" {
         return "/".into();
     }
-    let no_scheme = trimmed
-        .strip_prefix("https://")
-        .or_else(|| trimmed.strip_prefix("http://"))
-        .unwrap_or(trimmed);
+    // A scheme in any case (`HTTPS://`, `Http://`) is dropped.
+    let lower = trimmed.to_ascii_lowercase();
+    let no_scheme = ["https://", "http://"]
+        .iter()
+        .find(|p| lower.starts_with(*p))
+        .map_or(trimmed, |p| &trimmed[p.len()..]);
     let host = no_scheme.trim_end_matches('/');
     if host.is_empty() {
         "/".into()
@@ -255,12 +250,23 @@ pub fn read_site_address(site: &Path) -> String {
 
 /// Rewrites ONLY `baseURL = ...` in `<site>/hugo.toml`, preserving every other byte.
 pub fn write_site_address(site: &Path, typed: &str) -> io::Result<()> {
-    let hugo = site.join("hugo.toml");
-    let old_toml = std::fs::read_to_string(&hugo).unwrap_or_default();
-    let url = format_base_url(typed);
-    let new_toml = crate::sites::rewrite_hugo_top_string(&old_toml, "baseURL", &url);
-    if new_toml != old_toml || !hugo.exists() {
-        crate::markdown::save(&hugo, &new_toml)?;
+    write_hugo_lines(site, None, Some(typed))
+}
+
+/// Rewrites `title` (to `name`) and `baseURL` (from the typed `address`) in `<site>/hugo.toml`:
+/// read once, both lines changed in one string, written once, and not at all when neither
+/// differs or the file cannot be edited safely.
+pub fn write_hugo_lines(site: &Path, name: Option<&str>, address: Option<&str>) -> io::Result<()> {
+    let old = crate::sites::read_hugo(site)?;
+    let mut new = old.clone();
+    if let Some(name) = name {
+        new = crate::sites::rewrite_hugo_top_string(&new, "title", name)?;
+    }
+    if let Some(typed) = address {
+        new = crate::sites::rewrite_hugo_top_string(&new, "baseURL", &format_base_url(typed))?;
+    }
+    if new != old {
+        crate::markdown::save(&site.join("hugo.toml"), &new)?;
     }
     Ok(())
 }
@@ -351,56 +357,90 @@ pub fn cancel_site_settings(s: &mut State) {
 /// Writes Name and Address to disk, only from Save (the button, Return or Ctrl+S). Never per
 /// key: each write of hugo.toml makes Hugo reload its whole config, and Hugo 0.169 stops
 /// rebuilding for good when writes keep arriving during a reload (docs/app-slice-findings.md).
+///
+/// hugo.toml is checked first, so a file that cannot be edited safely stops it before anything
+/// is written. With the home page open, its writing is saved first (a failed save or a change on
+/// disk stops it), then the name is set in memory and the whole text saved: the open document's
+/// file is never rewritten from disk.
 pub fn save_site_settings(s: &mut State) {
     let Some(site) = s.current_site.clone() else { return };
     let (name, addr) = typed(s);
-    if !name.is_empty() && name != s.site_settings.last_name {
-        match crate::sites::rename_site_on_disk(&site, &name) {
-            Ok(()) => {
-                s.site_settings.last_name = name.clone();
-                s.site_settings.error = None;
-                if let Some(sp) = &mut s.site_pages {
-                    sp.site = name.clone();
-                }
-                let cfg = s.sites.config_dir.clone();
-                if s.sites.list.is_empty() {
-                    s.sites.list = crate::sites::load_list(cfg.as_deref());
-                }
-                crate::sites::upsert_site(&mut s.sites.list, site.clone(), name.clone(), crate::sites::now_secs());
-                let _ = crate::sites::save_list(cfg.as_deref(), &s.sites.list);
-                // If `pages/_index.md` is currently open, sync its in-memory front matter and disk
-                // stamp so returning to it does not trigger a false external-edit conflict.
-                let index = site.join("pages/_index.md");
-                if !s.waiting_for_page
-                    && (s.path == index
-                        || std::fs::canonicalize(&s.path).ok() == std::fs::canonicalize(&index).ok())
-                {
-                    if let Some(fm) = s.post.front_matter_mut() {
-                        fm.set_title(&name);
-                        s.title_edit.text = name.clone();
-                        let end = s.title_edit.text.len();
-                        s.title_edit.set_caret(end);
-                        s.title = state::display_title(s);
-                        s.saved = state::full_text(s);
-                        s.disk = state::DiskStamp::of(&s.path);
-                    }
-                }
+    let name_changed = !name.is_empty() && name != s.site_settings.last_name;
+    let addr_changed = addr != s.site_settings.last_address;
+    if !name_changed && !addr_changed {
+        return;
+    }
+    let fail = |s: &mut State, why: String| s.site_settings.error = Some(why);
+    let new_toml = crate::sites::read_hugo(&site).and_then(|old| {
+        let mut t = old.clone();
+        if name_changed {
+            t = crate::sites::rewrite_hugo_top_string(&t, "title", &name)?;
+        }
+        if addr_changed {
+            t = crate::sites::rewrite_hugo_top_string(&t, "baseURL", &format_base_url(&addr))?;
+        }
+        Ok((old, t))
+    });
+    let (old_toml, new_toml) = match new_toml {
+        Ok(v) => v,
+        Err(e) => return fail(s, toml_error_sentence(&e)),
+    };
+
+    if name_changed {
+        let index = site.join("pages/_index.md");
+        let home_open = !s.waiting_for_page
+            && (s.path == index || std::fs::canonicalize(&s.path).ok() == std::fs::canonicalize(&index).ok());
+        if home_open {
+            if (!state::clean(s) || s.save_error.is_some() || s.disk_conflict) && !state::save(s) {
+                return fail(s, "The home page's writing could not be saved first.".into());
             }
-            Err(e) => {
-                s.site_settings.error = Some(format!("Site name could not be saved: {e}"));
+            let Some(fm) = s.post.front_matter_mut() else {
+                return fail(s, "The home page's front matter cannot be edited here.".into());
+            };
+            fm.set_title(&name);
+            s.title_edit = TextEdit::new(name.clone());
+            let end = s.title_edit.text.len();
+            s.title_edit.set_caret(end);
+            s.title = state::display_title(s);
+            s.version += 1;
+            if !state::save(s) || s.disk_conflict {
+                return fail(s, "The home page could not be saved.".into());
             }
+            state::notify_full_text(s);
+        } else if let Err(e) = crate::sites::rename_home_on_disk(&site, &name) {
+            return fail(s, state::save_error_sentence(&e));
         }
     }
-    if addr != s.site_settings.last_address {
-        match write_site_address(&site, &addr) {
-            Ok(()) => {
-                s.site_settings.last_address = addr;
-                s.site_settings.error = None;
-            }
-            Err(e) => {
-                s.site_settings.error = Some(format!("Site address could not be saved: {e}"));
-            }
+    if new_toml != old_toml
+        && let Err(e) = crate::markdown::save(&site.join("hugo.toml"), &new_toml)
+    {
+        return fail(s, state::save_error_sentence(&e));
+    }
+
+    s.site_settings.error = None;
+    if addr_changed {
+        s.site_settings.last_address = addr;
+    }
+    if name_changed {
+        s.site_settings.last_name = name.clone();
+        if let Some(sp) = &mut s.site_pages {
+            sp.site = name.clone();
         }
+        let cfg = s.sites.config_dir.clone();
+        if s.sites.list.is_empty() {
+            s.sites.list = crate::sites::load_list(cfg.as_deref());
+        }
+        crate::sites::upsert_site(&mut s.sites.list, site.clone(), name, crate::sites::now_secs());
+        let _ = crate::sites::save_list(cfg.as_deref(), &s.sites.list);
+    }
+}
+
+/// The one sentence under `Site settings not saved` for a hugo.toml that was not read or refused.
+fn toml_error_sentence(e: &io::Error) -> String {
+    if e.kind() == io::ErrorKind::InvalidData {
+        e.to_string()
+    } else {
+        "hugo.toml could not be read.".into()
     }
 }
 
@@ -622,8 +662,9 @@ pub fn site_settings_view(s: &State) -> (El, Vec<El>) {
     }
     if let Some(err) = &s.site_settings.error {
         form = form.child(
-            row().w_full().pt(10.0)
-                .child(text(err.clone()).font(fonts::caption(400.0)).color(p.fail)),
+            row().key("site-settings-error").w_full().pt(10.0).gap(8.0)
+                .child(text("Site settings not saved").font(fonts::caption(600.0)).color(p.fail))
+                .child(text(err.clone()).font(fonts::caption(400.0)).color(p.ink2).shrink().truncate()),
         );
     }
 
@@ -666,6 +707,8 @@ pub struct Snapshot {
     pub models: Vec<String>,
     pub efforts: Vec<String>,
     pub drafter_error: Option<String>,
+    /// Where the server's Jev key comes from, when it answered (`environment`, `file`, `none`).
+    pub key_source: Option<String>,
 }
 
 /// Independent state owned by the Settings secondary window.
@@ -678,6 +721,10 @@ pub struct SettingsState {
     pub env_key: bool,
     /// Key read from `<config>/jev.key`, if present.
     pub key_file: Option<String>,
+    /// Where the server's Jev key comes from; `None` until it answers (or with no server).
+    pub key_source: Option<String>,
+    /// Asks the main window to ask the server again where its key comes from.
+    pub on_key_changed: Option<Box<dyn Fn()>>,
     pub key_revealed: bool,
     pub key_editing: bool,
     pub key_edit: TextEdit,
@@ -685,6 +732,8 @@ pub struct SettingsState {
     pub new_sites_in: PathBuf,
     pub folder_editing: bool,
     pub folder_edit: TextEdit,
+    /// Why the typed folder was refused (not absolute), shown under the field.
+    pub folder_error: Option<String>,
     pub has_server: bool,
     /// `(harness_name, installed)` from `rubric/harnesses`.
     pub tools: Vec<(String, bool)>,
@@ -718,6 +767,8 @@ impl Default for SettingsState {
             config_dir,
             env_key: env_has_jev_key(),
             key_file,
+            key_source: None,
+            on_key_changed: None,
             key_revealed: false,
             key_editing: false,
             key_edit: TextEdit::new(""),
@@ -725,6 +776,7 @@ impl Default for SettingsState {
             new_sites_in: app_cfg.new_sites_in,
             folder_editing: false,
             folder_edit: TextEdit::new(""),
+            folder_error: None,
             has_server: false,
             tools: vec![("claude".into(), true), ("opencode".into(), true)],
             harness: app_cfg.drafter.as_ref().map(|d| d.harness.clone()).unwrap_or_else(|| "claude".into()),
@@ -758,6 +810,8 @@ impl SettingsState {
             config_dir,
             env_key,
             key_file,
+            key_source: None,
+            on_key_changed: None,
             key_revealed: false,
             key_editing: false,
             key_edit: TextEdit::new(""),
@@ -765,6 +819,7 @@ impl SettingsState {
             new_sites_in: app_cfg.new_sites_in,
             folder_editing: false,
             folder_edit: TextEdit::new(""),
+            folder_error: None,
             has_server: true,
             tools: vec![("claude".into(), true), ("opencode".into(), true)],
             harness: app_cfg.drafter.as_ref().map(|d| d.harness.clone()).unwrap_or_else(|| "claude".into()),
@@ -806,6 +861,7 @@ impl SettingsState {
         }
         self.drafter_error = snap.drafter_error;
         self.key_file = self.config_dir.as_deref().and_then(read_jev_key_file);
+        self.key_source = snap.key_source;
         self.key_revealed = false;
         if moved {
             self.reveal_model(tx);
@@ -973,6 +1029,18 @@ pub fn commit_change_key(s: &mut SettingsState, tx: &mut Tx) {
     s.key_editing = false;
     s.key_edit = TextEdit::new("");
     tx.blur();
+    if let Some(cb) = &s.on_key_changed {
+        cb();
+    }
+}
+
+/// Whether the key in use is set outside the app: the server says so, or, with no answer, the
+/// app's own environment has one. Then the file's key is not the one in use.
+pub fn key_outside(s: &SettingsState) -> bool {
+    match s.key_source.as_deref() {
+        Some(src) => src == "environment",
+        None => s.env_key,
+    }
 }
 
 /// Opens the inline Remove key confirmation box (pictures 107–108, Keep first).
@@ -1005,6 +1073,9 @@ pub fn confirm_remove_key(s: &mut SettingsState, tx: &mut Tx) {
     s.key_revealed = false;
     s.key_removing = false;
     tx.resize_window((WINDOW_WIDTH, WINDOW_HEIGHT));
+    if let Some(cb) = &s.on_key_changed {
+        cb();
+    }
 }
 
 /// Opens the native folder chooser for `New sites in`, falling back to an inline path field when
@@ -1026,6 +1097,7 @@ pub fn choose_new_sites_in(s: &mut SettingsState, tx: &mut Tx) {
         Ok(None) => {}
         Err(_) => {
             s.folder_editing = true;
+            s.folder_error = None;
             let mut edit = TextEdit::new(crate::sites::shorten_home(&s.new_sites_in));
             let len = edit.text.len();
             edit.set_caret(len);
@@ -1044,7 +1116,12 @@ pub fn commit_folder_edit(s: &mut SettingsState, tx: &mut Tx) {
         tx.blur();
         return;
     }
-    let dir = crate::sites::expand_tilde(trimmed);
+    let Some(dir) = crate::sites::typed_folder(trimmed) else {
+        // Refused in the field: the text stays for the writer to finish.
+        s.folder_error = Some(crate::sites::NOT_ABSOLUTE.into());
+        return;
+    };
+    s.folder_error = None;
     apply_new_sites_in(s, dir, tx);
 }
 
@@ -1305,7 +1382,7 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
     // 6. Jev key row (pictures 103, 106, 107, 108).
     let mut key_col = col().grow(1.0).min_w(0.0).gap(8.0);
     if s.key_editing {
-        let key_input = text_input(&s.key_edit, mono_125)
+        let mut key_input = text_input(&s.key_edit, mono_125)
             .key("settings-jev-input")
             .label("New Jev key")
             .single_line()
@@ -1315,6 +1392,17 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
             .on_edit(|s: &mut SettingsState| &mut s.key_edit)
             .on_submit(|s: &mut SettingsState, tx| commit_change_key(s, tx))
             .on_input_key(key);
+        // Hidden as typed until Show.
+        key_input = key_input.secure().revealed(s.key_revealed);
+        let show_btn = row().key("settings-jev-show").h(28.0).px(9.0).center_y().radius(6.0)
+            .border(1.0, p.line)
+            .cursor(Cursor::Pointer)
+            .preserve_focus_on_press(true)
+            .on_press_tx(|s: &mut SettingsState, tx| {
+                tx.color_motion(Spring::NONE);
+                s.key_revealed = !s.key_revealed;
+            })
+            .child(text(if s.key_revealed { "Hide" } else { "Show" }).font(fonts::caption(400.0)).color(p.ink));
         let input_box = row().grow(1.0).min_w(0.0).h(28.0).px(9.0).center_y().radius(6.0).fill(p.pane)
             .border(2.0, p.accent)
             .child(key_input);
@@ -1328,8 +1416,8 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
             .cursor(Cursor::Pointer)
             .on_press_tx(|s: &mut SettingsState, tx| commit_change_key(s, tx))
             .child(text("Save key").font(fonts::caption(500.0)).color(p.on));
-        key_col = key_col.child(row().w_full().gap(6.0).center_y().child(input_box).child(cancel_btn).child(save_btn));
-    } else if let Some(key) = &s.key_file {
+        key_col = key_col.child(row().w_full().gap(6.0).center_y().child(input_box).child(show_btn).child(cancel_btn).child(save_btn));
+    } else if let Some(key) = s.key_file.as_ref().filter(|_| !key_outside(s)) {
         let shown = if s.key_revealed { key.clone() } else { mask_jev_key(key) };
         let show_label = if s.key_revealed { "Hide" } else { "Show" };
         let show_btn = row().key("settings-jev-show").h(26.0).px(9.0).center_y().radius(5.0)
@@ -1355,7 +1443,7 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
                 .child(change_btn)
                 .child(remove_btn),
         );
-    } else if s.env_key {
+    } else if key_outside(s) {
         let change_btn = row().key("settings-jev-change").h(26.0).px(9.0).center_y().radius(5.0)
             .border(1.0, p.line)
             .cursor(Cursor::Pointer)
@@ -1413,7 +1501,7 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
             .on_submit(|s: &mut SettingsState, tx| commit_folder_edit(s, tx))
             .on_input_key(key);
         let input_box = row().grow(1.0).min_w(0.0).h(28.0).px(9.0).center_y().radius(6.0).fill(p.pane)
-            .border(2.0, p.accent)
+            .border(2.0, if s.folder_error.is_some() { p.fail } else { p.accent })
             .child(folder_input);
         let cancel_btn = row().key("settings-folder-cancel").h(28.0).px(10.0).center_y().radius(6.0)
             .border(1.0, p.line)
@@ -1440,9 +1528,15 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
             .child(text(shown_dir).key("settings-folder-value").font(mono_125).color(p.ink).truncate().shrink().grow(1.0))
             .child(change_btn)
     };
-    let sites_row = row().w_full().gap(16.0).center_y()
+    let mut sites_row = row().w_full().gap(16.0).center_y()
         .child(text("New sites in").font(fonts::caption(400.0)).color(p.ink2).w(96.0))
         .child(sites_ctrl);
+    if s.folder_editing && let Some(err) = &s.folder_error {
+        sites_row = col().w_full().gap(4.0).child(sites_row).child(
+            row().key("settings-folder-error").w_full().pl(112.0)
+                .child(text(err.clone()).font(fonts::caption(400.0)).color(p.fail)),
+        );
+    }
 
     let body = col().w_full().pt(18.0).px(22.0).pb(22.0).gap(14.0)
         .child(theme_row)
@@ -1501,6 +1595,13 @@ fn seg_control(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn an_address_drops_its_scheme_in_any_case() {
+        assert_eq!(format_base_url("HTTPS://LowTide.blog"), "https://LowTide.blog/");
+        assert_eq!(format_base_url("Http://lowtide.blog/"), "https://lowtide.blog/");
+        assert_eq!(format_base_url("lowtide.blog"), "https://lowtide.blog/");
+    }
     use super::*;
 
     fn temp(name: &str) -> PathBuf {

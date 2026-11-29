@@ -179,8 +179,12 @@ export async function runSite(root: string, opts: SiteOptions): Promise<RunningS
 
   // If this folder was moved while its previous process was still running at the old path,
   // stop that old process first so it releases Hugo's port and does not linger.
+  // A copied folder carries the original's serve.json: its process is the original's, which
+  // goes on, so only one whose own folder is gone is stopped. Gone means no site there: a moved
+  // folder's old process may already have written content/ back at the old path.
   const prev = readServing(root);
-  if (prev?.socket && prev.socket !== socket && prev.pid && alive(prev.pid) && (await reachable(prev.socket))) {
+  const prevGone = prev?.root !== undefined && !existsSync(join(prev.root, "rubric.md"));
+  if (prev?.socket && prev.socket !== socket && prev.pid && alive(prev.pid) && prevGone && (await reachable(prev.socket))) {
     try {
       process.kill(prev.pid, "SIGTERM");
       for (const end = Date.now() + 3000; alive(prev.pid) && Date.now() < end; ) await Bun.sleep(25);
@@ -303,9 +307,12 @@ export async function runSite(root: string, opts: SiteOptions): Promise<RunningS
 
   accept = (sock) => {
     clearTimeout(idle);
-    void server.attach(sock, sock).then(() => {
+    void server.attach(sock, sock).then((leaving) => {
       sock.destroy();
-      armIdle();
+      // The last editor said it is done with the site (`rubric/leave`): a process an editor
+      // started stops now instead of after the idle wait. One started in a terminal stays.
+      if (leaving && opts.idleMs !== undefined && server.clients() === 0) void stop();
+      else armIdle();
     });
   };
   for (const sock of early.splice(0)) accept(sock);
