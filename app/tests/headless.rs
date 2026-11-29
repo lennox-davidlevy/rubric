@@ -3791,7 +3791,7 @@ fn post_panel_toggles_draft_keeps_unreadable_date_updates_tags_and_esc_returns_k
     assert!(field_focused(&rt));
     cmd_key(&mut rt, 'a', false);
     rt.frame(1.0 / 60.0);
-    rt.ime(Ime::Commit("7/4/2026".into()));
+    rt.ime(Ime::Commit("July 4, 2026".into()));
     rt.frame(1.0 / 60.0);
     assert!(rubric_app::state::full_text(&rt.state).contains("date: 2026-06-12\n"));
 
@@ -5418,9 +5418,21 @@ fn settings_jev_key_file_mode_600_mask_show_change_remove_and_env_fallback() {
     let re_masked = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("settings-jev-value")).and_then(|e| e.text).unwrap();
     assert_eq!(re_masked, "jev_••••••••a91f");
 
-    // 5. Remove… shows confirmation with Keep first; Keep leaves jev.key untouched.
+    // 5. Remove… shows Keep then Remove in the icons' place; Keep leaves jev.key untouched.
+    let rect_of = |rt: &Runtime<rubric_app::settings::SettingsState>, key: &str| {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect).unwrap()
+    };
+    let folder_before = rect_of(&rt, "settings-folder-value");
+    let change_h = rect_of(&rt, "settings-jev-change")[3];
     click_settings(&mut rt, "settings-jev-remove");
     assert!(rt.state.key_removing);
+    assert_eq!(rect_of(&rt, "settings-folder-value"), folder_before, "the Remove step moves no row under it");
+    assert_eq!(rect_of(&rt, "settings-jev-keep")[3], change_h, "Keep is as tall as the icons it replaces");
+    assert_eq!(rect_of(&rt, "settings-jev-confirm-remove")[3], change_h);
+    assert!(rt.find("settings-jev-change").is_none() && rt.find("settings-jev-show").is_none());
+    let row = rect_of(&rt, "settings-jev-value");
+    let keep = rect_of(&rt, "settings-jev-keep");
+    assert!((keep[1] + keep[3] / 2.0 - (row[1] + row[3] / 2.0)).abs() < 1.0, "Keep sits on the key's row");
     assert!(rt.find("settings-jev-keep").is_some());
     assert!(rt.find("settings-jev-confirm-remove").is_some());
     let (kx, _) = rt.find("settings-jev-keep").unwrap();
@@ -6242,7 +6254,7 @@ fn a_rescue_of_one_post_is_never_taken_for_another_posts_with_a_numbered_name() 
 #[test]
 fn a_date_typed_and_not_yet_read_is_saved_when_the_window_closes() {
     let (mut rt, _sent, dir, _home, first, _second) = site_runtime("s9-date-close");
-    rt.update(|s, _| s.date_typed = Some("7/4/2026".into()));
+    rt.update(|s, _| s.date_typed = Some("July 4, 2026".into()));
     rubric_app::state::shut(&mut rt.state);
     assert!(std::fs::read_to_string(&first).unwrap().contains("date: 2026-07-04\n"));
     std::fs::remove_dir_all(&dir).unwrap();
@@ -7020,6 +7032,41 @@ fn the_calendar_opens_a_month_under_the_date_field_and_a_day_pressed_writes_it_a
     assert_eq!(rt.state.date_picker.map(|p| (p.year, p.month)), Some((2026, 7)));
     click(&mut rt, "date-day-3");
     assert_eq!(date_line(&rt).as_deref(), Some("date: 2026-07-03"));
+}
+
+#[test]
+fn the_chosen_day_and_the_chosen_tools_and_models_checks_are_ink_never_the_accent() {
+    let (mut rt, _sent) = details_open(DATED);
+    click(&mut rt, "date-pick");
+    let p = rt.state.look.palette;
+    let el = |rt: &Runtime<State>, key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}"));
+    assert_eq!(el(&rt, "date-day-12").fill, p.ink, "the post's day is filled in ink");
+    let n = el(&rt, "date-day-12-n");
+    assert_eq!(n.text_color, Some(p.pane));
+    assert_eq!(n.text_style.map(|t| t.weight), Some(400.0));
+    assert_ne!(el(&rt, "date-day-13").fill, p.ink);
+    assert!(!rt.elements().into_iter().any(|e| e.fill == p.accent || e.text_color == Some(p.accent)), "no accent in the month");
+
+    let cfg = config("u2-checks");
+    let mut st = settings_runtime(&cfg, false);
+    st.update(|s, tx| {
+        let mut snap = rubric_app::state::settings_snapshot(&State::open(PathBuf::from("/nonexistent/p.md"), String::new()));
+        snap.config_dir = s.config_dir.clone();
+        snap.has_server = true;
+        snap.tools = rubric_app::draft::Tool::list(&json!([{ "name": "claude", "version": "2.1" }]));
+        snap.harness = "claude".into();
+        snap.model = Some("opus".into());
+        snap.models = vec!["opus".into(), "sonnet".into()];
+        s.apply_snapshot(snap, tx);
+    });
+    st.frame(1.0 / 60.0);
+    let sp = st.state.look.palette;
+    for key in ["settings-check-tool", "settings-check-model"] {
+        let e = st.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}"));
+        assert_eq!(e.text_color, Some(sp.ink), "{key} is ink");
+        assert_eq!(e.text_style.map(|t| t.weight), Some(400.0));
+    }
+    std::fs::remove_dir_all(&cfg).unwrap();
 }
 
 #[test]

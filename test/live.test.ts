@@ -93,6 +93,8 @@ interface HarnessOptions {
   relay?: string;
   fetchImpl: (url: string, init?: RequestInit) => Promise<{ ok: boolean; status: number; text: () => Promise<string> }>;
   fetchMs?: number;
+  // Markers on the page: each line's block at a place down the page.
+  marks?: { line: number; y: number }[];
 }
 
 function mount(opts: HarnessOptions) {
@@ -123,7 +125,12 @@ function mount(opts: HarnessOptions) {
       if (sel === 'meta[name="rubric-relay"]') return opts.relay ? { content: opts.relay } : null;
       return null;
     },
-    querySelectorAll: () => [],
+    querySelectorAll: (sel: string) => sel === "link[data-rubric-line]"
+      ? (opts.marks ?? []).map((m) => ({
+        dataset: { rubricLine: String(m.line) },
+        nextElementSibling: { offsetHeight: 40, getBoundingClientRect: () => ({ top: m.y - (windowObj.scrollY as number) }) },
+      }))
+      : [],
     importNode: (n: FakeNode) => n.clone(),
     dispatchEvent: () => { drawn++; return true; },
   };
@@ -131,6 +138,8 @@ function mount(opts: HarnessOptions) {
   const windowObj: Record<string, unknown> = {
     EventSource: FakeEventSource,
     __rubricFetchMs: opts.fetchMs ?? 40,
+    scrollY: 0,
+    innerHeight: 800,
     ipc: { postMessage: (m: string) => ipcMessages.push(m) },
   };
 
@@ -139,6 +148,12 @@ function mount(opts: HarnessOptions) {
     pathname: "/posts/long/",
     reload: () => { reloads++; },
     assign: () => {},
+  };
+
+  const scrolls: number[] = [];
+  const scrollSpy = ({ top }: { top: number }) => {
+    scrolls.push(top);
+    windowObj.scrollY = top;
   };
 
   const fetchSpy = (url: string, init?: RequestInit) => {
@@ -161,7 +176,7 @@ function mount(opts: HarnessOptions) {
     class FakeCustomEvent { constructor(public type: string) {} },
     { warn: () => {} },
     () => ({ matches: true }),
-    () => {},
+    scrollSpy,
   );
 
   const Plugin = windowObj.LiveReloadPluginRubric as new () => { reload(path: string): boolean };
@@ -173,6 +188,8 @@ function mount(opts: HarnessOptions) {
     drawn: () => drawn,
     ipcMessages,
     urls,
+    scrolls,
+    scrollBy: (y: number) => { windowObj.scrollY = y; },
   };
 }
 
@@ -261,4 +278,53 @@ test("LiveReload still triggers redraw when no SSE relay is present", async () =
   expect(h.plugin.reload("/x.js")).toBe(true);
   await Bun.sleep(20);
   expect(h.bodyText()).toEqual(["<p>updated-by-livereload</p>"]);
+});
+
+test("a redraw moves the page only when the cursor's block is out of view", async () => {
+  const h = mount({
+    relay: "http://127.0.0.1:1416",
+    marks: [{ line: 6, y: 300 }, { line: 20, y: 3000 }],
+    fetchImpl: async () => ({ ok: true, status: 200, text: async () => JSON.stringify(["initial"]) }),
+  });
+  await Bun.sleep(10);
+  h.sse()!.onmessage!({ data: JSON.stringify({ built: 1 }) });
+  // A move of the cursor follows.
+  h.sse()!.onmessage!({ data: JSON.stringify({ source: "posts/long.md", line: 6 }) });
+  expect(h.scrolls.length).toBe(1);
+  // A redraw with the block in view leaves the page where it is.
+  h.sse()!.onmessage!({ data: JSON.stringify({ built: 2 }) });
+  await Bun.sleep(20);
+  expect(h.scrolls.length).toBe(1);
+  // Scrolled away, a redraw brings the block back.
+  h.scrollBy(2500);
+  h.sse()!.onmessage!({ data: JSON.stringify({ built: 3 }) });
+  await Bun.sleep(20);
+  expect(h.scrolls.length).toBe(2);
+  expect(h.scrolls[1]).toBeLessThan(300);
+});
+
+test("a cursor that comes during a redraw waits for the new page", async () => {
+  let release!: () => void;
+  let calls = 0;
+  const h = mount({
+    relay: "http://127.0.0.1:1416",
+    marks: [{ line: 6, y: 300 }],
+    fetchMs: 1000,
+    fetchImpl: async () => {
+      if (++calls > 1) await new Promise<void>((r) => { release = r; });
+      return { ok: true, status: 200, text: async () => JSON.stringify(["initial"]) };
+    },
+  });
+  await Bun.sleep(10);
+  h.sse()!.onmessage!({ data: JSON.stringify({ built: 1 }) });
+  h.sse()!.onmessage!({ data: JSON.stringify({ built: 2 }) });
+  await Bun.sleep(5);
+  // Before any marker the old page would scroll to its top.
+  h.sse()!.onmessage!({ data: JSON.stringify({ source: "posts/long.md", line: 2 }) });
+  expect(h.scrolls).toEqual([]);
+  release();
+  await Bun.sleep(20);
+  expect(h.drawn()).toBe(1);
+  // The new page, with the block in view, does not move.
+  expect(h.scrolls).toEqual([]);
 });

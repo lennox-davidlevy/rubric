@@ -1,7 +1,8 @@
 ---
 title: "The long walk"
 cover: /images/path-trees.jpg
-date: 2026-11-29
+date: 2026-11-04
+draft: true
 ---
 
 # The long walk
@@ -11,6 +12,11 @@ Three tellings of the same walk, each a little different in the memory of it.
 Hello world, there is not delay here. This is almost exactly perfect.
 
 ## The walk out of town
+
+::: quote align=center cite=Grandma
+The words, as they were said or written.
+:::
+
 
 We left before the light came up, when the streets were still wet from the night's rain and the bakery on the corner was the only window lit. The plan was simple: follow the old rail line out past the last houses, cross the river at the iron bridge, and keep going until the path ran out or our legs did. Neither of us had walked it before. We had a paper map, a thermos of coffee, and the kind of **stubborn optimism** that only works before breakfast
 

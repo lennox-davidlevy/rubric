@@ -722,12 +722,13 @@ fn date_picker_view(s: &State, pk: calendar::Picker, panel_rect: [f32; 4]) -> Op
             };
             let iso = calendar::iso(pk.year, pk.month, d);
             let is_chosen = chosen.as_deref() == Some(iso.as_str());
-            let (fill, ink, weight) = if is_chosen {
-                (c.accent, c.on, 600.0)
+            // The chosen day in ink, its numeral in the pane's color; never the accent.
+            let (fill, ink) = if is_chosen {
+                (c.ink, c.pane)
             } else if d == pk.day {
-                (c.hover, c.ink, 400.0)
+                (c.hover, c.ink)
             } else {
-                (c.pop.alpha(0.0), c.ink, 400.0)
+                (c.pop.alpha(0.0), c.ink)
             };
             r = r.child(
                 row().key(format!("date-day-{d}")).grow(1.0).h(date_picker::DAY).radius(5.0).center()
@@ -738,7 +739,7 @@ fn date_picker_view(s: &State, pk: calendar::Picker, panel_rect: [f32; 4]) -> Op
                     .preserve_focus_on_press(true)
                     .on_pointer_move_local(move |s: &mut State, _, tx| post::picker_hover(s, d, tx))
                     .on_press_tx(move |s: &mut State, tx| post::pick_day(s, &iso, tx))
-                    .child(text(d.to_string()).font(fonts::caption(weight)).color(ink)),
+                    .child(text(d.to_string()).key(format!("date-day-{d}-n")).font(fonts::caption(400.0)).color(ink)),
             );
         }
         grid = grid.child(r);
@@ -792,7 +793,7 @@ fn item_view(c: &Palette, item: &Item, depth: usize, i: usize) -> El {
         });
     }
     if item.check {
-        r = r.child(text("✓").font(fonts::caption(400.0)).color(c.accent));
+        r = r.child(text("✓").font(fonts::caption(400.0)).color(c.ink));
     }
     if let Some(k) = &item.key {
         r = r.child(row().px(5.0).py(3.0).radius(4.0).border(1.0, c.line).child(text(k.label()).font(fonts::key()).color(c.ink2)));

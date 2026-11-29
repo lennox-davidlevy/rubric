@@ -18,6 +18,7 @@ import { writeWhole } from "../core/write.ts";
 import { hugoSiteArgs } from "../hugo-config.ts";
 import { ensureHugo } from "../hugo.ts";
 import type { Drafter, Mode } from "./harness.ts";
+import { CursorHold } from "./hold.ts";
 import { openSiteServer } from "./main.ts";
 
 export const SERVE_FILE = ".rubric/serve.json";
@@ -194,6 +195,8 @@ export async function runSite(root: string, opts: SiteOptions): Promise<RunningS
   }
 
   const { port, relay } = await ports(root);
+  // The cursor reaches the page once the page has the text it is counted in.
+  const hold = new CursorHold(relay.push);
   const relayPort = relay.port;
 
   let url: string | undefined;
@@ -203,7 +206,8 @@ export async function runSite(root: string, opts: SiteOptions): Promise<RunningS
     stub: opts.stub,
     ...(opts.drafter ? { drafter: opts.drafter } : {}),
     ...(opts.mode ? { mode: opts.mode } : {}),
-    cursor: relay.push,
+    cursor: (body, source, lines) => hold.cursor(source, body, lines),
+    wrote: (rel, lines, changed) => hold.wrote(rel, lines, changed),
     serving: () => ({ ...(url ? { url } : {}), ...(problem ? { problem } : {}) }),
   });
 
@@ -248,7 +252,11 @@ export async function runSite(root: string, opts: SiteOptions): Promise<RunningS
       outBuf += chunk;
       const lines = outBuf.split(/\r?\n/);
       outBuf = lines.pop() ?? "";
-      for (const line of lines) if (isHugoBuilt(line)) relay.built();
+      for (const line of lines) {
+        if (!isHugoBuilt(line)) continue;
+        relay.built();
+        hold.built();
+      }
     });
     hugo.stderr?.on("data", (b: Buffer) => say(b.toString().trimEnd()));
     url = `http://127.0.0.1:${port}/`;
@@ -282,6 +290,7 @@ export async function runSite(root: string, opts: SiteOptions): Promise<RunningS
     }
     watcher.close();
     for (const t of soon.values()) clearTimeout(t);
+    hold.stop();
     relay.stop();
     server.dispose();
     // The ports stay for the next start; the process is gone. A process

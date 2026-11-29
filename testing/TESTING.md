@@ -656,19 +656,21 @@ Start as for section O (release app, fresh `$TMP_CFG`, the stub), on `sites/app-
 |---|---|---|
 | U1 | `Ctrl+O`, then `Up`, `Up` | The row the keys are on is shaded, as a hovered row is; the open post is bold and not shaded. On the site's name: the name is shaded. No blue ring anywhere. |
 | U2 | `Tab` | The gear at the drawer's foot is shaded; no ring. |
-| U3 | `Ctrl+Shift+O` | The open site's tile has a thin ink line a little outside it, and a check after its name. No blue ring. |
+| U3 | `Ctrl+Shift+O` | The open site's tile has a thin ink line a little outside it, and a check in ink after its name. No blue ring. |
 | U4 | `Left` | The line moves to the `+` tile; the open site keeps its check. In Ink the line shows light on the dark ground. |
 | U5 | `Ctrl+,`, the key's pencil | Beside the field: Cancel, then `Save`, dimmed while the field is empty. Field, Cancel and Save are one height. |
 | U6 | Press the dimmed `Save`, then type a few letters | Nothing happens; the caret stays in the field and the letters go in. Save lights, still the same height. `Esc`. |
-| U7 | With a key in `jev.key`: the bin | The step's button reads `Remove`. `Keep`. |
+| U7 | With a key in `jev.key`: the bin | The eye, pencil and bin give way to `Keep` and `Remove` at the row's right, regular weight, no sentence. Nothing under the row moves. `Keep` puts the icons back. |
 | U8 | `Tab` on a `::: new: a tide clock` line, rest on `Draft` | No tip. |
 | U9 | `Ctrl+Shift+I` | The Date field ends with a calendar icon; resting on it shows `Choose a date` with `Alt+Down`. |
-| U10 | Press the calendar | A month opens under the field, as wide as it, the post's day filled. The week starts on your system's first day (`locale first_weekday`: 1 is Sunday, 2 is Monday). |
+| U10 | Press the calendar | A month opens under the field, as wide as it, the post's day filled in ink with its numeral in the page's color, regular weight, no blue. The week starts on your system's first day (`locale first_weekday`: 1 is Sunday, 2 is Monday). |
 | U11 | Press `›`, then a day | The next month shows. The day pressed is the date: the month closes, the field and the quiet line show it. |
 | U12 | `Down` to Date, `Alt+Down`; arrows, `Page Down`, `Return` | The shaded day moves by a day and by a week, `Page Down` goes a month on; `Return` writes the shaded day. |
 | U13 | Open the month, `Esc` | The month closes; the details stay open. |
 | U14 | Open the month, press the Title row; open it again, press the page | Each press closes the month alone: the Title field does not take it, the page does not follow a link. |
-| U15 | In Date, type `6/20/2026` | At the field's right, quiet: `20 June`. |
+| U15 | In Date, type `6/20/2026`, then `06/20/26`, `20.06.26`, `June 20`, `jun 20, 26`, `20th June` | At the field's right, quiet, each time: `20 June`. |
+| U15a | Type `tomorrow`, `Return` | Tomorrow's date is written. |
+| U15b | Type `06/07/26` | Read in your system's order (`locale d_fmt`: `%m/%d/%y` gives `7 June`, `%d/%m/%Y` gives `6 July`). |
 | U16 | Type `next tuesdya`, `Return` | The text in red; under it `Not a date` and one button, `Use <today>`. |
 | U17 | Press `Use <today>` | Today's date is written; the warning goes. |
 | U18 | Type in Date again | The warning goes while you type. |
@@ -679,8 +681,26 @@ Start as for section O (release app, fresh `$TMP_CFG`, the stub), on `sites/app-
 | U23 | `Ctrl+3`, then `Ctrl+1` | The strip spans the page pane in page-only view and in both panes, and moves with the page while the panes slide. |
 | U24 | View: `Fit`, then Phone width, then `100%` | The strip keeps its height and its text's size at every zoom and width; the narrow page sits under it, its side lines starting under the strip. |
 | U25 | `Ctrl+O`, open `The long walk` | No strip. |
+| U26 | `Ctrl+,`, Drafting | The check after the chosen tool and the chosen model is ink, not blue. |
 
 **After section U:** as after section O.
+
+## V. The page holds still on a post's details (branch `shell-3`)
+
+Start as for section U, on `sites/app-slice/pages/posts/long.md`, caret on its first heading, the page following it. `Ctrl+Shift+I`. Watch the page for 3 s after each step.
+
+| # | Do | Expect |
+|---|---|---|
+| V1 | Press `Draft` (on) | The strip comes and the page moves down by its height, once. No scroll after. |
+| V2 | Press `Draft` (off) | The strip goes and the page moves up by its height, once. It never goes to its top. |
+| V3 | Caret in the middle of the post; `Draft` on, then off | Each press: the strip, and nothing else moves. |
+| V4 | Type a few letters at the end of Title | The page's title changes in place; no scroll. |
+| V5 | Date: a new date, `Return` | The page's date changes in place; no scroll. |
+| V6 | Tags on a post with none: type two, `Return` | No scroll. |
+| V7 | Cover: choose another picture | The page's cover changes in place; no scroll. |
+| V8 | In Neovim on `testing/`, caret mid-page: `O` and Enter a few times, then `dd` a few lines above the caret | The page follows a moment later, without a jump to another block or to its top first. |
+| V9 | In Neovim, scroll the browser's page away from the caret, then type in the caret's line | The page comes back to the caret's block. Typing with the block in view does not move the page. |
+| V10 | In Neovim, at the end of a long page, type several paragraphs | The page stays put while the caret's block is in view, and moves when it would leave it. |
 
 ## Notes
 App starts well

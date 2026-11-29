@@ -26,8 +26,11 @@ export interface SiteServerOptions {
   stub: boolean;
   drafter?: Drafter;
   mode?: Mode;
-  // Where the writer's cursor goes, for the live preview.
-  cursor?: (body: string) => void;
+  // Where the writer's cursor goes, for the live preview, with its page and
+  // the count of lines its line is counted in.
+  cursor?: (body: string, source: string, lines: number) => void;
+  // A page's text was drawn into content/ (Workspace's onWrote).
+  wrote?: (rel: string, lines: number, changed: boolean) => void;
   // Said to each editor as it attaches: where the page is, or why there is none.
   serving?: () => { url?: string; problem?: string };
 }
@@ -172,6 +175,7 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       ? { full: use ? `${STUB_NAME}, as ${describe(use)}` : STUB_NAME, short: `${STUB_NAME}${withTools()}` }
       : { full: describe(running(use ?? drafter)), short: `${shortName(use ?? drafter)}${withTools()}`, tool: TOOL_NAMES[(use ?? drafter).harness] }),
     onDraft: (state) => toAll((c) => void c.sendNotification("rubric/drafted", state)),
+    ...(opts.wrote ? { onWrote: opts.wrote } : {}),
     onStarters: (f, starters, own) => toOpen(f, (c) => void c.sendNotification("rubric/starters", { uri: pathToFileURL(f).href, starters, own })),
     onReload: (site) => toAll((c) => void c.sendNotification("rubric/alone", { parts: alone(site.catalog) })),
     onEdit: (edit) => {
@@ -300,7 +304,7 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       const body = JSON.stringify(at);
       if (body === shared.lastCursor) return;
       shared.lastCursor = body;
-      opts.cursor?.(body);
+      opts.cursor?.(body, at.source, workspace.lines(f) ?? 0);
     });
 
     // The writer is done with the line: Esc, or the accept key before any

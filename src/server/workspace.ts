@@ -209,6 +209,10 @@ export interface Options {
   // A page's empty blocks and their parts' starters, whenever they change,
   // so the editor can show what the preview shows faded, and fill it in.
   onStarters?: (file: string, starters: Starter[], own: OwnLine[]) => void;
+  // A page's text was drawn into content/, with its count of lines, and
+  // whether the file Hugo reads changed: the live preview's cursor waits
+  // for a page drawn from as many lines as its own text has.
+  onWrote?: (rel: string, lines: number, changed: boolean) => void;
   // Which tool and model draft, recorded with each draft.
   // The drafter, the writer's default or the one chosen for a draft, in
   // full, for the record, and in a few words, for the menu ("sonnet, low").
@@ -249,6 +253,7 @@ export class Workspace {
   #harness: Harness | undefined;
   #onDraft: Options["onDraft"];
   #onStarters: Options["onStarters"];
+  #onWrote: Options["onWrote"];
   #starters = new Map<string, string>();
   #drafter: Options["drafter"];
   #mode: Options["mode"];
@@ -274,6 +279,7 @@ export class Workspace {
     this.#harness = opts.harness;
     this.#onDraft = opts.onDraft;
     this.#onStarters = opts.onStarters;
+    this.#onWrote = opts.onWrote;
     this.#drafter = opts.drafter;
     this.#mode = opts.mode;
     this.#traits = opts.traits;
@@ -371,6 +377,12 @@ export class Workspace {
       this.#askAll(file);
     }
     await writeHugoTree(this.site.root, this.site.own).catch(() => {});
+  }
+
+  // The count of lines in a page's text as the editor has it.
+  lines(file: string): number | undefined {
+    const doc = this.#docs.get(file);
+    return doc ? splitLines(doc.text).length : undefined;
   }
 
   // Where the writer's cursor is, for the live preview to follow: the page's
@@ -1796,7 +1808,8 @@ export class Workspace {
         const head = `${was.trim() === "" ? ":::" : opener(was)} ${as.part}`;
         const block = this.site.catalog.parts[as.part]?.empty || was.trim() !== "" ? [head] : [head, ":::"];
         lines.splice(as.line, 1, ...block);
-        await this.#write(doc.rel, doc.page, lines.join("\n"), doc.chosen, doc.cancelled);
+        // Counted as the writer's text: the cursor is in its lines.
+        await this.#write(doc.rel, doc.page, lines.join("\n"), doc.chosen, doc.cancelled, splitLines(text).length);
         return;
       }
     }
@@ -1890,7 +1903,7 @@ export class Workspace {
     };
   }
 
-  async #write(rel: string, page: PageKind, text: string, chosen?: Doc["chosen"], cancelled?: Set<string>) {
+  async #write(rel: string, page: PageKind, text: string, chosen?: Doc["chosen"], cancelled?: Set<string>, lines?: number) {
     if (page === "site") return this.#writeFrame(text, chosen);
     const out = preprocess(text, this.site.catalog, this.#resolve(page, chosen, cancelled), "writing", this.#drawAs);
     // Half-typed front matter is never handed to Hugo; the page it last read
@@ -1906,11 +1919,13 @@ export class Workspace {
     // The live preview's markers and starters: the editor's content/ is a
     // preview; `rubric build` writes the page without them.
     const content = liveContent(text, out, this.site.catalog);
-    if (!broken && this.#written.get(target) !== content) {
+    const changed = !broken && this.#written.get(target) !== content;
+    if (changed) {
       this.#written.set(target, content);
       writes.push(writeWhole(target, content, tmp));
     }
     await Promise.all(writes);
+    if (!broken) this.#onWrote?.(rel, lines ?? splitLines(text).length, changed);
     return out;
   }
 

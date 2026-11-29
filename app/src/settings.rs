@@ -1072,7 +1072,7 @@ pub fn key_outside(s: &SettingsState) -> bool {
     }
 }
 
-/// Opens the inline Remove key confirmation box (pictures 107–108, Keep first).
+/// The Remove step: Keep and Remove take the key's icons' place.
 pub fn start_remove_key(s: &mut SettingsState, tx: &mut Tx) {
     tx.color_motion(Spring::NONE);
     if s.key_file.is_none() {
@@ -1308,7 +1308,7 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
             r = r.cursor(Cursor::Pointer).on_press_tx(move |s: &mut SettingsState, tx| pick_tool(s, &name, tx));
         }
         if active {
-            r = r.child(text("✓").font(fonts::caption(500.0)).color(p.accent));
+            r = r.child(text("✓").key("settings-check-tool").font(fonts::caption(400.0)).color(p.ink));
         }
         tool_items = tool_items.child(r);
     }
@@ -1364,7 +1364,7 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
                 .on_press_tx(move |s: &mut SettingsState, tx| pick_model(s, &m_clone, tx))
                 .child(label_row);
             if active {
-                r = r.child(text("✓").font(fonts::caption(500.0)).color(p.accent));
+                r = r.child(text("✓").key("settings-check-model").font(fonts::caption(400.0)).color(p.ink));
             }
             model_items = model_items.child(r);
         }
@@ -1447,16 +1447,30 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
         key_col = key_col.child(row().w_full().gap(6.0).center_y().child(input_box).child(show_btn).child(cancel_btn).child(save_btn));
     } else if let Some(key) = s.key_file.as_ref().filter(|_| !key_outside(s)) {
         let shown = if s.key_revealed { key.clone() } else { mask_jev_key(key) };
-        let show_btn = icon_button(&p, "settings-jev-show", if s.key_revealed { "Hide key" } else { "Show key" }, &crate::icons::EYE, p.ink, s.key_revealed, |s: &mut SettingsState, tx| toggle_show_key(s, tx));
-        let change_btn = icon_button(&p, "settings-jev-change", "Change key", &crate::icons::PENCIL, p.ink, false, |s: &mut SettingsState, tx| start_change_key(s, tx));
-        let remove_btn = icon_button(&p, "settings-jev-remove", "Remove key", &crate::icons::TRASH_2, p.fail, s.key_removing, |s: &mut SettingsState, tx| start_remove_key(s, tx));
-        key_col = key_col.child(
-            row().w_full().gap(6.0).center_y()
-                .child(text(shown).key("settings-jev-value").font(mono_125).color(p.ink).truncate().shrink().grow(1.0))
-                .child(show_btn)
-                .child(change_btn)
-                .child(remove_btn),
-        );
+        let mut key_line = row().w_full().gap(6.0).center_y()
+            .child(text(shown).key("settings-jev-value").font(mono_125).color(p.ink).truncate().shrink().grow(1.0));
+        if s.key_removing {
+            // The Remove step: Keep and Remove in the icons' place, as tall as they are.
+            // Return presses Keep: shaded as the default.
+            let keep_btn = row().key("settings-jev-keep").h(ROW).px(10.0).center_y().radius(6.0)
+                .fill(p.hover)
+                .border(1.0, p.line)
+                .cursor(Cursor::Pointer)
+                .on_press_tx(|s: &mut SettingsState, tx| keep_key(s, tx))
+                .child(text("Keep").font(fonts::caption(400.0)).color(p.ink));
+            let confirm_btn = row().key("settings-jev-confirm-remove").h(ROW).px(10.0).center_y().radius(6.0)
+                .border(1.0, p.line)
+                .cursor(Cursor::Pointer)
+                .on_press_tx(|s: &mut SettingsState, tx| confirm_remove_key(s, tx))
+                .child(text("Remove").font(fonts::caption(400.0)).color(p.fail));
+            key_line = key_line.child(keep_btn).child(confirm_btn);
+        } else {
+            let show_btn = icon_button(&p, "settings-jev-show", if s.key_revealed { "Hide key" } else { "Show key" }, &crate::icons::EYE, p.ink, s.key_revealed, |s: &mut SettingsState, tx| toggle_show_key(s, tx));
+            let change_btn = icon_button(&p, "settings-jev-change", "Change key", &crate::icons::PENCIL, p.ink, false, |s: &mut SettingsState, tx| start_change_key(s, tx));
+            let remove_btn = icon_button(&p, "settings-jev-remove", "Remove key", &crate::icons::TRASH_2, p.fail, false, |s: &mut SettingsState, tx| start_remove_key(s, tx));
+            key_line = key_line.child(show_btn).child(change_btn).child(remove_btn);
+        }
+        key_col = key_col.child(key_line);
     } else if key_outside(s) {
         // No Change: a key saved here would not be the one in use while the environment's is.
         key_col = key_col.child(
@@ -1470,23 +1484,6 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
                 .child(text("Not set").key("settings-jev-value").font(fonts::ui(400.0)).color(p.ink3).grow(1.0))
                 .child(change_btn),
         );
-    }
-    if s.key_removing {
-        let keep_btn = row().key("settings-jev-keep").h(26.0).px(12.0).center_y().radius(5.0)
-            .fill(p.hover)
-            .border(1.0, p.line)
-            .cursor(Cursor::Pointer)
-            .on_press_tx(|s: &mut SettingsState, tx| keep_key(s, tx))
-            .child(text("Keep").font(fonts::caption(500.0)).color(p.ink));
-        let confirm_btn = row().key("settings-jev-confirm-remove").h(26.0).px(12.0).center_y().radius(5.0)
-            .border(1.0, p.line)
-            .cursor(Cursor::Pointer)
-            .on_press_tx(|s: &mut SettingsState, tx| confirm_remove_key(s, tx))
-            .child(text("Remove").font(fonts::caption(500.0)).color(p.fail));
-        let confirm_box = col().key("settings-jev-confirm").w_full().radius(7.0).border(1.0, p.line).pt(10.0).pr(10.0).pb(10.0).pl(12.0).gap(8.0)
-            .child(text("Parts stop being suggested").font(fonts::ui(600.0)).color(p.ink))
-            .child(row().w_full().gap(6.0).child(el().grow(1.0)).child(keep_btn).child(confirm_btn));
-        key_col = key_col.child(confirm_box);
     }
     let key_row = row().w_full().gap(16.0).items_start()
         .child(row().w(96.0).pt(6.0).child(text("Jev key").font(fonts::caption(400.0)).color(p.ink2)))

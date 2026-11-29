@@ -10,7 +10,9 @@
 //   where the cursor is, which passes it on here (the relay); the page
 //   scrolls to the block the cursor is in, using the markers the server
 //   writes before each block ({{< rubric-line >}}), or opens the page the
-//   writer moved to.
+//   writer moved to. The relay holds a cursor until the page has the text
+//   its line is counted in; after a redraw the page moves only when the
+//   cursor's block is out of view.
 //
 // Anything unexpected falls back to the plain reload.
 (() => {
@@ -162,7 +164,7 @@
         if (!morph(document.body, was.body, next.body)) { warn("reloading: body mismatch"); return location.reload(); }
         sent = Promise.resolve(next);
         document.dispatchEvent(new CustomEvent("rubric:drawn"));
-        if (cursor) follow(cursor.line);
+        if (cursor) follow(cursor.line, true);
       } while (again);
     } catch (err) {
       warn(`reloading: ${err?.message ?? err}`);
@@ -197,10 +199,11 @@
   };
 
   // Where the line is on the page: between the markers before and after it,
-  // as far down as it is between their lines.
+  // as far down as it is between their lines. After a redraw (`ifHidden`) the
+  // page moves only when that place is out of view.
   let cursor;
-  const top = (el) => el.getBoundingClientRect().top + scrollY;
-  const follow = (line) => {
+  const top = (el) => el.getBoundingClientRect().top + window.scrollY;
+  const follow = (line, ifHidden) => {
     const marks = [...document.querySelectorAll("link[data-rubric-line]")]
       .map((m) => ({ line: Number(m.dataset.rubricLine), el: m.nextElementSibling }))
       .filter((m) => m.el)
@@ -217,8 +220,9 @@
       const span = after ? after.line - before.line : Math.max(1, line - before.line + 1);
       y = from + Math.min(1, (line - before.line) / span) * (to - from);
     }
+    if (ifHidden && y >= window.scrollY && y < window.scrollY + window.innerHeight) return;
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    scrollTo({ top: Math.max(0, y - innerHeight / 3), behavior: still ? "auto" : "smooth" });
+    scrollTo({ top: Math.max(0, y - window.innerHeight / 3), behavior: still ? "auto" : "smooth" });
   };
 
   if (relay && "EventSource" in window) {
@@ -240,7 +244,8 @@
       }
       if (c.source === source) {
         cursor = c;
-        follow(c.line);
+        // A redraw under way has the page's old markers; it follows when done.
+        if (!running) follow(c.line);
       } else if (c.url && c.url !== location.pathname) location.assign(c.url);
     };
   }

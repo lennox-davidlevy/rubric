@@ -147,9 +147,54 @@ fn system_week_start() -> Option<u32> {
     None
 }
 
+/// Whether `D_FMT` (`%m/%d/%y`, `%d.%m.%Y`, `%D`) puts the month before the day; `None` when it
+/// names neither.
+pub fn month_first_in(d_fmt: &str) -> Option<bool> {
+    let d_fmt = d_fmt.replace("%D", "%m/%d/%y");
+    let (m, d) = (d_fmt.find("%m")?, d_fmt.find("%d").or_else(|| d_fmt.find("%e"))?);
+    Some(m < d)
+}
+
+/// The system's order of day and month numbers, read once from the writer's `LC_TIME`
+/// (`nl_langinfo` `D_FMT`); month first when it cannot be read.
+pub fn month_first() -> bool {
+    static FIRST: OnceLock<bool> = OnceLock::new();
+    *FIRST.get_or_init(|| system_d_fmt().as_deref().and_then(month_first_in).unwrap_or(true))
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn system_d_fmt() -> Option<String> {
+    // SAFETY: as in `system_week_start`; `D_FMT` answers a string owned by the locale, copied out
+    // before it is freed.
+    unsafe {
+        let loc = libc::newlocale(libc::LC_TIME_MASK, c"".as_ptr(), std::ptr::null_mut());
+        if loc.is_null() {
+            return None;
+        }
+        let p = libc::nl_langinfo_l(libc::D_FMT, loc);
+        let out = if p.is_null() { None } else { Some(std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned()) };
+        libc::freelocale(loc);
+        out
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn system_d_fmt() -> Option<String> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_month_comes_first_where_d_fmt_puts_it_first() {
+        assert_eq!(month_first_in("%m/%d/%y"), Some(true));
+        assert_eq!(month_first_in("%D"), Some(true));
+        assert_eq!(month_first_in("%d.%m.%Y"), Some(false));
+        assert_eq!(month_first_in("%Y-%m-%d"), Some(true));
+        assert_eq!(month_first_in("%x"), None);
+    }
 
     #[test]
     fn june_2026_starts_on_a_monday_under_either_first_day() {

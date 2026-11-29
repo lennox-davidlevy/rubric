@@ -1678,7 +1678,7 @@ fn site_tile(s: &State, tile: &TilePreview, idx: usize, p: &Palette, w: f32, car
         .child(text(tile.name.clone()).font(fonts::ui(500.0)).color(p.ink).truncate().shrink());
     if is_current {
         name_row = name_row.child(
-            el().key(format!("site-current-{idx}")).role("image").label("Open").child(icon(&crate::icons::CHECK, crate::icons::STATUS).color(p.ink2)),
+            el().key(format!("site-current-{idx}")).role("image").label("Open").child(icon(&crate::icons::CHECK, crate::icons::STATUS).color(p.ink)),
         );
     }
     meta_left = meta_left.child(name_row);
