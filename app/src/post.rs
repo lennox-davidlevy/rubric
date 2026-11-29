@@ -1113,7 +1113,7 @@ pub fn panel(s: &State) -> Option<Panel> {
             .filter(|c| !c.trim().is_empty())
             .map(|c| c.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or(c).to_string())
             .unwrap_or_else(|| "None".into());
-        Row::Item(Item::new("cover", "Cover").note(cover_name).chip("Change…"))
+        Row::Item(Item::new("cover", "Cover").note(cover_name).chip_icon(crate::icons::IMAGE.name, "Change cover"))
     };
     let rows = vec![
         Row::Field { id: "title".into(), label: Some("Title".into()), placeholder: "Untitled".into(), value: details.title.clone() },

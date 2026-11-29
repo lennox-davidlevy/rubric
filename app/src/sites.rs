@@ -8,11 +8,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rune::{Color, Cursor, El, FileDialogOptions, Icon, Key, KeyEvent, ResizeEdge, ScrollSpec, Spring, TextEdit, TextStyle, Transition, Tx, col, el, icon, row, text, text_input};
+use rune::{Color, Cursor, El, FileDialogOptions, Key, KeyEvent, ResizeEdge, ScrollSpec, Spring, TextEdit, TextStyle, Transition, Tx, col, el, icon, row, text, text_input};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::panel::{Item, Panel, Row, Taken};
+use crate::tip::{self, Tip};
 use crate::state::{self, State};
 use crate::theme::Palette;
 use crate::{TITLE, fonts};
@@ -21,12 +22,6 @@ use crate::{TITLE, fonts};
 pub const TILE_MENU: &str = "sites-tile-menu";
 pub const MENU_WIDTH: f32 = 220.0;
 pub const MISSING_MENU_WIDTH: f32 = 240.0;
-
-static BACK_ICON: Icon = Icon {
-    name: "rubric-back",
-    view: 12.0,
-    body: r#"<path d="M7.5 2.2L3.7 6l3.8 3.8" fill="none" stroke="currentColor" stroke-width="1.3"/>"#,
-};
 
 /// One site kept in `$XDG_CONFIG_HOME/rubric/sites.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1442,12 +1437,9 @@ fn top_bar(s: &State) -> El {
                 s.sites.back_hover = on;
             })
             .on_press_tx(|s: &mut State, tx| close(s, tx))
-            .help("Back")
-            .help_keys(["Esc"])
-            .help_side(rune::Side::Right)
-            .child(icon(&BACK_ICON, 12.0).color(p.ink2))
+            .child(icon(&crate::icons::CHEVRON_LEFT, crate::icons::TOOLBAR).color(p.ink2))
             .child(text(name).font(fonts::ui(400.0)).color(p.ink));
-        left_group = left_group.child(back);
+        left_group = left_group.child(tip::with::<State>(back, "sites-back", Tip::new("Back").key("Esc").side(rune::Side::Right)));
     }
 
     let center = row().key("sites-bar-center").absolute(0.0, 0.0).w_full().h_full().justify_center().center_y()
@@ -1569,9 +1561,8 @@ fn grid_body(s: &State, p: &Palette) -> El {
         .on_press_tx(|s: &mut State, tx| open_folder_dialog(s, tx))
         .role("button")
         .label("Open folder")
-        .help("Open folder")
-        .help_side(rune::Side::Left)
-        .child(icon(&crate::settings::FOLDER_ICON, 15.0).color(p.ink));
+        .child(icon(&crate::icons::FOLDER, crate::icons::TOOLBAR).color(p.ink));
+    let open_btn = tip::with::<State>(open_btn, "sites-open-folder", Tip::new("Open folder").side(rune::Side::Left));
 
     let top_actions = row().w_full().justify_end().child(open_btn);
 
@@ -1619,11 +1610,11 @@ fn new_site_tile(s: &State, p: &Palette, w: f32, card_h: f32) -> El {
             if on { s.sites.hovered = Some(0); } else if s.sites.hovered == Some(0) { s.sites.hovered = None; }
         })
         .on_press_tx(|s: &mut State, tx| open_new_site_sheet(s, tx))
-        .child(text("+").font(TextStyle::new(22.0, 400.0)).color(p.ink2));
+        .child(icon(&crate::icons::PLUS, crate::icons::TILE).color(p.ink2));
     if selected {
         card = card.outline(2.0, 2.0, p.accent);
     }
-    col().w(w).gap(10.0).child(card.role("button").label("New site").help("New site"))
+    col().w(w).gap(10.0).child(tip::with::<State>(card.role("button").label("New site"), "site-tile-new", Tip::new("New site")))
 }
 
 fn site_tile(s: &State, tile: &TilePreview, idx: usize, p: &Palette, w: f32, card_h: f32) -> El {
@@ -1705,7 +1696,7 @@ fn site_tile(s: &State, tile: &TilePreview, idx: usize, p: &Palette, w: f32, car
                 if on { s.sites.more_hover = Some(idx); } else if s.sites.more_hover == Some(idx) { s.sites.more_hover = None; }
             })
             .on_press_tx(move |s: &mut State, tx| open_tile_menu(s, idx, tx))
-            .child(icon(&crate::drawer::MORE_ICON, 15.0).color(p.ink2));
+            .child(icon(&crate::icons::ELLIPSIS, crate::icons::DRAWER).color(p.ink2));
         meta = meta.child(more);
     }
 

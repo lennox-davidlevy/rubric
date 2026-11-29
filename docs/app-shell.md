@@ -573,3 +573,17 @@ One line each: what was chosen, and why the plan did not settle it.
 **Not in these sittings, still open.** Jev behind the parts search (C61, C62); the polish notes from sections N and earlier; moving `test/nvim.test.ts` to a slow suite so `bun test` is under 30 s.
 
 **A behavior wanted, not yet planned (David, 2026-11-28).** A left click on a word or a part in the rendered page moves the writing to that place: the writing scrolls to the line and the caret goes there. It is the page-to-writing half of what already exists the other way (the page follows the caret through the relay, `assets/js/rubric-live.js`), and the design's "Menu from the page" card needs the same lookup from a place on the page to its line. To settle when it is planned: a click on a link in the page (follow it, or go to its line), how exact the place is (the block's line is known; the word within it may not be), and that a click never changes the writing.
+
+### Before sitting 11: the server after the app closes (2026-11-29)
+
+Found in David's run of section O. A site's server outlives the app: closing the app says nothing to it, so it waits its idle minute, and an app started again inside that minute joins the old server with the environment and config folder it began with (Settings then reports the old server's key). One server lived over an hour with no editor; `sites/app-slice/.rubric/logs/site.log` ended with `Error: Connection is disposed` thrown from `sendNotification` as an editor went away, so the likely cause is a disconnect that throws before the editor is counted as gone and the idle timer never starts. Not reproduced.
+
+Built by an Opus session on `shell-3`, before the icons step. It may change `src/server/site-process.ts`, `src/server/main.ts`, `src/server/bridge.ts`, their tests, and in `app/` whatever closes the app.
+
+1. **Reproduce first.** A test in `test/site-process.test.ts` with the stand-in Hugo and a short `RUBRIC_IDLE_MS`: an editor whose connection dies uncleanly (socket destroyed mid-session, and again while the server is sending to it) leaves a server that stops by itself and takes Hugo with it. If it already passes, find what does reproduce the hour-long server before changing code, and say what it was.
+2. **Fix what it finds.** An error while an editor disconnects never keeps the editor counted: the count drops and the idle timer starts whatever the send did. Nothing sends on a connection that is closed.
+3. **Closing the app says it is leaving.** Every way the app ends (the close button, `Ctrl+W`, the window manager's close, a signal it handles) sends `rubric/leave` after its last save and before it drops the connection, so a server the app started stops at once when the app was its last editor, Hugo too. Another editor on the site keeps it, as now. A test in `app/tests/server.rs` (ignored suite): the app's client closes and the site's process and Hugo's are gone within a second; with a second client attached they stay.
+4. **Settings and the key.** When the server's key comes from the environment (`Set outside the app`), no Change pencil is drawn; a test that the control is absent then and present otherwise.
+5. **Rows.** `testing/TESTING.md`: rows N18, O15 and O17 say to start the app with `TYPESAFE_API_KEY=` set empty; a new row: close the app, and `pgrep -af "src/cli.ts"` prints nothing within a second.
+
+**Stop and report** if the hour-long server cannot be reproduced and no cause is found, or if `rubric/leave` on close cannot stop Hugo within a second.

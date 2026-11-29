@@ -95,6 +95,8 @@ pub struct Item {
     pub note: Option<String>,
     /// The drafter's model, quiet at the row's right ("Opus"); pressed, the drafter's panel.
     pub chip: Option<String>,
+    /// The chip drawn as this icon (a name in `icons::named`), `chip` its name and tip.
+    pub chip_icon: Option<&'static str>,
     /// The row's tip.
     pub tip: Option<String>,
     pub key: Option<Chord>,
@@ -125,6 +127,12 @@ impl Item {
 
     pub fn chip(mut self, c: impl Into<String>) -> Item {
         self.chip = Some(c.into());
+        self
+    }
+    /// A chip drawn as an icon, its name in its tip.
+    pub fn chip_icon(mut self, icon: &'static str, name: impl Into<String>) -> Item {
+        self.chip = Some(name.into());
+        self.chip_icon = Some(icon);
         self
     }
     pub fn key(mut self, k: Key) -> Item {

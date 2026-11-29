@@ -577,30 +577,12 @@ fn caret_jev_error(s: &State) -> Option<Said> {
 /// The status line's actions drawn as icons (the design's): Stop, Retry, Reload and Keep.
 pub fn status_icon(name: &str) -> Option<&'static rune::Icon> {
     match name {
-        "Stop" => Some(&STOP_ICON),
-        "Retry" | "Reload" => Some(&RETRY_ICON),
-        "Keep" => Some(&KEEP_ICON),
+        "Stop" => Some(&crate::icons::SQUARE),
+        "Retry" | "Reload" => Some(&crate::icons::ROTATE_CW),
+        "Keep" => Some(&crate::icons::CHECK),
         _ => None,
     }
 }
-
-pub static STOP_ICON: rune::Icon = rune::Icon {
-    name: "rubric-stop",
-    view: 14.0,
-    body: r#"<path d="M4 4h6v6H4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>"#,
-};
-
-pub static RETRY_ICON: rune::Icon = rune::Icon {
-    name: "rubric-retry",
-    view: 14.0,
-    body: r#"<path d="M11.5 6.5A4.5 4.5 0 1 1 9.8 3M11.5 1.8V5H8.3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
-
-pub static KEEP_ICON: rune::Icon = rune::Icon {
-    name: "rubric-keep",
-    view: 14.0,
-    body: r#"<path d="M2.5 7.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
 
 /// Whether the status line claims a full-width strip at the window's foot in page-only view.
 pub fn wide_status(s: &State) -> bool {

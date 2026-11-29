@@ -974,3 +974,80 @@ The release app ran on a private Xvfb `:86` (1400×900, Arch lavapipe, `GDK_SCAL
 - **A failed save in page-only view:** `Not saved` / `The folder can't be written.`; Retry's tip inside the strip.
 - **No motion was added**, so no Ink frames were taken.
 - **Still unseen:** Settings floating on Hyprland (David's row O14; Xvfb has no window manager); the eye and the bin beside a key the app keeps (headless only); the Stop icon while drafting (the stub finished first); a real drafter's tip `Claude Code · Opus · low` (it would cost money); HiDPI; macOS.
+
+### Sitting 11, step 0: Lucide icons and tips
+
+Built on `shell-3` (2026-11-29), from `docs/app-shell.md`, Part 3, Sitting 11, step 0 alone.
+
+#### The icons
+
+Every icon is Lucide's, `lucide-static` 1.84.0 from npm (tarball checked against the registry's sha512), copied into `app/src/icons.rs` with the license beside it (`app/src/icons.LICENSE`, ISC, with the Feather MIT notice the package carries). Each body is the SVG's elements unchanged, in a group carrying the root's paint (no fill, stroke 2 in the 24-unit box, round caps and joins). Nothing is fetched at run time. No `rune::Icon` is defined anywhere else.
+
+| Control | Lucide | Named by the plan |
+|---|---|---|
+| Settings (toolbar, drawer's foot, Sites' bar) | `settings` | yes |
+| Sites (drawer's top) | `globe` | yes |
+| Desktop width | `monitor` | yes |
+| Phone width | `smartphone` | yes |
+| Show key / Change key / Remove key | `eye` / `pencil` / `trash-2` | yes |
+| Change folder (Settings), Open folder (Sites) | `folder` | yes |
+| New post, the New site tile, zoom in (`+`) | `plus` | yes (new post) |
+| A post's and a site's menu (`···`) | `ellipsis` | yes |
+| Cover's change in a post's details | `image` | yes (sub-point) |
+| The drawer button | `panel-left` | |
+| The View button, and Both panes | `columns-2` | |
+| Writing only, and the writing stepper | `file-text` | |
+| Page only, and the page stepper | `app-window` | |
+| View's chevron | `chevron-down` | |
+| Back from Sites | `chevron-left` | |
+| Open in browser | `external-link` | |
+| Close (main window and Settings) | `x` | |
+| Zoom out (`−`) | `minus` | |
+| Stop a draft | `square` | |
+| Retry a save, Reload from disk | `rotate-cw` | |
+| Keep a draft | `check` | |
+
+`calendar` is named by the plan for step 1's picker and is not copied until that step draws it.
+
+Read alone, at 100% and 200%: the gear has teeth and does not read as brightness; Sites is a globe, not two squares; the phone is a rounded upright box with a dot. `file-text` (a page with lines) and `app-window` (a window with a tab bar) are the closest Lucide has to "the writing" and "the page"; they are the two to look at first.
+
+Sizes, one a place, each even so the icon sits on whole points in its even-sized button: toolbar 16 (Sites' bar included), drawer 16, panels 16, status line 14, Settings 14, the New site tile 24. A 24-unit icon at `n` points has strokes `n / 12` wide. The View button lost its 4-point gap: Lucide's chevron has its own space either side. A test rasterizes every icon at 48 pixels and checks it draws, and draws nothing on its box's edge (no clipped stroke).
+
+#### Words that became icons, and glyphs that did
+
+- **Saved state:** `Saved` draws nothing; `Edited` is a 6-point dot in `ink3` 8 points after the title, its middle at the middle of the title's lowercase letters (seen: within half a point at both scales); `Not saved` keeps its words. The dot is a round element, not an icon.
+- **Cover:** `Change…` is the `image` icon with tip `Change cover` (a chip can now be an icon: `Item::chip_icon`).
+- **View's steppers:** `Writing` and `Page` are their panes' icons (`toolbar::step_icon`), each with its name as its tip, under it (left of it is the window's edge, and right of it covered the value).
+- **Found:** View's `−` and `+` and the New site tile's `+` were typed glyphs; they are Lucide's `minus` and `plus` now.
+- **Menu rows:** none had an icon. The `✓` on a chosen row and the `›` on a row that opens another are type, not icons, and stay. David may want them as Lucide's `check` and `chevron-right`; that is his call.
+
+#### Tips: Rune's `.help` could not center the cap
+
+Measured on Xvfb in the drawer button's tip: Rune centers the name's line box and the cap's box on one line, and Instrument Sans's lowercase letters sit about 0.1 em below its line box's middle, so the cap's middle was 2 pixels above the letters' at 100% and 1 point above at 200%. `HelpLook` has no setting that moves one against the other. So, as the step says, the app draws its own tip everywhere (`app/src/tip.rs`):
+
+- `tip::with` wraps a control in a row keyed `tip-at-<id>` that takes the control's size, with Rune's `hover_delays` (0.4 s in, none out). The pointer resting names the control's tip in `State::tips` (and `SettingsState::tips`); leaving clears it.
+- `tip::layer`, drawn last in each window, draws it with Rune's `anchored` beside the wrapper, rounded to whole points: Rune places it on the side asked for, flips it when there is no room and keeps it inside the window, as `.help` did. The sides are sitting 10's (beside, wherever above or below would reach the page).
+- Inside, the name's line is the cap's height (16 points) and the cap sits 1 point lower; the tip has 4 points over the first row and 5 under the last (6 with no cap). Measured: the cap's middle and the letters' middle both at 21.0 points, at 100% and at 200%, and the space above and below them equal.
+- A press anywhere hides it (`on_any_press`), as `.help` did. A control that goes (the drawer closed by its key) takes its tip with it: Rune reports the hover ended. Tested.
+- Every former `.help` is moved: toolbar (5), drawer (3), panel rows (pane and width icons, steppers, the stepper icons, the drafter row's tip, the cover chip), the status line's actions, the quiet line, Settings' icon buttons, and Sites (back, open folder, the New site tile). `toolbar::help_look` and `cx.help_look` are gone.
+
+#### Numbers
+
+| Metric | Budget | Sitting 10 | This step | Status |
+|---|---|---|---|---|
+| `cargo test` / `-- --ignored` / `bun test` | all pass | 296 / 10 of 10 / 343 | 298 (135 unit + 163 headless) / 10 of 10 / 343 | met |
+| `cargo test`, wall | 30 s | 0.6 s | 1.4 s | met |
+| `bun test`, wall | 30 s | 45.6 s | 45.4 s (`nvim.test.ts`) | not met, as before |
+| One typed char at start / middle / end, CPU p95 | 0.4 ms | 0.209–0.274 / 0.320–0.499 / 0.180–0.218 | 0.279 / 0.318 / 0.184 | met |
+| One typed char at 200% / on a `new:` line, CPU p95 | 0.4 ms | 0.311–0.443 / 0.304–0.313 | 0.324 / 0.315 | met |
+| Drawer open with 500 posts, CPU p95 | recorded | 4.40 ms (earlier) | 5.13 ms | one run; the rows themselves have no wrapper |
+
+The old tests that rasterized each file's icons (`toolbar`, `drawer`, `settings`) are folded into the one over every icon in `icons.rs`. `the_title_row_tracks_saved_and_edited_states` now asserts the mark comes and goes, not that two words differ.
+
+#### What was seen on Xvfb, and what no one saw
+
+The release app ran on private Xvfb displays (1400×900 points at `WINIT_X11_SCALE_FACTOR` and `GDK_SCALE` 1 and 2, Arch lavapipe), on a temp copy of `sites/app-slice` with temp `XDG_CONFIG_HOME` and `XDG_RUNTIME_DIR`, its process (the stub) and Hugo answering before the app; each run was stopped and checked gone. In Paper and in Ink, at 100% and 200%, every picture was looked at: the toolbar and each of its five tips; the edited dot; View with a pane's tip, the two-row zoom tip and the stepper icon's tip; the Post panel and the cover's tip; the drawer's top, `+`, a row's `···` and the gear with their tips; `Not saved` with Retry and its tip; Sites (back, folder, the `+` tile and a tile's `···`, with tips); Settings with the pencil's tip. No blur beyond antialiasing, no clipped stroke, nothing off center.
+
+- **Found and fixed:** the stepper icon's tip, asked for at its left, flipped right over the `100%`; it is under the icon now.
+- **The review's findings, fixed:** Settings' icon buttons returned their tip's wrapper, so each press handler, and the typing eye's 28-point height, landed on the wrapper: the eye sat 26 points tall at the top of its row and the labeled button had no press of its own. Each is now built whole, press included, then wrapped (`icon_button`, `typing_eye`); a test checks the eye's height and press, and the eye beside a key being typed was seen on Xvfb level with the field, Cancel and Save. The View button was wrapped only while View was closed, so opening it moved the button under a new parent; it is always wrapped now, and its tip is not drawn while View is open (`toolbar::tip_shown`). Left as they are, for David: the `✓` and `›` marks on menu rows, and no headless test of the cap's center line (it was measured in pictures).
+- **Still unseen:** the eye and the bin beside a key the app keeps (the stub's process reads the repo's environment, so Settings shows `Set outside the app` with the pencil only; the eye beside a key being typed was seen); the Stop icon while drafting and Keep after a draft (no draft was run); Reload (a post changed on disk); a tip reached by the keyboard (`.help` showed none on focus either); a real HiDPI display and Hyprland; macOS.

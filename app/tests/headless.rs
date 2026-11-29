@@ -706,7 +706,7 @@ fn the_draft_row_names_the_model_and_its_tip_the_tool_model_and_effort() {
     for _ in 0..40 {
         rt.frame(1.0 / 60.0);
     }
-    let (tip, at) = rt.help_tooltip().map(|(t, a)| (t.to_string(), a)).expect("the row's tip");
+    let (tip, at) = shown_tip(&rt).expect("the row's tip");
     assert_eq!(tip.split(" · ").collect::<Vec<_>>(), ["Claude Code", "Opus", "low"]);
     assert!(!overlaps(at, rect_of(&rt, "page")), "the tip {at:?} is clear of the page");
 }
@@ -857,16 +857,16 @@ fn the_title_row_tracks_saved_and_edited_states() {
     rt.frame(0.0);
     assert_eq!(text_of(&rt, "title").as_deref(), Some("The long walk"));
     assert_eq!(rubric_app::state::save_state(&rt.state), rubric_app::state::SaveState::Saved);
-    let saved_text = text_of(&rt, "saved").expect("saved state drawn");
+    assert!(rt.find("saved").is_none(), "saved shows nothing");
     rt.ime(Ime::Commit("x".into()));
     rt.frame(1.0 / 60.0);
     assert_eq!(rubric_app::state::save_state(&rt.state), rubric_app::state::SaveState::Edited);
-    let edited_text = text_of(&rt, "saved").expect("edited state drawn");
-    assert_ne!(edited_text, saved_text, "changed since it was written");
+    assert!(rt.find("saved").is_some(), "edited shows its mark");
+    assert_eq!(text_of(&rt, "saved"), None, "edited is a dot, not words");
     rt.key(KeyEvent { key: Key::Command('s'), mods: Mods { cmd: true, ..Mods::default() } });
     rt.frame(1.0 / 60.0);
     assert_eq!(rubric_app::state::save_state(&rt.state), rubric_app::state::SaveState::Saved);
-    assert_eq!(text_of(&rt, "saved"), Some(saved_text), "written again");
+    assert!(rt.find("saved").is_none(), "written again, the mark goes");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "---\ntitle: The long walk\n---\n\nbodyx");
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -1266,6 +1266,13 @@ fn typing_on_a_field_row_keeps_the_first_character_as_a_key_or_a_commit() {
         cmd(&mut rt, Key::Command('z'));
         assert_eq!(rt.state.edit.text, QUOTE, "{first}");
     }
+}
+
+/// The tip that shows (`tip.rs`): its words and keys, and where it is drawn.
+fn shown_tip(rt: &Runtime<State>) -> Option<(String, [f32; 4])> {
+    let (_, t) = rt.state.tips.over.as_ref()?;
+    let r = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("tip") && !e.exiting)?.rect;
+    Some((t.text(), r))
 }
 
 fn rect_of(rt: &Runtime<State>, key: &str) -> [f32; 4] {
@@ -2473,7 +2480,7 @@ fn in_page_only_view_the_page_gives_way_to_the_view_popover_and_returns_when_clo
         rt.pointer_move(x, y);
         rt.frame(1.0 / 60.0);
         rt.frame(0.5);
-        let (tip_text, tip_rect) = rt.help_tooltip().unwrap_or_else(|| panic!("no tooltip for {key}"));
+        let (tip_text, tip_rect) = shown_tip(&rt).unwrap_or_else(|| panic!("no tooltip for {key}"));
         assert!(tip_text.starts_with(prefix), "{key}: got {tip_text:?}");
         if key == "toolbar-drawer" {
             assert_eq!(rt.state.toolbar_hover, Some(rubric_app::toolbar::Hover::Drawer), "drawer button fills on hover");
@@ -2494,7 +2501,7 @@ fn in_page_only_view_the_page_gives_way_to_the_view_popover_and_returns_when_clo
     rt.pointer_move(dx, dy);
     rt.frame(1.0 / 60.0);
     rt.frame(0.5);
-    assert!(rt.help_tooltip().is_some_and(|(t, r)| t.starts_with("Posts and pages") && r[1] + r[3] <= rubric_app::TITLE + 0.5));
+    assert!(shown_tip(&rt).is_some_and(|(t, r)| t.starts_with("Posts and pages") && r[1] + r[3] <= rubric_app::TITLE + 0.5));
     let resting = rect_of(&rt, "page");
     assert_eq!(resting[0], rubric_app::DIVIDER);
 
@@ -3840,7 +3847,7 @@ fn tip_of(rt: &mut Runtime<State>, name: &str, area: [f32; 4]) -> (String, [f32;
     for _ in 0..40 {
         rt.frame(1.0 / 60.0);
     }
-    let tip = rt.help_tooltip().map(|(t, r)| (t.to_string(), r)).unwrap_or_else(|| panic!("{name} has a tip"));
+    let tip = shown_tip(rt).unwrap_or_else(|| panic!("{name} has a tip"));
     rt.pointer_move(1.0, rt.state.height - 2.0);
     for _ in 0..20 {
         rt.frame(1.0 / 60.0);
@@ -3871,6 +3878,50 @@ fn the_drawers_tips_carry_their_keys_and_stay_off_the_page_in_page_only_view() {
         assert!(!overlaps(tip, page), "{name}'s tip {tip:?} is clear of the page {page:?}");
         assert!(tip[0] + tip[2] <= rubric_app::drawer::WIDTH, "{name}'s tip stays in the drawer: {tip:?}");
     }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A tip shows after the pointer rests, and goes with a press, with the pointer leaving, and with
+/// its control when that is no longer drawn.
+#[test]
+fn a_tip_goes_with_a_press_a_leave_and_its_control() {
+    let (mut rt, _sent, dir) = drawer_with_rows("s11-tip-goes");
+    settle_slide(&mut rt);
+    assert!(rt.state.drawer.open);
+    let (x, y) = named(&rt, "New post").expect("New post");
+    let rest = |rt: &mut Runtime<State>| {
+        rt.pointer_move(x, y);
+        for _ in 0..40 {
+            rt.frame(1.0 / 60.0);
+        }
+    };
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    assert!(shown_tip(&rt).is_none(), "not before the pointer rests");
+    rest(&mut rt);
+    assert_eq!(rt.state.tips.over.as_ref().map(|(at, _)| at.as_str()), Some("drawer-new-post"), "the + beside Posts");
+    // Leaving.
+    rt.pointer_move(rubric_app::drawer::WIDTH + 200.0, 300.0);
+    rt.frame(1.0 / 60.0);
+    assert!(shown_tip(&rt).is_none(), "leaving hides it");
+    // A press elsewhere.
+    rest(&mut rt);
+    assert!(shown_tip(&rt).is_some());
+    rt.pointer_down(rubric_app::drawer::WIDTH / 2.0, 300.0);
+    rt.pointer_up(rubric_app::drawer::WIDTH / 2.0, 300.0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.tips.over.is_none(), "a press hides it");
+    // Its control gone: the drawer closed by its key while the tip shows.
+    if !rt.state.drawer.open {
+        cmd_key(&mut rt, 'o', false);
+        settle_slide(&mut rt);
+    }
+    rest(&mut rt);
+    assert!(shown_tip(&rt).is_some());
+    cmd_key(&mut rt, 'o', false);
+    settle_slide(&mut rt);
+    assert!(!rt.state.drawer.open);
+    assert!(shown_tip(&rt).is_none(), "the tip went with its control: {:?}", rt.state.tips.over);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -4492,6 +4543,29 @@ fn post_panel_cover_row_resolves_static_or_copies_image_and_falls_back_to_field_
     assert!(rubric_app::state::full_text(&rt.state).contains("cover: /images/cliff.jpg"));
     assert!(rubric_app::post::quiet_text(&rt.state).unwrap().contains("cliff.jpg"));
 
+    // With a portal: the post opened again, its details open.
+    let mut s = State::open(post_path.clone(), std::fs::read_to_string(&post_path).unwrap());
+    s.width = 1000.0;
+    s.height = 700.0;
+    let mut rt = Runtime::with_text(s, rubric_app::view, (1000.0, 700.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.frame(0.0);
+    cmd_key(&mut rt, 'i', true);
+    rt.frame(1.0 / 60.0);
+    // The cover's change is an icon with its name in its tip; pressed, it asks for a file, and
+    // with no portal to answer the row becomes a field.
+    let change = rt.elements().into_iter().find(|e| e.role == "button" && e.label.as_deref() == Some("Change cover")).expect("Change cover");
+    assert!(change.rect[2] <= 24.0 && change.text.is_none(), "an icon: {:?}", change.rect);
+    let (tip, _) = tip_of(&mut rt, "Change cover", [0.0, 0.0, 1000.0, 700.0]);
+    assert!(!tip.is_empty());
+    press_named(&mut rt, "Change cover");
+    assert!(rt.file_dialog().is_some(), "the icon asks for a cover");
+    let dune = site.join("static/images/dune.jpg");
+    std::fs::write(&dune, b"jpg-bytes").unwrap();
+    rt.resolve_file_dialog(Some(dune)).unwrap();
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.post.details().and_then(|d| d.cover.as_deref()), Some("/images/dune.jpg"), "chosen cover written");
+
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -5023,7 +5097,7 @@ fn the_keys_and_the_folders_icons_show_change_and_remove() {
         for _ in 0..40 {
             rt.frame(1.0 / 60.0);
         }
-        assert_eq!(rt.help_tooltip().map(|(t, _)| t.to_string()).as_deref(), Some(name), "{name} has its tip");
+        assert_eq!(rt.state.tips.over.as_ref().map(|(_, t)| t.text()).as_deref(), Some(name), "{name} has its tip");
         rt.pointer_move(1.0, 1.0);
         for _ in 0..20 {
             rt.frame(1.0 / 60.0);
@@ -5041,6 +5115,11 @@ fn the_keys_and_the_folders_icons_show_change_and_remove() {
     assert!(!rt.state.key_removing);
     press_settings_named(&mut rt, "Change key");
     assert!(rt.state.key_editing);
+    // Beside the key being typed, the eye is the field's height and takes its own press.
+    let eye = rt.elements().into_iter().find(|e| e.role == "button" && e.label.as_deref() == Some("Show key")).expect("Show key");
+    assert_eq!(eye.rect[3], 28.0, "as tall as the field: {:?}", eye.rect);
+    press_settings_named(&mut rt, "Show key");
+    assert!(rt.state.key_revealed);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -6,10 +6,11 @@
 
 use std::collections::HashMap;
 
-use rune::{Cursor, Curve, Easing, Edge, El, Icon, Key, KeyEvent, ScrollSpec, Spring, TextEdit, TextStyle, Transition, Tx, col, el, icon, row, text, text_input};
+use rune::{Cursor, Curve, Easing, Edge, El, Key, KeyEvent, ScrollSpec, Spring, TextEdit, TextStyle, Transition, Tx, col, el, icon, row, text, text_input};
 use serde_json::json;
 
 use crate::panel::{Chord, Item, Panel, Row, Taken};
+use crate::tip::{self, Tip};
 use crate::state::{self, PageEntry, State};
 use crate::{TITLE, fonts};
 
@@ -31,32 +32,6 @@ pub const FORM_WIDTH: f32 = WIDTH - 16.0;
 /// Panel IDs for a post's menu and its Delete confirmation step inside the drawer.
 pub const POST_MENU: &str = "drawer-post-menu";
 pub const POST_DELETE: &str = "drawer-post-delete";
-
-pub static PLUS_ICON: Icon = Icon {
-    name: "rubric-plus",
-    view: 16.0,
-    body: r#"<path d="M8 3.2v9.6M3.2 8h9.6" fill="none" stroke="currentColor" stroke-width="1.3"/>"#,
-};
-
-/// Sites: two stacked squares (the design's).
-pub static SITES_ICON: Icon = Icon {
-    name: "rubric-sites",
-    view: 16.0,
-    body: r#"<rect x="5" y="2" width="9" height="8.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M2 5v8a1 1 0 0 0 1 1h8.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>"#,
-};
-
-/// Settings: the design's gear.
-pub static GEAR_ICON: Icon = Icon {
-    name: "rubric-gear",
-    view: 16.0,
-    body: r#"<path d="M8 5.8a2.2 2.2 0 1 1 0 4.4 2.2 2.2 0 0 1 0-4.4zM8 1.8v1.8M8 12.4v1.8M1.8 8h1.8M12.4 8h1.8M3.6 3.6l1.3 1.3M11.1 11.1l1.3 1.3M3.6 12.4l1.3-1.3M11.1 4.9l1.3-1.3" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#,
-};
-
-pub static MORE_ICON: Icon = Icon {
-    name: "rubric-more",
-    view: 16.0,
-    body: r#"<circle cx="3.5" cy="8" r="1.2" fill="currentColor"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/><circle cx="12.5" cy="8" r="1.2" fill="currentColor"/>"#,
-};
 
 /// Which post row's menu (or Delete confirmation step) is currently open inside the drawer.
 #[derive(Clone, Debug, PartialEq)]
@@ -794,10 +769,8 @@ pub fn view(s: &State) -> Vec<El> {
             s.drawer.sites_hover = on;
         })
         .on_press_tx(|s: &mut State, tx| crate::sites::open(s, tx))
-        .help("Sites")
-        .help_keys([crate::toolbar::chord(crate::toolbar::Shortcut::Sites).label()])
-        .help_side(rune::Side::Left)
-        .child(icon(&SITES_ICON, 16.0).color(p.ink));
+        .child(icon(&crate::icons::GLOBE, crate::icons::DRAWER).color(p.ink));
+    let sites_btn = tip::with::<State>(sites_btn, "drawer-sites", Tip::new("Sites").key(crate::toolbar::chord(crate::toolbar::Shortcut::Sites).label()).side(rune::Side::Left));
     let header = row().key("drawer-top").w_full().h(36.0).gap(4.0).center_y()
         .child(name_btn)
         .child(sites_btn);
@@ -847,13 +820,11 @@ pub fn view(s: &State) -> Vec<El> {
             s.drawer.foot_hover = on;
         })
         .on_press_tx(|s: &mut State, _| crate::state::open_settings(s))
-        .help("Settings")
-        .help_keys([crate::toolbar::chord(crate::toolbar::Shortcut::Settings).label()])
-        .help_side(rune::Side::Left)
-        .child(icon(&GEAR_ICON, 16.0).color(p.ink));
+        .child(icon(&crate::icons::SETTINGS, crate::icons::DRAWER).color(p.ink));
     if gear_on {
         gear = gear.outline(1.5, -1.5, p.accent);
     }
+    let gear = tip::with::<State>(gear, "drawer-gear", Tip::new("Settings").key(crate::toolbar::chord(crate::toolbar::Shortcut::Settings).label()).side(rune::Side::Left));
     let foot = row().key("drawer-foot").w_full().pt(6.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], p.line)
         .child(el().grow(1.0))
@@ -916,10 +887,8 @@ fn posts_head(s: &State, p: &crate::theme::Palette) -> El {
         .on_press_tx(|s: &mut State, tx| {
             crate::posts::new_post(s, tx);
         })
-        .help("New post")
-        .help_keys([crate::toolbar::chord(crate::toolbar::Shortcut::NewPost).label()])
-        .help_side(rune::Side::Left)
-        .child(icon(&PLUS_ICON, 13.0).color(p.ink));
+        .child(icon(&crate::icons::PLUS, crate::icons::DRAWER).color(p.ink));
+    let add = tip::with::<State>(add, "drawer-new-post", Tip::new("New post").key(crate::toolbar::chord(crate::toolbar::Shortcut::NewPost).label()).side(rune::Side::Left));
     row().w_full().pt(10.0).pl(10.0).pr(2.0).pb(2.0).items_end()
         .child(text("Posts").font(fonts::caption(400.0)).color(p.ink2).pb(4.0))
         .child(el().grow(1.0))
@@ -1035,7 +1004,7 @@ fn row_el(
                     }
                 })
                 .on_press_tx(move |s: &mut State, tx| open_post_menu(s, idx, tx))
-                .child(icon(&MORE_ICON, 15.0).color(p.ink2));
+                .child(icon(&crate::icons::ELLIPSIS, crate::icons::DRAWER).color(p.ink2));
             r = r.child(more);
         }
     }
@@ -1102,13 +1071,5 @@ mod tests {
         assert!(r_bot[1] + r_bot[3] <= bot_row[1], "bottom row menu flips above");
         assert!(r_bot[1] >= TITLE);
         assert!(r_bot[1] + r_bot[3] <= TITLE + drawer_h);
-    }
-
-    #[test]
-    fn drawer_icons_rasterize_non_empty_pixels() {
-        for ic in [&PLUS_ICON, &MORE_ICON, &SITES_ICON, &GEAR_ICON] {
-            let px = rune::text::icon::icon_coverage(ic, 32);
-            assert!(px.iter().any(|&a| a > 0), "{} produced empty coverage", ic.name);
-        }
     }
 }

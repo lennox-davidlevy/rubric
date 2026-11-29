@@ -35,44 +35,37 @@ pub fn centered_over(content_position: (i32, i32), content_size: (u32, u32), sca
     )
 }
 
-/// Show the key: an eye.
-pub static EYE_ICON: Icon = Icon {
-    name: "rubric-eye",
-    view: 14.0,
-    body: r#"<path d="M1.5 7s2.2-4 5.5-4 5.5 4 5.5 4-2.2 4-5.5 4-5.5-4-5.5-4z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><circle cx="7" cy="7" r="1.6" fill="none" stroke="currentColor" stroke-width="1.2"/>"#,
-};
+/// A 28 by 26 point button holding one icon, with its name as its tip and accessible name;
+/// `press` is what it does. Wrapped for its tip once whole, so the button keeps its press.
+fn icon_button(
+    p: &Palette,
+    key: &'static str,
+    name: &'static str,
+    ic: &'static Icon,
+    ink: rune::Color,
+    on: bool,
+    press: impl Fn(&mut SettingsState, &mut Tx) + 'static,
+) -> El {
+    let b = icon_body(p, key, name, ic, ink, on).h(26.0).on_press_tx(press);
+    crate::tip::with::<SettingsState>(b, key, crate::tip::Tip::new(name))
+}
 
-/// Change: a pencil.
-pub static PENCIL_ICON: Icon = Icon {
-    name: "rubric-pencil",
-    view: 14.0,
-    body: r#"<path d="M9.5 2.5l2 2-6.8 6.8-2.7.7.7-2.7z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>"#,
-};
+/// The eye beside a key being typed: [`icon_button`] 28 points tall, as the field is, and
+/// leaving the keys in the field when pressed.
+fn typing_eye(p: &Palette, name: &'static str, on: bool, press: impl Fn(&mut SettingsState, &mut Tx) + 'static) -> El {
+    let key = "settings-jev-show";
+    let b = icon_body(p, key, name, &crate::icons::EYE, p.ink, on).h(28.0).preserve_focus_on_press(true).on_press_tx(press);
+    crate::tip::with::<SettingsState>(b, key, crate::tip::Tip::new(name))
+}
 
-/// Remove: a bin.
-pub static BIN_ICON: Icon = Icon {
-    name: "rubric-bin",
-    view: 14.0,
-    body: r#"<path d="M2.5 4h9M5.5 4V2.5h3V4M3.8 4l.6 7.5h5.2l.6-7.5M6 6.2v3.3M8 6.2v3.3" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
-
-/// Choose a folder: a folder.
-pub static FOLDER_ICON: Icon = Icon {
-    name: "rubric-folder",
-    view: 14.0,
-    body: r#"<path d="M1.8 3.5h3.6l1.2 1.3h5.6v6.7H1.8z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>"#,
-};
-
-/// A 28 by 26 point button holding one icon, with its name as its tip and accessible name.
-fn icon_button(p: &Palette, key: &'static str, name: &'static str, ic: &'static Icon, ink: rune::Color, on: bool) -> El {
-    row().key(key).w(28.0).h(26.0).radius(5.0).center()
+fn icon_body(p: &Palette, key: &'static str, name: &'static str, ic: &'static Icon, ink: rune::Color, on: bool) -> El {
+    row().key(key).w(28.0).radius(5.0).center()
         .role("button")
         .label(name)
         .fill(if on { p.hover } else { p.pop.alpha(0.0) })
         .border(1.0, p.line)
         .cursor(Cursor::Pointer)
-        .help(name)
-        .child(icon(ic, 13.0).color(ink))
+        .child(icon(ic, crate::icons::SETTINGS_WINDOW).color(ink))
 }
 
 /// Title row height of the Settings window (design: 36 pt).
@@ -709,6 +702,8 @@ pub struct SettingsState {
     pub efforts: Vec<String>,
     pub drafter_error: Option<String>,
     pub close_hover: bool,
+    /// The tip that shows, if any (`tip.rs`).
+    pub tips: crate::tip::Tips,
     pub theme_hover: Option<usize>,
     pub model_hover: Option<usize>,
     /// Callbacks wired to the main window's `AppHandle` (or recording closures in headless tests).
@@ -751,6 +746,7 @@ impl Default for SettingsState {
             efforts: vec!["low".into(), "medium".into(), "high".into()],
             drafter_error: None,
             close_hover: false,
+            tips: crate::tip::Tips::default(),
             theme_hover: None,
             model_hover: None,
             on_theme: None,
@@ -794,6 +790,7 @@ impl SettingsState {
             efforts: vec!["low".into(), "medium".into(), "high".into()],
             drafter_error: None,
             close_hover: false,
+            tips: crate::tip::Tips::default(),
             theme_hover: None,
             model_hover: None,
             on_theme: None,
@@ -1145,7 +1142,6 @@ fn effort_label(e: &str) -> String {
 pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
     let sys_dark = cx.system_dark();
     let p = s.look.palette;
-    cx.help_look(crate::toolbar::help_look(&p));
     let kit = crate::kit(&p);
     let linux = cfg!(target_os = "linux");
     let mono_125 = TextStyle { family: Family::Mono, ..TextStyle::new(12.5, 400.0) };
@@ -1175,7 +1171,7 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
                         s.on_closed();
                         tx.close_window();
                     })
-                    .child(icon(&crate::toolbar::CLOSE_ICON, 9.0).color(p.ink)),
+                    .child(icon(&crate::icons::X, crate::icons::SETTINGS_WINDOW).color(p.ink)),
             );
     }
 
@@ -1352,10 +1348,7 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
             .on_input_key(key);
         // Hidden as typed until Show.
         key_input = key_input.secure().revealed(s.key_revealed);
-        let show_btn = icon_button(&p, "settings-jev-show", if s.key_revealed { "Hide key" } else { "Show key" }, &EYE_ICON, p.ink, s.key_revealed)
-            .h(28.0)
-            .preserve_focus_on_press(true)
-            .on_press_tx(|s: &mut SettingsState, tx| {
+        let show_btn = typing_eye(&p, if s.key_revealed { "Hide key" } else { "Show key" }, s.key_revealed, |s: &mut SettingsState, tx| {
                 tx.color_motion(Spring::NONE);
                 s.key_revealed = !s.key_revealed;
             });
@@ -1375,12 +1368,9 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
         key_col = key_col.child(row().w_full().gap(6.0).center_y().child(input_box).child(show_btn).child(cancel_btn).child(save_btn));
     } else if let Some(key) = s.key_file.as_ref().filter(|_| !key_outside(s)) {
         let shown = if s.key_revealed { key.clone() } else { mask_jev_key(key) };
-        let show_btn = icon_button(&p, "settings-jev-show", if s.key_revealed { "Hide key" } else { "Show key" }, &EYE_ICON, p.ink, s.key_revealed)
-            .on_press_tx(|s: &mut SettingsState, tx| toggle_show_key(s, tx));
-        let change_btn = icon_button(&p, "settings-jev-change", "Change key", &PENCIL_ICON, p.ink, false)
-            .on_press_tx(|s: &mut SettingsState, tx| start_change_key(s, tx));
-        let remove_btn = icon_button(&p, "settings-jev-remove", "Remove key", &BIN_ICON, p.fail, s.key_removing)
-            .on_press_tx(|s: &mut SettingsState, tx| start_remove_key(s, tx));
+        let show_btn = icon_button(&p, "settings-jev-show", if s.key_revealed { "Hide key" } else { "Show key" }, &crate::icons::EYE, p.ink, s.key_revealed, |s: &mut SettingsState, tx| toggle_show_key(s, tx));
+        let change_btn = icon_button(&p, "settings-jev-change", "Change key", &crate::icons::PENCIL, p.ink, false, |s: &mut SettingsState, tx| start_change_key(s, tx));
+        let remove_btn = icon_button(&p, "settings-jev-remove", "Remove key", &crate::icons::TRASH_2, p.fail, s.key_removing, |s: &mut SettingsState, tx| start_remove_key(s, tx));
         key_col = key_col.child(
             row().w_full().gap(6.0).center_y()
                 .child(text(shown).key("settings-jev-value").font(mono_125).color(p.ink).truncate().shrink().grow(1.0))
@@ -1389,16 +1379,14 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
                 .child(remove_btn),
         );
     } else if key_outside(s) {
-        let change_btn = icon_button(&p, "settings-jev-change", "Change key", &PENCIL_ICON, p.ink, false)
-            .on_press_tx(|s: &mut SettingsState, tx| start_change_key(s, tx));
+        let change_btn = icon_button(&p, "settings-jev-change", "Change key", &crate::icons::PENCIL, p.ink, false, |s: &mut SettingsState, tx| start_change_key(s, tx));
         key_col = key_col.child(
             row().w_full().gap(6.0).center_y()
                 .child(text("Set outside the app").key("settings-jev-value").font(fonts::ui(400.0)).color(p.ink2).grow(1.0))
                 .child(change_btn),
         );
     } else {
-        let change_btn = icon_button(&p, "settings-jev-change", "Change key", &PENCIL_ICON, p.ink, false)
-            .on_press_tx(|s: &mut SettingsState, tx| start_change_key(s, tx));
+        let change_btn = icon_button(&p, "settings-jev-change", "Change key", &crate::icons::PENCIL, p.ink, false, |s: &mut SettingsState, tx| start_change_key(s, tx));
         key_col = key_col.child(
             row().w_full().gap(6.0).center_y()
                 .child(text("Not set").key("settings-jev-value").font(fonts::ui(400.0)).color(p.ink3).grow(1.0))
@@ -1457,8 +1445,7 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
         row().grow(1.0).min_w(0.0).gap(6.0).center_y().child(input_box).child(cancel_btn).child(save_btn)
     } else {
         let shown_dir = crate::sites::shorten_home(&s.new_sites_in);
-        let change_btn = icon_button(&p, "settings-folder-change", "Change folder", &FOLDER_ICON, p.ink, false)
-            .on_press_tx(|s: &mut SettingsState, tx| choose_new_sites_in(s, tx));
+        let change_btn = icon_button(&p, "settings-folder-change", "Change folder", &crate::icons::FOLDER, p.ink, false, |s: &mut SettingsState, tx| choose_new_sites_in(s, tx));
         row().grow(1.0).min_w(0.0).gap(6.0).center_y()
             .child(text(shown_dir).key("settings-folder-value").font(mono_125).color(p.ink).truncate().shrink().grow(1.0))
             .child(change_btn)
@@ -1504,7 +1491,7 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
         );
     }
 
-    rune_kit::root(root, Vec::new())
+    rune_kit::root(root, crate::tip::layer::<SettingsState>(&s.tips, &p))
 }
 
 fn seg_control(
@@ -1582,13 +1569,6 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
-    #[test]
-    fn settings_icons_rasterize_non_empty_pixels() {
-        for ic in [&EYE_ICON, &PENCIL_ICON, &BIN_ICON, &FOLDER_ICON] {
-            let px = rune::text::icon::icon_coverage(ic, 32);
-            assert!(px.iter().any(|&a| a > 0), "{} produced empty coverage", ic.name);
-        }
-    }
 
     #[test]
     fn jev_key_file_is_mode_600_masked_to_eight_chars_and_deleted_by_remove() {
@@ -1640,5 +1620,11 @@ mod tests {
         assert_eq!(idx, "---\n# keep comment\ntitle: \"High Water\"\nlayout: home\n---\n\nHome body.\n");
         assert_eq!(read_site_address(&d), "highwater.blog");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+}
+
+impl crate::tip::HasTips for SettingsState {
+    fn tips(&mut self) -> &mut crate::tip::Tips {
+        &mut self.tips
     }
 }

@@ -372,6 +372,8 @@ pub struct State {
     pub view_btn_rect: [f32; 4],
     /// Which toolbar button the pointer is currently over.
     pub toolbar_hover: Option<crate::toolbar::Hover>,
+    /// The tip that shows, if any (`tip.rs`).
+    pub tips: crate::tip::Tips,
     /// Root folder of the currently open site (`None` when started with no known site on the Sites screen).
     pub current_site: Option<PathBuf>,
     /// Monotonically incremented whenever the app switches sites so stale server callbacks drop.
@@ -477,7 +479,7 @@ impl State {
             view: None, choice: None, drafts: Vec::new(), jev_errors: Vec::new(), flash: None, now_ms: draft::now_ms(),
             pending: HashMap::new(), looked: std::cell::Cell::new(None), looked_sent: None, looked_server_ms: 0.0, sent_at: HashMap::new(), ticker: None, look, title, pane: [0.0; 4],
             panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, setting: false, insert: None, drafter: None, drafter_tool: None, focus_field: false, focus_editor: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
-            view_btn_rect: [0.0; 4], toolbar_hover: None,
+            view_btn_rect: [0.0; 4], toolbar_hover: None, tips: crate::tip::Tips::default(),
             current_site, site_gen: 0, sites: crate::sites::Sites::default(), cover_fallback: false, on_switch_site: None, site_failed: false, date_typed: None, jev_key_source: None, jev_key_req: None,
         };
         s.draft_marks = draft::marks(&s);
@@ -2776,5 +2778,11 @@ mod tests {
         assert_eq!(fallback.file_name().and_then(|n| n.to_str()), Some("alone.md"));
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+impl crate::tip::HasTips for State {
+    fn tips(&mut self) -> &mut crate::tip::Tips {
+        &mut self.tips
     }
 }

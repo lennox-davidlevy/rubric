@@ -536,7 +536,7 @@ Build the release app (`cargo build --release --manifest-path app/Cargo.toml`), 
 
 | # | Do | Expect |
 |---|---|---|
-| O1 | `Ctrl+O` | The drawer's top is the site's name, and at its right the Sites icon (two squares). No `Sites` word, no key. |
+| O1 | `Ctrl+O` | The drawer's top is the site's name, and at its right the Sites icon (a globe). No `Sites` word, no key. |
 | O2 | Rest on the Sites icon, then press it | Tip `Sites` with `Ctrl+Shift+O`, inside the drawer. Sites opens. |
 | O3 | `Esc`, `Ctrl+O`, rest on `+` beside `Posts`, then press it | Tip `New post` with `Ctrl+N`. A new post opens with the caret in its title. No `New post` row. |
 | O4 | `Ctrl+O`; the drawer's foot | One gear at the right, nothing else. Its tip: `Settings` with `Ctrl+,`. Pressing it opens Settings. |
@@ -566,6 +566,27 @@ Build the release app (`cargo build --release --manifest-path app/Cargo.toml`), 
 | O28 | `Ctrl+Shift+O` | `Open folder` is a folder icon at the top right with its tip. The `+` tile has no word under it. Tiles have no `Updated …`; a missing folder still says `Folder missing`. A tile's `···` has no Rename. The back button has no `Esc` drawn; its tip has it. |
 
 **After section O:** close the app, `bun src/cli.ts stop sites/app-slice`, remove `$TMP_CFG`, and run `app/scripts/clean-test.sh`.
+
+## P. The shell, sitting 11, step 0: Lucide icons and tips (branch `shell-3`)
+
+Start as for section O (release app, fresh `$TMP_CFG`, the stub). Every icon is Lucide's; `docs/app-slice-findings.md`, "Sitting 11, step 0", lists each with its Lucide name. Check each at your display's scale, in Paper and in Ink (`Ctrl+T`).
+
+| # | Do | Expect |
+|---|---|---|
+| P1 | Look along the toolbar | Drawer (a panel at the left), View (two columns and a chevron), Open in browser (a box with an arrow out), gear, close (an x). All one stroke width, sharp, centered in their buttons. The gear has teeth and does not read as brightness. |
+| P2 | Rest on the drawer button | Tip `Posts and pages` with `Ctrl+O`, to its right. The key cap's middle is level with the middle of the lowercase letters, with the same space above and below both. |
+| P3 | Rest on each toolbar control in turn | Each tip sits beside its control inside the toolbar, never over the page. Moving the pointer away, or pressing anywhere, hides it. |
+| P4 | Type a letter | A small gray dot beside the title, at the height of its lowercase letters. A second later, saved: the dot goes, and nothing is written there. |
+| P5 | `chmod 555 sites/app-slice/pages/posts`, type, wait 2 s | Beside the title, `Not saved` in words. The status line's Retry is a circular arrow. `chmod 755` it, `Ctrl+S`. |
+| P6 | View | Panes: two columns, a page of lines (writing only), a browser window (page only). Beside each stepper, the icon of its pane in place of `Writing` and `Page`; the steppers' `−` and `+` are drawn as icons. Widths: a monitor and a phone. |
+| P7 | Rest on the writing stepper's icon, and on a `−` | Tip `Writing` under the icon. `Zoom out` and `Actual size` on two rows, each cap level with its words. |
+| P8 | `Ctrl+Shift+I` | Cover's change is an image icon, no `Change…`. Its tip is `Change cover`; pressing it opens the file chooser. |
+| P9 | `Ctrl+O` | Sites is a globe (not two squares). `+` beside `Posts`, the gear at the foot, a post row's `···` when hovered. |
+| P10 | `Ctrl+Shift+O` | Back is a left chevron; Open folder a folder; the New site tile a `+`; a tile's `···`. Rest on each: tips `Back` `Esc`, `Open folder`, `New site`. |
+| P11 | `Ctrl+,` | Close is an x in its circle; the folder and the pencil (and eye and bin with a key kept in `jev.key`) are Lucide's. Each has its tip, under it, inside the window. |
+| P12 | Open any menu (`Tab` on a `:::` line, a post's `···`) | Rows are words only: no icon beside a row's words. The tick on a chosen row and the `›` on a row that opens another stay. |
+
+**After section P:** as after section O.
 
 ## Notes
 App starts well
@@ -768,3 +789,9 @@ I think we have to still work on view of the page, there are issues with it, the
 Settings only accessible via ctrl-, is not correct. the drawer having a footer that says "site settings", also not great, especially when it has very little functionality, even in the future. I feel like there must be a better way to do all of this. I had to update the site settings behavior because ever keystroke was written to hugo.toml which restarted hugo config each time, which is not great. 
 
 There are many stylistic choices that will be decided once we have this done, about where things live, how they feel etc. but these are my notes for M
+
+## O/P notes
+
+Tried to set jev key in settings, it says "set outside the app" add key, doesnt work.
+
+O15 can't dcontinue. stop until fixed.

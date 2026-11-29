@@ -5,6 +5,7 @@ pub mod drawer;
 pub mod editor;
 pub mod fonts;
 pub mod ghost;
+pub mod icons;
 pub mod insert;
 pub mod look;
 pub mod lsp;
@@ -20,6 +21,7 @@ pub mod sites;
 pub mod split;
 pub mod state;
 pub mod theme;
+pub mod tip;
 pub mod toolbar;
 pub mod trace;
 
@@ -29,6 +31,7 @@ use rune_kit::{Kit, PaletteSeed, popover};
 use panel::{Item, Panel, Row};
 
 use state::State;
+use tip::Tip;
 use theme::Palette;
 
 /// The writing column's widest at 100% zoom, in points: the design's 540 and the pane's padding.
@@ -69,7 +72,6 @@ pub fn kit(p: &Palette) -> Kit {
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let sys_dark = cx.system_dark();
     let p = s.look.palette;
-    cx.help_look(toolbar::help_look(&p));
     let sync_sys = |mut w: El| -> El {
         if s.system_dark != sys_dark {
             w = w.child(
@@ -83,7 +85,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         w
     };
     if s.sites.open {
-        let (window, layer) = sites::view(s);
+        let (window, mut layer) = sites::view(s);
+        layer.extend(tip::layer::<State>(toolbar::tip_shown(s), &p));
         return rune_kit::root(sync_sys(window), layer)
             .on_window_focus(|s: &mut State, focused, tx| state::window_focused(s, focused, tx));
     }
@@ -336,6 +339,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             layer.push(panel_view(s, p, first + n, *rect, back));
         }
     }
+    layer.extend(tip::layer::<State>(toolbar::tip_shown(s), &p));
     rune_kit::root(sync_sys(window), layer)
         .on_window_focus(|s: &mut State, focused, tx| state::window_focused(s, focused, tx))
 }
@@ -404,10 +408,21 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
     let hover = move |s: &mut State, _: rune::PointerEvent, tx: &mut rune::Tx| look::hovered(s, depth, i, tx);
     let key = r.id().map(|id| look::row_key(&p.id, id));
     let el = match r {
-        Row::Item(item) => item_view(&c, item, depth, i)
-            .fill(if on { c.hover } else { c.pop.alpha(0.0) })
-            .on_pointer_move_local(hover)
-            .on_press_tx(move |s: &mut State, tx| look::pressed(s, depth, i, None, tx)),
+        Row::Item(item) => {
+            let e = item_view(&c, item, depth, i)
+                .fill(if on { c.hover } else { c.pop.alpha(0.0) })
+                .on_pointer_move_local(hover)
+                .on_press_tx(move |s: &mut State, tx| look::pressed(s, depth, i, None, tx));
+            let e = match &key {
+                Some(k) => e.key(k.clone()),
+                None => e,
+            };
+            // A row's tip (the drafter's tool, model and effort) beside the panel.
+            return match &item.tip {
+                Some(t) => tip::with_full::<State>(e, format!("{}-{}", p.id, item.id), Tip::new(t.clone()).side(rune::Side::Left)),
+                None => e,
+            };
+        }
         Row::Sep => row().w_full().h(panel::SEP).center_y().child(el().w_full().h(1.0).fill(c.line)),
         Row::Head { name, note } => row().w_full().h(panel::HEAD).items_end().pb(6.0).px(10.0).gap(8.0)
             .child(text(name.clone()).font(fonts::small(500.0)).color(c.ink2))
@@ -448,39 +463,33 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
                     .fill(if picked { c.pop } else { c.pop.alpha(0.0) })
                     .border(1.0, if picked { c.line } else { c.line.alpha(0.0) })
                     .cursor(Cursor::Pointer)
-                    .help(choice.name.clone())
                     .on_press_tx(move |s: &mut State, tx| look::pressed(s, depth, i, Some(n), tx));
-                if let Some(k) = &choice.key {
-                    seg = seg.help_keys([k.label()]);
-                }
                 if let Some(ic) = toolbar::view_icon(&choice.id) {
-                    seg = seg.child(rune::icon(ic, 18.0).color(if picked { c.ink } else { c.ink2 }));
+                    seg = seg.child(rune::icon(ic, crate::icons::PANEL).color(if picked { c.ink } else { c.ink2 }));
                 }
-                segs = segs.child(seg);
+                let t = Tip::new(choice.name.clone()).key_opt(choice.key.as_ref().map(panel::Chord::label));
+                segs = segs.child(tip::with_grow::<State>(seg, look::row_key(&p.id, &choice.id), t));
             }
             row().w_full().h(panel::SEG).px(6.0).center_y().radius(5.0)
                 .child(segs)
                 .on_pointer_move_local(hover)
         }
-        Row::Step { label, value, changed, can_dec, can_inc, key: reset_key, dec_key, inc_key, .. } => {
+        Row::Step { id, label, value, changed, can_dec, can_inc, key: reset_key, dec_key, inc_key, .. } => {
             let base_key = key.clone().unwrap_or_else(|| format!("step-{i}"));
             let active_btn_bg = if on { c.line } else { c.hover };
             let dim_btn_bg = c.hover.alpha(0.45);
             // Each button's tip: its name and key, then the reset and its key.
-            let tip = |b: El, name: &str, k: &Option<panel::Chord>| {
-                let mut b = b.role("button").label(name.to_string()).help(name.to_string());
-                if let Some(k) = k {
-                    b = b.help_keys([k.label()]);
-                }
+            let with_tip = |b: El, id: String, name: &str, k: &Option<panel::Chord>| {
+                let mut t = Tip::new(name).key_opt(k.as_ref().map(panel::Chord::label));
                 if let Some(r) = reset_key {
-                    b = b.help_row("Actual size").help_keys([r.label()]);
+                    t = t.row("Actual size").key(r.label());
                 }
-                b
+                tip::with::<State>(b.role("button").label(name.to_string()), id, t)
             };
             let mut dec = row().key(format!("{base_key}-dec")).w(24.0).h(24.0).radius(5.0).center()
                 .fill(if *can_dec { active_btn_bg } else { dim_btn_bg })
                 .preserve_focus_on_press(true)
-                .child(text("−").font(rune::TextStyle::new(14.0, 400.0)).color(if *can_dec { c.ink } else { c.ink3 }));
+                .child(rune::icon(&icons::MINUS, icons::PANEL).color(if *can_dec { c.ink } else { c.ink3 }));
             if *can_dec {
                 dec = dec.cursor(Cursor::Pointer)
                     .on_press_tx(move |s: &mut State, tx| look::step_pressed(s, depth, i, -1, tx));
@@ -492,15 +501,15 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
             let mut inc = row().key(format!("{base_key}-inc")).w(24.0).h(24.0).radius(5.0).center()
                 .fill(if *can_inc { active_btn_bg } else { dim_btn_bg })
                 .preserve_focus_on_press(true)
-                .child(text("+").font(rune::TextStyle::new(14.0, 400.0)).color(if *can_inc { c.ink } else { c.ink3 }));
+                .child(rune::icon(&icons::PLUS, icons::PANEL).color(if *can_inc { c.ink } else { c.ink3 }));
             if *can_inc {
                 inc = inc.cursor(Cursor::Pointer)
                     .on_press_tx(move |s: &mut State, tx| look::step_pressed(s, depth, i, 1, tx));
             } else {
                 inc = inc.on_press(|_: &mut State| {});
             }
-            let dec = tip(dec, "Zoom out", dec_key);
-            let inc = tip(inc, "Zoom in", inc_key);
+            let dec = with_tip(dec, format!("{base_key}-dec"), "Zoom out", dec_key);
+            let inc = with_tip(inc, format!("{base_key}-inc"), "Zoom in", inc_key);
             let controls = row().grow(1.0).gap(2.0).center_y()
                 .child(dec)
                 .child(val)
@@ -508,7 +517,17 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
                 .child(el().grow(1.0));
             row().w_full().h(panel::STEP).pl(10.0).pr(6.0).gap(6.0).center_y().radius(5.0)
                 .fill(if on { c.hover } else { c.pop.alpha(0.0) })
-                .child(text(label.clone()).key(format!("step-label-{i}")).font(fonts::caption(400.0)).color(c.ink2).w(46.0))
+                .child(match toolbar::step_icon(id) {
+                    // The pane's icon from the row above, its name in its tip.
+                    Some(ic) => tip::with::<State>(
+                        row().key(format!("step-label-{i}")).w(16.0).h(16.0).role("img").label(label.clone())
+                            .child(rune::icon(ic, icons::PANEL).color(c.ink2)),
+                        format!("step-label-{i}"),
+                        // Under it, as the steppers' tips are: left of it is the window's edge.
+                        Tip::new(label.clone()),
+                    ),
+                    None => text(label.clone()).key(format!("step-label-{i}")).font(fonts::caption(400.0)).color(c.ink2).w(46.0),
+                })
                 .child(controls)
                 .on_pointer_move_local(hover)
         }
@@ -575,13 +594,20 @@ fn item_view(c: &Palette, item: &Item, depth: usize, i: usize) -> El {
         r = r.child(text(n.clone()).font(fonts::caption(400.0)).color(c.ink2).truncate().shrink());
     }
     if let Some(chip) = &item.chip {
-        r = r.child(
-            row().key(format!("chip-{depth}-{i}")).px(6.0).py(3.0).radius(4.0).fill(c.hover)
-                .role("button")
-                .label(chip.clone())
-                .child(text(chip.clone()).font(fonts::small(400.0)).color(c.ink2))
-                .on_press_tx(move |s: &mut State, tx| look::chip_pressed(s, depth, i, tx)),
-        );
+        let b = row().key(format!("chip-{depth}-{i}")).radius(4.0).fill(c.hover)
+            .role("button")
+            .label(chip.clone())
+            .cursor(Cursor::Pointer)
+            .on_press_tx(move |s: &mut State, tx| look::chip_pressed(s, depth, i, tx));
+        r = r.child(match item.chip_icon.and_then(icons::named) {
+            // 24 by 22 around a 16-point icon: it sits on whole points.
+            Some(ic) => tip::with::<State>(
+                b.w(24.0).h(22.0).center().child(rune::icon(ic, icons::PANEL).color(c.ink2)),
+                format!("chip-{depth}-{i}"),
+                Tip::new(chip.clone()).side(rune::Side::Left),
+            ),
+            None => b.px(6.0).py(3.0).child(text(chip.clone()).font(fonts::small(400.0)).color(c.ink2)),
+        });
     }
     if item.check {
         r = r.child(text("✓").font(fonts::caption(400.0)).color(c.accent));
@@ -591,9 +617,6 @@ fn item_view(c: &Palette, item: &Item, depth: usize, i: usize) -> El {
     }
     if item.more {
         r = r.child(text("›").font(fonts::ui(400.0)).color(c.ink2));
-    }
-    if let Some(tip) = &item.tip {
-        r = r.help(tip.clone());
     }
     r
 }
@@ -653,20 +676,16 @@ fn status(s: &State) -> Option<El> {
         let mut actions = row().gap(6.0).center_y();
         for (i, (name, key)) in said.actions.into_iter().enumerate() {
             let elem_key = if i == 0 { "status-action".to_string() } else { format!("status-action-{i}") };
-            let mut btn = row().key(elem_key).h(24.0).gap(6.0).center_y().radius(5.0)
+            let mut btn = row().key(elem_key.clone()).h(24.0).gap(6.0).center_y().radius(5.0)
                 .role("button")
                 .label(name.clone())
                 .border(1.0, p.line)
                 .cursor(Cursor::Pointer)
                 .preserve_focus_on_press(true)
-                .help(name.clone())
-                .help_side(rune::Side::Left)
                 .on_press_tx(move |s: &mut State, tx| draft::status_pressed(s, i, tx));
-            if let Some(key) = &key {
-                btn = btn.help_keys([key.label()]);
-            }
+            let t = Tip::new(name.clone()).key_opt(key.as_ref().map(panel::Chord::label)).side(rune::Side::Left);
             btn = match draft::status_icon(&name) {
-                Some(ic) => btn.w(28.0).justify_center().child(rune::icon(ic, 13.0).color(p.ink)),
+                Some(ic) => btn.w(28.0).justify_center().child(rune::icon(ic, crate::icons::STATUS).color(p.ink)),
                 None => {
                     let mut b = btn.px(8.0).child(text(name).font(fonts::caption(500.0)).color(p.ink));
                     if fix && let Some(key) = key {
@@ -675,7 +694,7 @@ fn status(s: &State) -> Option<El> {
                     b
                 }
             };
-            actions = actions.child(btn);
+            actions = actions.child(tip::with::<State>(btn, elem_key, t));
         }
         line = line.child(actions);
     }
@@ -781,9 +800,8 @@ fn writing(s: &State, show_status: bool) -> El {
             })
             .role("button")
             .label("Post details")
-            .help("Post details")
-            .help_keys([toolbar::chord(toolbar::Shortcut::PostDetails).label()])
             .child(text(shown).key("post-quiet-text").font(fonts::quiet_at(z)).color(if has_facts { p.ink2 } else { p.ink3 }));
+        let quiet_btn = tip::with::<State>(quiet_btn, "post-quiet", Tip::new("Post details").key(toolbar::chord(toolbar::Shortcut::PostDetails).label()));
         column = column
             .child(col().w_full().px(PAD).pb(6.0 * z).child(title_field))
             .child(row().w_full().px(PAD - 6.0).pb(22.0 * z).child(quiet_btn))

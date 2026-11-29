@@ -1,11 +1,11 @@
 //! The toolbar row over both panes: drawer toggle, View popover, centered title and saved state,
 //! Open in browser, and (on Linux) the close button and borderless window resize strips.
 
-use rune::{Cursor, El, HelpLook, Icon, Key, KeyEvent, ResizeEdge, Side, Spring, Tx, el, icon, row, text};
+use rune::{Cursor, El, Icon, Key, KeyEvent, ResizeEdge, Side, Spring, Tx, el, icon, row, text};
 
+use crate::tip::{self, Tip};
 use crate::panel::{self, Chord, IconChoice, Item, Panel, Row, Taken};
 use crate::state::State;
-use crate::theme::Palette;
 use crate::{TITLE, fonts};
 
 /// The View popover's panel id.
@@ -102,40 +102,13 @@ pub enum PageWidth {
 pub const EDGE: f32 = 4.0;
 /// Window width at or below which the toolbar enters its narrow form (the design's 760 px).
 pub const NARROW: f32 = 760.0;
+/// The edited dot beside the title, and how far it sits above the title's foot so its middle is
+/// the middle of the title's lowercase letters.
+pub const EDITED_DOT: f32 = 6.0;
+pub const EDITED_DOT_LIFT: f32 = 5.0;
 /// Maximum title widths in wide and narrow windows, in points.
 pub const TITLE_MAX: f32 = 520.0;
 pub const TITLE_MIN: f32 = 300.0;
-
-// The design's SVG icons (`reference/rubric-design/RubricWindow.dc.html`).
-pub static DRAWER_ICON: Icon = Icon {
-    name: "rubric-drawer",
-    view: 16.0,
-    body: r#"<rect x="1.6" y="2.6" width="12.8" height="10.8" rx="2" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6 2.6v10.8" fill="none" stroke="currentColor" stroke-width="1.2"/>"#,
-};
-
-pub static VIEW_ICON: Icon = Icon {
-    name: "rubric-view",
-    view: 16.0,
-    body: r#"<rect x="1.6" y="2.6" width="12.8" height="10.8" rx="2" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 2.6v10.8" fill="none" stroke="currentColor" stroke-width="1.2"/>"#,
-};
-
-pub static CHEVRON_ICON: Icon = Icon {
-    name: "rubric-chevron",
-    view: 8.0,
-    body: r#"<path d="M1.5 3l2.5 2.5L6.5 3" fill="none" stroke="currentColor" stroke-width="1.2"/>"#,
-};
-
-pub static OPEN_ICON: Icon = Icon {
-    name: "rubric-open-browser",
-    view: 15.0,
-    body: r#"<path d="M8.5 2.5h4v4" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M12.5 2.5L7 8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M11 9v3.5H2.5V4H6" fill="none" stroke="currentColor" stroke-width="1.2"/>"#,
-};
-
-pub static CLOSE_ICON: Icon = Icon {
-    name: "rubric-close",
-    view: 10.0,
-    body: r#"<path d="M2 2l6 6M8 2L2 8" fill="none" stroke="currentColor" stroke-width="1.3"/>"#,
-};
 
 /// Which toolbar button the pointer is over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -369,32 +342,35 @@ pub fn view_panel(s: &State) -> Panel {
     p
 }
 
-/// The View popover's icons, by their choice's id (the design's).
-pub fn view_icon(id: &str) -> Option<&'static Icon> {
+/// The main window's tips to draw: all but View's while its popover is open.
+pub fn tip_shown(s: &State) -> &tip::Tips {
+    static NONE: std::sync::LazyLock<tip::Tips> = std::sync::LazyLock::new(tip::Tips::default);
+    match &s.tips.over {
+        Some((at, _)) if at == "toolbar-view" && view_open(s) => &NONE,
+        _ => &s.tips,
+    }
+}
+
+/// The icon beside a View stepper: the pane it zooms, as the row above draws it.
+pub fn step_icon(id: &str) -> Option<&'static Icon> {
     match id {
-        "both" => Some(&BOTH_ICON),
-        "write" => Some(&WRITE_ICON),
-        "page" => Some(&PAGE_ICON),
-        "desktop" => Some(&DESKTOP_ICON),
-        "phone" => Some(&PHONE_ICON),
+        "writing-zoom" => view_icon("write"),
+        "page-zoom" => view_icon("page"),
         _ => None,
     }
 }
 
-macro_rules! view_icon {
-    ($name:ident, $id:literal, $d:literal) => {
-        pub static $name: Icon = Icon {
-            name: $id,
-            view: 18.0,
-            body: concat!(r#"<g transform="translate(0 2)"><path d=""#, $d, r#"" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></g>"#),
-        };
-    };
+/// The View popover's icons, by their choice's id.
+pub fn view_icon(id: &str) -> Option<&'static Icon> {
+    match id {
+        "both" => Some(&crate::icons::COLUMNS_2),
+        "write" => Some(&crate::icons::FILE_TEXT),
+        "page" => Some(&crate::icons::APP_WINDOW),
+        "desktop" => Some(&crate::icons::MONITOR),
+        "phone" => Some(&crate::icons::SMARTPHONE),
+        _ => None,
+    }
 }
-view_icon!(BOTH_ICON, "rubric-view-both", "M1.5 1.5h15v11h-15zM9 1.5v11");
-view_icon!(WRITE_ICON, "rubric-view-write", "M1.5 1.5h15v11h-15zM4.5 5h9M4.5 7.5h9M4.5 10h6");
-view_icon!(PAGE_ICON, "rubric-view-page", "M1.5 1.5h15v11h-15zM1.5 4.5h15");
-view_icon!(DESKTOP_ICON, "rubric-view-desktop", "M2 1.5h14v9H2zM6.5 12.5h5");
-view_icon!(PHONE_ICON, "rubric-view-phone", "M6.5 1h5v12h-5zM8.5 11h1");
 
 /// Refreshes the open View popover in place (preserving the focused row) after a zoom or width change.
 pub fn refresh_view_panel(s: &mut State) {
@@ -665,22 +641,6 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
 }
 
-/// Tooltip look styled to the app's theme tokens: a 26-point box sitting inside the toolbar
-/// beside its control, never under it over the page.
-pub fn help_look(p: &Palette) -> HelpLook {
-    HelpLook::system(false)
-        .fill(p.pop)
-        .ink(p.ink)
-        .ring(1.0, p.line)
-        .radius(6.0)
-        .padding(9.0, 5.0)
-        .font(fonts::caption(400.0))
-        .keycaps(p.hover, p.ink2, fonts::key(), false)
-        .keycap_shape(16.0, 5.0, 4.0, 4.0, 8.0)
-        .gap(4.0)
-        .delay(0.4)
-}
-
 fn hover_handler(which: Hover) -> impl Fn(&mut State, bool, &mut Tx) + 'static {
     move |s: &mut State, on: bool, tx: &mut Tx| {
         tx.color_motion(Spring::NONE);
@@ -696,7 +656,7 @@ fn hover_handler(which: Hover) -> impl Fn(&mut State, bool, &mut Tx) + 'static {
 pub fn settings_gear(s: &State) -> El {
     let p = s.look.palette;
     let bg = if s.toolbar_hover == Some(Hover::Gear) { p.hover } else { p.bg.alpha(0.0) };
-    row().key("toolbar-settings").w(28.0).h(26.0).radius(6.0).center()
+    let gear = row().key("toolbar-settings").w(28.0).h(26.0).radius(6.0).center()
         .role("button")
         .label("Settings")
         .fill(bg)
@@ -705,17 +665,15 @@ pub fn settings_gear(s: &State) -> El {
         .preserve_focus_on_press(true)
         .on_hover_change(hover_handler(Hover::Gear))
         .on_press_tx(|s: &mut State, _| crate::state::open_settings(s))
-        .help("Settings")
-        .help_keys([chord(Shortcut::Settings).label()])
-        .help_side(Side::Left)
-        .child(icon(&crate::drawer::GEAR_ICON, 16.0).color(p.ink))
+        .child(icon(&crate::icons::SETTINGS, crate::icons::TOOLBAR).color(p.ink));
+    tip::with::<State>(gear, "toolbar-settings", Tip::new("Settings").key(chord(Shortcut::Settings).label()).side(Side::Left))
 }
 
 /// The Linux toolbar's close circle, with its tip to its left.
 pub fn close_button(s: &State) -> El {
     let p = s.look.palette;
     let close_bg = if s.toolbar_hover == Some(Hover::Close) { p.line } else { p.hover };
-    row().key("toolbar-close").w(24.0).h(24.0).radius(12.0).center()
+    let close = row().key("toolbar-close").w(24.0).h(24.0).radius(12.0).center()
         .role("button")
         .label("Close window")
         .fill(close_bg)
@@ -724,10 +682,8 @@ pub fn close_button(s: &State) -> El {
         .preserve_focus_on_press(true)
         .on_hover_change(hover_handler(Hover::Close))
         .on_press_tx(|_: &mut State, tx| tx.close_window())
-        .help("Close window")
-        .help_keys([chord(Shortcut::CloseWindow).label()])
-        .help_side(Side::Left)
-        .child(icon(&CLOSE_ICON, 10.0).color(p.ink))
+        .child(icon(&crate::icons::X, crate::icons::TOOLBAR).color(p.ink));
+    tip::with::<State>(close, "toolbar-close", Tip::new("Close window").key(chord(Shortcut::CloseWindow).label()).side(Side::Left))
 }
 
 /// The 40-point toolbar row over both panes.
@@ -747,12 +703,11 @@ pub fn bar(s: &State) -> El {
         .preserve_focus_on_press(true)
         .on_hover_change(hover_handler(Hover::Drawer))
         .on_press_tx(|s: &mut State, tx| crate::drawer::toggle(s, tx))
-        .help("Posts and pages")
-        .help_keys([chord(Shortcut::Drawer).label()])
-        .help_side(Side::Right)
-        .child(icon(&DRAWER_ICON, 16.0).color(p.ink));
+        .child(icon(&crate::icons::PANEL_LEFT, crate::icons::TOOLBAR).color(p.ink));
+    let drawer_btn = tip::with::<State>(drawer_btn, "toolbar-drawer", Tip::new("Posts and pages").key(chord(Shortcut::Drawer).label()).side(Side::Right));
 
-    // View button (height 26, 6 horizontal padding, icon + small chevron). Filled while hovered,
+    // View button (height 26, 6 horizontal padding, icon + chevron; Lucide's chevron carries its
+    // own space either side, so no gap). Filled while hovered,
     // popover open, one pane hidden, either pane zoomed, or Phone width active.
     let view_on = s.toolbar_hover == Some(Hover::View)
         || view_open(s)
@@ -761,7 +716,7 @@ pub fn bar(s: &State) -> El {
         || s.page_zoom != PageZoom::Percent(100)
         || s.page_width != PageWidth::Desktop;
     let view_bg = if view_on { p.hover } else { p.bg.alpha(0.0) };
-    let mut view_btn = row().key("toolbar-view").h(26.0).px(6.0).gap(4.0).radius(6.0).center_y()
+    let view_btn = row().key("toolbar-view").h(26.0).px(6.0).radius(6.0).center_y()
         .fill(view_bg)
         .cursor(Cursor::Pointer)
         .no_window_drag()
@@ -774,26 +729,30 @@ pub fn bar(s: &State) -> El {
             }
         })
         .on_press_tx(|s: &mut State, tx| toggle_view(s, tx))
-        .child(icon(&VIEW_ICON, 16.0).color(p.ink))
-        .child(icon(&CHEVRON_ICON, 8.0).color(p.ink2));
-    if !view_open(s) {
-        view_btn = view_btn.help("View").help_side(Side::Right);
-    }
+        .child(icon(&crate::icons::COLUMNS_2, crate::icons::TOOLBAR).color(p.ink))
+        .child(icon(&crate::icons::CHEVRON_DOWN, crate::icons::TOOLBAR).color(p.ink2));
+    // Always wrapped, so opening View never moves the button; its tip is not drawn while open
+    // (`tip_shown`).
+    let view_btn = tip::with::<State>(view_btn, "toolbar-view", Tip::new("View").side(Side::Right));
 
     let left_group = row().key("toolbar-left").gap(4.0).center_y().no_window_drag()
         .child(drawer_btn)
         .child(view_btn);
 
-    // Centered title and saved state, 10 points apart.
-    let mut words = row().key("title-group").gap(10.0).items_end()
+    // Centered title and saved state: nothing when saved, a dot when edited, words when not saved.
+    let mut words = row().key("title-group").gap(8.0).items_end()
         .child(text(s.title.clone()).key("title").font(fonts::ui(500.0)).color(p.ink).max_w(lay.title_max).truncate().shrink());
     if !s.waiting_for_page {
-        let (label, weight, color) = match crate::state::save_state(s) {
-            crate::state::SaveState::Saved => ("Saved", 400.0, p.ink2),
-            crate::state::SaveState::Edited => ("Edited", 400.0, p.ink3),
-            crate::state::SaveState::Failed => ("Not saved", 600.0, p.fail),
-        };
-        words = words.child(text(label).key("saved").font(fonts::caption(weight)).color(color));
+        match crate::state::save_state(s) {
+            crate::state::SaveState::Saved => {}
+            crate::state::SaveState::Edited => {
+                words = words.child(el().key("saved").role("img").label("Edited").w(EDITED_DOT).h(EDITED_DOT).radius(EDITED_DOT / 2.0)
+                    .fill(p.ink3).mb(EDITED_DOT_LIFT));
+            }
+            crate::state::SaveState::Failed => {
+                words = words.child(text("Not saved").key("saved").font(fonts::caption(600.0)).color(p.fail));
+            }
+        }
     }
     let center = row().key("title-center").absolute(0.0, 0.0).w_full().h_full().justify_center().center_y()
         .child(words);
@@ -808,10 +767,7 @@ pub fn bar(s: &State) -> El {
             .fill(open_bg)
             .no_window_drag()
             .preserve_focus_on_press(true)
-            .help("Open in browser")
-            .help_keys([chord(Shortcut::OpenInBrowser).label()])
-            .help_side(Side::Left)
-            .child(icon(&OPEN_ICON, 15.0).color(if ready { p.ink } else { p.ink3 }));
+            .child(icon(&crate::icons::EXTERNAL_LINK, crate::icons::TOOLBAR).color(if ready { p.ink } else { p.ink3 }));
         if ready {
             open_btn = open_btn
                 .cursor(Cursor::Pointer)
@@ -820,7 +776,7 @@ pub fn bar(s: &State) -> El {
                     open_in_browser(s, tx);
                 });
         }
-        right_group = right_group.child(open_btn);
+        right_group = right_group.child(tip::with::<State>(open_btn, "toolbar-open", Tip::new("Open in browser").key(chord(Shortcut::OpenInBrowser).label()).side(Side::Left)));
     }
     if linux {
         right_group = right_group.child(row().gap(6.0).center_y().child(settings_gear(s)).child(close_button(s)));
@@ -880,12 +836,12 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    /// Each View stepper shows the icon of the pane it zooms, the one the panes' row draws.
     #[test]
-    fn icons_rasterize_non_empty_pixels() {
-        for ic in [&DRAWER_ICON, &VIEW_ICON, &CHEVRON_ICON, &OPEN_ICON, &CLOSE_ICON, &crate::drawer::GEAR_ICON, &BOTH_ICON, &WRITE_ICON, &PAGE_ICON, &DESKTOP_ICON, &PHONE_ICON] {
-            let px = rune::text::icon::icon_coverage(ic, 32);
-            assert!(px.iter().any(|&a| a > 0), "{} produced empty coverage", ic.name);
-        }
+    fn a_steppers_icon_is_its_panes() {
+        assert!(std::ptr::eq(step_icon("writing-zoom").unwrap(), view_icon("write").unwrap()));
+        assert!(std::ptr::eq(step_icon("page-zoom").unwrap(), view_icon("page").unwrap()));
+        assert!(!std::ptr::eq(view_icon("write").unwrap(), view_icon("page").unwrap()));
     }
 
     #[test]
