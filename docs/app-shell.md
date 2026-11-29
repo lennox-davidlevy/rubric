@@ -538,11 +538,38 @@ The rule both sittings serve, David's, and a failed review when broken: **an ico
 
 **Stop and report** when a tip cannot be kept inside the window, when a decision above cannot be built as written, or when a test passes without its change.
 
+### Decisions the build made (sitting 10)
+
+One line each: what was chosen, and why the plan did not settle it.
+
+- Tips are Rune's `.help`, placed beside their control (left) wherever above or below would reach the page: the status line's actions, the drawer's Sites icon, `+` and gear, the toolbar's gear. Found in step 1 (the findings, "Sitting 10").
+- A press elsewhere in the drawer closes the site's form, as it closes a post's menu; closing the drawer closes the form too. What was typed and not saved is dropped either way, as with Cancel.
+- With nothing changed, `Return` in the site's form closes it.
+- Heads removed beyond the design's list, by the same rule: `New part` over its field, and a setting's name over its choices. The drafter panel's `Tool` and `Model` and a part's `Look` name a group, not the row that opened them, and stay.
+- The status line: Stop, Retry, Reload and Keep are icons; every action's name and key are in its tip. A warning's fix in words (`Overwrite`, `Settings`) keeps its key drawn beside it, as "Keys" allows; `Draft`'s key is in its tip only.
+- The gear also sits on the Sites screen's bar on Linux, left of close: Sites has no drawer, and Settings must be found there without a key.
+- The toolbar's title keeps the wider side's clearance (the right, with the gear) at every width, so it does not jump when Open in browser leaves the bar at 760 points.
+- Settings is 540 by 724 points, the Remove step's height; resting, about 80 points stay empty below New sites. It opens centered over the main window's content (`settings::centered_over`), placed from the main window's `WindowHandle::placement`, kept from `on_window`.
+- The Tool list is a 92-point box, as the Model list is, whatever the number of tools.
+- The server sends each tool's shown name (`label` in `rubric/harnesses`, from `tools()` and `TOOL_NAMES` in `harness.ts`) and the default drafter's tool (`drafterTool` in a line's view, `tool` in the answers to `rubric/drafter` and `rubric/setDrafter`, so a tool changed in Settings is never named by the old one). A drafter chosen for one line names its tool as the server's list does. The app reads a tool with no label as its name, made readable. The stand-in is `STUB_NAME`, `Test`.
+- The Draft row's model is the server's short name's first part, made readable (`opus` reads `Opus`); a drafter chosen for one line shows its model, or its tool with none.
+- The steppers' tips: `Zoom out` or `Zoom in` with its key, and under it `Actual size` with the reset key. `Return` on the row still resets.
+- `Return` on View's icon rows takes the chosen icon again (Both panes puts the divider back at half). `Left` and `Right` choose the next icon and close View, as choosing a pane always has, so they move one step at a time.
+- A part with no settings opens its menu on its first row, not on a hairline.
+- With Rename gone from a tile's menu, the in-place rename on the Sites screen is removed; `rename_site_on_disk` stays for New site. `Updated …` is gone, and with it `format_updated` and `newest_change_days`.
+- `a_sites_own_part_is_headed_custom` was removed: it covered only the head the design removes (`Tide table · Custom`).
+
 ### Sitting 11: the date, the draft and a control at its end
 
+0. **Icons, first** (David, 2026-11-28). Every icon in the app comes from Lucide (lucide.dev, ISC license); none is drawn by hand. The designer's hand-drawn ones misread: the gear as brightness, Sites as copy, and the phone. Copy each icon's SVG path into the app at one pinned Lucide version, in one file, with the license beside it; nothing is fetched at run time. Replace every `rune::Icon` the app defines, the toolbar's included, so all match at one stroke width. Settings is `settings` (the gear with teeth), Sites is `globe`, Desktop width `monitor`, Phone width `smartphone`, the key's actions `eye`, `pencil` and `trash-2`, a folder `folder`, new post `plus`, a row's menu `ellipsis`, the calendar `calendar`; for the rest take the Lucide icon of the same meaning and list each choice in the findings. The test that icons draw non-empty pixels covers every one. Every icon is drawn at one size and one stroke width for its place (toolbar, drawer, panel, status line), sits on whole pixels, and is checked in a picture on Xvfb in Paper and Ink at 100% and 200% scale: no blur, no clipped stroke, optically centered in its button. This step may be built alone, before the rest of the sitting, with these three changes (David, 2026-11-29):
+   - **Words that become icons.** The toolbar's saved state: `Edited` is a small dot beside the title, `Saved` shows nothing, `Not saved` keeps its words. The cover's `Change…` in a post's details is `image`, with its tip. View's `Writing` and `Page` labels beside the steppers are the icons their panes use in the row above. Words stay on menu rows, on a form's Cancel and Save, on `Publish`, and on a field's label.
+   - **A menu's rows get no icons.** A row is read; an icon beside each word is decoration.
+   - **A tip's contents line up.** The name and the key cap share one row and one center line: the cap is centered on the name's x-height, with the same space above and below both. If Rune's `.help` cannot do that with a cap, say so and draw the tip with the app's own element everywhere.
 1. **The date's picker** (the design's cards "Date: none", "typed", "unreadable", "another year", "picker"). The field keeps sitting 9's rules. A calendar icon in the field opens a month under it; a day pressed writes the date and closes it; the week starts on the system's first day (`nl_langinfo(_NL_TIME_FIRST_WEEKDAY)` through `libc`, Sunday when it cannot be read). Text that cannot be read shows `Not a date` once and one fix, `Use <today>`.
 2. **Draft on the page.** A quiet band above the page that says `Draft`, drawn only in the app's page, never by `rubric build`. Find out first where it costs least: the server's live layer (`assets/js/rubric-live.js`, which is not in a built site) is the likely place. It follows the Draft switch without a reload.
 3. **A stepper at its end.** The `−` or `+` that cannot go further stays in place, outlined and dimmed (`Row::Step` in `panel.rs`); it takes no press.
 4. Rows for David in section P of `testing/TESTING.md`, and the record as in sitting 10.
 
 **Not in these sittings, still open.** Jev behind the parts search (C61, C62); the polish notes from sections N and earlier; moving `test/nvim.test.ts` to a slow suite so `bun test` is under 30 s.
+
+**A behavior wanted, not yet planned (David, 2026-11-28).** A left click on a word or a part in the rendered page moves the writing to that place: the writing scrolls to the line and the caret goes there. It is the page-to-writing half of what already exists the other way (the page follows the caret through the relay, `assets/js/rubric-live.js`), and the design's "Menu from the page" card needs the same lookup from a place on the page to its line. To settle when it is planned: a click on a link in the page (follow it, or go to its line), how exact the place is (the block's line is known; the word within it may not be), and that a click never changes the writing.

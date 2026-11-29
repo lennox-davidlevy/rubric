@@ -530,6 +530,43 @@ Build the release app (`cargo build --release --manifest-path app/Cargo.toml`), 
 
 **After section N:** close the app, `bun src/cli.ts stop sites/app-slice`, remove `$TMP_CFG` and `sites/app-slice/static/images/coast.jpg`, and run `app/scripts/clean-test.sh`.
 
+## O. The shell, sitting 10: fewer words (branch `shell-3`)
+
+Build the release app (`cargo build --release --manifest-path app/Cargo.toml`), make a fresh config (`TMP_CFG=$(mktemp -d)`), and start `XDG_CONFIG_HOME="$TMP_CFG" app/target/release/rubric-app sites/app-slice/pages/posts/long.md` (the stub). A tip shows after resting the pointer on a control for about half a second. Watch `git diff sites/app-slice`.
+
+| # | Do | Expect |
+|---|---|---|
+| O1 | `Ctrl+O` | The drawer's top is the site's name, and at its right the Sites icon (two squares). No `Sites` word, no key. |
+| O2 | Rest on the Sites icon, then press it | Tip `Sites` with `Ctrl+Shift+O`, inside the drawer. Sites opens. |
+| O3 | `Esc`, `Ctrl+O`, rest on `+` beside `Posts`, then press it | Tip `New post` with `Ctrl+N`. A new post opens with the caret in its title. No `New post` row. |
+| O4 | `Ctrl+O`; the drawer's foot | One gear at the right, nothing else. Its tip: `Settings` with `Ctrl+,`. Pressing it opens Settings. |
+| O5 | `Ctrl+O`, `Up` until the site's name is ringed, `Return` | The site's form opens under the name, over the rows (they do not move), caret in Name. |
+| O6 | In the form, look at Save before typing | Dimmed; pressing it does nothing. |
+| O7 | Add a word to Name | Save lights; `hugo.toml` is unchanged while typing. |
+| O8 | `Cancel` | The form closes, nothing is written, the drawer stays open. Open the form again: the old name. |
+| O9 | Change Name and Address, `Return` | `hugo.toml`'s `title` and `baseURL` and the home page's `title:` change; the form closes. |
+| O10 | Open the form, type, `Esc` | Nothing written; the form closes, the drawer stays. |
+| O11 | Change `title = "…"` in `hugo.toml` to `"title" = "…"`, open the form, change Name, `Return` | One sentence in the failed color in the form; nothing written; the form stays. Put the line back. |
+| O12 | `Tab` while the drawer is open (no form) | The gear is ringed; `Return` opens Settings. `Tab` again goes back to the rows. |
+| O13 | Toolbar | A gear left of close; tip `Settings` with `Ctrl+,`. It opens Settings. |
+| O14 | Open Settings on Hyprland | It floats, centered over the main window, and keeps its size. If it tiles, run `hyprctl clients -j` and note what it says of the `Settings` window. |
+| O15 | In Settings, Jev key Remove (bin), then Keep | The window does not change size. |
+| O16 | Settings: the Tool row | A list like Model, `Claude Code` and `OpenCode`, the chosen one ticked. A tool not installed is dim and takes no press. |
+| O17 | With a key in `jev.key` and none in the environment: rest on each icon beside the key, and on the folder | Tips `Show key`, `Change key`, `Remove key`, `Change folder`. Eye shows the key; pencil opens the field; bin opens the Remove step. |
+| O18 | Labels in Settings | `Tool` and `New sites`. The Remove step has its title only. |
+| O19 | Type `::: new: a tide clock`, `Tab` | The row reads `Draft` and, quiet at its right, `Test`, with no border. |
+| O20 | Rest on that row | Tip `Test`. With a real drafter (not to run now): `Claude Code · Opus · low`. |
+| O21 | Press `Test` | The drafter's panel opens beside the menu. |
+| O22 | `Ctrl+Enter`, wait for Ready | The status line's Keep is a tick; its tip `Keep` with `Ctrl+Enter`, inside the status line, left of the tick. |
+| O23 | Menus: Reroll with changes…, Takes, Similar parts, Change…, a part's menu, a group in Insert part… | No head row repeats the row or line that opened it. |
+| O24 | `Ctrl+Shift+I` | The Post panel has no `Post` head. Rest on the quiet line under the title: tip `Post details` with `Ctrl+Shift+I`. |
+| O25 | View | Panes are three icons in one row, widths two icons in another; each tip has its name and key. No keys beside the steppers. |
+| O26 | Rest on Writing's `−` | Tip `Zoom out` `Ctrl+-` and under it `Actual size` `Ctrl+0`. |
+| O27 | `chmod 555 sites/app-slice/pages/posts`, type, wait 2 s, `Ctrl+3` | Status line: `Not saved` / `The folder can't be written.` Retry is an icon; its tip (`Retry` `Ctrl+S`) is inside the strip, not hidden under the page. `chmod 755` it after. |
+| O28 | `Ctrl+Shift+O` | `Open folder` is a folder icon at the top right with its tip. The `+` tile has no word under it. Tiles have no `Updated …`; a missing folder still says `Folder missing`. A tile's `···` has no Rename. The back button has no `Esc` drawn; its tip has it. |
+
+**After section O:** close the app, `bun src/cli.ts stop sites/app-slice`, remove `$TMP_CFG`, and run `app/scripts/clean-test.sh`.
+
 ## Notes
 App starts well
 A2 - so there is a bit of a delay in the typing, and if we can get it instant or as close to that woudl be a priority.

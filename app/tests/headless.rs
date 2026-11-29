@@ -365,6 +365,32 @@ fn settle(rt: &mut Runtime<State>) {
     }
 }
 
+/// The center of the control whose accessible name is `name` (an icon with no words finds this
+/// way, as assistive technology does).
+fn named(rt: &Runtime<State>, name: &str) -> Option<(f32, f32)> {
+    named_in(rt, name, [0.0, 0.0, f32::MAX, f32::MAX])
+}
+
+/// `named`, for the control whose center is inside `area` (x, y, w, h).
+fn named_in(rt: &Runtime<State>, name: &str, area: [f32; 4]) -> Option<(f32, f32)> {
+    rt.elements().into_iter()
+        .filter(|e| !e.exiting && e.role == "button" && e.label.as_deref() == Some(name))
+        .map(|e| (e.rect[0] + e.rect[2] / 2.0, e.rect[1] + e.rect[3] / 2.0))
+        .find(|&(x, y)| x >= area[0] && x <= area[0] + area[2] && y >= area[1] && y <= area[1] + area[3])
+}
+
+/// Presses the control named `name` (`named`).
+fn press_named(rt: &mut Runtime<State>, name: &str) {
+    settle(rt);
+    let (x, y) = named(rt, name).unwrap_or_else(|| panic!("{name} is drawn"));
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+}
+
 fn click(rt: &mut Runtime<State>, key: &str) {
     settle(rt);
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is drawn"));
@@ -639,7 +665,11 @@ fn a_drafter_chosen_rides_on_that_lines_build_and_reroll_and_not_on_the_next_lin
     rt.update(|s, _| { s.panels[1].focus("effort"); });
     press(&mut rt, Key::Right);
     press(&mut rt, Key::Right);
-    assert!(rt.state.panels[0].rows.iter().any(|r| matches!(r, rubric_app::panel::Row::Item(i) if i.chip.as_deref() == Some("Sonnet · high"))), "the chip names it");
+    assert!(
+        rt.state.panels[0].rows.iter().any(|r| matches!(r, rubric_app::panel::Row::Item(i)
+            if i.chip.as_deref() == Some("Sonnet") && i.tip.as_deref().is_some_and(|t| t.ends_with("high")))),
+        "the row names the model chosen, and its tip the effort"
+    );
     press(&mut rt, Key::Escape);
     assert!(drafts(&sent).is_empty(), "choosing sends no draft");
     press(&mut rt, Key::Enter);
@@ -662,6 +692,23 @@ fn a_drafter_chosen_rides_on_that_lines_build_and_reroll_and_not_on_the_next_lin
     answer(&mut rt, &look[0], json!({ "words": "a bell", "drafter": "opus, low" }));
     press(&mut rt, Key::Enter);
     assert!(drafts(&sent)[0]["params"].get("drafter").is_none());
+}
+
+#[test]
+fn the_draft_row_names_the_model_and_its_tip_the_tool_model_and_effort() {
+    let (mut rt, _sent) = with_menu(NEW, 1, json!({ "words": "a tide clock", "drafter": "opus, low", "drafterTool": "Claude Code" }));
+    let row = rubric_app::look::row_key(rubric_app::draft::MENU, "build");
+    assert!(named(&rt, "Opus").is_some(), "the model alone, pressable");
+    let chip = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("chip-0-0")).unwrap();
+    assert_eq!(chip.border_color, None, "no border");
+    let r = rect_of(&rt, &row);
+    rt.pointer_move(r[0] + 20.0, r[1] + r[3] / 2.0);
+    for _ in 0..40 {
+        rt.frame(1.0 / 60.0);
+    }
+    let (tip, at) = rt.help_tooltip().map(|(t, a)| (t.to_string(), a)).expect("the row's tip");
+    assert_eq!(tip.split(" · ").collect::<Vec<_>>(), ["Claude Code", "Opus", "low"]);
+    assert!(!overlaps(at, rect_of(&rt, "page")), "the tip {at:?} is clear of the page");
 }
 
 #[test]
@@ -2337,6 +2384,32 @@ fn view_switches_glide_writing_and_page_together_with_position_only_moves() {
 }
 
 #[test]
+fn views_panes_and_widths_are_icons_whose_tips_carry_their_keys() {
+    use rubric_app::toolbar::{PageWidth, Shortcut, chord};
+    let mut rt = runtime("# Walk\n\nBody.", 0);
+    rt.frame(1.0 / 60.0);
+    click(&mut rt, "toolbar-view");
+    let pop = rect_of(&rt, "panel-0");
+    for (name, key) in [("Both panes", Shortcut::BothPanes), ("Writing only", Shortcut::WritingOnly), ("Page only", Shortcut::PageOnly), ("Phone width", Shortcut::TogglePageWidth)] {
+        let (words, _) = tip_of(&mut rt, name, pop);
+        assert!(words.contains(&chord(key).label()), "{name}: {words:?}");
+    }
+    // The steppers: zoom and reset keys in the − and + tips, and no key drawn beside them.
+    let (out, _) = tip_of(&mut rt, "Zoom out", pop);
+    assert!(out.contains(&chord(Shortcut::WritingZoomOut).label()) && out.contains(&chord(Shortcut::WritingZoomReset).label()), "{out:?}");
+    assert!(rt.find("row-view-writing-zoom-reset").is_none());
+    press_named(&mut rt, "Phone width");
+    assert_eq!(rt.state.page_width, PageWidth::Phone);
+
+    // With the divider moved, Return on the panes' row (where View opens) puts it back at half.
+    rt.update(|s, _| s.split = 0.64);
+    click(&mut rt, "toolbar-view");
+    press(&mut rt, Key::Enter);
+    settle_slide(&mut rt);
+    assert!((rt.state.split - 0.5).abs() < 1e-4, "split {}", rt.state.split);
+}
+
+#[test]
 fn the_view_popover_opens_from_the_button_ticks_the_shown_pane_and_changes_the_split() {
     let mut rt = runtime("# Walk\n\nBody.", 0);
     rt.frame(1.0 / 60.0);
@@ -2351,7 +2424,7 @@ fn the_view_popover_opens_from_the_button_ticks_the_shown_pane_and_changes_the_s
     assert!((pop[0] - btn[0]).abs() < 1.0, "hung from button x: {pop:?} vs {btn:?}");
     assert!((pop[1] - (rubric_app::TITLE + 4.0)).abs() < 1.0, "hung under toolbar: {pop:?}");
     let checked = |rt: &Runtime<State>, id: &str| {
-        rt.state.panels[0].rows.iter().any(|r| matches!(r, rubric_app::panel::Row::Item(i) if i.id == id && i.check))
+        rt.state.panels[0].rows.iter().any(|r| matches!(r, rubric_app::panel::Row::Icons { choices, on, .. } if choices[*on].id == id))
     };
     assert!(checked(&rt, "both") && !checked(&rt, "write") && !checked(&rt, "page"));
 
@@ -2472,9 +2545,9 @@ fn at_760_wide_open_in_browser_moves_to_view_popover_and_title_does_not_cross_an
     rt.pointer_up(vx, vy);
     settle(&mut rt);
     let rows = &rt.state.panels[0].rows;
-    assert_eq!(rows.len(), 11, "3 pane items + sep + 2 steppers + sep + 2 widths + sep + Open in browser");
-    assert!(matches!(rows[9], rubric_app::panel::Row::Sep));
-    assert_eq!(rows[10].id(), Some("open"));
+    let n = rows.len();
+    assert!(matches!(rows[n - 2], rubric_app::panel::Row::Sep));
+    assert_eq!(rows[n - 1].id(), Some("open"), "Open in browser is last, under a hairline");
 
     let (ox, oy) = rt.find("row-view-open").unwrap();
     rt.pointer_down(ox, oy);
@@ -2659,6 +2732,44 @@ fn autosave_writes_after_one_second_and_a_second_change_resets_the_timer() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "# Walk\n\nStart one two");
     assert_eq!(rt.state.save_due, None);
     assert!(!rt.state.save_arm);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_status_lines_retry_is_an_icon_whose_tip_has_its_key_and_stays_off_the_page() {
+    use rubric_app::state::{SaveState, save_state};
+    use rubric_app::toolbar::{Shortcut, chord};
+    let dir = std::env::temp_dir().join(format!("rubric-app-s10-retry-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let missing = dir.join("missing");
+    let path = missing.join("post.md");
+    let mut s = State::open(path.clone(), "# Walk\n\nWords.\n".into());
+    s.edit.set_caret(8);
+    s.width = 1000.0;
+    s.height = 700.0;
+    let mut rt = Runtime::with_text(s, rubric_app::view, (1000.0, 700.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.poll = Some(rubric_app::state::poll);
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.frame(0.0);
+    rt.ime(Ime::Commit("!".into()));
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.1);
+    assert_eq!(save_state(&rt.state), SaveState::Failed);
+    for page_only in [false, true] {
+        if page_only {
+            cmd_key(&mut rt, '3', false);
+            settle_slide(&mut rt);
+        }
+        let retry = rt.elements().into_iter().find(|e| e.role == "button" && e.label.as_deref() == Some("Retry")).expect("Retry");
+        assert!(retry.rect[2] <= 30.0, "an icon, not a word: {:?}", retry.rect);
+        let (words, tip) = tip_of(&mut rt, "Retry", [0.0, 0.0, 1000.0, 700.0]);
+        assert!(words.contains(&chord(Shortcut::Save).label()), "{words:?}");
+        let page = rect_of(&rt, "page");
+        assert!(!overlaps(tip, page), "page only {page_only}: the tip {tip:?} is clear of the page {page:?}");
+    }
+    std::fs::create_dir_all(&missing).unwrap();
+    press_named(&mut rt, "Retry");
+    assert_eq!(save_state(&rt.state), SaveState::Saved);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -3629,6 +3740,140 @@ fn a_post_with_no_front_matter_opens_empty_title_and_creates_front_matter_on_fir
 // Shell, part 2 — Sitting 5: making and changing posts
 // ---------------------------------------------------------------------------
 
+/// The drawer open on `site_runtime`'s site with its pages listed.
+fn drawer_with_rows(name: &str) -> (Runtime<State>, std::sync::mpsc::Receiver<Value>, PathBuf) {
+    let (mut rt, sent, dir, home, first, second) = site_runtime(name);
+    cmd_key(&mut rt, 'o', false);
+    settle(&mut rt);
+    let req = sent.try_recv().expect("rubric/pages");
+    tell(&mut rt, Incoming::Response { id: req["id"].as_i64().unwrap(), result: Ok(pages_reply(&home, &first, &second)) });
+    settle(&mut rt);
+    while sent.try_recv().is_ok() {}
+    (rt, sent, dir)
+}
+
+fn settings_opened(rt: &mut Runtime<State>) -> std::rc::Rc<std::cell::Cell<u32>> {
+    let opened = std::rc::Rc::new(std::cell::Cell::new(0));
+    let o = opened.clone();
+    rt.update(move |s, _| s.on_open_settings = Some(Box::new(move |_| o.set(o.get() + 1))));
+    opened
+}
+
+#[test]
+fn the_plus_beside_posts_makes_a_new_post() {
+    let (mut rt, _sent, dir) = drawer_with_rows("s10-plus");
+    press_named(&mut rt, "New post");
+    let made = dir.join("pages/posts/untitled.md");
+    assert_eq!(rt.state.path, made);
+    assert!(made.is_file());
+    assert!(!rt.state.drawer.open);
+    assert!(title_focused(&rt));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_gears_open_settings_from_the_drawer_and_the_toolbar() {
+    let (mut rt, _sent, dir) = drawer_with_rows("s10-gear");
+    let opened = settings_opened(&mut rt);
+    // The drawer's foot holds one control, the gear.
+    let foot = rect_of(&rt, "drawer-foot");
+    let in_foot: Vec<Option<String>> = rt.elements().into_iter()
+        .filter(|e| !e.exiting && e.role == "button" && e.rect[1] >= foot[1] && e.rect[1] + e.rect[3] <= foot[1] + foot[3] + 0.5)
+        .map(|e| e.label)
+        .collect();
+    assert_eq!(in_foot, vec![Some("Settings".to_string())]);
+    let (gx, gy) = named_in(&rt, "Settings", foot).unwrap();
+    rt.pointer_move(gx, gy);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(gx, gy);
+    rt.pointer_up(gx, gy);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(opened.get(), 1, "the drawer's gear opens Settings");
+    if cfg!(target_os = "linux") {
+        cmd_key(&mut rt, 'o', false);
+        settle(&mut rt);
+        assert!(!rt.state.drawer.open);
+        press_named(&mut rt, "Settings");
+        assert_eq!(opened.get(), 2, "the toolbar's gear opens Settings");
+        let gear = rect_of(&rt, "toolbar-settings");
+        let close = rect_of(&rt, "toolbar-close");
+        assert!(gear[0] + gear[2] <= close[0], "the gear sits left of close");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn up_from_the_first_row_reaches_the_sites_name_and_tab_reaches_the_gear() {
+    let (mut rt, _sent, dir) = drawer_with_rows("s10-keys");
+    let opened = settings_opened(&mut rt);
+    // The open post is row 1; Up twice passes row 0 and reaches the site's name.
+    press(&mut rt, Key::Up);
+    assert_eq!(rt.state.drawer.selected, 0);
+    press(&mut rt, Key::Up);
+    assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Header);
+    press(&mut rt, Key::Down);
+    assert_eq!((rt.state.drawer.at, rt.state.drawer.selected), (rubric_app::drawer::At::Row, 0));
+    press(&mut rt, Key::Up);
+    press(&mut rt, Key::Enter);
+    settle(&mut rt);
+    assert!(rt.state.site_settings.open, "Return on the name opens the site's form");
+    press(&mut rt, Key::Escape);
+    assert!(!rt.state.site_settings.open && rt.state.drawer.open);
+
+    // Tab goes to the gear, where Return opens Settings; Tab again goes back to the rows.
+    press(&mut rt, Key::Tab);
+    assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Gear);
+    press(&mut rt, Key::Enter);
+    assert_eq!(opened.get(), 1);
+    press(&mut rt, Key::Tab);
+    assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Row);
+    press(&mut rt, Key::Enter);
+    assert!(!rt.state.drawer.open, "Return on a row opens it");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Rests the pointer on the control named `name` past the tip's delay and returns the tip's
+/// text and box (x, y, w, h).
+fn tip_of(rt: &mut Runtime<State>, name: &str, area: [f32; 4]) -> (String, [f32; 4]) {
+    let (x, y) = named_in(rt, name, area).unwrap_or_else(|| panic!("{name} is drawn"));
+    rt.pointer_move(x, y);
+    for _ in 0..40 {
+        rt.frame(1.0 / 60.0);
+    }
+    let tip = rt.help_tooltip().map(|(t, r)| (t.to_string(), r)).unwrap_or_else(|| panic!("{name} has a tip"));
+    rt.pointer_move(1.0, rt.state.height - 2.0);
+    for _ in 0..20 {
+        rt.frame(1.0 / 60.0);
+    }
+    tip
+}
+
+fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+}
+
+#[test]
+fn the_drawers_tips_carry_their_keys_and_stay_off_the_page_in_page_only_view() {
+    use rubric_app::toolbar::{Shortcut, chord};
+    let (mut rt, _sent, dir) = drawer_with_rows("s10-tips");
+    cmd_key(&mut rt, 'o', false);
+    settle(&mut rt);
+    cmd_key(&mut rt, '3', false);
+    settle_slide(&mut rt);
+    cmd_key(&mut rt, 'o', false);
+    settle_slide(&mut rt);
+    assert!(rt.state.drawer.open && rt.state.split == 0.0);
+    let page = rect_of(&rt, "page");
+    for (name, key) in [("Sites", Shortcut::Sites), ("New post", Shortcut::NewPost), ("Settings", Shortcut::Settings)] {
+        let drawer = rect_of(&rt, "drawer");
+        let (words, tip) = tip_of(&mut rt, name, drawer);
+        assert!(words.contains(&chord(key).label()), "{name}'s tip carries its key: {words:?}");
+        assert!(!overlaps(tip, page), "{name}'s tip {tip:?} is clear of the page {page:?}");
+        assert!(tip[0] + tip[2] <= rubric_app::drawer::WIDTH, "{name}'s tip stays in the drawer: {tip:?}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn ctrl_n_makes_new_post_opens_it_focuses_title_and_sends_did_open() {
     let (mut rt, sent, dir, _home, _first, _second) = site_runtime("s5-new-post");
@@ -4072,6 +4317,14 @@ fn ctrl_shift_o_and_drawer_header_open_sites_arrows_move_and_choosing_site_saves
     assert!(rt.find("site-tile-0").is_some());
     assert!(rt.find("site-tile-1").is_some());
     assert_eq!(rt.state.sites.selected, 1, "starts on current site (tile 0 -> slot 1)");
+    // Open folder is an icon with its name in its tip; the New site tile is named, with no words.
+    let open = rt.elements().into_iter().find(|e| e.role == "button" && e.label.as_deref() == Some("Open folder")).expect("Open folder");
+    assert!(open.rect[2] <= 32.0, "an icon: {:?}", open.rect);
+    let (words, _) = tip_of(&mut rt, "Open folder", [0.0, 0.0, 1200.0, 800.0]);
+    assert!(!words.is_empty());
+    let tile_new = rect_of(&rt, "site-tile-new");
+    assert!(!rt.elements().iter().any(|e| e.role == "text" && e.rect[1] >= tile_new[1] + tile_new[3] && e.rect[1] < tile_new[1] + tile_new[3] + 40.0
+        && e.rect[0] >= tile_new[0] && e.rect[0] < tile_new[0] + tile_new[2]), "nothing under the New site tile");
 
     // Esc closes Sites and returns to the post.
     press(&mut rt, Key::Escape);
@@ -4079,14 +4332,11 @@ fn ctrl_shift_o_and_drawer_header_open_sites_arrows_move_and_choosing_site_saves
     assert!(!rt.state.sites.open);
     assert!(editor_focused(&rt));
 
-    // Drawer's site header (`drawer-site`) also opens Sites.
+    // The Sites icon at the drawer's top also opens Sites.
     cmd_key(&mut rt, 'o', false);
     settle(&mut rt);
     assert!(rt.state.drawer.open);
-    let (hx, hy) = rt.find("drawer-site").unwrap();
-    rt.pointer_down(hx, hy);
-    rt.pointer_up(hx, hy);
-    rt.frame(1.0 / 60.0);
+    press_named(&mut rt, "Sites");
     assert!(rt.state.sites.open);
     assert!(!rt.state.drawer.open);
 
@@ -4114,7 +4364,7 @@ fn ctrl_shift_o_and_drawer_header_open_sites_arrows_move_and_choosing_site_saves
 }
 
 #[test]
-fn sites_tile_rename_and_remove_and_sheets_work_without_touching_files_on_remove() {
+fn sites_tile_menu_has_no_rename_and_remove_and_sheets_work_without_touching_files_on_remove() {
     let root = std::env::temp_dir().join(format!("rubric-app-s6-ops-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let cfg = root.join("config");
@@ -4137,27 +4387,20 @@ fn sites_tile_rename_and_remove_and_sheets_work_without_touching_files_on_remove
     rt.on_key = Some(rubric_app::editor::window_key);
     rt.frame(0.0);
 
-    // 1. Tile menu -> Rename rewrites pages/_index.md and hugo.toml only, keeping comments.
+    // 1. A tile's menu has no Rename: a site's name is set from the drawer.
     rt.update(|s, tx| rubric_app::sites::open_tile_menu(s, 0, tx));
     rt.frame(1.0 / 60.0);
     assert!(rubric_app::sites::menu_open(&rt.state));
-    press(&mut rt, Key::Enter); // Rename is first row
+    let ids: Vec<&str> = rt.state.panels[0].rows.iter().filter_map(|r| r.id()).collect();
+    assert!(!ids.contains(&"rename") && ids.contains(&"show") && ids.contains(&"remove"), "{ids:?}");
+    press(&mut rt, Key::Escape);
     rt.frame(1.0 / 60.0);
-    assert_eq!(rt.state.sites.renaming, Some(0));
-    rt.ime(Ime::Commit("High Tide".into()));
-    rt.frame(1.0 / 60.0);
-    press(&mut rt, Key::Enter);
-    rt.frame(1.0 / 60.0);
-    assert_eq!(rt.state.sites.renaming, None);
-    assert!(std::fs::read_to_string(site_a.join("pages/_index.md")).unwrap().contains("# home comment\ntitle: \"High Tide\""));
-    assert!(std::fs::read_to_string(site_a.join("hugo.toml")).unwrap().contains("# keep comment\nbaseURL = \"/\"\ntitle = \"High Tide\""));
 
     // 2. Tile menu -> Remove from list drops site_b from sites.json and leaves every file in site_b untouched.
     let kiln_index_before = std::fs::read_to_string(site_b.join("pages/_index.md")).unwrap();
     rt.update(|s, tx| rubric_app::sites::open_tile_menu(s, 1, tx));
     rt.frame(1.0 / 60.0);
-    press(&mut rt, Key::Down); // Show folder
-    press(&mut rt, Key::Down); // Remove from list
+    press(&mut rt, Key::Down); // Remove from list (Show folder is first)
     press(&mut rt, Key::Enter);
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.state.sites.tiles.len(), 1);
@@ -4724,6 +4967,111 @@ fn settings_runtime(cfg: &std::path::Path, env_key: bool) -> Runtime<rubric_app:
     rt
 }
 
+/// `named`, in the Settings window.
+fn settings_named(rt: &Runtime<rubric_app::settings::SettingsState>, name: &str) -> Option<(f32, f32)> {
+    rt.elements().into_iter()
+        .find(|e| !e.exiting && e.role == "button" && e.label.as_deref() == Some(name))
+        .map(|e| (e.rect[0] + e.rect[2] / 2.0, e.rect[1] + e.rect[3] / 2.0))
+}
+
+fn press_settings_named(rt: &mut Runtime<rubric_app::settings::SettingsState>, name: &str) {
+    let (x, y) = settings_named(rt, name).unwrap_or_else(|| panic!("{name} is drawn"));
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn settings_lists_every_tool_the_server_names_and_a_missing_one_takes_no_press() {
+    let dir = config("s10-tools");
+    let mut rt = settings_runtime(&dir, false);
+    let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let a = asked.clone();
+    rt.update(move |s, _| {
+        // Three tools, as a server that knows more would name them; the app has no list of its own.
+        s.tools = rubric_app::draft::Tool::list(&json!([
+            { "name": "claude", "label": "Claude Code", "version": "2.1.0" },
+            { "name": "codex", "label": "Codex", "version": "0.9.0" },
+            { "name": "antigravity", "label": "Antigravity", "version": null }
+        ]));
+        s.on_drafter_query = Some(Box::new(move |h, _, _| a.borrow_mut().push(h)));
+    });
+    rt.frame(1.0 / 60.0);
+    for name in ["claude", "codex", "antigravity"] {
+        assert!(rt.find(&format!("settings-tool-{name}")).is_some(), "a row for {name}");
+    }
+    click_settings(&mut rt, "settings-tool-antigravity");
+    assert!(asked.borrow().is_empty(), "a tool not installed takes no press");
+    click_settings(&mut rt, "settings-tool-codex");
+    assert_eq!(*asked.borrow(), vec!["codex".to_string()]);
+    assert_eq!(rt.state.harness, "codex");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_keys_and_the_folders_icons_show_change_and_remove() {
+    let dir = config("s10-key-icons");
+    rubric_app::settings::write_jev_key_file(&dir, "jev_secret_test_key_a91f").unwrap();
+    let mut rt = settings_runtime(&dir, false);
+    // Each icon has a tip, its name.
+    for name in ["Show key", "Change key", "Remove key", "Change folder"] {
+        let (x, y) = settings_named(&rt, name).unwrap_or_else(|| panic!("{name} is drawn"));
+        rt.pointer_move(x, y);
+        for _ in 0..40 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.help_tooltip().map(|(t, _)| t.to_string()).as_deref(), Some(name), "{name} has its tip");
+        rt.pointer_move(1.0, 1.0);
+        for _ in 0..20 {
+            rt.frame(1.0 / 60.0);
+        }
+    }
+    press_settings_named(&mut rt, "Show key");
+    assert!(rt.state.key_revealed);
+    press_settings_named(&mut rt, "Hide key");
+    assert!(!rt.state.key_revealed);
+    press_settings_named(&mut rt, "Remove key");
+    assert!(rt.state.key_removing);
+    assert!(rubric_app::settings::jev_key_path(&dir).exists(), "the Remove step writes nothing");
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.key_removing);
+    press_settings_named(&mut rt, "Change key");
+    assert!(rt.state.key_editing);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn settings_has_one_size_that_holds_every_state() {
+    use rubric_app::settings::{WINDOW_HEIGHT, WINDOW_WIDTH};
+    let dir = config("s10-settings-size");
+    rubric_app::settings::write_jev_key_file(&dir, "jev_secret_test_key_a91f").unwrap();
+    let mut rt = settings_runtime(&dir, false);
+    let fits = |rt: &mut Runtime<rubric_app::settings::SettingsState>, what: &str| {
+        rt.frame(1.0 / 60.0);
+        let body = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("settings-body")).unwrap().rect;
+        eprintln!("{what}: body ends at {}", body[1] + body[3]);
+        assert!(body[1] + body[3] <= WINDOW_HEIGHT + 0.5, "{what}: the body ({body:?}) fits in {WINDOW_HEIGHT}");
+    };
+    fits(&mut rt, "resting");
+    rt.update(|s, tx| rubric_app::settings::start_remove_key(s, tx));
+    fits(&mut rt, "the Remove step");
+    rt.update(|s, tx| rubric_app::settings::keep_key(s, tx));
+    rt.update(|s, tx| rubric_app::settings::start_change_key(s, tx));
+    fits(&mut rt, "changing the key");
+    rt.update(|s, _| {
+        s.key_editing = false;
+        s.folder_editing = true;
+        s.folder_error = Some("x".into());
+    });
+    fits(&mut rt, "a refused folder");
+    assert_eq!(WINDOW_WIDTH, 540.0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn s8_connected_rt(text: &str) -> (Runtime<State>, std::sync::mpsc::Receiver<Value>) {
     let (client, sent) = rubric_app::lsp::Client::recording();
     let mut rt = runtime(text, 0);
@@ -4900,6 +5248,19 @@ fn settings_jev_key_file_mode_600_mask_show_change_remove_and_env_fallback() {
 }
 
 #[test]
+fn a_new_default_drafter_brings_its_tool_so_no_row_names_the_old_one() {
+    let (mut rt, _sent) = s8_connected_rt("Hello.\n");
+    rt.update(|s, _| {
+        s.drafter = Some("opus, low".into());
+        s.drafter_tool = Some("Claude Code".into());
+        s.settings_set_drafter_req = Some(9001);
+        rubric_app::state::incoming(s, Incoming::Response { id: 9001, result: Ok(json!({ "short": "openai/gpt-5, low", "tool": "OpenCode" })) });
+    });
+    assert_eq!(rt.state.drafter.as_deref(), Some("openai/gpt-5, low"));
+    assert_eq!(rt.state.drafter_tool.as_deref(), Some("OpenCode"));
+}
+
+#[test]
 fn settings_drafter_model_list_follows_tool_and_sends_set_drafter() {
     let dir = config("s8-drafter");
     let (mut rt, sent) = s8_connected_rt("# Post\n\nBody");
@@ -5026,8 +5387,8 @@ fn settings_model_list_scrolls_to_the_chosen_model() {
 }
 
 #[test]
-fn drawer_foot_opens_site_settings_edits_hugo_toml_and_esc_returns_to_post() {
-    let dir = config("s8-site-settings");
+fn the_sites_name_opens_its_form_in_the_drawer_and_only_save_writes() {
+    let dir = config("s10-site-form");
     let site = dir.join("low-tide");
     std::fs::create_dir_all(site.join("pages/posts")).unwrap();
     std::fs::write(site.join("rubric.md"), "::: theme paper\n").unwrap();
@@ -5051,39 +5412,42 @@ fn drawer_foot_opens_site_settings_edits_hugo_toml_and_esc_returns_to_post() {
     rt.frame(0.0);
     rt.frame(1.0 / 60.0);
 
-    // Open drawer: foot shows only `Site settings` (no Theme, Parts, or Publish).
     cmd(&mut rt, Key::Command('o'));
-    for _ in 0..15 {
-        rt.frame(1.0 / 60.0);
-    }
-    assert!(rt.find("drawer-site-settings").is_some());
-    let foot = rect_of(&rt, "drawer-foot");
-    let rows_in_foot = rt.elements().into_iter().filter(|e| {
-        e.role == "button" && !e.exiting && e.rect[1] >= foot[1] && e.rect[1] + e.rect[3] <= foot[1] + foot[3] + 0.5
-    }).count();
-    assert_eq!(rows_in_foot, 1, "the foot holds one row, Site settings");
+    let home = site.join("pages/_index.md");
+    rt.update(move |s, _| {
+        s.site_pages = rubric_app::state::SitePages::parse(&pages_reply(&home, &post_path, &post_path));
+    });
+    settle(&mut rt);
+    let row_before = rect_of(&rt, "drawer-row-1");
 
-    // Click `Site settings`: drawer closes, Site settings screen opens with Name & Address (no Publishes to).
-    click(&mut rt, "drawer-site-settings");
+    // The site's name opens the form under it, inside the drawer; the drawer stays open and its
+    // rows stay where they were.
+    press_named(&mut rt, "Site name and address");
     assert!(rt.state.site_settings.open);
-    assert!(!rt.state.drawer.open);
-    assert!(rt.find("site-settings-window").is_some());
+    assert!(rt.state.drawer.open);
     assert_eq!(rt.state.site_settings.name_edit.text, "Low Tide");
     assert_eq!(rt.state.site_settings.address_edit.text, "lowtide.blog");
-    let ss_texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
-    assert!(!ss_texts.iter().any(|t| t == "Publishes to"), "Publishes to is not drawn");
+    let form = rect_of(&rt, "site-form");
+    let top = rect_of(&rt, "drawer-site");
+    assert!(form[0] >= 0.0 && form[0] + form[2] <= rubric_app::drawer::WIDTH, "inside the drawer: {form:?}");
+    assert!(form[1] >= top[1] + top[3], "under the name: {form:?} {top:?}");
+    assert_eq!(rect_of(&rt, "drawer-row-1"), row_before, "the form covers, it does not push");
+    assert!(form[1] + form[3] > row_before[1], "and it is over the first post: {form:?} {row_before:?}");
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("site-settings-name") && e.focused));
 
-    // Nothing is written until Save: no Save or Cancel before a change.
     let before = std::fs::read_to_string(site.join("hugo.toml")).unwrap();
     let index_before = std::fs::read_to_string(site.join("pages/_index.md")).unwrap();
-    assert!(rt.find("site-settings-save").is_none() && rt.find("site-settings-cancel").is_none());
-    let unchanged = |rt: &Runtime<State>| {
-        rt.state.site_settings.open
-            && std::fs::read_to_string(site.join("hugo.toml")).unwrap() == before
+    let unchanged = |_: &Runtime<State>| {
+        std::fs::read_to_string(site.join("hugo.toml")).unwrap() == before
             && std::fs::read_to_string(site.join("pages/_index.md")).unwrap() == index_before
     };
 
-    // Typing a key at a time writes nothing and shows Save and Cancel.
+    // Save takes no press until something differs.
+    press_named(&mut rt, "Save");
+    assert!(rt.state.site_settings.open, "Save with nothing changed does nothing");
+    assert!(unchanged(&rt));
+
+    // Typing writes nothing.
     rt.update(|s, tx| {
         s.site_settings.address_edit = rune::TextEdit::new("");
         tx.focus("site-settings-address", false);
@@ -5094,38 +5458,31 @@ fn drawer_foot_opens_site_settings_edits_hugo_toml_and_esc_returns_to_post() {
         rt.frame(1.0 / 60.0);
     }
     assert!(unchanged(&rt), "nothing written while typing");
-    assert!(rt.find("site-settings-save").is_some() && rt.find("site-settings-cancel").is_some());
 
-    // Cancel puts the fields back and writes nothing.
-    click(&mut rt, "site-settings-cancel");
-    assert_eq!(rt.state.site_settings.address_edit.text, "lowtide.blog");
+    // Cancel closes the form and writes nothing; opened again, it shows what is on disk.
+    press_named(&mut rt, "Cancel");
+    assert!(!rt.state.site_settings.open);
+    assert!(rt.state.drawer.open, "the drawer stays open");
     assert!(unchanged(&rt), "Cancel writes nothing");
-    assert!(rt.find("site-settings-save").is_none());
+    press_named(&mut rt, "Site name and address");
+    assert_eq!(rt.state.site_settings.address_edit.text, "lowtide.blog");
 
-    // Esc with edits drops them and stays; leaving with edits writes nothing.
+    // Esc closes the form, drops what was typed and leaves the drawer open.
     rt.update(|s, _| s.site_settings.address_edit = rune::TextEdit::new("elsewhere.blog"));
     rt.frame(1.0 / 60.0);
     press(&mut rt, Key::Escape);
-    assert_eq!(rt.state.site_settings.address_edit.text, "lowtide.blog");
-    assert!(unchanged(&rt), "Esc with edits drops them and stays");
-    rt.update(|s, _| s.site_settings.address_edit = rune::TextEdit::new("elsewhere.blog"));
-    rt.frame(1.0 / 60.0);
-    click(&mut rt, "site-settings-back");
     assert!(!rt.state.site_settings.open);
-    assert_eq!(std::fs::read_to_string(site.join("hugo.toml")).unwrap(), before, "leaving writes nothing");
+    assert!(rt.state.drawer.open);
+    assert!(unchanged(&rt), "Esc writes nothing");
 
-    // Save writes both lines at once.
-    cmd(&mut rt, Key::Command('o'));
-    for _ in 0..15 {
-        rt.frame(1.0 / 60.0);
-    }
-    click(&mut rt, "drawer-site-settings");
+    // Save writes both lines at once and closes the form.
+    press_named(&mut rt, "Site name and address");
     rt.update(|s, _| {
         s.site_settings.name_edit = rune::TextEdit::new("North Coast");
         s.site_settings.address_edit = rune::TextEdit::new("northcoast.blog");
     });
     rt.frame(1.0 / 60.0);
-    click(&mut rt, "site-settings-save");
+    press_named(&mut rt, "Save");
     let toml = std::fs::read_to_string(site.join("hugo.toml")).unwrap();
     assert_eq!(
         toml,
@@ -5134,12 +5491,14 @@ fn drawer_foot_opens_site_settings_edits_hugo_toml_and_esc_returns_to_post() {
     );
     let idx = std::fs::read_to_string(site.join("pages/_index.md")).unwrap();
     assert_eq!(idx, "---\n# home comment\ntitle: \"North Coast\"\n---\n\nHome.\n");
-    assert!(rt.find("site-settings-save").is_none(), "Save and Cancel go once saved");
+    assert!(!rt.state.site_settings.open, "Save closes the form");
+    assert!(rt.state.drawer.open);
 
-    // Esc with nothing unsaved returns to the post with the editor focused.
-    press(&mut rt, Key::Escape);
-    assert!(!rt.state.site_settings.open);
-    assert!(rt.state.edit.focused);
+    // Closing the drawer with the form open drops it.
+    press_named(&mut rt, "Site name and address");
+    cmd(&mut rt, Key::Command('o'));
+    settle(&mut rt);
+    assert!(!rt.state.drawer.open && !rt.state.site_settings.open);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -5363,6 +5722,7 @@ fn site_settings_with_the_home_page_open_saves_its_typed_writing_with_the_new_na
     rt.ime(Ime::Commit("Typed on the home page.\n".into()));
     rt.frame(1.0 / 60.0);
     rt.update(|s, tx| {
+        rubric_app::drawer::open(s, tx);
         rubric_app::settings::open_site_settings(s, tx);
         s.site_settings.name_edit = rune::TextEdit::new("North Coast");
         s.site_settings.address_edit = rune::TextEdit::new("northcoast.blog");
@@ -5393,16 +5753,25 @@ fn site_settings_write_nothing_when_hugo_toml_cannot_be_edited_safely() {
         let (mut rt, site, home) = home_open_runtime(&format!("settings-refuse-{label}"), toml);
         let home_before = std::fs::read_to_string(&home).unwrap();
         rt.update(|s, tx| {
+            rubric_app::drawer::open(s, tx);
             rubric_app::settings::open_site_settings(s, tx);
             s.site_settings.name_edit = rune::TextEdit::new("North Coast");
             s.site_settings.address_edit = rune::TextEdit::new("northcoast.blog");
         });
-        rt.update(|s, _| rubric_app::settings::save_site_settings(s));
         rt.frame(1.0 / 60.0);
+        press_named(&mut rt, "Save");
         assert_eq!(std::fs::read_to_string(site.join("hugo.toml")).unwrap(), toml, "{label}: hugo.toml untouched");
         assert_eq!(std::fs::read_to_string(&home).unwrap(), home_before, "{label}: home page untouched");
-        assert!(rt.state.site_settings.error.is_some(), "{label}: the screen says it was not saved");
+        assert!(rt.state.site_settings.error.is_some(), "{label}: the form says it was not saved");
+        assert!(rt.state.site_settings.open, "{label}: a refused save keeps the form open");
         assert!(rt.find("site-settings-error").is_some());
+        // Typed back to what is on disk, Return closes it.
+        rt.update(|s, _| {
+            s.site_settings.name_edit = rune::TextEdit::new(s.site_settings.last_name.clone());
+            s.site_settings.address_edit = rune::TextEdit::new(s.site_settings.last_address.clone());
+        });
+        rt.update(|s, tx| rubric_app::settings::submit_site_settings(s, tx));
+        assert!(!rt.state.site_settings.open, "{label}: nothing left to save, the form closes");
         std::fs::remove_dir_all(&site).unwrap();
     }
 
@@ -5412,6 +5781,7 @@ fn site_settings_write_nothing_when_hugo_toml_cannot_be_edited_safely() {
     std::fs::create_dir(site.join("hugo.toml")).unwrap();
     let home_before = std::fs::read_to_string(&home).unwrap();
     rt.update(|s, tx| {
+        rubric_app::drawer::open(s, tx);
         rubric_app::settings::open_site_settings(s, tx);
         s.site_settings.name_edit = rune::TextEdit::new("North Coast");
     });
@@ -5457,8 +5827,7 @@ fn remove_from_list_on_the_open_site_stays_removed_when_sites_opens_again() {
     let idx = rt.state.sites.tiles.iter().position(|t| t.path == std::fs::canonicalize(&site_a).unwrap() || t.path == site_a).expect("A's tile");
     rt.update(move |s, tx| rubric_app::sites::open_tile_menu(s, idx, tx));
     rt.frame(1.0 / 60.0);
-    press(&mut rt, Key::Down); // Show folder
-    press(&mut rt, Key::Down); // Remove from list
+    press(&mut rt, Key::Down); // Remove from list (Show folder is first)
     press(&mut rt, Key::Enter);
     assert_eq!(rubric_app::sites::load_list(Some(&cfg)).len(), 1);
     rt.update(|s, tx| rubric_app::sites::close(s, tx));

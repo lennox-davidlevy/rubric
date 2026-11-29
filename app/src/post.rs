@@ -1100,7 +1100,6 @@ pub fn open(s: &State) -> bool {
 /// chooser, falling back to an inline text field if no XDG portal answers).
 pub fn panel(s: &State) -> Option<Panel> {
     let details = s.post.details()?;
-    let key_note = crate::toolbar::chord(crate::toolbar::Shortcut::PostDetails).label();
     let date_val = details.date.as_deref().map(panel_date).unwrap_or_default();
     let cover_row = if s.cover_fallback {
         Row::Field {
@@ -1117,7 +1116,6 @@ pub fn panel(s: &State) -> Option<Panel> {
         Row::Item(Item::new("cover", "Cover").note(cover_name).chip("Change…"))
     };
     let rows = vec![
-        Row::Head { name: "Post".into(), note: key_note },
         Row::Field { id: "title".into(), label: Some("Title".into()), placeholder: "Untitled".into(), value: details.title.clone() },
         Row::Field { id: "date".into(), label: Some("Date".into()), placeholder: "12 June 2026".into(), value: date_val },
         Row::Item(Item::new("draft", "Draft").check(details.draft)),

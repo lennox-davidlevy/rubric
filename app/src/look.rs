@@ -413,6 +413,11 @@ pub fn pressed(s: &mut State, depth: usize, i: usize, segment: Option<usize>, tx
             *on = n;
             Taken::Set(id.clone(), n)
         }
+        // An icon acts even when it is the one chosen: Both panes puts the divider back at half.
+        (Row::Icons { id, on, .. }, Some(n)) => {
+            *on = n;
+            Taken::Set(id.clone(), n)
+        }
         (Row::Field { .. }, _) => {
             sync_field(s);
             give_field(s, tx);

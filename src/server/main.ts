@@ -17,7 +17,7 @@ import { TextDocument } from "vscode-languageserver-textdocument";
 import { atPlace, Cache, type Catalog, type PageKind, type ThemeChoice } from "../core/index.ts";
 import { ask, jevKeySource, rankThemes, refine, traits, warm } from "../jev.ts";
 import { openSite, type Site } from "../site.ts";
-import { brief as shortName, DEFAULT_DRAFTER, describe, efforts, fastDrafter, HARNESSES, installed, modelProblem, models, MODES, suggested, toolHarness, type Drafter, type HarnessName, type Mode } from "./harness.ts";
+import { brief as shortName, DEFAULT_DRAFTER, describe, efforts, fastDrafter, HARNESSES, installed, modelProblem, models, MODES, STUB_NAME, suggested, TOOL_NAMES, toolHarness, tools, type Drafter, type HarnessName, type Mode } from "./harness.ts";
 import { stubHarness, stubRefiner, stubResolver, stubThemeRanker } from "./stub.ts";
 import type { ThemeRanker } from "./themes.ts";
 import { Workspace, type Refiner, type Resolver, type Severity } from "./workspace.ts";
@@ -158,8 +158,8 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
     // The stub says which drafter it stands in for, so a test can see a
     // drafter chosen for one draft reach it.
     drafter: (use) => (opts.stub
-      ? { full: use ? `the stub, as ${describe(use)}` : "the stub", short: `the stub${withTools()}` }
-      : { full: describe(running(use ?? drafter)), short: `${shortName(use ?? drafter)}${withTools()}` }),
+      ? { full: use ? `${STUB_NAME}, as ${describe(use)}` : STUB_NAME, short: `${STUB_NAME}${withTools()}` }
+      : { full: describe(running(use ?? drafter)), short: `${shortName(use ?? drafter)}${withTools()}`, tool: TOOL_NAMES[(use ?? drafter).harness] }),
     onDraft: (state) => toAll((c) => void c.sendNotification("rubric/drafted", state)),
     onStarters: (f, starters, own) => toOpen(f, (c) => void c.sendNotification("rubric/starters", { uri: pathToFileURL(f).href, starters, own })),
     onReload: (site) => toAll((c) => void c.sendNotification("rubric/alone", { parts: alone(site.catalog) })),
@@ -403,7 +403,7 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
         error = (err as Error).message;
       }
       return {
-        harness: drafter.harness, model: drafter.model ?? null, effort: drafter.effort ?? null, short: `${shortName(drafter)}${withTools()}`,
+        harness: drafter.harness, model: drafter.model ?? null, effort: drafter.effort ?? null, short: `${shortName(drafter)}${withTools()}`, tool: TOOL_NAMES[drafter.harness],
         harnesses: [...HARNESSES], models: offered,
         // The model to offer first, when the bench has one for this tool.
         suggested: suggested(harness, offered) ?? null,
@@ -415,19 +415,19 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
     });
     // Each tool, and whether it is installed, with its version.
     connection.onRequest("rubric/harnesses", async () => {
-      return Promise.all(HARNESSES.map(async (name) => ({ name, version: (await installed(name)) ?? null })));
+      return tools();
     });
     connection.onRequest("rubric/setDrafter", async (params: { harness: HarnessName; model?: string | null; effort?: string | null }): Promise<object> => {
       if (!HARNESSES.includes(params.harness)) return { error: `no harness "${params.harness}"` };
       const next: Drafter = { harness: params.harness, ...(params.model ? { model: params.model } : {}), ...(params.effort ? { effort: params.effort } : {}) };
       // Every editor says its drafter as it attaches; the site's own needs no check.
-      if (next.harness === drafter.harness && next.model === drafter.model && next.effort === drafter.effort) return { drafter: describe(next), short: shortName(next) };
+      if (next.harness === drafter.harness && next.model === drafter.model && next.effort === drafter.effort) return { drafter: describe(next), short: shortName(next), tool: TOOL_NAMES[next.harness] };
       // Checking a model can wait on the tool; a choice made meanwhile stands.
       const asked = ++drafterAsked;
       const problem = await modelProblem(next);
       if (problem) return { error: problem };
       if (asked === drafterAsked) drafter = next;
-      return { drafter: describe(next), short: shortName(next) };
+      return { drafter: describe(next), short: shortName(next), tool: TOOL_NAMES[next.harness] };
     });
 
     // Fast or with tools, for the drafts that start from now on.

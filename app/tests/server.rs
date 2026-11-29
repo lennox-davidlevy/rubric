@@ -143,6 +143,16 @@ fn a_new_part_is_drafted_rerolled_kept_and_cancelled_with_the_stub() {
     let clock = line_of(&edit.text, "::: new: a tide clock");
     let view = View::parse(&ask(None, clock, json!({}))).expect("a view");
     assert_eq!(view.words, "a tide clock");
+    // The stand-in names itself as its row shows it.
+    assert_eq!(view.drafter.as_deref(), Some("Test"));
+    // Each tool comes with the name the writer reads.
+    let id = client.request("rubric/harnesses", json!({}));
+    let tools = next(&rx, "an answer to rubric/harnesses", |m| match m {
+        Incoming::Response { id: got, result } if *got == id => Some(result.clone().expect("no error")),
+        _ => None,
+    });
+    let tools = rubric_app::draft::Tool::list(&tools);
+    assert!(tools.iter().any(|t| t.name == "claude" && t.label == "Claude Code"), "{tools:?}");
     assert!(ids(&view).contains(&"build".to_string()));
 
     // Drafted: the page's content draws it.
@@ -791,7 +801,7 @@ fn http_get(port: u16, path: &str) -> Option<(u16, String)> {
 
 /// The ids of the rows of a line's menu.
 fn ids(view: &rubric_app::draft::View) -> Vec<String> {
-    rubric_app::draft::menu_rows(view, None, None).0.iter().filter(|r| r.takes_focus()).filter_map(|r| r.id().map(str::to_string)).collect()
+    rubric_app::draft::menu_rows(view, None).0.iter().filter(|r| r.takes_focus()).filter_map(|r| r.id().map(str::to_string)).collect()
 }
 
 struct Cleanup(PathBuf);

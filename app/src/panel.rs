@@ -93,8 +93,10 @@ pub struct Item {
     pub label: String,
     /// Words after the label, in the second color.
     pub note: Option<String>,
-    /// A small pill (the drafter, "Opus · low").
+    /// The drafter's model, quiet at the row's right ("Opus"); pressed, the drafter's panel.
     pub chip: Option<String>,
+    /// The row's tip.
+    pub tip: Option<String>,
     pub key: Option<Chord>,
     /// The one chosen.
     pub check: bool,
@@ -114,6 +116,13 @@ impl Item {
         self.note = Some(n.into());
         self
     }
+    /// The drafter: its model's name at the row's right, and tool, model and effort in its tip.
+    pub fn drafter(mut self, d: &crate::draft::Named) -> Item {
+        self.chip = Some(d.label.clone());
+        self.tip = Some(d.tip.clone());
+        self
+    }
+
     pub fn chip(mut self, c: impl Into<String>) -> Item {
         self.chip = Some(c.into());
         self
@@ -144,6 +153,14 @@ impl Item {
     }
 }
 
+/// One icon of a `Row::Icons`: its id (which names its icon to the view), its name and key.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IconChoice {
+    pub id: String,
+    pub name: String,
+    pub key: Option<Chord>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
     Item(Item),
@@ -153,6 +170,9 @@ pub enum Row {
     Head { name: String, note: String },
     /// A choice of a few: Left and Right change it.
     Seg { id: String, label: String, choices: Vec<String>, on: usize },
+    /// A choice of a few, each an icon with its name and key in its tip; no label. Left and
+    /// Right change it, as a `Seg`.
+    Icons { id: String, choices: Vec<IconChoice>, on: usize },
     /// A numeric/named stepper (`−  100%  +` with a reset key): Left/Right step, Return resets.
     Step {
         id: String,
@@ -162,7 +182,11 @@ pub enum Row {
         changed: bool,
         can_dec: bool,
         can_inc: bool,
+        /// The reset key, in both buttons' tips.
         key: Option<Chord>,
+        /// The `−` and `+` keys, in their tips.
+        dec_key: Option<Chord>,
+        inc_key: Option<Chord>,
     },
     /// A line of text, typed in `State::field` while it has the focus; `value` is what it
     /// shows otherwise, and what the field starts with.
@@ -177,7 +201,7 @@ impl Row {
             Row::Item(_) => ITEM,
             Row::Sep => SEP,
             Row::Head { .. } => HEAD,
-            Row::Seg { .. } => SEG,
+            Row::Seg { .. } | Row::Icons { .. } => SEG,
             Row::Step { .. } => STEP,
             Row::Field { .. } => FIELD,
             Row::Title(_) => TITLE,
@@ -189,7 +213,7 @@ impl Row {
     pub fn takes_focus(&self) -> bool {
         match self {
             Row::Item(i) => !i.off,
-            Row::Seg { .. } | Row::Step { .. } | Row::Field { .. } => true,
+            Row::Seg { .. } | Row::Icons { .. } | Row::Step { .. } | Row::Field { .. } => true,
             _ => false,
         }
     }
@@ -197,7 +221,7 @@ impl Row {
     pub fn id(&self) -> Option<&str> {
         match self {
             Row::Item(i) => Some(&i.id),
-            Row::Seg { id, .. } | Row::Step { id, .. } | Row::Field { id, .. } => Some(id),
+            Row::Seg { id, .. } | Row::Icons { id, .. } | Row::Step { id, .. } | Row::Field { id, .. } => Some(id),
             _ => None,
         }
     }
@@ -361,12 +385,22 @@ pub fn key(stack: &mut Vec<Panel>, ev: &KeyEvent, text: &str, live: bool) -> Tak
         Key::Enter if !ev.mods.shift => match panel.row().cloned() {
             Some(Row::Item(i)) => Taken::Chose(i.id),
             Some(Row::Step { id, .. }) => Taken::Step(id, 0),
+            // Return takes the icon chosen again (Both panes puts the divider back at half).
+            Some(Row::Icons { id, on, .. }) => Taken::Set(id, on),
             Some(Row::Field { id, .. }) => Taken::Submitted(id, text.to_string()),
             _ => Taken::Moved,
         },
         Key::Left | Key::Right if !ev.mods.shift && !in_field => {
             let right = ev.key == Key::Right;
             match &mut panel.rows[panel.active] {
+                Row::Icons { id, choices, on } => {
+                    let next = if right { (*on + 1).min(choices.len().saturating_sub(1)) } else { on.saturating_sub(1) };
+                    if next == *on {
+                        return Taken::Moved;
+                    }
+                    *on = next;
+                    Taken::Set(id.clone(), next)
+                }
                 Row::Seg { id, choices, on, .. } => {
                     let next = if right { (*on + 1).min(choices.len().saturating_sub(1)) } else { on.saturating_sub(1) };
                     if next == *on {
@@ -718,6 +752,8 @@ mod tests {
                 can_dec,
                 can_inc,
                 key: Some(reset.clone()),
+                dec_key: None,
+                inc_key: None,
             }])]
         };
         let mut s = make(true, true);

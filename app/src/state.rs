@@ -290,6 +290,8 @@ pub struct State {
     pub insert: Option<crate::insert::Insert>,
     /// The writer's default drafter, as the server last named it.
     pub drafter: Option<String>,
+    /// The tool that runs it, as the server names it.
+    pub drafter_tool: Option<String>,
     /// A panel opened by an answer has a field with the focus: the keys go to it.
     pub focus_field: bool,
     /// A site's initial post just opened from `rubric/pages`: focus `"editor"` on follow-up.
@@ -340,7 +342,7 @@ pub struct State {
     /// Full-window Site settings screen state (sitting 8).
     pub site_settings: crate::settings::SiteSettings,
     /// Cached drafting tools `(name, installed)` from `rubric/harnesses` for Settings.
-    pub settings_tools: Vec<(String, bool)>,
+    pub settings_tools: Vec<crate::draft::Tool>,
     /// Active/saved drafter preference for Settings and server initialization.
     pub settings_drafter: crate::settings::SavedDrafter,
     /// Whether `settings_drafter` was loaded from `app.json` (sent to server on connect).
@@ -474,7 +476,7 @@ impl State {
             bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_url: None, page_path: None, ghost: None, asked: None, height: 0.0,
             view: None, choice: None, drafts: Vec::new(), jev_errors: Vec::new(), flash: None, now_ms: draft::now_ms(),
             pending: HashMap::new(), looked: std::cell::Cell::new(None), looked_sent: None, looked_server_ms: 0.0, sent_at: HashMap::new(), ticker: None, look, title, pane: [0.0; 4],
-            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, setting: false, insert: None, drafter: None, focus_field: false, focus_editor: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: vec![("claude".into(), true), ("opencode".into(), true)], settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
+            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, setting: false, insert: None, drafter: None, drafter_tool: None, focus_field: false, focus_editor: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
             view_btn_rect: [0.0; 4], toolbar_hover: None,
             current_site, site_gen: 0, sites: crate::sites::Sites::default(), cover_fallback: false, on_switch_site: None, site_failed: false, date_typed: None, jev_key_source: None, jev_key_req: None,
         };
@@ -1553,11 +1555,7 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
                 if let Ok(v) = result
                     && let Some(arr) = v.as_array()
                 {
-                    s.settings_tools = arr.iter().filter_map(|item| {
-                        let name = item.get("name")?.as_str()?.to_string();
-                        let installed = item.get("version").is_some_and(|ver| !ver.is_null());
-                        Some((name, installed))
-                    }).collect();
+                    s.settings_tools = crate::draft::Tool::list(&serde_json::Value::Array(arr.clone()));
                     sync_settings(s);
                 }
                 return false;
@@ -1579,6 +1577,7 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
                     s.settings_drafter_error = text("error");
                     if let Some(short) = text("short") {
                         s.drafter = Some(short);
+                        s.drafter_tool = text("tool");
                     }
                     if auto_apply {
                         let suggested = text("suggested");
@@ -1619,6 +1618,7 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
                 if let Ok(v) = result {
                     if let Some(short) = v.get("short").and_then(serde_json::Value::as_str) {
                         s.drafter = Some(short.to_string());
+                        s.drafter_tool = v.get("tool").and_then(serde_json::Value::as_str).map(str::to_string);
                     }
                     if let Some(err) = v.get("error").and_then(serde_json::Value::as_str) {
                         s.settings_drafter_error = Some(err.to_string());
@@ -2042,7 +2042,7 @@ pub fn overwrite_to_disk(s: &mut State) -> bool {
 pub fn save_error_sentence(e: &std::io::Error) -> String {
     use std::io::ErrorKind;
     match e.kind() {
-        ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => "The site folder could not be written.".into(),
+        ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => "The folder can't be written.".into(),
         ErrorKind::NotFound => "The post's folder is gone.".into(),
         ErrorKind::StorageFull => "The disk is full.".into(),
         _ => {
@@ -2444,7 +2444,7 @@ pub fn page_laid_out(s: &mut State, rect: [f32; 4], scale: f32) -> Option<crate:
         return None;
     }
     let px = |v: f32| (v * scale).round();
-    let hidden = s.sites.open || s.site_settings.open || s.split >= 1.0 || rect[2] < 1.0 || rect[3] < 1.0;
+    let hidden = s.sites.open || s.split >= 1.0 || rect[2] < 1.0 || rect[3] < 1.0;
 
     let (b, zoom) = if hidden {
         let (w, h) = s.bounds.get().map_or((1, 1), |(_, _, w, h)| (w.max(1), h.max(1)));
@@ -2551,7 +2551,7 @@ pub fn page_presented(s: &State, rect: [f32; 4], scale: f32) -> Option<crate::pa
 /// when the Sites screen is open or writing-only is active), applies any saved page zoom, and
 /// loads the page's address if the server gave it first.
 pub fn page_attached(s: &mut State, page: crate::page::Page) {
-    if s.sites.open || s.site_settings.open || s.split >= 1.0 {
+    if s.sites.open || s.split >= 1.0 {
         let off_x = s.width.max(1400.0).round() as i32 + 64;
         let off_y = s.height.max(900.0).round() as i32 + 64;
         let (w, h) = s.bounds.get().map_or((1, 1), |(_, _, w, h)| (w.max(1), h.max(1)));
@@ -2581,8 +2581,12 @@ pub fn page_pressed(s: &mut State) {
         s.drawer.more_hover = None;
         s.drawer.new_hover = false;
         s.drawer.site_hover = false;
+        s.drawer.sites_hover = false;
+        s.drawer.foot_hover = false;
+        s.drawer.at = crate::drawer::At::Row;
         s.drawer.renaming_uri = None;
         s.drawer.menu = None;
+        s.site_settings.open = false;
     }
     if crate::toolbar::view_open(s) || crate::post::open(s) || crate::drawer::menu_open(s) {
         crate::look::close_panels(s);
@@ -2737,7 +2741,8 @@ mod tests {
         let p = PathBuf::from("/tmp/Blog (old)/café walk.md");
         assert_eq!(uri_path(&file_uri(&p)), Some(p));
         let perm = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "permission denied");
-        assert_eq!(save_error_sentence(&perm), "The site folder could not be written.");
+        let said = save_error_sentence(&perm);
+        assert!(said.ends_with('.') && !said.contains("os error") && !said.to_lowercase().contains("permission denied"), "{said}");
     }
 
     #[test]

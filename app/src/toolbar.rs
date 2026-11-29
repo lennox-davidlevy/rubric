@@ -3,7 +3,7 @@
 
 use rune::{Cursor, El, HelpLook, Icon, Key, KeyEvent, ResizeEdge, Side, Spring, Tx, el, icon, row, text};
 
-use crate::panel::{self, Chord, Item, Panel, Row, Taken};
+use crate::panel::{self, Chord, IconChoice, Item, Panel, Row, Taken};
 use crate::state::State;
 use crate::theme::Palette;
 use crate::{TITLE, fonts};
@@ -143,6 +143,7 @@ pub enum Hover {
     Drawer,
     View,
     Open,
+    Gear,
     Close,
 }
 
@@ -240,14 +241,16 @@ pub fn shortcut(ev: &KeyEvent) -> Option<Shortcut> {
 pub fn layout(width: f32, linux: bool) -> Layout {
     // Left controls: 12 pad + 28 drawer + 4 gap + 40 view = 84; plus 12 breathing room.
     let left_clear = 96.0f32;
-    // Right controls: 12 pad + (24 close + 14 gap on Linux) + 28 open; plus 12 breathing room.
-    let right_open = if linux { 78.0 } else { 40.0 } + 12.0;
-    let right_narrow = if linux { 36.0 } else { 12.0 } + 12.0;
+    // Right controls: 12 pad + (24 close + 6 gap + 28 gear + 14 gap on Linux) + 28 open; plus 12
+    // breathing room.
+    let right_open = if linux { 112.0 } else { 40.0 } + 12.0;
     // Room reserved beside the title for the 10-point gap and the widest saved state ("Not saved").
     let saved_reserve = 74.0f32;
-    let avail_open = (width - 2.0 * left_clear.max(right_open) - saved_reserve).max(0.0);
+    // The same clearance whether Open in browser shows or not, so the title never jumps when it
+    // hides (on Linux the right side, with the gear, is the wider one).
+    let clear = left_clear.max(right_open);
+    let avail_open = (width - 2.0 * clear - saved_reserve).max(0.0);
     let show_open = width > NARROW && avail_open >= TITLE_MIN;
-    let clear = left_clear.max(if show_open { right_open } else { right_narrow });
     let avail = (width - 2.0 * clear - saved_reserve).max(0.0);
     let title_max = avail.min(TITLE_MAX);
     Layout { show_open, title_max }
@@ -303,15 +306,21 @@ pub fn view_open(s: &State) -> bool {
 /// Desktop/Phone width choices, and (when narrow) Open in browser under a hairline.
 pub fn view_panel(s: &State) -> Panel {
     let cur = panes(s);
-    let item = |id: &str, label: &str, sc: Option<Shortcut>, on: bool| {
-        let mut i = Item::new(id, label).check(on);
-        i.key = sc.map(chord);
-        Row::Item(i)
-    };
+    let choice = |id: &str, name: &str, sc: Shortcut| IconChoice { id: id.into(), name: name.into(), key: Some(chord(sc)) };
     let mut rows = vec![
-        item("both", "Both panes", Some(Shortcut::BothPanes), cur == Panes::Both),
-        item("write", "Writing only", Some(Shortcut::WritingOnly), cur == Panes::Write),
-        item("page", "Page only", Some(Shortcut::PageOnly), cur == Panes::Page),
+        Row::Icons {
+            id: "panes".into(),
+            choices: vec![
+                choice("both", "Both panes", Shortcut::BothPanes),
+                choice("write", "Writing only", Shortcut::WritingOnly),
+                choice("page", "Page only", Shortcut::PageOnly),
+            ],
+            on: match cur {
+                Panes::Both => 0,
+                Panes::Write => 1,
+                Panes::Page => 2,
+            },
+        },
         Row::Sep,
         Row::Step {
             id: "writing-zoom".into(),
@@ -321,6 +330,8 @@ pub fn view_panel(s: &State) -> Panel {
             can_dec: s.writing_zoom > WRITING_STEPS[0],
             can_inc: s.writing_zoom < WRITING_STEPS[WRITING_STEPS.len() - 1],
             key: Some(chord(Shortcut::WritingZoomReset)),
+            dec_key: Some(chord(Shortcut::WritingZoomOut)),
+            inc_key: Some(chord(Shortcut::WritingZoomIn)),
         },
         Row::Step {
             id: "page-zoom".into(),
@@ -330,10 +341,18 @@ pub fn view_panel(s: &State) -> Panel {
             can_dec: s.page_zoom.can_dec(),
             can_inc: s.page_zoom.can_inc(),
             key: Some(chord(Shortcut::PageZoomReset)),
+            dec_key: Some(chord(Shortcut::PageZoomOut)),
+            inc_key: Some(chord(Shortcut::PageZoomIn)),
         },
         Row::Sep,
-        item("desktop", "Desktop width", None, s.page_width == PageWidth::Desktop),
-        item("phone", "Phone width", Some(Shortcut::TogglePageWidth), s.page_width == PageWidth::Phone),
+        Row::Icons {
+            id: "width".into(),
+            choices: vec![
+                IconChoice { id: "desktop".into(), name: "Desktop width".into(), key: None },
+                choice("phone", "Phone width", Shortcut::TogglePageWidth),
+            ],
+            on: usize::from(s.page_width == PageWidth::Phone),
+        },
     ];
     let lay = layout(s.width, cfg!(target_os = "linux"));
     if !lay.show_open {
@@ -346,13 +365,36 @@ pub fn view_panel(s: &State) -> Panel {
         rows.push(Row::Item(open));
     }
     let mut p = Panel::new(VIEW, "View", VIEW_WIDTH, rows);
-    p.focus(match cur {
-        Panes::Both => "both",
-        Panes::Write => "write",
-        Panes::Page => "page",
-    });
+    p.focus("panes");
     p
 }
+
+/// The View popover's icons, by their choice's id (the design's).
+pub fn view_icon(id: &str) -> Option<&'static Icon> {
+    match id {
+        "both" => Some(&BOTH_ICON),
+        "write" => Some(&WRITE_ICON),
+        "page" => Some(&PAGE_ICON),
+        "desktop" => Some(&DESKTOP_ICON),
+        "phone" => Some(&PHONE_ICON),
+        _ => None,
+    }
+}
+
+macro_rules! view_icon {
+    ($name:ident, $id:literal, $d:literal) => {
+        pub static $name: Icon = Icon {
+            name: $id,
+            view: 18.0,
+            body: concat!(r#"<g transform="translate(0 2)"><path d=""#, $d, r#"" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></g>"#),
+        };
+    };
+}
+view_icon!(BOTH_ICON, "rubric-view-both", "M1.5 1.5h15v11h-15zM9 1.5v11");
+view_icon!(WRITE_ICON, "rubric-view-write", "M1.5 1.5h15v11h-15zM4.5 5h9M4.5 7.5h9M4.5 10h6");
+view_icon!(PAGE_ICON, "rubric-view-page", "M1.5 1.5h15v11h-15zM1.5 4.5h15");
+view_icon!(DESKTOP_ICON, "rubric-view-desktop", "M2 1.5h14v9H2zM6.5 12.5h5");
+view_icon!(PHONE_ICON, "rubric-view-phone", "M6.5 1h5v12h-5zM8.5 11h1");
 
 /// Refreshes the open View popover in place (preserving the focused row) after a zoom or width change.
 pub fn refresh_view_panel(s: &mut State) {
@@ -448,6 +490,11 @@ pub fn act(s: &mut State, taken: Taken, tx: &mut Tx) {
                     tx.focus("editor", false);
                 }
             }
+            _ => {}
+        },
+        Taken::Set(id, n) => match id.as_str() {
+            "panes" => set_panes(s, [Panes::Both, Panes::Write, Panes::Page][n.min(2)], tx),
+            "width" => act(s, Taken::Chose(if n == 0 { "desktop" } else { "phone" }.into()), tx),
             _ => {}
         },
         Taken::Step(id, delta) => match id.as_str() {
@@ -645,6 +692,44 @@ fn hover_handler(which: Hover) -> impl Fn(&mut State, bool, &mut Tx) + 'static {
     }
 }
 
+/// The Linux toolbar's gear, left of close: opens Settings, with its tip to its left.
+pub fn settings_gear(s: &State) -> El {
+    let p = s.look.palette;
+    let bg = if s.toolbar_hover == Some(Hover::Gear) { p.hover } else { p.bg.alpha(0.0) };
+    row().key("toolbar-settings").w(28.0).h(26.0).radius(6.0).center()
+        .role("button")
+        .label("Settings")
+        .fill(bg)
+        .cursor(Cursor::Pointer)
+        .no_window_drag()
+        .preserve_focus_on_press(true)
+        .on_hover_change(hover_handler(Hover::Gear))
+        .on_press_tx(|s: &mut State, _| crate::state::open_settings(s))
+        .help("Settings")
+        .help_keys([chord(Shortcut::Settings).label()])
+        .help_side(Side::Left)
+        .child(icon(&crate::drawer::GEAR_ICON, 16.0).color(p.ink))
+}
+
+/// The Linux toolbar's close circle, with its tip to its left.
+pub fn close_button(s: &State) -> El {
+    let p = s.look.palette;
+    let close_bg = if s.toolbar_hover == Some(Hover::Close) { p.line } else { p.hover };
+    row().key("toolbar-close").w(24.0).h(24.0).radius(12.0).center()
+        .role("button")
+        .label("Close window")
+        .fill(close_bg)
+        .cursor(Cursor::Pointer)
+        .no_window_drag()
+        .preserve_focus_on_press(true)
+        .on_hover_change(hover_handler(Hover::Close))
+        .on_press_tx(|_: &mut State, tx| tx.close_window())
+        .help("Close window")
+        .help_keys([chord(Shortcut::CloseWindow).label()])
+        .help_side(Side::Left)
+        .child(icon(&CLOSE_ICON, 10.0).color(p.ink))
+}
+
 /// The 40-point toolbar row over both panes.
 pub fn bar(s: &State) -> El {
     let p = s.look.palette;
@@ -738,19 +823,7 @@ pub fn bar(s: &State) -> El {
         right_group = right_group.child(open_btn);
     }
     if linux {
-        let close_bg = if s.toolbar_hover == Some(Hover::Close) { p.line } else { p.hover };
-        let close_btn = row().key("toolbar-close").w(24.0).h(24.0).radius(12.0).center()
-            .fill(close_bg)
-            .cursor(Cursor::Pointer)
-            .no_window_drag()
-            .preserve_focus_on_press(true)
-            .on_hover_change(hover_handler(Hover::Close))
-            .on_press_tx(|_: &mut State, tx| tx.close_window())
-            .help("Close window")
-            .help_keys([chord(Shortcut::CloseWindow).label()])
-            .help_side(Side::Left)
-            .child(icon(&CLOSE_ICON, 10.0).color(p.ink));
-        right_group = right_group.child(close_btn);
+        right_group = right_group.child(row().gap(6.0).center_y().child(settings_gear(s)).child(close_button(s)));
     }
 
     let mut bar = row().key("title-row").w_full().h(TITLE).px(12.0).center_y().fill(p.bg)
@@ -809,7 +882,7 @@ mod tests {
 
     #[test]
     fn icons_rasterize_non_empty_pixels() {
-        for ic in [&DRAWER_ICON, &VIEW_ICON, &CHEVRON_ICON, &OPEN_ICON, &CLOSE_ICON] {
+        for ic in [&DRAWER_ICON, &VIEW_ICON, &CHEVRON_ICON, &OPEN_ICON, &CLOSE_ICON, &crate::drawer::GEAR_ICON, &BOTH_ICON, &WRITE_ICON, &PAGE_ICON, &DESKTOP_ICON, &PHONE_ICON] {
             let px = rune::text::icon::icon_coverage(ic, 32);
             assert!(px.iter().any(|&a| a > 0), "{} produced empty coverage", ic.name);
         }

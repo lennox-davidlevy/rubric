@@ -98,8 +98,10 @@ export interface DraftView {
   // Words after ":" on that line, the change a reroll asks for, and the
   // column of the ":", where the line is cut once the reroll starts.
   change?: { words: string; colon: number };
-  // The writer's default drafter, in a few words, for the menu.
+  // The writer's default drafter, in a few words, for the menu, and the
+  // tool that runs it as the writer reads it.
   drafter?: string;
+  drafterTool?: string;
 }
 
 // What the editor puts in place of the `new:` line once the writer chose.
@@ -210,7 +212,7 @@ export interface Options {
   // Which tool and model draft, recorded with each draft.
   // The drafter, the writer's default or the one chosen for a draft, in
   // full, for the record, and in a few words, for the menu ("sonnet, low").
-  drafter?: (use?: Drafter) => { full: string; short: string };
+  drafter?: (use?: Drafter) => { full: string; short: string; tool?: string };
   // How drafts are asked for, when each starts: with tools unless "fast",
   // one turn with the files in the reply.
   mode?: () => Mode;
@@ -836,7 +838,7 @@ export class Workspace {
       words,
       ...(at.of !== undefined ? { of: at.of, ...this.#kind(at.of) } : {}),
       ...(at.variant !== undefined ? { newVariant: at.variant } : {}),
-      ...(this.#drafter ? { drafter: this.#drafter().short } : {}),
+      ...(this.#drafter ? (({ short, tool }) => ({ drafter: short, ...(tool ? { drafterTool: tool } : {}) }))(this.#drafter()) : {}),
       ...(at.of !== undefined && at.d.refine && refineWords(at.d.refine.words) !== "" ? { change: { words: refineWords(at.d.refine.words), colon: at.d.refine.colon } } : {}),
       // A ready line names the take on screen, which is the one Keep keeps.
       ...(latest ? { status: latest.status, ...((latest.status === "ready" ? shown?.name : latest.name) ? { name: latest.status === "ready" ? shown!.name : latest.name } : {}), ...(latest.message ? { message: latest.message } : {}) } : {}),

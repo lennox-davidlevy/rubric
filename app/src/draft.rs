@@ -190,6 +190,8 @@ pub struct View {
     pub near: Vec<Near>,
     /// The writer's default drafter, in a few words ("opus, low").
     pub drafter: Option<String>,
+    /// The tool that runs the writer's default drafter, as the writer reads it ("Claude Code").
+    pub drafter_tool: Option<String>,
     /// The take on screen, from 1, of `takes` finished ones.
     pub take: Option<u32>,
     pub takes: u32,
@@ -235,6 +237,7 @@ impl View {
                 own: n.get("own").and_then(Value::as_bool).unwrap_or(false),
             })).collect()).unwrap_or_default(),
             drafter: text("drafter"),
+            drafter_tool: text("drafterTool"),
             take: num("take"),
             takes: num("takes").unwrap_or(0),
             list: v.get("list").and_then(Value::as_array).map(|a| a.iter().map(|t| Take {
@@ -256,7 +259,36 @@ pub struct Choice {
     pub effort: Option<String>,
 }
 
+/// A drafter as a menu row shows it: its model's name alone ("Opus"), and in the row's tip its
+/// tool, model and effort ("Claude Code · Opus · low").
+#[derive(Clone, Debug, PartialEq)]
+pub struct Named {
+    pub label: String,
+    pub tip: String,
+}
+
+impl Named {
+    /// The server's short name ("opus, low", "opus, low, tools", or the stand-in's "Test") and
+    /// the tool that runs it.
+    pub fn of(short: &str, tool: Option<&str>) -> Named {
+        let mut parts = short.split(", ");
+        let label = readable(parts.next().unwrap_or(short));
+        let tip = tool.map(str::to_string).into_iter().chain(std::iter::once(label.clone())).chain(parts.map(str::to_string)).collect::<Vec<_>>().join(" · ");
+        Named { label, tip }
+    }
+}
+
 impl Choice {
+    /// The drafter chosen for one line, as its row shows it; its tool named as `tools` (the
+    /// server's) name it, else readably.
+    pub fn named(&self, tools: &[Tool]) -> Named {
+        let tool = tools.iter().find(|t| t.name == self.harness).map_or_else(|| readable(&self.harness), |t| t.label.clone());
+        let label = self.model.as_deref().map_or_else(|| tool.clone(), readable);
+        let tip = [Some(tool), self.model.as_ref().map(|m| readable(m)), self.effort.clone()]
+            .into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        Named { label, tip }
+    }
+
     /// "Opus · low".
     pub fn chip(&self) -> String {
         let who = self.model.clone().unwrap_or_else(|| tool_name(&self.harness).to_string());
@@ -291,6 +323,33 @@ fn tool_name(harness: &str) -> &str {
     }
 }
 
+/// A drafting tool, as `rubric/harnesses` names it: its name, its shown name and whether it is
+/// installed. A tool the server adds needs nothing in the app.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tool {
+    pub name: String,
+    pub label: String,
+    pub installed: bool,
+}
+
+impl Tool {
+    /// Every tool in a `rubric/harnesses` answer; one without a shown name reads as its name.
+    pub fn list(v: &Value) -> Vec<Tool> {
+        v.as_array().map(|a| a.iter().filter_map(|t| {
+            let name = t.get("name")?.as_str()?.to_string();
+            let label = t.get("label").and_then(Value::as_str).map_or_else(|| readable(&name), str::to_string);
+            Some(Tool { name, label, installed: t.get("version").is_some_and(|v| !v.is_null()) })
+        }).collect()).unwrap_or_default()
+    }
+
+    /// The two tools before the server says, all taken as installed.
+    pub fn known() -> Vec<Tool> {
+        [("claude", "Claude Code"), ("opencode", "OpenCode")]
+            .map(|(name, label)| Tool { name: name.into(), label: label.into(), installed: true })
+            .to_vec()
+    }
+}
+
 /// What `rubric/drafter` answers for the drafter's panel.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Offer {
@@ -320,7 +379,7 @@ pub struct Open {
     /// The take shown when the list of takes opened, for Esc to go back to.
     pub take_before: Option<u32>,
     /// `rubric/harnesses`: each tool and whether it is installed.
-    pub tools: Option<Vec<(String, bool)>>,
+    pub tools: Option<Vec<Tool>>,
     pub offer: Option<Offer>,
     /// On a placed part's line: the part, its settings and values.
     pub part: Option<crate::part::Part>,
@@ -458,7 +517,7 @@ pub fn line(s: &State) -> Option<Said> {
     }
     if let Some(msg) = &s.save_error {
         return Some(Said {
-            label: "Post not saved".into(),
+            label: "Not saved".into(),
             tone: Tone::Warn,
             fact: msg.clone(),
             actions: vec![("Retry".into(), Some(crate::toolbar::chord(crate::toolbar::Shortcut::Save)))],
@@ -501,7 +560,7 @@ fn caret_jev_error(s: &State) -> Option<Said> {
         Some(Said {
             label: "No Jev key".into(),
             tone: Tone::Warn,
-            fact: "Parts not suggested".into(),
+            fact: "No parts are suggested without it.".into(),
             actions: vec![("Settings".into(), Some(crate::toolbar::chord(crate::toolbar::Shortcut::Settings)))],
         })
     } else {
@@ -514,6 +573,34 @@ fn caret_jev_error(s: &State) -> Option<Said> {
         })
     }
 }
+
+/// The status line's actions drawn as icons (the design's): Stop, Retry, Reload and Keep.
+pub fn status_icon(name: &str) -> Option<&'static rune::Icon> {
+    match name {
+        "Stop" => Some(&STOP_ICON),
+        "Retry" | "Reload" => Some(&RETRY_ICON),
+        "Keep" => Some(&KEEP_ICON),
+        _ => None,
+    }
+}
+
+pub static STOP_ICON: rune::Icon = rune::Icon {
+    name: "rubric-stop",
+    view: 14.0,
+    body: r#"<path d="M4 4h6v6H4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>"#,
+};
+
+pub static RETRY_ICON: rune::Icon = rune::Icon {
+    name: "rubric-retry",
+    view: 14.0,
+    body: r#"<path d="M11.5 6.5A4.5 4.5 0 1 1 9.8 3M11.5 1.8V5H8.3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+pub static KEEP_ICON: rune::Icon = rune::Icon {
+    name: "rubric-keep",
+    view: 14.0,
+    body: r#"<path d="M2.5 7.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
 
 /// Whether the status line claims a full-width strip at the window's foot in page-only view.
 pub fn wide_status(s: &State) -> bool {
@@ -741,15 +828,17 @@ pub fn choice_for<'a>(s: &'a State, text: &str) -> Option<&'a Choice> {
     s.choice.as_ref().filter(|(t, _)| t == text).map(|(_, c)| c)
 }
 
-/// The chip for the line: the drafter chosen for it, else the writer's default.
-pub fn chip(s: &State, open: &Open) -> Option<String> {
-    choice_for(s, &open.asked.text).map(Choice::chip).or_else(|| open.view.drafter.as_deref().map(chip_of))
+/// The drafter the line's row names: the one chosen for it, else the writer's default.
+pub fn chip(s: &State, open: &Open) -> Option<Named> {
+    choice_for(s, &open.asked.text)
+        .map(|c| c.named(open.tools.as_deref().unwrap_or(&[])))
+        .or_else(|| open.view.drafter.as_deref().map(|d| Named::of(d, open.view.drafter_tool.as_deref())))
 }
 
 /// The line's first panel, by where its draft is: its rows, title and width.
-pub fn menu_rows(view: &View, chip: Option<&str>, elapsed: Option<u64>) -> (Vec<Row>, f32) {
+pub fn menu_rows(view: &View, chip: Option<&Named>) -> (Vec<Row>, f32) {
     let with_chip = |i: Item| match chip {
-        Some(c) => i.chip(c),
+        Some(c) => i.drafter(c),
         None => i,
     };
     let reroll = || Row::Item(with_chip(Item::new("reroll", "Reroll").key(Key::Command('r'))));
@@ -757,11 +846,8 @@ pub fn menu_rows(view: &View, chip: Option<&str>, elapsed: Option<u64>) -> (Vec<
     let cancel = || Row::Item(Item::new("cancel", "Cancel"));
     match view.status.as_deref() {
         Some("drafting") => {
-            let mut note = elapsed.map(clock).unwrap_or_default();
-            if let Some(c) = chip {
-                note = if note.is_empty() { c.to_string() } else { format!("{note} · {c}") };
-            }
-            (vec![Row::Head { name: "Drafting".into(), note }, Row::Item(Item::new("stop", "Stop").key(Key::Command('.')))], 220.0)
+            // The status line says it drafts, and for how long.
+            (vec![Row::Item(Item::new("stop", "Stop").key(Key::Command('.')))], 220.0)
         }
         Some("ready") => {
             let mut rows = vec![Row::Item(Item::new("keep", "Keep").key(Key::Enter)), reroll(), notes()];
@@ -796,12 +882,7 @@ fn menu_panel(s: &State, open: &Open) -> Option<Panel> {
     if open.view.words.is_empty() {
         return None;
     }
-    let elapsed = find(&s.edit.text, open.asked.line, &open.asked.text)
-        .and_then(|l| match status_of(s, l) {
-            Status::Drafting { started_ms, .. } => Some(s.now_ms.saturating_sub(started_ms)),
-            _ => None,
-        });
-    let (rows, width) = menu_rows(&open.view, chip(s, open).as_deref(), elapsed);
+    let (rows, width) = menu_rows(&open.view, chip(s, open).as_ref());
     Some(Panel::new(MENU, readable(&open.view.words), width, rows))
 }
 
@@ -815,7 +896,8 @@ pub fn refresh_menu(s: &mut State) {
             if let Row::Item(i) = r
                 && i.id == "draft"
             {
-                i.chip = chip.clone();
+                i.chip = chip.as_ref().map(|c| c.label.clone());
+                i.tip = chip.as_ref().map(|c| c.tip.clone());
             }
         }
         return;
@@ -879,6 +961,7 @@ fn answer(s: &mut State, id: i64, asked: Asked, result: Result<Value, String>) {
             }
             let Some(view) = View::parse(&answer) else { return };
             s.drafter = view.drafter.clone().or(s.drafter.take());
+            s.drafter_tool = view.drafter_tool.clone().or(s.drafter_tool.take());
             let open = Open { view, asked, take_before: None, tools: None, offer: None, part: None };
             let anchor = state::keep_anchor(s);
             crate::look::close_panels(s);
@@ -916,9 +999,7 @@ fn answer(s: &mut State, id: i64, asked: Asked, result: Result<Value, String>) {
         }
         What::Tools => {
             let Some(open) = s.view.as_mut().filter(|o| o.asked.text == asked.text) else { return };
-            open.tools = answer.as_array().map(|a| a.iter().filter_map(|t| {
-                Some((t.get("name")?.as_str()?.to_string(), t.get("version").is_some_and(|v| !v.is_null())))
-            }).collect());
+            open.tools = Some(Tool::list(&answer));
             drafter_panel(s);
         }
         What::Offer => {
@@ -1111,12 +1192,10 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
     match (id, taken) {
         (MENU, Taken::Chose(row)) => match row.as_str() {
             "near" => {
-                let rows = std::iter::once(Row::Head { name: "Similar parts".into(), note: open.view.near.len().to_string() })
-                    .chain(open.view.near.iter().map(|n| {
-                        let note = if n.own { format!("{CUSTOM} · {}", n.description) } else { n.description.clone() };
-                        Row::Item(Item::new(n.name.clone(), readable(&n.name)).note(note))
-                    }))
-                    .collect();
+                let rows = open.view.near.iter().map(|n| {
+                    let note = if n.own { format!("{CUSTOM} · {}", n.description) } else { n.description.clone() };
+                    Row::Item(Item::new(n.name.clone(), readable(&n.name)).note(note))
+                }).collect();
                 second(s, Panel::new(NEAR, "Similar parts", 264.0, rows).as_list(), "near");
                 moved(s, NEAR);
             }
@@ -1124,11 +1203,10 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
                 s.field = TextEdit::new("");
                 let reroll = Item::new("reroll", "Reroll").key(Key::Enter);
                 let reroll = match chip(s, &open) {
-                    Some(c) => reroll.chip(c),
+                    Some(c) => reroll.drafter(&c),
                     None => reroll,
                 };
                 let rows = vec![
-                    Row::Head { name: "Reroll with changes".into(), note: String::new() },
                     Row::Field { id: "notes".into(), label: None, placeholder: "What to change".into(), value: String::new() },
                     Row::Sep,
                     Row::Item(reroll),
@@ -1137,8 +1215,7 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
             }
             "takes" => {
                 let shown = open.view.take;
-                let rows = std::iter::once(Row::Head { name: "Takes".into(), note: open.view.takes.to_string() })
-                    .chain(open.view.list.iter().enumerate().map(|(n, t)| {
+                let rows = open.view.list.iter().enumerate().map(|(n, t)| {
                         let n = n as u32 + 1;
                         let note = match (&t.by, &t.change) {
                             (Some(by), Some(c)) => format!("{} · “{c}”", chip_of(by)),
@@ -1147,7 +1224,7 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
                             (None, None) => String::new(),
                         };
                         Row::Item(Item::new(format!("take-{n}"), format!("Take {n}")).note(note).check(shown == Some(n)))
-                    }))
+                    })
                     .collect();
                 if let Some(o) = &mut s.view {
                     o.take_before = shown;
@@ -1274,9 +1351,9 @@ fn drafter_panel(s: &mut State) {
     }
     let c = choice_for(s, &open.asked.text).cloned().unwrap_or_else(|| offer.default.clone());
     let mut rows = vec![Row::Head { name: "Tool".into(), note: String::new() }];
-    for (name, installed) in tools {
-        let item = Item::new(format!("tool:{name}"), tool_name(name)).check(*name == c.harness);
-        rows.push(Row::Item(if *installed { item } else { item.note("Not installed").off() }));
+    for t in tools {
+        let item = Item::new(format!("tool:{}", t.name), t.label.clone()).check(t.name == c.harness);
+        rows.push(Row::Item(if t.installed { item } else { item.note("Not installed").off() }));
     }
     if !offer.models.is_empty() {
         rows.extend([Row::Sep, Row::Head { name: "Model".into(), note: String::new() }]);
@@ -1363,7 +1440,7 @@ mod tests {
     }
 
     fn ids(view: &View) -> Vec<String> {
-        menu_rows(view, Some("Opus · low"), None).0.iter().filter_map(|r| r.id().map(str::to_string)).collect()
+        menu_rows(view, Some(&Named::of("opus, low", None))).0.iter().filter_map(|r| r.id().map(str::to_string)).collect()
     }
 
     #[test]
@@ -1380,7 +1457,7 @@ mod tests {
     #[test]
     fn the_chip_is_on_draft_and_reroll() {
         let chips = |v: Value| -> Vec<String> {
-            menu_rows(&view(v), Some("Opus · low"), None).0.iter().filter_map(|r| match r {
+            menu_rows(&view(v), Some(&Named::of("opus, low", None))).0.iter().filter_map(|r| match r {
                 Row::Item(i) if i.chip.is_some() => Some(i.id.clone()),
                 _ => None,
             }).collect()
@@ -1389,6 +1466,16 @@ mod tests {
         assert_eq!(chips(json!({ "words": "a", "status": "ready" })), ["reroll"]);
         assert_eq!(chip_of("opus, low, tools"), "Opus · low · tools");
         assert_eq!(Choice { harness: "claude".into(), model: Some("sonnet".into()), effort: Some("high".into()) }.chip(), "Sonnet · high");
+        let chosen = Choice { harness: "claude".into(), model: Some("sonnet".into()), effort: Some("high".into()) }.named(&Tool::known());
+        assert_eq!((chosen.label.as_str(), chosen.tip.as_str()), ("Sonnet", "Claude Code · Sonnet · high"));
+        // A tool the app has never heard of reads as the server names it.
+        let codex = Tool::list(&json!([{ "name": "codex", "label": "Codex CLI", "version": "1" }]));
+        let other = Choice { harness: "codex".into(), model: None, effort: Some("low".into()) }.named(&codex);
+        assert_eq!((other.label.as_str(), other.tip.as_str()), ("Codex CLI", "Codex CLI · low"));
+        let default = Named::of("opus, low, tools", Some("Claude Code"));
+        assert_eq!((default.label.as_str(), default.tip.as_str()), ("Opus", "Claude Code · Opus · low · tools"));
+        let stand_in = Named::of("Test", None);
+        assert_eq!((stand_in.label.as_str(), stand_in.tip.as_str()), ("Test", "Test"));
     }
 
     fn asked(line: u32, text: &str) -> Asked {

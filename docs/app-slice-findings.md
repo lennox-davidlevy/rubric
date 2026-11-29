@@ -928,3 +928,49 @@ The release app ran on a private Xvfb `:87` (1400×900, Arch lavapipe, `GDK_SCAL
 - **A site that does not start (N10):** with `bun` off the path, `Site not started` with `Retry`, nothing typed appeared, and `Retry` tried again.
 - **No motion was added**, so no Ink frames were taken.
 - **Still unseen:** Neovim on the old site while the app switches (N11) and a copied site (N13) in the real app (both by the Bun tests only); a new post's date in an American evening (N8; a test in a child process with `TZ=America/New_York`); deleting after typing (N9) and the time of day kept (N7) natively; Hyprland focus and HiDPI; macOS.
+
+### Sitting 10: fewer words
+
+Built on `shell-3` off `9115bba` (2026-11-28), from `docs/app-shell.md`, Part 3.
+
+#### Found out first: tips
+
+- **Rune's own `.help` works outside the toolbar**, so the app draws no tip of its own. Rune keeps every tip inside the window, but not off the page: the web view is a native window over the app's, and a tip drawn where the page is cannot be seen. Probed on Xvfb in Paper with the real web view: a tip under the drawer's top stays in the drawer, and one under a View stepper stays over the cover. The status line's tip, above its button by default, sat over the page in page-only view (y 641 to 667, the page ending at 666) and was drawn and hidden. In both panes it also crossed 6 points into the page. Beside the button (`help_side(Side::Left)`, as the toolbar's are) it stays inside the 34-point strip and shows.
+- So: `.help` everywhere, beside its control (left) wherever above or below would reach the page. That covers the status line and the drawer's right-hand icons, whose centered tips would cross the drawer's edge in page-only view. Each new tip has a headless test that its box is clear of `page`.
+
+#### Found during the sitting
+
+- **The title would jump at 760 points.** With the gear, the toolbar's right side (124 points) is wider than its left (96), so hiding Open in browser changed the centered title's clearance. The clearance now stays at the wider side at every width.
+- **Both panes from Both panes.** As icons in one row, pressing the chosen one did nothing; with an uneven divider, Both panes must still put it back at half. An icon acts even when it is the one chosen.
+- **No first-run "drafting tool" message exists.** The plan's `No drafting tool` / `Drafting needs Claude Code or OpenCode.` rewords a state the app never shows: a missing tool reaches the writer only as a failed draft with the server's sentence. Not built; the No Jev key line now reads `No parts are suggested without it.`
+- **The key on Xvfb.** The stub's process reads the repo's `.env`, so on Xvfb Settings shows `Set outside the app` and only the pencil; the eye and bin were seen in the headless tests, not on Xvfb.
+- **The review's findings, fixed in the sitting.** The default drafter's tool stayed as the old one after a tool was changed in Settings, so Insert part…'s Draft new part could read `Claude Code · <an OpenCode model>`; the drafter answers now carry `tool`. A drafter chosen for one line named its tool from the app's own pair; it now names it as the server's list does. A part with no settings opened its menu on a hairline. `Return` on View's pane icons did nothing. After a refused save, typing the name back left `Return` doing nothing. `label` and `drafterTool` now have Bun tests (`tools()` in `harness.test.ts`, a line's view in `drafts.test.ts`).
+- **No capitals.** Nothing in `app/src` is drawn in capitals. The uppercase calls are a sentence's first letter (`readable`, theme names, an error sentence) and a key's letter in a keycap (`Ctrl+S`); tips draw keycaps with `upper: false`.
+
+#### Numbers
+
+| Metric | Budget | Sitting 9 | Sitting 10 | Status |
+|---|---|---|---|---|
+| `cargo test` / `-- --ignored` / `bun test` | all pass | 282 / 10 of 10 / 342 | 296 (134 unit + 162 headless) / 10 of 10 / 343 | met |
+| `cargo test`, wall | 30 s | — | 0.6 s (ignored: 1.2 s) | met |
+| `bun test`, wall | 30 s | 45.5 s | 45.6 s (`nvim.test.ts`) | not met |
+| One typed char at start, CPU p95 | 0.4 ms | 0.251 | 0.209, 0.274, 0.237 | met |
+| One typed char in middle, CPU p95 | 0.4 ms | 0.335 | 0.499, 0.320, 0.380, 0.323 | once over |
+| One typed char at end, CPU p95 | 0.4 ms | 0.179 | 0.218, 0.194, 0.180 | met |
+| One typed char at 200%, CPU p95 | 0.4 ms | 0.353 | 0.329, 0.311, 0.443, 0.314 | once over |
+| One typed char on a `new:` line, CPU p95 | 0.4 ms | 0.299 | 0.313, 0.304, 0.309 | met |
+
+The medians are unchanged (middle 0.30 ms against 0.294). The two p95s over budget came in different runs, each once in four; the fourth run, after the review's fixes, was under budget in every case. Nothing this sitting changed runs on a keystroke but the view's tips and accessible names, so this reads as noise. It is not proved.
+
+#### What was seen on Xvfb, and what no one saw
+
+The release app ran on a private Xvfb `:86` (1400×900, Arch lavapipe, `GDK_SCALE=1`, no portal), on a copy of `sites/app-slice` with a temp `XDG_CONFIG_HOME` and `XDG_RUNTIME_DIR`, its process (the stub) and Hugo answering before the app. Every screenshot was looked at:
+
+- **The drawer:** the site's name and the Sites icon at the top, `+` at the right of `Posts`, the gear alone at the foot; each tip (`Sites` `Ctrl+Shift+O`, `New post` `Ctrl+N`, `Settings` `Ctrl+,`) inside the drawer, left of its icon.
+- **The site's form:** under the name, over the rows; Save dimmed until Name changed; `Esc` wrote nothing; `Return` wrote `hugo.toml`'s `title` and the home page's `title:` and closed it; with `"title" = …` in `hugo.toml`, the refusal's sentence showed in the form and nothing was written.
+- **Settings:** opened from the toolbar's gear at 430, 88, 540 by 724, centered over the 1400 by 900 window; `xprop` reads its minimum and maximum size both 540 by 724. The Tool list, `Tool` and `New sites`, and the pencil's and folder's tips.
+- **The Draft row:** `Draft` and `Test`, no border; tip `Test`. After the draft, the status line's Keep was a tick with its tip (`Keep` `Ctrl+Enter`) in the strip.
+- **View:** panes and widths as icons, `Both panes` `Ctrl+1` in its tip; Writing's `−` tip `Zoom out` `Ctrl+-` over `Actual size` `Ctrl+0`.
+- **A failed save in page-only view:** `Not saved` / `The folder can't be written.`; Retry's tip inside the strip.
+- **No motion was added**, so no Ink frames were taken.
+- **Still unseen:** Settings floating on Hyprland (David's row O14; Xvfb has no window manager); the eye and the bin beside a key the app keeps (headless only); the Stop icon while drafting (the stub finished first); a real drafter's tip `Claude Code · Opus · low` (it would cost money); HiDPI; macOS.

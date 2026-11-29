@@ -9,7 +9,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseReply } from "../src/server/draft.ts";
-import { command, efforts, fastDrafter, modelProblem, toolHarness, type Drafter } from "../src/server/harness.ts";
+import { command, efforts, fastDrafter, HARNESSES, modelProblem, toolHarness, tools, type Drafter } from "../src/server/harness.ts";
 
 let tmp: string;
 let bin: string;
@@ -395,4 +395,12 @@ test("OpenCode's efforts are read from its own list of models, each with its var
   expect(read.size).toBe(2);
   // Not the tool's answer at all: nothing, and the provider's common ones stand.
   expect(readEfforts("<!doctype html>").size).toBe(0);
+});
+
+test("rubric/harnesses names every tool for the writer, installed or not", async () => {
+  const listed = await tools(async (h) => (h === "claude" ? "2.1.0" : undefined));
+  expect(listed.map((t) => t.name)).toEqual([...HARNESSES]);
+  for (const t of listed) expect(t.label.length).toBeGreaterThan(0);
+  expect(listed.find((t) => t.name === "claude")?.version).toBe("2.1.0");
+  expect(listed.find((t) => t.name === "opencode")?.version).toBeNull();
 });

@@ -15,6 +15,18 @@ import type { Harness } from "./draft.ts";
 export const HARNESSES = ["claude", "opencode"] as const;
 export type HarnessName = (typeof HARNESSES)[number];
 
+// Each tool's name as the writer reads it, for an editor to show as it is.
+export const TOOL_NAMES: Record<HarnessName, string> = { claude: "Claude Code", opencode: "OpenCode" };
+
+// What `rubric/harnesses` answers: each tool, the name the writer reads, and
+// its version, or null when it is not installed (`version` asks the tool).
+export async function tools(version: (h: HarnessName) => Promise<string | undefined> = installed): Promise<{ name: HarnessName; label: string; version: string | null }[]> {
+  return Promise.all(HARNESSES.map(async (name) => ({ name, label: TOOL_NAMES[name], version: (await version(name)) ?? null })));
+}
+
+// What the stand-in drafter (`--stub`) calls itself.
+export const STUB_NAME = "Test";
+
 // Which tool drafts, with which model and how hard it thinks; none is the
 // tool's default. Effort is Claude Code's --effort, or an OpenCode variant.
 export interface Drafter {

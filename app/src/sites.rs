@@ -116,8 +116,7 @@ pub struct Sites {
     pub menu_rect: [f32; 4],
     /// Site tile rects recorded via `on_layout_tx` (`0..tiles.len()`).
     pub tile_rects: Vec<[f32; 4]>,
-    /// Site tile (`0..tiles.len()`) currently being renamed in place.
-    pub renaming: Option<usize>,
+    /// A field's stand-in for a sheet's `on_edit` while no sheet holds that field.
     pub rename_edit: TextEdit,
     /// Active sheet (New site, Not a Rubric site, or ManualFolder portal fallback).
     pub sheet: Option<Sheet>,
@@ -144,7 +143,6 @@ impl Default for Sites {
             menu_tile: None,
             menu_rect: [0.0; 4],
             tile_rects: Vec::new(),
-            renaming: None,
             rename_edit: TextEdit::new(""),
             sheet: None,
             sheet_error: None,
@@ -583,22 +581,6 @@ pub fn rename_home_on_disk(site: &Path, name: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// Finds the newest modification time (as Unix days) across every `.md` under `<site>/pages/`.
-pub fn newest_change_days(site: &Path) -> Option<i64> {
-    let pages = site.join("pages");
-    let mut best: Option<i64> = None;
-    walk_md(&pages, &mut |path| {
-        if let Ok(meta) = std::fs::metadata(path)
-            && let Ok(mod_t) = meta.modified()
-            && let Ok(dur) = mod_t.duration_since(UNIX_EPOCH)
-        {
-            let days = (dur.as_secs() as i64).div_euclid(86_400);
-            best = Some(best.map_or(days, |b| b.max(days)));
-        }
-    });
-    best
-}
-
 fn walk_md(dir: &Path, f: &mut impl FnMut(&Path)) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
@@ -608,24 +590,6 @@ fn walk_md(dir: &Path, f: &mut impl FnMut(&Path)) {
         } else if p.extension().and_then(|e| e.to_str()) == Some("md") {
             f(&p);
         }
-    }
-}
-
-/// Formats `Updated today` / `Updated yesterday` / `Updated 12 June` (with year if not this year).
-pub fn format_updated(days: Option<i64>, today_days: i64) -> String {
-    let Some(d) = days else { return String::new() };
-    if d >= today_days {
-        return "Updated today".into();
-    }
-    if d == today_days - 1 {
-        return "Updated yesterday".into();
-    }
-    let (this_y, _, _) = crate::posts::date_from_unix_days(today_days);
-    let (y, m, day) = crate::posts::date_from_unix_days(d);
-    let iso = format!("{y:04}-{m:02}-{day:02}");
-    match crate::drawer::format_date(&iso, this_y) {
-        Some(label) => format!("Updated {label}"),
-        None => String::new(),
     }
 }
 
@@ -822,7 +786,7 @@ fn pairing_is_serif(pairing: &str) -> bool {
 }
 
 /// Builds a `TilePreview` for `rec` by reading disk files directly.
-pub fn preview_of(rec: &SiteRecord, today_days: i64, catalog: Option<&Path>) -> TilePreview {
+pub fn preview_of(rec: &SiteRecord, catalog: Option<&Path>) -> TilePreview {
     let missing = !rec.path.join("rubric.md").is_file();
     if missing {
         return TilePreview {
@@ -838,7 +802,7 @@ pub fn preview_of(rec: &SiteRecord, today_days: i64, catalog: Option<&Path>) -> 
         };
     }
     let name = read_site_name(&rec.path);
-    let updated = format_updated(newest_change_days(&rec.path), today_days);
+    let updated = String::new();
     let head = newest_post_title(&rec.path).unwrap_or_else(|| name.clone());
     let (bg, ink, accent, serif) = read_theme_preview(&rec.path, catalog);
     TilePreview { path: rec.path.clone(), name, missing: false, updated, head, bg, ink, accent, serif }
@@ -846,12 +810,11 @@ pub fn preview_of(rec: &SiteRecord, today_days: i64, catalog: Option<&Path>) -> 
 
 /// Refreshes `s.sites.tiles` from `s.sites.list` (also refreshing names from disk).
 pub fn refresh_tiles(s: &mut State) {
-    let today_days = (now_secs() as i64).div_euclid(86_400);
     let catalog = repo_root().join("catalogs/universal");
     let cat_ref = catalog.is_dir().then_some(catalog.as_path());
     let mut tiles = Vec::with_capacity(s.sites.list.len());
     for rec in &mut s.sites.list {
-        let tile = preview_of(rec, today_days, cat_ref);
+        let tile = preview_of(rec, cat_ref);
         if !tile.missing && rec.name != tile.name {
             rec.name = tile.name.clone();
         }
@@ -940,7 +903,6 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     s.sites.hovered = None;
     s.sites.more_hover = None;
     s.sites.menu_tile = None;
-    s.sites.renaming = None;
     s.sites.sheet = None;
     s.sites.sheet_error = None;
     // Focus the currently open site's tile if present, else tile 0 (New site).
@@ -962,7 +924,6 @@ pub fn close(s: &mut State, tx: &mut Tx) {
     tx.color_motion(Spring::NONE);
     close_menu(s);
     s.sites.sheet = None;
-    s.sites.renaming = None;
     s.sites.open = false;
     tx.instant();
     if s.split > 0.0 {
@@ -1024,7 +985,6 @@ pub fn switch_to_site(s: &mut State, target_site: PathBuf, tx: &mut Tx) -> bool 
     crate::look::close_panels(s);
     close_menu(s);
     s.sites.sheet = None;
-    s.sites.renaming = None;
     s.sites.open = false;
     tx.instant();
     s.current_site = Some(target.clone());
@@ -1080,7 +1040,6 @@ pub fn new_site_folder(name: &str, parent: &Path, custom_dir: Option<&Path>) -> 
 /// Opens the New site sheet.
 pub fn open_new_site_sheet(s: &mut State, tx: &mut Tx) {
     close_menu(s);
-    s.sites.renaming = None;
     s.sites.sheet = Some(Sheet::NewSite {
         name: TextEdit::new(""),
         parent: s.sites.default_parent.clone(),
@@ -1096,7 +1055,6 @@ pub fn open_new_site_sheet(s: &mut State, tx: &mut Tx) {
 /// no XDG portal answers).
 pub fn open_folder_dialog(s: &mut State, tx: &mut Tx) {
     close_menu(s);
-    s.sites.renaming = None;
     let dir = s.sites.default_parent.clone();
     let opts = FileDialogOptions {
         title: "Open site folder".into(),
@@ -1292,7 +1250,6 @@ pub fn make_site_here(s: &mut State, tx: &mut Tx) {
 pub fn open_tile_menu(s: &mut State, idx: usize, tx: &mut Tx) {
     let Some(tile) = s.sites.tiles.get(idx).cloned() else { return };
     tx.color_motion(Spring::NONE);
-    s.sites.renaming = None;
     s.sites.sheet = None;
     s.sites.menu_tile = Some(idx);
 
@@ -1307,7 +1264,6 @@ pub fn open_tile_menu(s: &mut State, idx: usize, tx: &mut Tx) {
         ])
     } else {
         Panel::new(TILE_MENU, "Site", MENU_WIDTH, vec![
-            Row::Item(Item::new("rename", "Rename")),
             Row::Item(Item::new("show", "Show folder")),
             Row::Sep,
             Row::Item(Item::new("remove", "Remove from list")),
@@ -1339,15 +1295,6 @@ pub fn act(s: &mut State, taken: Taken, tx: &mut Tx) {
     };
     match taken {
         Taken::Chose(row) => match row.as_str() {
-            "rename" => {
-                close_menu(s);
-                let mut edit = TextEdit::new(tile.name.clone());
-                let len = edit.text.len();
-                edit.set_selection(0, len);
-                s.sites.rename_edit = edit;
-                s.sites.renaming = Some(idx);
-                tx.focus("sites-rename", false);
-            }
             "show" => {
                 close_menu(s);
                 show_folder(&tile.path);
@@ -1370,67 +1317,6 @@ pub fn act(s: &mut State, taken: Taken, tx: &mut Tx) {
         Taken::Closed | Taken::Passed => close_menu(s),
         _ => {}
     }
-}
-
-/// Commits in-place site rename for `s.sites.renaming`.
-pub fn commit_rename(s: &mut State, tx: &mut Tx) {
-    let Some(idx) = s.sites.renaming.take() else { return };
-    let new_name = crate::post::sanitize_single_line(&s.sites.rename_edit.text).trim().to_string();
-    tx.blur();
-    if new_name.is_empty() {
-        return;
-    }
-    let Some(tile) = s.sites.tiles.get(idx).cloned() else { return };
-    if let Err(e) = rename_site_on_disk(&tile.path, &new_name) {
-        eprintln!("rename site {} failed: {e}", tile.path.display());
-        return;
-    }
-    let cfg = s.sites.config_dir.clone();
-    if let Some(rec) = s.sites.list.iter_mut().find(|r| same_path(&r.path, &tile.path)) {
-        rec.name = new_name.clone();
-    }
-    let _ = save_list(cfg.as_deref(), &s.sites.list);
-    if s.current_site.as_ref().is_some_and(|cur| same_path(cur, &tile.path)) {
-        if let Some(sp) = &mut s.site_pages {
-            sp.site = new_name.clone();
-        }
-        // If home page `_index.md` is currently open, reload its updated title into state.
-        if s.path.file_name().and_then(|n| n.to_str()) == Some("_index.md") {
-            state::sync_from_disk(s, Some(tx));
-        }
-    }
-    refresh_tiles(s);
-}
-
-/// Cancels in-place site rename.
-pub fn cancel_rename(s: &mut State, tx: &mut Tx) {
-    if s.sites.renaming.take().is_some() {
-        tx.blur();
-    }
-}
-
-/// Key handler for the in-place site rename input.
-pub fn rename_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if crate::toolbar::shortcut(ev) == Some(crate::toolbar::Shortcut::CloseWindow) {
-        return crate::toolbar::key(s, ev, tx);
-    }
-    if ev.key == Key::Tab {
-        return true;
-    }
-    if !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt {
-        match ev.key {
-            Key::Enter => {
-                commit_rename(s, tx);
-                return true;
-            }
-            Key::Escape => {
-                cancel_rename(s, tx);
-                return true;
-            }
-            _ => {}
-        }
-    }
-    false
 }
 
 /// Key handler for inputs inside New site / ManualFolder sheets.
@@ -1460,15 +1346,13 @@ pub fn sheet_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
+
 /// Handles every key while the Sites screen is open.
 pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if !s.sites.open {
         return false;
     }
     tx.color_motion(Spring::NONE);
-    if s.sites.renaming.is_some() {
-        return rename_key(s, ev, tx);
-    }
     if s.sites.sheet.is_some() {
         return sheet_key(s, ev, tx);
     }
@@ -1558,12 +1442,11 @@ fn top_bar(s: &State) -> El {
                 s.sites.back_hover = on;
             })
             .on_press_tx(|s: &mut State, tx| close(s, tx))
+            .help("Back")
+            .help_keys(["Esc"])
+            .help_side(rune::Side::Right)
             .child(icon(&BACK_ICON, 12.0).color(p.ink2))
-            .child(text(name).font(fonts::ui(400.0)).color(p.ink))
-            .child(
-                row().px(5.0).py(2.0).radius(4.0).border(1.0, p.line)
-                    .child(text("Esc").font(fonts::key()).color(p.ink2)),
-            );
+            .child(text(name).font(fonts::ui(400.0)).color(p.ink));
         left_group = left_group.child(back);
     }
 
@@ -1572,22 +1455,7 @@ fn top_bar(s: &State) -> El {
 
     let mut right_group = row().key("sites-bar-right").gap(14.0).center_y().no_window_drag();
     if linux {
-        let close_bg = if s.toolbar_hover == Some(crate::toolbar::Hover::Close) { p.line } else { p.hover };
-        let close_btn = row().key("toolbar-close").w(24.0).h(24.0).radius(12.0).center()
-            .fill(close_bg)
-            .cursor(Cursor::Pointer)
-            .no_window_drag()
-            .preserve_focus_on_press(true)
-            .on_hover_change(|s: &mut State, on, tx| {
-                tx.color_motion(Spring::NONE);
-                if on {
-                    s.toolbar_hover = Some(crate::toolbar::Hover::Close);
-                } else if s.toolbar_hover == Some(crate::toolbar::Hover::Close) {
-                    s.toolbar_hover = None;
-                }
-            })
-            .on_press_tx(|_: &mut State, tx| tx.close_window())
-            .child(icon(&crate::toolbar::CLOSE_ICON, 10.0).color(p.ink));
+        let close_btn = row().gap(6.0).center_y().child(crate::toolbar::settings_gear(s)).child(crate::toolbar::close_button(s));
         right_group = right_group.child(close_btn);
     }
 
@@ -1691,7 +1559,7 @@ fn grid_body(s: &State, p: &Palette) -> El {
     let card_h = (tile_w * 10.0 / 16.0).round();
 
     let open_btn = row().key("sites-open-folder")
-        .h(28.0).px(10.0).radius(6.0).center()
+        .w(30.0).h(28.0).radius(6.0).center()
         .fill(if s.sites.open_btn_hover { p.hover } else { p.pane.alpha(0.0) })
         .cursor(Cursor::Pointer)
         .on_hover_change(|s: &mut State, on, tx| {
@@ -1699,7 +1567,11 @@ fn grid_body(s: &State, p: &Palette) -> El {
             s.sites.open_btn_hover = on;
         })
         .on_press_tx(|s: &mut State, tx| open_folder_dialog(s, tx))
-        .child(text("Open folder…").font(fonts::ui(400.0)).color(p.ink));
+        .role("button")
+        .label("Open folder")
+        .help("Open folder")
+        .help_side(rune::Side::Left)
+        .child(icon(&crate::settings::FOLDER_ICON, 15.0).color(p.ink));
 
     let top_actions = row().w_full().justify_end().child(open_btn);
 
@@ -1751,9 +1623,7 @@ fn new_site_tile(s: &State, p: &Palette, w: f32, card_h: f32) -> El {
     if selected {
         card = card.outline(2.0, 2.0, p.accent);
     }
-    col().w(w).gap(10.0)
-        .child(card)
-        .child(text("New site").font(fonts::ui(500.0)).color(p.ink))
+    col().w(w).gap(10.0).child(card.role("button").label("New site").help("New site"))
 }
 
 fn site_tile(s: &State, tile: &TilePreview, idx: usize, p: &Palette, w: f32, card_h: f32) -> El {
@@ -1762,7 +1632,6 @@ fn site_tile(s: &State, tile: &TilePreview, idx: usize, p: &Palette, w: f32, car
     let is_selected = s.sites.selected == slot;
     let is_hovered = s.sites.hovered == Some(slot);
     let has_menu = s.sites.menu_tile == Some(idx);
-    let is_renaming = s.sites.renaming == Some(idx);
 
     let head_font = if tile.serif {
         TextStyle { family: fonts::WRITING, ..TextStyle::new(16.0, 600.0).lh(19.0) }
@@ -1809,24 +1678,10 @@ fn site_tile(s: &State, tile: &TilePreview, idx: usize, p: &Palette, w: f32, car
     });
 
     let mut meta_left = col().grow(1.0).min_w(0.0).gap(2.0);
-    if is_renaming {
-        let input = text_input(&s.sites.rename_edit, fonts::ui(500.0))
-            .key("sites-rename")
-            .label("Rename site")
-            .w_full()
-            .color(p.ink)
-            .caret(p.accent, p.accent.alpha(0.25))
-            .on_edit(|s: &mut State| &mut s.sites.rename_edit)
-            .on_submit(|s: &mut State, tx| commit_rename(s, tx))
-            .on_input_key(rename_key);
-        meta_left = meta_left.child(
-            row().w_full().px(6.0).py(2.0).radius(6.0).fill(p.pane).border(1.5, p.accent).child(input),
-        );
-    } else {
-        meta_left = meta_left.child(
-            text(tile.name.clone()).font(fonts::ui(500.0)).color(p.ink).truncate().shrink(),
-        );
-    }
+    meta_left = meta_left.child(
+        text(tile.name.clone()).font(fonts::ui(500.0)).color(p.ink).truncate().shrink(),
+    );
+
     if !tile.updated.is_empty() {
         meta_left = meta_left.child(
             text(tile.updated.clone())
@@ -1838,7 +1693,7 @@ fn site_tile(s: &State, tile: &TilePreview, idx: usize, p: &Palette, w: f32, car
     }
 
     let mut meta = row().w_full().items_start().gap(8.0).child(meta_left);
-    if !is_renaming && (is_hovered || has_menu || tile.missing) {
+    if is_hovered || has_menu || tile.missing {
         let more_bg = if has_menu || s.sites.more_hover == Some(idx) { p.hover } else { p.pane.alpha(0.0) };
         let more = row().key(format!("sites-more-{idx}"))
             .w(24.0).h(24.0).radius(5.0).center()
@@ -2124,7 +1979,7 @@ mod tests {
     }
 
     #[test]
-    fn newest_change_and_missing_folder_and_theme_colors_read_without_server() {
+    fn a_tile_reads_its_site_and_theme_without_a_server_and_a_missing_folder_says_so() {
         let root = temp_dir("preview");
         let site = root.join("low-tide");
         std::fs::create_dir_all(site.join("pages/posts")).unwrap();
@@ -2133,28 +1988,21 @@ mod tests {
         std::fs::write(site.join("pages/_index.md"), "---\ntitle: \"Low Tide\"\n---\n").unwrap();
         std::fs::write(site.join("pages/posts/p1.md"), "---\ntitle: \"Three days\"\ndate: 2026-06-12\n---\n\nHi.\n").unwrap();
 
-        let days = newest_change_days(&site).expect("found mtime");
-        let today = format_updated(Some(days), days);
-        let yesterday = format_updated(Some(days - 1), days);
-        let older = format_updated(Some(20_586), 20_784); // 2026-05-13
-        assert!(today != yesterday && yesterday != older, "each age reads differently");
-        assert!(older.contains("13"), "an older change gives its day: {older}");
-
         let catalog = repo_root().join("catalogs/universal");
         let rec = SiteRecord { path: site.clone(), name: "Low Tide".into(), opened: 1 };
-        let tile = preview_of(&rec, days, Some(&catalog));
+        let tile = preview_of(&rec, Some(&catalog));
         assert!(!tile.missing);
         assert_eq!(tile.name, "Low Tide");
         assert_eq!(tile.head, "Three days");
-        assert_eq!(tile.updated, today, "the tile reads the site's newest change");
+        assert!(tile.updated.is_empty(), "a site that is there says nothing under its name");
         // Terminal theme has a dark background (< 0.25 luma).
         assert!(tile.bg.r < 0.25 && tile.bg.g < 0.25 && tile.bg.b < 0.25, "terminal palette bg: {:?}", tile.bg);
 
-        // Missing folder is marked missing.
+        // A missing folder is marked missing, and says so under its name.
         let gone = SiteRecord { path: root.join("deleted-site"), name: "Gone".into(), opened: 1 };
-        let gone_tile = preview_of(&gone, days, Some(&catalog));
+        let gone_tile = preview_of(&gone, Some(&catalog));
         assert!(gone_tile.missing);
-        assert_ne!(gone_tile.updated, tile.updated, "a missing folder gives no age");
+        assert!(!gone_tile.updated.is_empty());
 
         std::fs::remove_dir_all(&root).unwrap();
     }

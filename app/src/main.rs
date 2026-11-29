@@ -163,6 +163,9 @@ fn main() {
         app = app.window_options(rune::WindowOptions { borderless: true, ..Default::default() });
     }
 
+    // The main window, once made, for placing Settings over it.
+    let main_window = std::sync::Arc::new(std::sync::Mutex::new(None::<rune::WindowHandle>));
+
     // Settings secondary window (Ctrl+,): starts windowless (zero startup cost), takes keys
     // independently, closes by hiding without quitting the app, and exits with the main window.
     let settings_app = App::new(AppSpec::<rubric_app::settings::SettingsState> {
@@ -178,14 +181,18 @@ fn main() {
     })
     .windowless()
     .on_close(|s, _| s.on_closed());
+    // One size for every state, the minimum and the maximum the same: a tiling desktop floats a
+    // window that cannot change size. It opens centered over the main window (`on_open_settings`).
+    let settings_size = (rubric_app::settings::WINDOW_WIDTH, rubric_app::settings::WINDOW_HEIGHT);
     let settings_opts = rune::WindowOptions {
         borderless: cfg!(target_os = "linux"),
         resizable: false,
         visible: false,
-        min_size: Some((rubric_app::settings::WINDOW_WIDTH, 420.0)),
+        min_size: Some(settings_size),
+        max_size: Some(settings_size),
         ..Default::default()
     };
-    let (settings_handle, _settings_win) = app.window(
+    let (settings_handle, settings_win) = app.window(
         rune::WindowSpec::from_app("settings", settings_app).options(settings_opts),
     );
 
@@ -193,11 +200,18 @@ fn main() {
     {
         let open_h = settings_handle.clone();
         let sync_h = settings_handle.clone();
+        let main_win = main_window.clone();
+        let settings_win = settings_win.clone();
         app.handle().update(move |s, _| {
             let oh = open_h.clone();
+            let main_win = main_win.clone();
+            let settings_win = settings_win.clone();
             s.on_open_settings = Some(Box::new(move |s: &State| {
                 let snap = state::settings_snapshot(s);
                 oh.update(move |st, tx| { st.apply_snapshot(snap, tx); st.reveal_model(tx); });
+                if let Some(pl) = main_win.lock().ok().and_then(|w| w.as_ref().and_then(rune::WindowHandle::placement)) {
+                    settings_win.set_position(rubric_app::settings::centered_over(pl.content_position, pl.content_size, pl.scale));
+                }
                 oh.open();
             }));
             let sh = sync_h.clone();
@@ -331,6 +345,9 @@ fn main() {
         }
     })
     .on_window(move |window| {
+        if let Ok(mut w) = main_window.lock() {
+            *w = Some(window.clone());
+        }
         // RUBRIC_NO_PAGE=1 leaves the page pane empty: to compare typing without the web view.
         if std::env::var_os("RUBRIC_NO_PAGE").is_some() {
             return;
