@@ -2,7 +2,31 @@
 
 Written 2026-11-26 as the handover to the session that plans the shell; that session reviewed the round the same day and wrote the plan below for the part that does not wait on the designer. Part 2 (making and changing posts, Sites) is planned once the designer's next round is back.
 
-## Where things stand (2026-11-26)
+## Where things stand (2026-11-29): start here
+
+This file is long because it is the shell's whole record. A new planning and reviewing session reads this section, "How the work is done", "Rules for every sitting" with Part 2's changes to them, and then only the sections named here.
+
+**Built and committed on branch `shell-3`** (last commit `43f7619`, not merged to `main`): sitting 10, sitting 11 whole (Lucide icons, tips, the date picker, the stepper's end, the Draft strip), the server stopping when the app closes, nothing fading, a press outside closing what is open, the fixes from David's notes on section U (any reasonable date, ink instead of the accent, `Keep` and `Remove` in the key's row), and the page holding still when a post's details change (`src/server/hold.ts`, `rubric-live.js`). David passed sections U and V by hand on 2026-11-29.
+
+**Being built now:** sitting 12, the drafter control ("The fourth round, reviewed, and sitting 12: the drafter"). The next thing a reviewing session receives is the builder's report on it. The tool marks are in `app/marks/` (one flat shape a tool, `currentColor`; `SOURCES.md` beside them).
+
+**Left in the shell, in order:**
+
+1. Sitting 12, above.
+2. **The page view**: the page pulled back and moved about as a canvas, and a left click on a word or part in the page moving the writing there ("A behavior wanted, not yet planned"). Not planned. The plan starts with a check, headless, of whether the page scales cleanly below 50%.
+3. **The polish pass**: every "For the polish pass" section of this file, David's nits in the notes of `testing/TESTING.md` from section N on, less bold everywhere (16 places at weight 500 or more), the scroll bar's fade, hover one frame late, the drawer closing unlike the other menus on a press in the page, a right-click on another line while a menu is open, and `test/nvim.test.ts` moved to a slow suite so `bun test` is under 30 s (it is 50 s).
+
+**After the shell** (David, 2026-11-29; this replaces the order in `plan.md`, step 9, from its point 3 on): a one-page roadmap is written first; then the theme picker ([app-theme.md](app-theme.md): the brief and the designer's round are done, the build plan is not written, and it starts with the server's sample page for a site with nothing written and a pass over the themes' names); real by default (the app starts the real server unless told to use the stand-in; a paid live session, asked first); Publish (build to a folder; no host); the Parts screen; the app running without the repo (the Bun server as one compiled file, the package); the Mac. The theme builder is its own slice, later. A Rust rewrite of the server and a small local model in Jev's place were discussed and are later still.
+
+**Open, David's to decide:** a sentence on every row of the theme picker or only the highlighted one; whether the accent stays on a form's `Save` and `Create`; whether a right-click is an exception to "a press outside only closes"; the Draft strip's icon and the Sites icon (the polish section at this file's end has the suggestions); whether Neovim's plugin is dropped (recommended: not yet).
+
+**Not seen by anyone:** Neovim's preview at length with the cursor hold (David ran V8 to V10 once); a day-first locale for typed dates; HiDPI; the Mac build; rows O14 (Settings floating on Hyprland), S12 and Q3 to Q5 of `testing/TESTING.md`.
+
+**The design:** the artifact in memory (`rubric-app-design-source`), last pulled at version `1795974065-404a` into `reference/rubric-design/` (ignored by git). `bun reference/rubric-design/render.ts <design folder> <out folder> <label regex>` draws the Overview's cards headless; pictures of each round are in `shots-round3c/`, `shots-round4b/` (the drafter) and `shots-theme/`.
+
+**Mistakes of the reviewing session worth not repeating:** passing hand-drawn icons that read as something else; planning a step that a commit had already built (check `git log` before writing a prompt); naming a cause from a recording without checking what was pressed (the "autosave" jump was a second press); raising a bug on thin evidence.
+
+## Where things stood (2026-11-26)
 
 - `main` has slices 1 to 3 and the move to the newer Rune (PRs #9, #12, #13). Slice 4 ([app-slice-4.md](app-slice-4.md)) is committed on branch `slice-4` (`2f224af`) and not merged.
 - David ran all of section E of `testing/TESTING.md`. Everything passed but E15: the failed bar was drawn one line above its `::: new:` line (`reference/screenshots/failed-bar-misplaced.png`). **Not reproduced.** `a_draft_edge_stays_on_its_line_through_edits_around_it` in `app/tests/headless.rs` (uncommitted) tries Return and typing under the line, a long word on the line split off with Return, edits on the line above, and the same in a long post that scrolls: all pass. One lead, unconfirmed: `state::sync_draft_boxes` asks for a line's box when a key is handled, before the text is laid out again, and asks again only when the writing's size changes. David will say how he got there when it happens again (`RUBRIC_APP_TRACE=app/target/trace.log` records the keys). Do not change the code before it is reproduced.
@@ -15,8 +39,8 @@ Written 2026-11-26 as the handover to the session that plans the shell; that ses
 David decides and tests by hand in his own window. A planning session writes a plan that stands alone in `docs/`; a builder builds it in sittings and never commits; the planning session reviews the diff and David's notes.
 
 - **Planner and reviewer:** the Fable session for work that needs judgment (a slice's plan, a design round, a move of Rune). For simpler work an Opus session plans and reviews.
-- **Builder:** Neon (Gemini, in Google's Antigravity), or an Opus session. The prompt for a builder says to read `CLAUDE.md` first, then the plan, and to report what it built, what it could not check, any row or test that did not pass, and a one-sentence commit message.
-- **Review:** read the diff against the plan, run `cargo test` and `cargo test -- --ignored` in `app/` and the typing measure (`cargo run --release --features bench --bin typing -- --server`), check nothing is left running, and check the builder's summary against the record (one said "everything passed" when two rows had not).
+- **Builder:** an Opus session since Part 2 (Neon, Gemini in Google's Antigravity, built Part 1). The prompt for a builder says to read `CLAUDE.md` first, then the plan, and to report what it built, what it could not check, any row or test that did not pass, and a one-sentence commit message.
+- **Review:** read the diff against the plan, run `cargo test` and `cargo test -- --ignored` in `app/`, `bun test` and `bun run typecheck` when a file under `src/`, `test/` or `catalogs/` changed, and the typing measure (`cargo run --release --features bench --bin typing -- --server`), check nothing is left running, and check the builder's summary against the record (one said "everything passed" when two rows had not).
 - **Rows for David:** a section of `testing/TESTING.md`, one action a row, what to do on the left and what to expect on the right. He writes notes at the bottom of that file.
 - No session opens a window on David's display, calls Jev, or runs a real draft.
 
