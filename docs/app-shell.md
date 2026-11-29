@@ -667,3 +667,13 @@ The designer's answer is version `1795971873-bef2` (pictures in `reference/rubri
 **Not in this sitting.** New tools on the server; installing a tool from the app; the theme picker.
 
 **Stop and report** if the server cannot say a model's steps before the model is chosen, or if the chooser cannot be one element in both windows.
+
+### After sitting 11: David's notes on section U (2026-11-29)
+
+Small fixes, one run, before or after sitting 12. Sitting 11's other rows passed.
+
+1. **Removing the Jev key.** The confirm step is two buttons, `Keep` and `Remove`, at the row's right, and no sentence (`Parts stop being suggested` goes). Regular weight.
+2. **The chosen day** in the Date field's month is filled in ink with the pane's color for its numeral, regular weight, not the accent. The check after the chosen tool, model and open site is ink too. The accent stays on the caret, a draft's state and the one button a form's Return presses (`Save`, `Create`); David may take that last one away.
+3. **The Date field reads any reasonable date.** A writer types a date as they would anywhere, and `06/20/26` failed. `post::parse_date` takes, in any order that can be told apart: a two-digit year (`26` is 2026; always 20xx), `/`, `.` or `-` between numbers, a month's name or short name with or without a comma or year (no year means this year), `today`, `tomorrow`, `yesterday`. Two numbers that could each be the month (`06/07/26`) follow the system's order, read from `LC_TIME` as the week's first day already is (`nl_langinfo` `D_FMT`; month first where it cannot be read); when only one order is a date (`20/06/26`), that order. What was read still shows at the field's right as it is typed, which is how a writer sees a wrong guess before Return. No date crate unless it is smaller than the function; unit tests, one a form, under 100 ms.
+4. **The page jumps when Draft is pressed.** Reproduce first on Xvfb and say what moves. Suspected, not checked: the switch edits the front matter, the server redraws, and the page scrolls to the caret's line (`rubric-live.js`, a smooth scroll) while its height changes by the strip's 28 points. Wanted: a change to the front matter alone never scrolls the page, and the page's top stays where it was when the strip comes or goes. If the fix is in `rubric-live.js` it changes what Neovim's preview does too; say so.
+5. **Bold.** For the polish pass, not this run: every text at weight 500 or more in the app (16 places) is listed and each goes to regular unless it marks the one current item in a list.
