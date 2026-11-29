@@ -440,3 +440,26 @@ Every step has a test that fails without it. Line numbers are HEAD's (`39a16d6`)
 **Not in this sitting.** The page's view and zoom (its own slice, David's L notes); where Settings and a site's settings are reached from, and a draft's mark on the page (questions for the designer, David's I and M notes); `renameat2` for the name checks; the `catalogs/blog` and `catalogs/slice` covers.
 
 **Stop and report** when a step cannot be done as written, when a test passes without the fix it is for, or when `rubric/leave` cannot be made to stop Hugo within a second.
+
+## The third round: the brief, as sent (2026-11-28)
+
+From David's notes on sections I to M of `testing/TESTING.md`, after part 2 was built. Sitting 9 does not wait for it.
+
+Change the screens below in RubricWindow, list new ones in the Overview under the group "Shell", and extend the Menus table with any new keys (Mac and Linux). Keep every token, font, spacing and motion rule. Reuse the panel rows for any menu. Design states, not single frames.
+
+Across the whole app, for this round and every screen already drawn:
+
+- **An icon where an icon says it.** Wherever what a control does can be read from an icon, it is an icon, with no word beside it. Go through every screen and say which words go.
+- **Fewer words everywhere.** Every label, row, title and sentence is cut to the least that is understood. A word that repeats what the screen already shows goes.
+- **Tips carry the keys.** A control's key is in its tip, beside its name, not printed in the row or the bar. Say where a key still has to be seen without hovering (a menu's rows), and why.
+
+1. **The page's view.** Zooming out is pulling back from the page, as Figma or Mural do, not shrinking its type: the page keeps its real layout and the writer sees more of it, on the ground. Design the steps or the continuous zoom, what Fit is and whether it is where the page starts, the phone's width beside the desktop's, and how the pointer and the keys move it. What the writer sees in the app must be what the browser shows at that width. States: at 100, pulled back, a long post, a short one, phone, in both panes and in page only.
+2. **Settings, reached by a button.** A button for Settings somewhere it makes sense, seen without knowing a key; Ctrl+, stays. Say where, in both windows (Mac and Linux), and when the drawer is closed.
+3. **A site's settings.** Not a lone row at the drawer's foot. Draw the whole foot as it will be once Theme, Parts and Publish exist, and where a site's name and address are set from: the foot, the site's name at the drawer's top, or its tile's menu in Sites. Name and address are a form with Save and Cancel; nothing is written while typing.
+4. **A post's date.** The writer must not need to know a format. A picker, or a field that reads what is typed (`12 June`, `6/12/2026`), or both. States: empty, a date, text that cannot be read, a date in another year.
+5. **Draft.** The rendered page says a post is a draft, more than the quiet line under the title does. Draw it on the page in the app (it is never on the published site), and in the drawer's row.
+6. **The drawer's open post.** No bar or hairline beside it. Another way to mark the open one, apart from the keys' row.
+7. **A control at its end.** A stepper's `+` at the last step reads as there and unavailable, not as gone.
+8. **The Draft row.** The row that starts a draft names what drafts it (`Draft (the stub)` in the test build, the model's name otherwise). Say what the row shows, in the fewest words, and where the tool, model and effort are seen when wanted.
+
+Rules: text states the action or the fact, never addresses the writer; a warning is a title, one sentence and one fix that starts with a verb; no number the writer does not act on; very few animations, nothing loops, no glow, only the motion table's movements unless another is argued for; not a code editor; every screen in Paper, and the page's view, the drawer and Settings in Ink too. Not in the round: Parts, the theme picker and builder, and what Publish does once pressed. At the end, the decisions David might overrule and what could not be settled.
