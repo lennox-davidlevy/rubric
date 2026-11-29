@@ -383,6 +383,12 @@ test("rubric/leave from the last editor stops the site's process and its Hugo at
   await leaveSite(e);
   expect(await until(() => !alive(pid) && !alive(hugoPid), 1000)).toBe(true);
   console.log(`rubric/leave: process and Hugo gone in ${Date.now() - t0} ms`);
+  // The site's log ends with the stop: when, and with no editor attached.
+  const lines = readFileSync(join(root, ".rubric/logs/site.log"), "utf8").trim().split("\n");
+  const stopped = /^rubric: stopped at (.+), (\d+) editors$/.exec(lines.at(-1)!);
+  expect(stopped).not.toBeNull();
+  expect(Math.abs(Date.parse(stopped![1]!.replace(" ", "T").replace(/ ([+-]\d\d)(\d\d)$/, "$1:$2")) - t0)).toBeLessThan(5000);
+  expect(Number(stopped![2])).toBe(0);
 }, 20_000);
 
 test("rubric/leave while another editor is connected leaves the site's process running", async () => {
@@ -476,4 +482,30 @@ test("editors whose connections die uncleanly leave a process that stops by itse
 
   expect(await until(() => !alive(pid) && !alive(hugoPid), 5000)).toBe(true);
   expect(existsSync(socketPath(root, env))).toBe(false);
+}, 20_000);
+
+test("a notice to every editor still reaches the rest when one's connection has just closed", async () => {
+  const root = join(tmp, "just-closed");
+  newSite(root);
+  const hugo = pidHugo("just-closed");
+  const extra = { RUBRIC_HUGO: hugo.path, RUBRIC_IDLE_MS: "60000" };
+  // First in the server's list of editors, so a send to it comes first.
+  const gone = await editor(root, ["--stub"], extra);
+  const pid = readServing(root)!.pid!;
+  pids.push(pid);
+  expect(await until(() => hugoPids(hugo.pids).length === 1)).toBe(true);
+  const [hugoPid] = hugoPids(hugo.pids);
+  const kept = await onSocket(root);
+  const serving: { url?: string; problem?: string }[] = [];
+  kept.conn.onNotification("rubric/serving", (p: { url?: string; problem?: string }) => void serving.push(p));
+  // The first editor's connection closes; inside the server's wait before it counts it gone,
+  // Hugo stops, which every editor is told.
+  gone.proc.kill("SIGKILL");
+  await Bun.sleep(30);
+  process.kill(hugoPid!, "SIGKILL");
+  expect(await until(() => serving.some((s) => s.problem !== undefined && s.url === undefined), 2000)).toBe(true);
+  expect(alive(pid)).toBe(true);
+  kept.sock.destroy();
+  process.kill(pid, "SIGTERM");
+  expect(await until(() => !alive(pid))).toBe(true);
 }, 20_000);

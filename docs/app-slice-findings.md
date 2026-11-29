@@ -1051,3 +1051,50 @@ The release app ran on private Xvfb displays (1400×900 points at `WINIT_X11_SCA
 - **Found and fixed:** the stepper icon's tip, asked for at its left, flipped right over the `100%`; it is under the icon now.
 - **The review's findings, fixed:** Settings' icon buttons returned their tip's wrapper, so each press handler, and the typing eye's 28-point height, landed on the wrapper: the eye sat 26 points tall at the top of its row and the labeled button had no press of its own. Each is now built whole, press included, then wrapped (`icon_button`, `typing_eye`); a test checks the eye's height and press, and the eye beside a key being typed was seen on Xvfb level with the field, Cancel and Save. The View button was wrapped only while View was closed, so opening it moved the button under a new parent; it is always wrapped now, and its tip is not drawn while View is open (`toolbar::tip_shown`). Left as they are, for David: the `✓` and `›` marks on menu rows, and no headless test of the cap's center line (it was measured in pictures).
 - **Still unseen:** the eye and the bin beside a key the app keeps (the stub's process reads the repo's environment, so Settings shows `Set outside the app` with the pencil only; the eye beside a key being typed was seen); the Stop icon while drafting and Keep after a draft (no draft was run); Reload (a post changed on disk); a tip reached by the keyboard (`.help` showed none on focus either); a real HiDPI display and Hyprland; macOS.
+
+### Before sitting 11: the server after the app closes (2026-11-29)
+
+**What reproduced.** Nothing kept a server running past its idle wait.
+- `test/site-process.test.ts` ("editors whose connections die uncleanly…") passed on unchanged code. It covers:
+  - a socket destroyed mid-session;
+  - one destroyed while the server sent it notes for 38 quick changes;
+  - the starting bridge killed with SIGKILL.
+- The release app on Xvfb, closed with Ctrl+W, SIGTERM or SIGKILL, closed after opening Settings, or started again inside the wait and closed: its server stopped after the idle wait every time.
+- Only the app and its bridge hold the bridge's pipes.
+- The site log never said when a process stopped, so it couldn't show which one lived an hour. The cause of the hour-long server is not known.
+
+Two things were found and fixed:
+- **For 100 ms after an editor's socket closed, a notice to every editor threw.** The server still counted that editor in those 100 ms, so its send threw (`Connection is closed`) and the editors after it missed the notice. Now an editor whose stream has ended is skipped, and a send that throws never stops the rest (`sendTo` in `src/server/main.ts`). The count and the idle timer are unchanged. The test ("a notice to every editor still reaches the rest…") failed 3 of 3 before the fix.
+- **Closing the app said nothing to the server.** The server waited its idle minute, and an app started again inside it joined the old server, with that server's environment.
+
+**Built.**
+- **The site log** (`.rubric/logs/site.log`) has a line, each with the local time and how many editors are attached, when:
+  - the process starts, with its pid;
+  - an editor attaches;
+  - an editor leaves (marked when it said `rubric/leave`);
+  - the process stops.
+  A test reads the stop line.
+- **`shut` says `rubric/leave`** after the last save and `didClose`, before `shutdown` and `exit`. Every way the window closes runs `shut`: the close button, Ctrl+W and the window manager's close all reach Rune's `on_close`.
+- **The app quits on SIGTERM, SIGINT and SIGHUP** as its close button does. Before, it handled no signal and died without saving or leaving. The handler only writes a byte to a pipe, and a thread waiting on it calls `AppHandle::quit`. The first signal resets the handler, so a second one ends the app at once. The bridge runs in a process group of its own, so Ctrl+C in the app's terminal reaches only the app, which leaves before closing the bridge. The review found this: in the terminal's group, the bridge died before the leave could be sent.
+- **Settings' Jev key row** has no Change pencil while the server's key comes from the environment: a key saved there would not be the one in use.
+
+**Measured, on Xvfb** (release build, a temp copy of `sites/app-slice`, a 60 s idle wait, so only the leave could stop it in time). From the close to the server and Hugo being gone:
+
+| How the app closed | ms |
+|---|---|
+| Ctrl+W | 28 |
+| close button | 105 |
+| window manager's close (`WM_DELETE_WINDOW` sent directly by a small Xlib program; Xvfb has no window manager) | 23 |
+| SIGTERM | 22 |
+| SIGINT | 22 |
+| SIGHUP | 22 |
+| SIGINT to the app's whole process group, as Ctrl+C sends it | 45 |
+
+A word typed and followed at once by SIGTERM was in the file. The ignored test `closing_the_app_stops_its_sites_process_and_hugo_unless_another_editor_is_on_it` checks the 1 s, and that a second editor keeps the process.
+
+**Not seen.**
+- The hour-long server's cause.
+- Hyprland's own close and a session logout (rows Q3 and Q4 in `testing/TESTING.md`).
+- Neovim beside the app (Q5).
+- The `Connection is disposed` line still logged as an editor leaves. It comes from a request answered after its editor left, and does no harm.
+- The Mac build of the signal handler (`libc::pipe`, `sigaction`), which was not compiled here.

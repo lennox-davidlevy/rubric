@@ -100,6 +100,61 @@ fn spawn_site_server(handle: rune::AppHandle<State>, repo: PathBuf, site: PathBu
     });
 }
 
+/// SIGTERM, SIGINT and SIGHUP (`kill`, Ctrl+C in the terminal, the session ending) quit the app
+/// as its close button does: the writing saves and the site's process hears the app leave. The
+/// handler only writes a byte to a pipe; a thread of its own waits on it and asks the app to quit.
+/// A second signal ends the app at once.
+fn quit_on_signals(handle: rune::AppHandle<State>) {
+    use std::sync::atomic::{AtomicI32, Ordering};
+    static PIPE: AtomicI32 = AtomicI32::new(-1);
+    extern "C" fn on_signal(_: libc::c_int) {
+        let fd = PIPE.load(Ordering::Relaxed);
+        if fd >= 0 {
+            // SAFETY: write(2) is async-signal-safe; the byte is a constant. errno is kept for
+            // the interrupted thread.
+            unsafe {
+                #[cfg(target_os = "linux")]
+                let errno = libc::__errno_location();
+                #[cfg(target_os = "macos")]
+                let errno = libc::__error();
+                let saved = *errno;
+                libc::write(fd, [1u8].as_ptr().cast(), 1);
+                *errno = saved;
+            }
+        }
+    }
+    let mut fds = [0 as libc::c_int; 2];
+    // SAFETY: plain libc calls on a pipe this function owns, before any signal can use it.
+    unsafe {
+        if libc::pipe(fds.as_mut_ptr()) != 0 {
+            return;
+        }
+        for fd in fds {
+            libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+        }
+        // A full pipe never blocks the handler.
+        libc::fcntl(fds[1], libc::F_SETFL, libc::fcntl(fds[1], libc::F_GETFL) | libc::O_NONBLOCK);
+        PIPE.store(fds[1], Ordering::Relaxed);
+        let mut act: libc::sigaction = std::mem::zeroed();
+        act.sa_sigaction = on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
+        // The handler is reset by its first signal, so a second one ends the app.
+        act.sa_flags = libc::SA_RESTART | libc::SA_RESETHAND;
+        libc::sigemptyset(&mut act.sa_mask);
+        for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+            libc::sigaction(sig, &act, std::ptr::null_mut());
+        }
+    }
+    let read = fds[0];
+    let _ = std::thread::Builder::new().name("signals".into()).spawn(move || {
+        let mut b = [0u8; 1];
+        // SAFETY: a blocking read of one byte from the pipe's read end, owned by this thread.
+        let n = unsafe { libc::read(read, b.as_mut_ptr().cast(), 1) };
+        if n == 1 {
+            handle.quit();
+        }
+    });
+}
+
 fn main() {
     let begun = std::time::Instant::now();
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -282,6 +337,8 @@ fn main() {
             }));
         });
     }
+
+    quit_on_signals(app.handle());
 
     // The server, from a thread of its own, so the first frame never waits on it.
     match site {

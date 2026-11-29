@@ -73,11 +73,22 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
 
   // The editors attached, each with the pages it has open. A page open in
   // two is the site's until both close it; the last change wins.
-  interface Client { connection: Connection; open: Set<string>; leaving: boolean }
+  // `closed`: its stream ended; it is still counted until it leaves, a moment later.
+  interface Client { connection: Connection; open: Set<string>; leaving: boolean; closed: boolean }
   const clients = new Set<Client>();
   const opens = new Map<string, number>();
-  const toAll = (send: (c: Connection) => void) => { for (const c of clients) send(c.connection); };
-  const toOpen = (f: string, send: (c: Connection) => void) => { for (const c of clients) if (c.open.has(f)) send(c.connection); };
+  // A send to a closed connection throws at once: that editor is skipped, and one that fails
+  // anyway never keeps the editors after it from hearing.
+  const sendTo = (c: Client, send: (c: Connection) => void) => {
+    if (c.closed) return;
+    try {
+      send(c.connection);
+    } catch {
+      // Closed between the check and the send.
+    }
+  };
+  const toAll = (send: (c: Connection) => void) => { for (const c of clients) sendTo(c, send); };
+  const toOpen = (f: string, send: (c: Connection) => void) => { for (const c of clients) if (c.open.has(f)) sendTo(c, send); };
   const closeFile = (f: string) => {
     const left = (opens.get(f) ?? 1) - 1;
     if (left > 0) {
@@ -189,7 +200,7 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
         exit: () => leave(),
       }, ProposedFeatures.all);
       const documents = new TextDocuments(TextDocument);
-      const me: Client = { connection, open: new Set(), leaving: false };
+      const me: Client = { connection, open: new Set(), leaving: false, closed: false };
       clients.add(me);
       const leave = () => {
         if (left) return;
@@ -203,6 +214,7 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       // The stream can end before the messages read from it are handled (an editor sends
       // `rubric/leave` and `exit` and closes at once): those go first, so the leave is seen.
       const ended = () => {
+        me.closed = true;
         if (!left) setTimeout(leave, 100);
       };
       input.on("close", ended);

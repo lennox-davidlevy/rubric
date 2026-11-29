@@ -2846,6 +2846,26 @@ fn a_failed_save_shows_status_overrides_new_line_and_retry_clears_both() {
 }
 
 #[test]
+fn closing_says_rubric_leave_after_the_last_save_and_before_the_connection_ends() {
+    let (mut rt, dir, path) = temp_runtime("close-leave", "# Walk\n\nBefore", 14);
+    let (client, sent) = rubric_app::lsp::Client::recording();
+    rubric_app::state::connected(&mut rt.state, client);
+    while sent.try_recv().is_ok() {}
+    rt.ime(Ime::Commit(" after".into()));
+    rt.frame(1.0 / 60.0);
+    while sent.try_recv().is_ok() {}
+    rubric_app::state::shut(&mut rt.state);
+    // Saved before the leave is said: the recorder has no clock, so the file is checked first.
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "# Walk\n\nBefore after");
+    let methods: Vec<String> = sent.try_iter().filter_map(|m| m["method"].as_str().map(str::to_string)).collect();
+    let at = |m: &str| methods.iter().position(|x| x == m).unwrap_or_else(|| panic!("{m} sent: {methods:?}"));
+    assert!(at("textDocument/didClose") < at("rubric/leave"));
+    assert!(at("rubric/leave") < at("shutdown"));
+    assert!(at("rubric/leave") < at("exit"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn closing_saves_unsaved_writing_and_folder_startup_opens_newest_post_or_home() {
     let (mut rt, dir, path) = temp_runtime("close", "# Walk\n\nBefore", 14);
     rt.ime(Ime::Commit(" after".into()));
@@ -5255,12 +5275,14 @@ fn settings_jev_key_file_mode_600_mask_show_change_remove_and_env_fallback() {
     use rubric_app::settings;
     let dir = config("s8-jev-key");
 
-    // 1. With env key and no file: Change… alone (no Show / Remove…).
+    // 1. With env key and no file: no control (the environment's key is the one in use).
     let mut rt = settings_runtime(&dir, true);
-    assert!(rt.find("settings-jev-change").is_some());
+    assert!(rt.find("settings-jev-change").is_none());
     assert!(rt.find("settings-jev-show").is_none());
     assert!(rt.find("settings-jev-remove").is_none());
     assert!(!settings::jev_key_path(&dir).exists());
+    rt.update(|s, _| s.env_key = false);
+    rt.frame(1.0 / 60.0);
 
     // 2. Show on a typed key that is not saved yet writes nothing; Cancel leaves no file.
     click_settings(&mut rt, "settings-jev-change");
@@ -6010,11 +6032,16 @@ fn the_key_row_follows_where_the_servers_key_comes_from_and_the_typed_key_is_hid
     });
     rt.frame(1.0 / 60.0);
     assert!(rt.find("settings-jev-remove").is_none(), "no file key shown as in use");
+    assert!(rt.find("settings-jev-change").is_none(), "no Change while the environment's key is in use");
+    // No key anywhere: Change, to set one.
+    rt.update(|s, _| s.key_source = Some("none".into()));
+    rt.frame(1.0 / 60.0);
     assert!(rt.find("settings-jev-change").is_some());
-    // From the file: its row, with Remove.
+    // From the file: its row, with Change and Remove.
     rt.update(|s, _| s.key_source = Some("file".into()));
     rt.frame(1.0 / 60.0);
     assert!(rt.find("settings-jev-remove").is_some());
+    assert!(rt.find("settings-jev-change").is_some());
 
     // The typed key is hidden until Show.
     click_settings(&mut rt, "settings-jev-change");

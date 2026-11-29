@@ -812,3 +812,79 @@ impl Drop for Cleanup {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+
+/// The site's process id from its `serve.json`, once written.
+fn site_pid(site: &Path) -> u32 {
+    let serve = site.join(".rubric/serve.json");
+    let mut pid = None;
+    wait_for("serve.json with a pid", || {
+        pid = std::fs::read_to_string(&serve).ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|v| v["pid"].as_u64());
+        pid.is_some()
+    });
+    pid.unwrap() as u32
+}
+
+/// The app with its post open on a real client to `site`, as at start.
+fn app_on(site: &Path) -> (rubric_app::state::State, u32) {
+    let (tx, rx) = mpsc::channel::<Incoming>();
+    let client = Client::start(&repo(), site, true, move |m| {
+        let _ = tx.send(m);
+    })
+    .expect("the server starts");
+    let bridge = client.pid().unwrap();
+    let mut s = rubric_app::state::State::open_folder(site.to_path_buf());
+    rubric_app::state::connected(&mut s, client);
+    let req = s.pages_req.expect("connected asks rubric/pages");
+    let answer = next(&rx, "rubric/pages", |m| match m {
+        Incoming::Response { id, .. } if *id == req => Some(m.clone()),
+        _ => None,
+    });
+    assert!(rubric_app::state::incoming(&mut s, answer));
+    assert!(!s.waiting_for_page, "a post is open");
+    (s, bridge)
+}
+
+#[test]
+#[ignore = "starts Bun, a site process and Hugo"]
+fn closing_the_app_stops_its_sites_process_and_hugo_unless_another_editor_is_on_it() {
+    let root = std::env::temp_dir().join(format!("rubric-app-close-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let alone = root.join("alone");
+    let shared = root.join("shared");
+    for site in [&alone, &shared] {
+        std::fs::create_dir_all(site).unwrap();
+        copy_site(site);
+    }
+    let _c1 = Cleanup(alone.clone());
+    let _c2 = Cleanup(shared.clone());
+
+    // The app alone on its site: closing it stops the site's process and Hugo within a second.
+    let (mut s, bridge) = app_on(&alone);
+    let pid = site_pid(&alone);
+    wait_for("Hugo", || hugo_pid(&alone).is_some());
+    let hugo = hugo_pid(&alone).unwrap();
+    let t0 = Instant::now();
+    rubric_app::state::shut(&mut s);
+    while (alive(pid) || alive(hugo) || alive(bridge)) && t0.elapsed() < Duration::from_secs(1) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!alive(pid) && !alive(hugo) && !alive(bridge), "the process, Hugo and the bridge are gone within 1 s");
+    eprintln!("closing the app: process and Hugo gone in {:?}", t0.elapsed());
+
+    // Another editor on the site (Neovim, say) keeps it running after the app closes.
+    let other = Client::start(&repo(), &shared, true, |_| {}).expect("the server starts");
+    let pid = site_pid(&shared);
+    wait_for("Hugo", || hugo_pid(&shared).is_some());
+    let hugo = hugo_pid(&shared).unwrap();
+    let (mut s, _) = app_on(&shared);
+    rubric_app::state::shut(&mut s);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(alive(pid) && alive(hugo), "the other editor keeps the process and Hugo");
+    // That editor leaving as the app does stops them.
+    other.notify("rubric/leave", serde_json::Value::Null);
+    other.stop();
+    wait_for("the shared site's process and Hugo to stop", || !alive(pid) && !alive(hugo));
+    let _ = std::fs::remove_dir_all(&root);
+}

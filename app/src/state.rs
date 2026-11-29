@@ -1877,6 +1877,9 @@ pub fn shut(s: &mut State) {
         if !s.waiting_for_page && !s.uri.is_empty() {
             c.notify("textDocument/didClose", json!({ "textDocument": { "uri": s.uri } }));
         }
+        // After the last save: the app is done with the site, so a process it started stops now
+        // when no other editor is on it, Hugo with it, instead of after the idle wait.
+        c.notify("rubric/leave", serde_json::Value::Null);
         c.stop();
     }
     if let Some(page) = s.page.take() {

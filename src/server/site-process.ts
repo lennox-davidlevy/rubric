@@ -288,6 +288,7 @@ export async function runSite(root: string, opts: SiteOptions): Promise<RunningS
     // started meanwhile has written its own, which stays.
     const { pid: _pid, socket: _socket, stub: _stub, ...kept } = serving;
     if (readServing(root)?.pid === process.pid) await writeWhole(join(root, SERVE_FILE), JSON.stringify(kept, null, 2) + "\n").catch(() => {});
+    note("stopped");
     finish();
   };
 
@@ -305,9 +306,15 @@ export async function runSite(root: string, opts: SiteOptions): Promise<RunningS
   // holding its port.
   process.on("unhandledRejection", (err) => say(`rubric: ${(err as Error)?.stack ?? String(err)}`));
 
+  // The site's log says when the process started and stopped, and each editor coming and going,
+  // with how many are attached: enough to tell what kept a process running.
+  const note = (what: string) => say(`rubric: ${what} at ${stamp()}, ${server.clients()} editors`);
   accept = (sock) => {
     clearTimeout(idle);
-    void server.attach(sock, sock).then((leaving) => {
+    const left = server.attach(sock, sock);
+    note("editor attached");
+    void left.then((leaving) => {
+      note(leaving ? "editor left (rubric/leave)" : "editor left");
       sock.destroy();
       // The last editor said it is done with the site (`rubric/leave`): a process an editor
       // started stops now instead of after the idle wait. One started in a terminal stays.
@@ -315,10 +322,19 @@ export async function runSite(root: string, opts: SiteOptions): Promise<RunningS
       else armIdle();
     });
   };
+  note(`started (pid ${process.pid})`);
   for (const sock of early.splice(0)) accept(sock);
   armIdle();
 
   return { ...(url ? { url } : {}), ...(problem ? { problem } : {}), serving, stop, done };
+}
+
+// The local time with its offset, as Hugo writes it in the same log: 2026-11-29 10:38:24 -0500.
+export function stamp(d = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  const off = -d.getTimezoneOffset();
+  const sign = off < 0 ? "-" : "+";
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())} ${sign}${p(Math.floor(Math.abs(off) / 60))}${p(Math.abs(off) % 60)}`;
 }
 
 // A line Hugo prints when a build or rebuild finishes ("Built in 9 ms", "Total in 3 ms").

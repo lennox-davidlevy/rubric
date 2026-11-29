@@ -522,7 +522,7 @@ Build the release app (`cargo build --release --manifest-path app/Cargo.toml`), 
 | N15 | Change `rubric.md` to `::: theme papermod` | Same crop and width as PaperMod's framed cover. Put `rubric.md` back after. |
 | N16 | In `long.md`, click in the left margin beside a line halfway down | The caret goes to that line, not to the end. |
 | N17 | Click below the last line | The caret goes to the end. |
-| N18 | Start with `TYPESAFE_API_KEY=anything` and a saved `jev.key`, open Settings | Jev key reads `Set outside the app`. |
+| N18 | With a saved `jev.key`, start the app with `TYPESAFE_API_KEY=` set empty (so the repo's `.env` gives the server none), open Settings; close the app, start it with `TYPESAFE_API_KEY=anything`, open Settings | First the saved key's row, with eye, pencil and bin. Then Jev key reads `Set outside the app`, with no pencil. |
 | N19 | In Jev key `Change…`, type a key | Dots, until `Show`. |
 | N20 | Open the home page, type a word in it, then Site settings, change Name, `Save` | `pages/_index.md` holds the word and the new title. |
 | N21 | `Ctrl+O` | The open post's title is bold; no accent bar. |
@@ -550,9 +550,9 @@ Build the release app (`cargo build --release --manifest-path app/Cargo.toml`), 
 | O12 | `Tab` while the drawer is open (no form) | The gear is ringed; `Return` opens Settings. `Tab` again goes back to the rows. |
 | O13 | Toolbar | A gear left of close; tip `Settings` with `Ctrl+,`. It opens Settings. |
 | O14 | Open Settings on Hyprland | It floats, centered over the main window, and keeps its size. If it tiles, run `hyprctl clients -j` and note what it says of the `Settings` window. |
-| O15 | In Settings, Jev key Remove (bin), then Keep | The window does not change size. |
+| O15 | Start the app with `TYPESAFE_API_KEY=` set empty and a key in `jev.key`. In Settings, Jev key Remove (bin), then Keep | The window does not change size. |
 | O16 | Settings: the Tool row | A list like Model, `Claude Code` and `OpenCode`, the chosen one ticked. A tool not installed is dim and takes no press. |
-| O17 | With a key in `jev.key` and none in the environment: rest on each icon beside the key, and on the folder | Tips `Show key`, `Change key`, `Remove key`, `Change folder`. Eye shows the key; pencil opens the field; bin opens the Remove step. |
+| O17 | Start the app with `TYPESAFE_API_KEY=` set empty and a key in `jev.key`: rest on each icon beside the key, and on the folder | Tips `Show key`, `Change key`, `Remove key`, `Change folder`. Eye shows the key; pencil opens the field; bin opens the Remove step. |
 | O18 | Labels in Settings | `Tool` and `New sites`. The Remove step has its title only. |
 | O19 | Type `::: new: a tide clock`, `Tab` | The row reads `Draft` and, quiet at its right, `Test`, with no border. |
 | O20 | Rest on that row | Tip `Test`. With a real drafter (not to run now): `Claude Code · Opus · low`. |
@@ -587,6 +587,21 @@ Start as for section O (release app, fresh `$TMP_CFG`, the stub). Every icon is 
 | P12 | Open any menu (`Tab` on a `:::` line, a post's `···`) | Rows are words only: no icon beside a row's words. The tick on a chosen row and the `›` on a row that opens another stay. |
 
 **After section P:** as after section O.
+
+## Q. The server after the app closes (branch `shell-3`)
+
+Start as for section O, with no Neovim open on `sites/app-slice`. Each row starts the app again after the last.
+
+| # | Do | Expect |
+|---|---|---|
+| Q1 | Close the app with its close button, then run `pgrep -af "src/cli.ts"` | Nothing printed, within a second of closing. `pgrep -af "hugo server.*app-slice"` prints nothing either. |
+| Q2 | As Q1, closing with `Ctrl+W` | As Q1. |
+| Q3 | As Q1, closing with Hyprland's close-window key | As Q1. |
+| Q4 | Type a word, and at once `kill <the app's pid>` from a terminal | As Q1, and the word is in `long.md`. |
+| Q5 | Open `sites/app-slice/pages/posts/long.md` in Neovim too, then close the app | `pgrep -af "src/cli.ts"` still shows the site's process; Neovim's page still follows its writing. Quit Neovim: the process goes within a minute. |
+| Q6 | `grep '^rubric: ' sites/app-slice/.rubric/logs/site.log \| tail` | One line each for the process starting, an editor attaching, an editor leaving and the process stopping, each with its time and the number of editors attached. |
+
+**After section Q:** run `app/scripts/clean-test.sh`.
 
 ## Notes
 App starts well
@@ -795,3 +810,15 @@ There are many stylistic choices that will be decided once we have this done, ab
 Tried to set jev key in settings, it says "set outside the app" add key, doesnt work.
 
 O15 can't dcontinue. stop until fixed.
+
+O18 - When switching between harnesses, ie claude and opencode, there should be some kind of loading for the avialble models, opencode has a significant dealy >1s so i click opencode and see opus, sonnet etc, and then it shows the actual opencode stuff. 
+
+I imagine this will be similar with othe r harnesses.
+
+O20 - I see `test` when i hover i see a tool tip appear to the left of the the drafting menu that says `Test` have no idea what that is. the tool drop down is pretty good, with claude coed and opencode, but we have to prepare for more than 2, maybe a slick drop down? When i move to opencode the menu extends to the bottom of the page, which can be solved with a better design. drop down with scroll and set height might be better, maybe with a filter at the top (blazingly fast though), for things like opencode having a ton fo model ooptions.
+
+same issue with effort. its messy, in one row, maybe a drop down? is this something we bring to claude design?
+
+Also, i see what `test` is supposed to mean now. It says the model that that draft will use. We should also have gorgeous harness specific icons (claude, opencode, pi, codex etc) to the left of the model. so it would look like <claude icon> sonnet and maybe a energy meter? elegant simple etc, for low, mdedium high xhigh effort? dynamic of course. energy meter being clear and intuitive and elegant. we will discuss this.
+
+The keep tool tip after draft next to the check, its not aligned with teh check box, it is lsightly higher, so that needs to be fixed.

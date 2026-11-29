@@ -1379,11 +1379,10 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
                 .child(remove_btn),
         );
     } else if key_outside(s) {
-        let change_btn = icon_button(&p, "settings-jev-change", "Change key", &crate::icons::PENCIL, p.ink, false, |s: &mut SettingsState, tx| start_change_key(s, tx));
+        // No Change: a key saved here would not be the one in use while the environment's is.
         key_col = key_col.child(
-            row().w_full().gap(6.0).center_y()
-                .child(text("Set outside the app").key("settings-jev-value").font(fonts::ui(400.0)).color(p.ink2).grow(1.0))
-                .child(change_btn),
+            row().w_full().h(26.0).center_y()
+                .child(text("Set outside the app").key("settings-jev-value").font(fonts::ui(400.0)).color(p.ink2).grow(1.0)),
         );
     } else {
         let change_btn = icon_button(&p, "settings-jev-change", "Change key", &crate::icons::PENCIL, p.ink, false, |s: &mut SettingsState, tx| start_change_key(s, tx));
