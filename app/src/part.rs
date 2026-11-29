@@ -304,6 +304,7 @@ fn open_part_menu(s: &mut State, w: Pending, asked: Asked) {
     let (Some(part), Some(view)) = (w.part, w.view) else { return };
     s.drafter = view.drafter.clone().or(s.drafter.take());
     s.drafter_tool = view.drafter_tool.clone().or(s.drafter_tool.take());
+    s.drafter_note = view.drafter_note.clone().or(s.drafter_note.take());
     let open = Open { view, asked: Asked { what: What::Look, ..asked }, take_before: None, tools: None, offer: None, offer_for: None, part: Some(part) };
     let anchor = state::keep_anchor(s);
     crate::look::close_panels(s);
@@ -329,7 +330,7 @@ pub fn panel(s: &State, open: &Open) -> Option<Panel> {
 /// The rows of a part's menu: while a take of it (or of a new variant) drafts or waits, the
 /// draft's rows with a way back; otherwise its settings, look, words, Change…, what its kind
 /// offers, and Remove.
-pub fn rows(part: &Part, view: &View, chip: Option<&draft::Named>) -> (Vec<Row>, f32) {
+pub fn rows(part: &Part, view: &View, chip: Option<&draft::Note>) -> (Vec<Row>, f32) {
     let with_chip = |i: Item| match chip {
         Some(c) => i.drafter(c),
         None => i,
@@ -601,7 +602,7 @@ mod tests {
     }
 
     fn ids(part: &Part, view: &View) -> Vec<String> {
-        rows(part, view, Some(&draft::Named::of("opus, low", None))).0.iter().filter(|r| r.takes_focus()).filter_map(|r| r.id().map(str::to_string)).collect()
+        rows(part, view, Some(&draft::Note::of_short("opus, low"))).0.iter().filter(|r| r.takes_focus()).filter_map(|r| r.id().map(str::to_string)).collect()
     }
 
     fn changeable() -> View {

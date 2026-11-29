@@ -66,6 +66,10 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> Taken {
     let Some(top) = s.panels.last().map(|p| p.id.clone()) else { return Taken::Passed };
     // What a panel changes shows at once: the row lit, a theme drawn.
     tx.color_motion(Spring::NONE);
+    // The drafter's chooser takes its own keys.
+    if s.panels.last().is_some_and(|p| p.chooser.is_some()) {
+        return crate::draft::chooser_key(s, ev, tx);
+    }
     // The Date field's month has the keys while it is open.
     if top == crate::post::PANEL && let Some(taken) = crate::post::picker_key(s, ev, tx) {
         return taken;
@@ -362,6 +366,7 @@ pub fn close_panels(s: &mut State) {
     s.field_of = None;
     s.field_live = false;
     s.held = None;
+    s.chooser_filter_live = false;
     if id == THEMES {
         restore(s);
     } else if id == crate::toolbar::VIEW {
@@ -496,6 +501,7 @@ pub fn back(s: &mut State, tx: &mut Tx) {
     if s.panels.len() > 1 {
         let id = s.panels.last().map(|p| p.id.clone()).unwrap_or_default();
         s.panels.pop();
+        s.chooser_filter_live = false;
         act(s, &id, Taken::Back, tx);
         tx.focus("editor", false);
     }

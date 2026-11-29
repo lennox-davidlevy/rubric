@@ -98,6 +98,8 @@ pub struct Item {
     pub chip: Option<String>,
     /// The chip drawn as this icon (a name in `icons::named`), `chip` its name and tip.
     pub chip_icon: Option<&'static str>,
+    /// The chip drawn as a drafter's note: its tool's mark, its model and its effort's bars.
+    pub note_of: Option<crate::draft::Note>,
     pub key: Option<Chord>,
     /// The one chosen.
     pub check: bool,
@@ -117,10 +119,11 @@ impl Item {
         self.note = Some(n.into());
         self
     }
-    /// The drafter: its model's name at the row's right. No tip: the row already shows it
-    /// (David, R4).
-    pub fn drafter(mut self, d: &crate::draft::Named) -> Item {
-        self.chip = Some(d.label.clone());
+    /// The drafter: its tool's mark, its model's name and its effort's bars at the row's right.
+    /// No tip: the row already shows it (David, R4).
+    pub fn drafter(mut self, d: &crate::draft::Note) -> Item {
+        self.chip = Some(d.name.clone());
+        self.note_of = Some(d.clone());
         self
     }
 
@@ -255,12 +258,15 @@ pub struct Panel {
     /// A list: at most `LIST_ROWS` rows tall under its leading rows (a field, a heading), the
     /// rest scrolling.
     pub list: bool,
+    /// The drafter's chooser, drawn in the menu's place under a row back to it (`name`), in
+    /// place of rows.
+    pub chooser: Option<Box<crate::chooser::Chooser>>,
 }
 
 impl Panel {
     pub fn new(id: impl Into<String>, name: impl Into<String>, width: f32, rows: Vec<Row>) -> Panel {
         let active = rows.iter().position(Row::takes_focus).unwrap_or(0);
-        Panel { id: id.into(), name: name.into(), rows, active, width, from: None, wraps: false, list: false }
+        Panel { id: id.into(), name: name.into(), rows, active, width, from: None, wraps: false, list: false, chooser: None }
     }
 
     /// A list: at most `LIST_ROWS` rows tall under its leading rows, the rest scrolling.
@@ -301,6 +307,9 @@ impl Panel {
     /// The rows' heights, the padding and the border; a list's rows under its lead at most
     /// `LIST_ROWS` items tall.
     pub fn height(&self) -> f32 {
+        if self.chooser.is_some() {
+            return ITEM + SEP + crate::chooser::BODY + 2.0 * (PAD + BORDER);
+        }
         let lead = self.lead();
         let fixed: f32 = self.rows[..lead].iter().map(Row::height).sum();
         let mut rest: f32 = self.rows[lead..].iter().map(Row::height).sum();

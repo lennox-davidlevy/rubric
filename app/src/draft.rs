@@ -192,6 +192,8 @@ pub struct View {
     pub drafter: Option<String>,
     /// The tool that runs the writer's default drafter, as the writer reads it ("Claude Code").
     pub drafter_tool: Option<String>,
+    /// The writer's default drafter in parts, for a Draft row's note.
+    pub drafter_note: Option<Drafter>,
     /// The take on screen, from 1, of `takes` finished ones.
     pub take: Option<u32>,
     pub takes: u32,
@@ -238,6 +240,7 @@ impl View {
             })).collect()).unwrap_or_default(),
             drafter: text("drafter"),
             drafter_tool: text("drafterTool"),
+            drafter_note: v.get("drafterNote").and_then(Drafter::parse),
             take: num("take"),
             takes: num("takes").unwrap_or(0),
             list: v.get("list").and_then(Value::as_array).map(|a| a.iter().map(|t| Take {
@@ -259,36 +262,99 @@ pub struct Choice {
     pub effort: Option<String>,
 }
 
-/// A drafter as a menu row shows it: its model's name alone ("Opus"), and in the row's tip its
-/// tool, model and effort ("Claude Code · Opus · low").
-#[derive(Clone, Debug, PartialEq)]
-pub struct Named {
-    pub label: String,
-    pub tip: String,
+/// A drafter in parts, as the server says it (a line's `drafterNote`, `note` in the answers
+/// to `rubric/drafter` and `rubric/setDrafter`): its tool, model, effort and the model's
+/// efforts least first; or the stand-in, which has none of them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Drafter {
+    pub harness: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub efforts: Vec<String>,
+    pub stand_in: bool,
 }
 
-impl Named {
-    /// The server's short name ("opus, low", "opus, low, tools", or the stand-in's "Test") and
-    /// the tool that runs it.
-    pub fn of(short: &str, tool: Option<&str>) -> Named {
-        let mut parts = short.split(", ");
-        let label = readable(parts.next().unwrap_or(short));
-        let tip = tool.map(str::to_string).into_iter().chain(std::iter::once(label.clone())).chain(parts.map(str::to_string)).collect::<Vec<_>>().join(" · ");
-        Named { label, tip }
+impl Drafter {
+    pub fn parse(v: &Value) -> Option<Drafter> {
+        if v.get("standIn").and_then(Value::as_bool) == Some(true) {
+            return Some(Drafter { stand_in: true, ..Drafter::default() });
+        }
+        let text = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+        Some(Drafter {
+            harness: text("harness")?,
+            model: text("model"),
+            effort: text("effort"),
+            efforts: v.get("efforts").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
+            stand_in: false,
+        })
     }
 }
+
+/// What a Draft row's note starts with: the tool's own mark, or the stand-in's.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NoteMark {
+    Tool(String),
+    StandIn,
+}
+
+/// A drafter as a Draft row's note shows it: the tool's mark, the model's name, and the effort
+/// as bars. No meter when the model has no steps, or when no effort is set: the tool's own
+/// default, which the app cannot know.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Note {
+    pub mark: NoteMark,
+    pub name: String,
+    pub bars: Option<Vec<bool>>,
+}
+
+impl Note {
+    /// The model's name, else the tool's as `tools` name it.
+    fn of_parts(harness: &str, model: Option<&str>, effort: Option<&str>, steps: &[String], tools: &[Tool]) -> Note {
+        let tool = tools.iter().find(|t| t.name == harness).map_or_else(|| tool_name(harness).to_string(), |t| t.label.clone());
+        Note {
+            mark: NoteMark::Tool(harness.to_string()),
+            name: model.map_or(tool, model_name),
+            bars: effort.and_then(|e| crate::chooser::fill(steps, Some(e))),
+        }
+    }
+
+    /// The server's drafter.
+    pub fn of(d: &Drafter, tools: &[Tool]) -> Note {
+        if d.stand_in {
+            return Note { mark: NoteMark::StandIn, name: STAND_IN.into(), bars: None };
+        }
+        Note::of_parts(&d.harness, d.model.as_deref(), d.effort.as_deref(), &d.efforts, tools)
+    }
+
+    /// One chosen for a line, with its model's steps when known.
+    pub fn of_choice(c: &Choice, tools: &[Tool], steps: Option<&[String]>) -> Note {
+        Note::of_parts(&c.harness, c.model.as_deref(), c.effort.as_deref(), steps.unwrap_or(&[]), tools)
+    }
+
+    /// From the server's short name alone ("opus, low", or the stand-in's "Test"), for a view
+    /// that has no parts: the model's name and no meter.
+    pub fn of_short(short: &str) -> Note {
+        let first = short.split(", ").next().unwrap_or(short);
+        if first == STAND_IN {
+            return Note { mark: NoteMark::StandIn, name: STAND_IN.into(), bars: None };
+        }
+        Note { mark: NoteMark::Tool(String::new()), name: readable(first), bars: None }
+    }
+}
+
+/// A model's name on a Draft row: `provider/model` as its model, as the tool spells it; a
+/// short name readably ("Sonnet").
+pub fn model_name(model: &str) -> String {
+    match model.rsplit_once('/') {
+        Some((_, m)) => m.to_string(),
+        None => readable(model),
+    }
+}
+
+/// The name the stand-in drafter gives itself.
+pub const STAND_IN: &str = "Test";
 
 impl Choice {
-    /// The drafter chosen for one line, as its row shows it; its tool named as `tools` (the
-    /// server's) name it, else readably.
-    pub fn named(&self, tools: &[Tool]) -> Named {
-        let tool = tools.iter().find(|t| t.name == self.harness).map_or_else(|| readable(&self.harness), |t| t.label.clone());
-        let label = self.model.as_deref().map_or_else(|| tool.clone(), readable);
-        let tip = [Some(tool), self.model.as_ref().map(|m| readable(m)), self.effort.clone()]
-            .into_iter().flatten().collect::<Vec<_>>().join(" · ");
-        Named { label, tip }
-    }
-
     /// "Opus · low".
     pub fn chip(&self) -> String {
         let who = self.model.clone().unwrap_or_else(|| tool_name(&self.harness).to_string());
@@ -358,6 +424,15 @@ pub struct Kept {
     pub models: Vec<String>,
     pub efforts: Vec<String>,
     pub suggested: Option<String>,
+    /// Each model's efforts, least first.
+    pub steps: std::collections::HashMap<String, Vec<String>>,
+}
+
+/// An answer's `steps`: each model's efforts.
+pub fn steps_of(v: &Value) -> std::collections::HashMap<String, Vec<String>> {
+    v.get("steps").and_then(Value::as_object).map(|o| o.iter().map(|(m, l)| {
+        (m.clone(), l.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default())
+    }).collect()).unwrap_or_default()
 }
 
 impl Kept {
@@ -371,6 +446,7 @@ impl Kept {
             models: list("models")?,
             efforts: list("efforts").unwrap_or_default(),
             suggested: v.get("suggested").and_then(Value::as_str).map(str::to_string),
+            steps: steps_of(v),
         })
     }
 
@@ -379,15 +455,24 @@ impl Kept {
     pub fn keep(kept: &mut std::collections::HashMap<String, Kept>, tool: &str, answer: Kept, asked_model: bool) {
         let entry = kept.entry(tool.to_string()).or_default();
         let efforts = if asked_model && !entry.efforts.is_empty() { std::mem::take(&mut entry.efforts) } else { answer.efforts };
-        *entry = Kept { efforts, ..answer };
+        let steps = if answer.steps.is_empty() { std::mem::take(&mut entry.steps) } else { answer.steps };
+        *entry = Kept { efforts, steps, ..answer };
     }
 
     /// The model and effort a tool starts with when chosen: the model it offers first, else
-    /// its first; `effort` when it offers it, else its first.
+    /// its first; the effort as `chooser::effort_for` keeps it for that model.
     pub fn pick(&self, effort: Option<&str>) -> (Option<String>, Option<String>) {
         let model = self.suggested.clone().filter(|m| self.models.contains(m)).or_else(|| self.models.first().cloned());
-        let effort = effort.map(str::to_string).filter(|e| self.efforts.contains(e)).or_else(|| self.efforts.first().cloned());
-        (model, effort)
+        let steps = self.steps_for(model.as_deref()).unwrap_or(&self.efforts);
+        (model, crate::chooser::effort_for(steps, effort))
+    }
+
+    /// A model's efforts, least first; with no model, the tool's own. None when not known.
+    pub fn steps_for(&self, model: Option<&str>) -> Option<&Vec<String>> {
+        match model {
+            Some(m) => self.steps.get(m),
+            None => Some(&self.efforts),
+        }
     }
 }
 
@@ -400,6 +485,8 @@ pub struct Offer {
     pub tool: String,
     pub models: Vec<String>,
     pub efforts: Vec<String>,
+    /// Each model's efforts, least first.
+    pub steps: std::collections::HashMap<String, Vec<String>>,
 }
 
 impl Offer {
@@ -412,6 +499,7 @@ impl Offer {
             default: Choice { harness, model: text("model"), effort: text("effort") },
             models: list("models"),
             efforts: list("efforts"),
+            steps: steps_of(v),
         })
     }
 }
@@ -859,14 +947,28 @@ pub fn choice_for<'a>(s: &'a State, text: &str) -> Option<&'a Choice> {
 }
 
 /// The drafter the line's row names: the one chosen for it, else the writer's default.
-pub fn chip(s: &State, open: &Open) -> Option<Named> {
-    choice_for(s, &open.asked.text)
-        .map(|c| c.named(open.tools.as_deref().unwrap_or(&[])))
-        .or_else(|| open.view.drafter.as_deref().map(|d| Named::of(d, open.view.drafter_tool.as_deref())))
+pub fn chip(s: &State, open: &Open) -> Option<Note> {
+    let tools = open.tools.as_deref().unwrap_or(&s.settings_tools);
+    if let Some(c) = choice_for(s, &open.asked.text) {
+        return Some(Note::of_choice(c, tools, steps_for(s, open, &c.harness, c.model.as_deref()).map(Vec::as_slice)));
+    }
+    open.view.drafter_note.as_ref().map(|d| Note::of(d, tools)).or_else(|| open.view.drafter.as_deref().map(Note::of_short))
+}
+
+/// A tool's model's efforts, least first, from what is kept or the panel's last answer; none
+/// when not known.
+fn steps_for<'a>(s: &'a State, open: &'a Open, tool: &str, model: Option<&str>) -> Option<&'a Vec<String>> {
+    s.tool_models.get(tool).and_then(|k| k.steps_for(model)).or_else(|| {
+        let o = open.offer.as_ref().filter(|o| o.tool == tool)?;
+        match model {
+            Some(m) => o.steps.get(m),
+            None => Some(&o.efforts),
+        }
+    })
 }
 
 /// The line's first panel, by where its draft is: its rows, title and width.
-pub fn menu_rows(view: &View, chip: Option<&Named>) -> (Vec<Row>, f32) {
+pub fn menu_rows(view: &View, chip: Option<&Note>) -> (Vec<Row>, f32) {
     let with_chip = |i: Item| match chip {
         Some(c) => i.drafter(c),
         None => i,
@@ -926,7 +1028,8 @@ pub fn refresh_menu(s: &mut State) {
             if let Row::Item(i) = r
                 && i.id == "draft"
             {
-                i.chip = chip.as_ref().map(|c| c.label.clone());
+                i.chip = chip.as_ref().map(|c| c.name.clone());
+                i.note_of = chip.clone();
             }
         }
         return;
@@ -991,6 +1094,7 @@ fn answer(s: &mut State, id: i64, asked: Asked, result: Result<Value, String>) {
             let Some(view) = View::parse(&answer) else { return };
             s.drafter = view.drafter.clone().or(s.drafter.take());
             s.drafter_tool = view.drafter_tool.clone().or(s.drafter_tool.take());
+            s.drafter_note = view.drafter_note.clone().or(s.drafter_note.take());
             let open = Open { view, asked, take_before: None, tools: None, offer: None, offer_for: None, part: None };
             let anchor = state::keep_anchor(s);
             crate::look::close_panels(s);
@@ -1046,10 +1150,21 @@ fn answer(s: &mut State, id: i64, asked: Asked, result: Result<Value, String>) {
             if s.view.as_ref().is_some_and(|o| o.offer.as_ref() == Some(&offer)) {
                 return;
             }
+            // A tool chosen with nothing kept for it starts with the model and effort it offers.
+            if let Some((text, c)) = s.choice.as_mut()
+                && *text == asked.text
+                && c.harness == offer.tool
+                && c.model.is_none()
+                && let Some(k) = s.tool_models.get(&offer.tool)
+            {
+                (c.model, c.effort) = k.pick(c.effort.as_deref());
+                s.chooser_reveal = true;
+            }
             if let Some(open) = s.view.as_mut() {
                 open.offer = Some(offer);
             }
             drafter_panel(s);
+            refresh_menu(s);
         }
     }
 }
@@ -1320,37 +1435,6 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
             done(s);
         }
         (NOTES, Taken::Closed | Taken::Passed) => closed(s, false),
-        (DRAFTER, Taken::Chose(row)) => {
-            let mut c = choice_for(s, &text).cloned().or_else(|| open.offer.as_ref().map(|o| o.default.clone())).unwrap_or_default();
-            if let Some(tool) = row.strip_prefix("tool:") {
-                if c.harness == tool {
-                    return;
-                }
-                c = Choice { harness: tool.to_string(), model: None, effort: None };
-                // Its list whole at once when kept: its models and efforts, as its answer will
-                // say them; else `Loading` until it comes.
-                let kept = s.tool_models.get(tool).cloned();
-                if let Some(o) = &mut s.view {
-                    let default = o.offer.as_ref().map(|f| f.default.clone()).unwrap_or_default();
-                    o.offer = kept.map(|k| Offer { default, tool: tool.to_string(), models: k.models, efforts: k.efforts });
-                }
-                s.choice = Some((text.clone(), c.clone()));
-                ask_offer(s, &c, line, &text);
-            } else if let Some(model) = row.strip_prefix("model:") {
-                c.model = Some(model.to_string());
-                s.choice = Some((text.clone(), c.clone()));
-                ask_offer(s, &c, line, &text);
-            }
-            drafter_panel(s);
-            refresh_menu(s);
-        }
-        (DRAFTER, Taken::Set(_, n)) => {
-            let Some(effort) = open.offer.as_ref().and_then(|o| o.efforts.get(n)).cloned() else { return };
-            let mut c = choice_for(s, &text).cloned().or_else(|| open.offer.as_ref().map(|o| o.default.clone())).unwrap_or_default();
-            c.effort = Some(effort);
-            s.choice = Some((text, c));
-            refresh_menu(s);
-        }
         (DRAFTER, Taken::Closed | Taken::Passed) => closed(s, false),
         _ => {}
     }
@@ -1397,59 +1481,247 @@ fn ask_offer(s: &mut State, c: &Choice, line: u32, text: &str) {
     }
 }
 
-/// The drafter's panel, beside the row its chip is on, once both answers are in; drawn again
-/// as choices change it.
+/// The chooser, in the menu's place, once the server named its tools; drawn again as choices
+/// and answers change it, keeping what the keys have lit and what the filter holds.
 fn drafter_panel(s: &mut State) {
     let Some(open) = &s.view else { return };
-    let Some(tools) = &open.tools else { return };
+    let Some(tools) = open.tools.clone() else { return };
     if !s.panels.first().is_some_and(|p| p.id == MENU || p.id == crate::part::PART || p.id == crate::insert::WORDS) {
         return;
     }
     // Opening, it waits for the first answer; a tool chosen since draws at once.
     let Some(c) = choice_for(s, &open.asked.text).cloned().or_else(|| open.offer.as_ref().map(|o| o.default.clone())) else { return };
+    let default = open.offer.as_ref().map(|o| o.default.clone()).filter(|d| d.harness == c.harness);
     // The offer, when it is this tool's; never the last tool's models under this one.
     let offer = open.offer.as_ref().filter(|o| o.tool == c.harness);
-    let mut rows = vec![Row::Head { name: "Tool".into(), note: String::new() }];
-    for t in tools {
-        let item = Item::new(format!("tool:{}", t.name), t.label.clone()).check(t.name == c.harness);
-        rows.push(Row::Item(if t.installed { item } else { item.note("Not installed").off() }));
-    }
-    let models = offer.map(|o| &o.models).or_else(|| s.tool_models.get(&c.harness).map(|k| &k.models));
-    match models {
-        Some(models) if !models.is_empty() => {
-            rows.extend([Row::Sep, Row::Head { name: "Model".into(), note: String::new() }]);
-            let default = offer.filter(|o| o.default.harness == c.harness).and_then(|o| o.default.model.clone());
-            let on = c.model.clone().or(default);
-            for m in models {
-                rows.push(Row::Item(Item::new(format!("model:{m}"), readable(m)).check(on.as_deref() == Some(m))));
-            }
-        }
-        Some(_) => {}
-        None => {
-            rows.extend([Row::Sep, Row::Head { name: "Model".into(), note: String::new() }]);
-            rows.push(Row::Item(Item::new("loading", "Loading").off()));
-        }
-    }
-    if let Some(offer) = offer.filter(|o| !o.efforts.is_empty()) {
-        let on = c.effort.as_ref().and_then(|e| offer.efforts.iter().position(|x| x == e)).unwrap_or(0);
-        rows.extend([Row::Sep, Row::Seg { id: "effort".into(), label: "Effort".into(), choices: offer.efforts.iter().map(|e| readable(e)).collect(), on }]);
-    }
-    let from = s.panels[0].rows.iter().position(|r| matches!(r, Row::Item(i) if i.chip.is_some()));
-    let mut p = Panel::new(DRAFTER, "Drafter", 250.0, rows);
-    p.from = from;
-    match s.panels.get_mut(1).filter(|q| q.id == DRAFTER) {
-        // Drawn again: the focus stays on its row.
+    let models = offer.map(|o| o.models.clone()).or_else(|| s.tool_models.get(&c.harness).map(|k| k.models.clone()));
+    let model = c.model.clone().or_else(|| default.as_ref().and_then(|d| d.model.clone()));
+    let effort = c.effort.clone().or_else(|| default.as_ref().and_then(|d| d.effort.clone()));
+    let steps = models.as_ref().and_then(|_| steps_for(s, open, &c.harness, model.as_deref()).cloned());
+    let narrow = narrow(s);
+    let mut fresh = crate::chooser::Chooser { tools, tool: c.harness.clone(), models, model, steps, effort, narrow, ..Default::default() };
+    // The row whose note opened it names the way back.
+    let back = s.panels.iter().flat_map(|p| p.rows.iter()).find_map(|r| match r {
+        Row::Item(i) if i.note_of.is_some() => Some(i.label.clone()),
+        _ => None,
+    }).unwrap_or_else(|| "Draft".into());
+    match s.panels.get_mut(1).and_then(|q| q.chooser.as_mut()) {
         Some(old) => {
-            if let Some(id) = old.active_id().map(str::to_string) {
-                p.focus(&id);
-            }
-            *old = p;
+            fresh.nav = old.nav.clone();
+            fresh.filter = old.filter.clone();
+            fresh.settle();
+            **old = fresh;
         }
         None => {
-            p.focus(&format!("tool:{}", c.harness));
+            fresh.start();
+            s.chooser_filter = TextEdit::new("");
+            s.chooser_filter_live = false;
+            s.chooser_reveal = true;
+            let mut p = Panel::new(DRAFTER, back, crate::chooser::WIDTH, Vec::new());
+            p.chooser = Some(Box::new(fresh));
             s.panels.truncate(1);
             s.panels.push(p);
         }
+    }
+}
+
+/// The chooser's tools as a row of marks: the pane has no room for both columns.
+fn narrow(s: &State) -> bool {
+    s.pane[2] - 2.0 * crate::panel::MARGIN < crate::chooser::WIDTH
+}
+
+/// The chooser at the caret, if it is open.
+fn chooser_mut(s: &mut State) -> Option<&mut crate::chooser::Chooser> {
+    s.panels.get_mut(1).filter(|p| p.id == DRAFTER).and_then(|p| p.chooser.as_deref_mut())
+}
+
+/// A key while the chooser is open, from the writing or from its filter.
+pub fn chooser_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> Taken {
+    use crate::chooser::Act;
+    let narrow = narrow(s);
+    let filter_had = s.chooser_filter_live;
+    let Some(c) = chooser_mut(s) else { return Taken::Passed };
+    c.narrow = narrow;
+    let act = c.key(ev);
+    let zone = c.nav.zone;
+    let taken = match act {
+        Act::Typing if filter_had => return Taken::Typing,
+        // Typed while the writing had the keys: into the filter, which takes them.
+        Act::Typing => {
+            match &ev.key {
+                Key::Text(t) => s.chooser_filter.insert(t),
+                Key::Backspace => {
+                    let end = s.chooser_filter.text.len();
+                    if let Some(start) = s.chooser_filter.text[..end].char_indices().next_back().map(|(i, _)| i) {
+                        s.chooser_filter.set_selection(start, end);
+                        s.chooser_filter.insert("");
+                    }
+                }
+                _ => {}
+            }
+            filter_changed(s, tx);
+            Taken::Moved
+        }
+        Act::Back => {
+            s.panels.truncate(1);
+            s.chooser_filter_live = false;
+            tx.focus("editor", false);
+            return Taken::Back;
+        }
+        Act::Pass => {
+            crate::look::close_panels(s);
+            return Taken::Passed;
+        }
+        Act::Moved => Taken::Moved,
+        other => {
+            chooser_act(s, other, tx);
+            Taken::Moved
+        }
+    };
+    follow_zone(s, zone, tx);
+    reveal_lit(s, tx);
+    taken
+}
+
+/// The filter has the keys while its zone is lit, the writing otherwise.
+fn follow_zone(s: &mut State, zone: crate::chooser::Zone, tx: &mut Tx) {
+    let on = zone == crate::chooser::Zone::Filter;
+    if on != s.chooser_filter_live {
+        s.chooser_filter_live = on;
+        if on {
+            tx.focus(crate::chooser::filter_key(PREFIX), false);
+        } else {
+            tx.focus("editor", false);
+        }
+    }
+}
+
+/// The lit model in view.
+fn reveal_lit(s: &mut State, tx: &mut Tx) {
+    let Some(c) = chooser_mut(s) else { return };
+    if c.nav.zone == crate::chooser::Zone::Models
+        && let Some(m) = c.filtered().get(c.nav.model_at)
+    {
+        tx.scroll_into_view(crate::chooser::model_key(PREFIX, &c.tool, m));
+    }
+}
+
+impl crate::chooser::Owner for State {
+    fn act(s: &mut State, a: crate::chooser::Act, tx: &mut Tx) {
+        chooser_act(s, a, tx);
+    }
+
+    fn filter(s: &mut State) -> &mut TextEdit {
+        &mut s.chooser_filter
+    }
+
+    fn filter_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        // Keys reaching the filter mean it has them, however it got them (a press on it).
+        s.chooser_filter_live = true;
+        match crate::look::key(s, ev, tx) {
+            Taken::Typing => false,
+            Taken::Passed => {
+                tx.focus("editor", false);
+                true
+            }
+            _ => true,
+        }
+    }
+
+    fn filtered(s: &mut State, tx: &mut Tx) {
+        filter_changed(s, tx);
+    }
+}
+
+/// The chooser's elements' keys at the caret.
+pub const PREFIX: &str = "drafter";
+
+/// The filter's text changed: the list narrows, the first match lit, the list at its top.
+pub fn filter_changed(s: &mut State, tx: &mut Tx) {
+    let text = s.chooser_filter.text.clone();
+    let Some(c) = chooser_mut(s) else { return };
+    c.filter = text;
+    c.nav.model_at = 0;
+    c.nav.zone = crate::chooser::Zone::Filter;
+    c.settle();
+    follow_zone(s, crate::chooser::Zone::Filter, tx);
+    tx.scroll_to_y(crate::chooser::scroll_key(PREFIX), 0.0);
+}
+
+/// A press, a hover or a key's choice in the chooser at the caret. A choice is kept for the
+/// line as it is made; the chooser stays.
+pub fn chooser_act(s: &mut State, act: crate::chooser::Act, tx: &mut Tx) {
+    use crate::chooser::{Act, Zone, effort_for};
+    if let Some(c) = chooser_mut(s)
+        && crate::chooser::lit(c, &act, tx)
+    {
+        let zone = c.nav.zone;
+        follow_zone(s, zone, tx);
+        return;
+    }
+    let Some(open) = s.view.clone() else { return };
+    let Some(line) = find(&s.edit.text, open.asked.line, &open.asked.text) else { return };
+    let text = open.asked.text.clone();
+    let mut c = choice_for(s, &text).cloned().or_else(|| open.offer.as_ref().map(|o| o.default.clone())).unwrap_or_default();
+    match act {
+        Act::Filter => {
+            if let Some(ch) = chooser_mut(s) {
+                ch.nav.zone = Zone::Filter;
+            }
+            follow_zone(s, Zone::Filter, tx);
+            return;
+        }
+        Act::Tool(tool) => {
+            if c.harness == tool || !open.tools.as_ref().is_some_and(|t| t.iter().any(|t| t.name == tool && t.installed)) {
+                return;
+            }
+            // Its list whole at once when kept, with the model and effort it starts with; else
+            // `Loading` until its answer comes, which picks them.
+            let kept = s.tool_models.get(&tool).cloned();
+            let (model, effort) = kept.as_ref().map_or((None, None), |k| k.pick(c.effort.as_deref()));
+            c = Choice { harness: tool.clone(), model, effort };
+            if let Some(o) = &mut s.view {
+                let default = o.offer.as_ref().map(|f| f.default.clone()).unwrap_or_default();
+                o.offer = kept.map(|k| Offer { default, tool: tool.clone(), models: k.models, efforts: k.efforts, steps: k.steps });
+            }
+            s.choice = Some((text.clone(), c.clone()));
+            s.chooser_filter = TextEdit::new("");
+            if let Some(ch) = chooser_mut(s) {
+                ch.filter.clear();
+                ch.nav.model_at = 0;
+            }
+            ask_offer(s, &c, line, &text);
+        }
+        Act::Model(model) => {
+            let steps = steps_for(s, &open, &c.harness, Some(&model)).cloned();
+            c.effort = steps.as_ref().map_or(c.effort.clone(), |st| effort_for(st, c.effort.as_deref()));
+            c.model = Some(model);
+            s.choice = Some((text.clone(), c.clone()));
+            // Steps not kept for it (an older answer): asked.
+            if steps.is_none() {
+                ask_offer(s, &c, line, &text);
+            }
+        }
+        Act::Effort(effort) => {
+            c.effort = Some(effort);
+            s.choice = Some((text.clone(), c.clone()));
+        }
+        _ => return,
+    }
+    drafter_panel(s);
+    if let Some(ch) = chooser_mut(s) {
+        ch.nav.tool_at = ch.tools.iter().position(|t| t.name == ch.tool).unwrap_or(0);
+        ch.settle();
+    }
+    refresh_menu(s);
+    reveal_chosen(s, tx);
+}
+
+/// The chosen model in view.
+pub fn reveal_chosen(s: &mut State, tx: &mut Tx) {
+    let Some(c) = chooser_mut(s) else { return };
+    if let Some(m) = &c.model {
+        tx.scroll_into_view(crate::chooser::model_key(PREFIX, &c.tool, m));
     }
 }
 
@@ -1508,7 +1780,7 @@ mod tests {
     }
 
     fn ids(view: &View) -> Vec<String> {
-        menu_rows(view, Some(&Named::of("opus, low", None))).0.iter().filter_map(|r| r.id().map(str::to_string)).collect()
+        menu_rows(view, Some(&Note::of_short("opus, low"))).0.iter().filter_map(|r| r.id().map(str::to_string)).collect()
     }
 
     #[test]
@@ -1525,7 +1797,7 @@ mod tests {
     #[test]
     fn the_chip_is_on_draft_and_reroll() {
         let chips = |v: Value| -> Vec<String> {
-            menu_rows(&view(v), Some(&Named::of("opus, low", None))).0.iter().filter_map(|r| match r {
+            menu_rows(&view(v), Some(&Note::of_short("opus, low"))).0.iter().filter_map(|r| match r {
                 Row::Item(i) if i.chip.is_some() => Some(i.id.clone()),
                 _ => None,
             }).collect()
@@ -1534,16 +1806,36 @@ mod tests {
         assert_eq!(chips(json!({ "words": "a", "status": "ready" })), ["reroll"]);
         assert_eq!(chip_of("opus, low, tools"), "Opus · low · tools");
         assert_eq!(Choice { harness: "claude".into(), model: Some("sonnet".into()), effort: Some("high".into()) }.chip(), "Sonnet · high");
-        let chosen = Choice { harness: "claude".into(), model: Some("sonnet".into()), effort: Some("high".into()) }.named(&Tool::known());
-        assert_eq!((chosen.label.as_str(), chosen.tip.as_str()), ("Sonnet", "Claude Code · Sonnet · high"));
-        // A tool the app has never heard of reads as the server names it.
+    }
+
+    fn five() -> Vec<String> {
+        ["low", "medium", "high", "xhigh", "max"].map(String::from).to_vec()
+    }
+
+    #[test]
+    fn a_draft_rows_note_is_the_tools_mark_the_model_and_the_effort_as_bars() {
+        let d = Drafter::parse(&json!({ "harness": "claude", "model": "sonnet", "effort": "medium", "efforts": five() })).unwrap();
+        let n = Note::of(&d, &Tool::known());
+        assert_eq!((n.mark.clone(), n.name.as_str()), (NoteMark::Tool("claude".into()), "Sonnet"));
+        assert_eq!(n.bars, Some(vec![true, true, false, false, false]));
+        // A model with no steps: no meter.
+        let none = Drafter::parse(&json!({ "harness": "opencode", "model": "ollama/small", "effort": null, "efforts": [] })).unwrap();
+        assert_eq!(Note::of(&none, &Tool::known()).bars, None);
+        // No effort set, the tool's own default: no meter, since the app cannot know its level.
+        let default = Drafter::parse(&json!({ "harness": "claude", "model": "opus", "effort": null, "efforts": five() })).unwrap();
+        assert_eq!(Note::of(&default, &Tool::known()).bars, None);
+        // No model: the tool's name, as the server names it.
         let codex = Tool::list(&json!([{ "name": "codex", "label": "Codex CLI", "version": "1" }]));
-        let other = Choice { harness: "codex".into(), model: None, effort: Some("low".into()) }.named(&codex);
-        assert_eq!((other.label.as_str(), other.tip.as_str()), ("Codex CLI", "Codex CLI · low"));
-        let default = Named::of("opus, low, tools", Some("Claude Code"));
-        assert_eq!((default.label.as_str(), default.tip.as_str()), ("Opus", "Claude Code · Opus · low · tools"));
-        let stand_in = Named::of("Test", None);
-        assert_eq!((stand_in.label.as_str(), stand_in.tip.as_str()), ("Test", "Test"));
+        let tool_only = Note::of_choice(&Choice { harness: "codex".into(), model: None, effort: None }, &codex, None);
+        assert_eq!((tool_only.mark, tool_only.name.as_str()), (NoteMark::Tool("codex".into()), "Codex CLI"));
+        // A choice for one line, with its model's steps when known.
+        let chosen = Note::of_choice(&Choice { harness: "opencode".into(), model: Some("openai/gpt-6.1-sol".into()), effort: Some("high".into()) }, &Tool::known(), Some(&["none", "low", "high", "xhigh"].map(String::from)));
+        assert_eq!(chosen.bars, Some(vec![true, true, true, false]));
+        assert_eq!(chosen.name, "gpt-6.1-sol", "a provider's model reads as the model, as the tool spells it");
+        // The stand-in: its flask and `Test`, never a model, no meter.
+        let stand_in = Note::of(&Drafter::parse(&json!({ "standIn": true })).unwrap(), &Tool::known());
+        assert_eq!((stand_in.mark, stand_in.name.as_str(), stand_in.bars), (NoteMark::StandIn, "Test", None));
+        assert_eq!(Note::of_short("Test, tools").mark, NoteMark::StandIn);
     }
 
     fn asked(line: u32, text: &str) -> Asked {

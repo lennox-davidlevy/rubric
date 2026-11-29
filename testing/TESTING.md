@@ -702,6 +702,32 @@ Start as for section U, on `sites/app-slice/pages/posts/long.md`, caret on its f
 | V9 | In Neovim, scroll the browser's page away from the caret, then type in the caret's line | The page comes back to the caret's block. Typing with the block in view does not move the page. |
 | V10 | In Neovim, at the end of a long page, type several paragraphs | The page stays put while the caret's block is in view, and moves when it would leave it. |
 
+## W. The drafter's chooser, sitting 12 (branch `shell-3`)
+
+Start as for section O (release app, fresh `$TMP_CFG`, the stub), on a post with a `::: new:` line near its top and one at its foot. With the stub the Draft row names the stand-in until a drafter is chosen for the line. Check W1–W6 and W16 in Paper and in Ink (`Ctrl+T`).
+
+| # | Do | Expect |
+|---|---|---|
+| W1 | Caret on the top `::: new:` line, `Tab` | The Draft row ends with a flask and `Test`, no bars. Resting on it shows no tip. |
+| W2 | `Right` (or press the flask) | The chooser opens in the menu's place, whole in its first frame: `‹ Draft`; Claude Code and OpenCode at the left, each with its mark; the models at the right, the chosen one ticked; under them `Effort`, the bars and the step's name. |
+| W3 | `Down`, `Return` | Sonnet is ticked. The chooser stays. |
+| W4 | `Tab` until the bars are shaded, `Right` twice, then `Left` | Each press fills or empties one bar, and the name beside them follows. |
+| W5 | Rest the pointer on a bar | Its tip names its step. A press on it chooses it. |
+| W6 | `Esc` | Back to the menu. The Draft row shows Claude Code's mark, `Sonnet` and its bars. |
+| W7 | Open the chooser again; press OpenCode | `Loading` in the models' place, no bars. Then its models, a filter over them, the chosen model ticked and in view, that model's bars. |
+| W8 | Type `luna` | The typing goes to the filter, not the writing. Only matching models are left; the first is shaded. `Return` chooses it. |
+| W9 | Type letters that match nothing | One quiet row. |
+| W10 | Clear the filter, type `pickle`, `Return` | A model with no effort: no bars under the models, none on the Draft row. |
+| W11 | Press Claude Code | Its models at once, whole, ticked. |
+| W12 | Press anywhere outside the chooser | It closes, as `Esc` twice would. Nothing else happens. |
+| W13 | Caret on the `::: new:` line at the foot, `Tab`, `Right` | The chooser opens upward, whole, ending above the line. |
+| W14 | Narrow the window until the writing pane is under about 450 points; open the chooser | The tools are a row of marks above the models. Resting on a mark names it. The chooser stays inside the pane. |
+| W15 | `Ctrl+,` | Under `Drafting`, the same chooser. Settings keeps its size. |
+| W16 | In Settings press a model, a bar, then OpenCode; close and reopen Settings | Each choice was kept. OpenCode's list shows at once on the second visit. |
+| W17 | In Settings with OpenCode, type a filter, `Down`, `Return` | The filter takes the typing; the arrows move in the list; `Return` chooses. |
+| W18 | At the caret, in the chooser: `Left` until the tools are shaded, then `Left` again | Back to the menu. The caret has not moved. |
+| W19 | With OpenCode the drafter, open Settings and press `Return` | Only OpenCode is shaded among the tools; `Return` changes nothing. |
+
 ## Notes
 App starts well
 A2 - so there is a bit of a delay in the typing, and if we can get it instant or as close to that woudl be a priority.

@@ -204,13 +204,34 @@ lucide!(
     r#"<path d="m9 18 6-6-6-6" />"#
 );
 
+lucide!(
+    /// The stand-in drafter, `Test`.
+    FLASK_CONICAL,
+    "flask-conical",
+    r#"<path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2" /><path d="M6.453 15h11.094" /><path d="M8.5 2h7" />"#
+);
+
+lucide!(
+    /// A drafting tool with no mark of its own.
+    SQUARE_TERMINAL,
+    "square-terminal",
+    r#"<path d="m7 11 2-2-2-2" /><path d="M11 13h4" /><rect width="18" height="18" x="3" y="3" rx="2" ry="2" />"#
+);
+
+lucide!(
+    /// The drafter's model filter.
+    SEARCH,
+    "search",
+    r#"<path d="m21 21-4.34-4.34" /><circle cx="11" cy="11" r="8" />"#
+);
+
 /// The icon named `name` (`lucide-<name>`), for a row that names its icon.
 pub fn named(name: &str) -> Option<&'static Icon> {
     ALL.iter().copied().find(|ic| ic.name == name)
 }
 
 /// Every icon above, for the test that each draws.
-pub const ALL: &[&Icon] = &[&SETTINGS, &GLOBE, &PANEL_LEFT, &COLUMNS_2, &FILE_TEXT, &APP_WINDOW, &MONITOR, &SMARTPHONE, &CHEVRON_DOWN, &CHEVRON_LEFT, &EXTERNAL_LINK, &X, &PLUS, &MINUS, &ELLIPSIS, &FOLDER, &EYE, &PENCIL, &TRASH_2, &IMAGE, &SQUARE, &ROTATE_CW, &CHECK, &CALENDAR, &CHEVRON_RIGHT];
+pub const ALL: &[&Icon] = &[&SETTINGS, &GLOBE, &PANEL_LEFT, &COLUMNS_2, &FILE_TEXT, &APP_WINDOW, &MONITOR, &SMARTPHONE, &CHEVRON_DOWN, &CHEVRON_LEFT, &EXTERNAL_LINK, &X, &PLUS, &MINUS, &ELLIPSIS, &FOLDER, &EYE, &PENCIL, &TRASH_2, &IMAGE, &SQUARE, &ROTATE_CW, &CHECK, &CALENDAR, &CHEVRON_RIGHT, &FLASK_CONICAL, &SQUARE_TERMINAL, &SEARCH];
 
 #[cfg(test)]
 mod tests {

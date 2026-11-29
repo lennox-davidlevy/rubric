@@ -2,6 +2,7 @@
 
 pub mod band;
 pub mod calendar;
+pub mod chooser;
 pub mod draft;
 pub mod drawer;
 pub mod editor;
@@ -12,6 +13,7 @@ pub mod insert;
 pub mod look;
 pub mod lsp;
 pub mod markdown;
+pub mod marks;
 pub mod page;
 pub mod panel;
 pub mod part;
@@ -372,11 +374,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     }
                 }),
         );
-        let placed = panel::place(line, s.pane, &s.panels);
+        // The drafter's chooser takes the menu's place, hung from the line as a first panel is.
+        let chooser = s.panels.get(1).is_some_and(|p| p.chooser.is_some());
+        let placed = if chooser {
+            panel::Placed { replaced: true, ..panel::place(line, s.pane, &s.panels[1..]) }
+        } else {
+            panel::place(line, s.pane, &s.panels)
+        };
         let shown = if placed.replaced { &s.panels[1..] } else { &s.panels[..] };
         let first = usize::from(placed.replaced);
         for (n, (p, rect)) in shown.iter().zip(&placed.rects).enumerate() {
-            let back = (placed.replaced && n == 0).then(|| s.panels[0].name.as_str());
+            let back = (placed.replaced && n == 0).then(|| if chooser { p.name.as_str() } else { s.panels[0].name.as_str() });
             layer.push(panel_view(s, p, first + n, *rect, back));
         }
     }
@@ -412,10 +420,29 @@ pub(crate) fn panel_view(s: &State, p: &Panel, depth: usize, rect: [f32; 4], bac
     let mut fixed = col().w_full();
     if let Some(name) = back {
         fixed = fixed.child(
-            row().key("panel-back").w_full().h(panel::ITEM).pl(10.0).pr(8.0).gap(8.0).center_y().radius(5.0)
-                .child(text(format!("‹ {name}")).font(fonts::ui(400.0)).color(c.ink2))
+            row().key("panel-back").w_full().h(panel::ITEM).pl(6.0).pr(8.0).gap(4.0).center_y().radius(5.0)
+                .cursor(Cursor::Pointer)
+                .child(rune::icon(&icons::CHEVRON_LEFT, 14.0).color(c.ink2))
+                .child(text(name.to_string()).font(fonts::ui(400.0)).color(c.ink2))
                 .on_press_tx(|s: &mut State, tx| look::back(s, tx)),
         );
+    }
+    if let Some(ch) = &p.chooser {
+        let h = rect[3] - 2.0 * (panel::PAD + panel::BORDER) - panel::ITEM - panel::SEP;
+        let body = col().w_full().h(rect[3] - 2.0 * (panel::PAD + panel::BORDER))
+            .child(fixed)
+            .child(row().w_full().h(panel::SEP).center_y().child(el().w_full().h(1.0).fill(c.line)))
+            .child(chooser::view::<State>(ch, &c, &s.chooser_filter, h.max(0.0), draft::PREFIX));
+        // A press on the chooser's padding or hairlines goes no further.
+        return popover::raised(&kit, col().key(format!("panel-{depth}")).padding(panel::PAD).child(body), 8.0)
+            .fill(c.pop)
+            .border(panel::BORDER, c.line)
+            .absolute(rect[0], rect[1])
+            .w(rect[2])
+            .h(rect[3])
+            .transition(Transition::none())
+            .preserve_focus_on_press(true)
+            .on_press(|_: &mut State| {});
     }
     let lead = p.lead();
     let mut rows = col().w_full();
@@ -776,7 +803,24 @@ fn item_view(c: &Palette, item: &Item, depth: usize, i: usize) -> El {
     if let Some(n) = &item.note {
         r = r.child(text(n.clone()).font(fonts::caption(400.0)).color(c.ink2).truncate().shrink());
     }
-    if let Some(chip) = &item.chip {
+    if let Some(note) = &item.note_of {
+        // The drafter: its mark, its model and its effort's bars; pressed, the chooser.
+        let mark = match &note.mark {
+            draft::NoteMark::StandIn => marks::stand_in(),
+            draft::NoteMark::Tool(t) => marks::of(t),
+        };
+        let mut b = row().key(format!("chip-{depth}-{i}")).h(22.0).px(6.0).gap(6.0).center_y().radius(4.0).fill(c.hover).shrink().min_w(0.0)
+            .role("button")
+            .label(note.name.clone())
+            .cursor(Cursor::Pointer)
+            .on_press_tx(move |s: &mut State, tx| look::chip_pressed(s, depth, i, tx))
+            .child(rune::icon(mark, 14.0).color(c.ink2))
+            .child(text(note.name.clone()).font(fonts::small(400.0)).color(c.ink2).truncate().shrink().max_w(120.0));
+        if let Some(bars) = &note.bars {
+            b = b.child(chooser::meter(c, bars, chooser::Size::Row).key(format!("chip-meter-{depth}-{i}")));
+        }
+        r = r.child(b);
+    } else if let Some(chip) = &item.chip {
         let b = row().key(format!("chip-{depth}-{i}")).radius(4.0).fill(c.hover)
             .role("button")
             .label(chip.clone())

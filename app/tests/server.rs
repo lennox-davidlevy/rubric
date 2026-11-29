@@ -888,3 +888,46 @@ fn closing_the_app_stops_its_sites_process_and_hugo_unless_another_editor_is_on_
     wait_for("the shared site's process and Hugo to stop", || !alive(pid) && !alive(hugo));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+#[ignore = "starts Bun, a site process and Hugo"]
+fn the_drafter_answers_carry_each_models_steps_and_the_drafter_in_parts() {
+    let site = std::env::temp_dir().join(format!("rubric-app-drafter-{}", std::process::id()));
+    std::fs::create_dir_all(&site).unwrap();
+    let _cleanup = Cleanup(site.clone());
+    copy_site(&site);
+    let (tx, rx) = mpsc::channel::<Incoming>();
+    let client = Client::start(&repo(), &site, true, move |m| {
+        let _ = tx.send(m);
+    })
+    .expect("the server starts");
+    let pid = client.pid().unwrap();
+    let answer = |id: i64, what: &str| next(&rx, what, |m| match m {
+        Incoming::Response { id: got, result } if *got == id => Some(result.clone().unwrap()),
+        _ => None,
+    });
+
+    // Claude Code's models, each with its steps least first, and the default drafter in parts.
+    let id = client.request("rubric/drafter", json!({ "harness": "claude" }));
+    let v = answer(id, "rubric/drafter");
+    let kept = rubric_app::draft::Kept::parse(&v).expect("models");
+    assert!(!kept.models.is_empty());
+    for m in &kept.models {
+        let steps = kept.steps.get(m).unwrap_or_else(|| panic!("{m} has its steps"));
+        assert!(steps.len() >= 2, "{m}: {steps:?}");
+        assert_eq!(steps.first().map(String::as_str), Some("low"), "least first");
+    }
+    // The drafter in parts: under the stub, the stand-in, which drafts whatever is set.
+    let note = rubric_app::draft::Drafter::parse(&v["note"]).expect("the drafter in parts");
+    assert!(note.stand_in, "{v}");
+
+    // Setting one answers with the drafter in parts too.
+    let id = client.request("rubric/setDrafter", json!({ "harness": "claude", "model": "sonnet", "effort": "high" }));
+    let v = answer(id, "rubric/setDrafter");
+    assert!(v.get("error").is_none(), "{v}");
+    let set = rubric_app::draft::Drafter::parse(&v["note"]).expect("the drafter set, in parts");
+    assert!(set.stand_in, "{v}");
+
+    client.stop();
+    wait_for("the server's process to end", || !alive(pid));
+}

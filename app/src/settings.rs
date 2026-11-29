@@ -16,9 +16,6 @@ use crate::{TITLE, fonts};
 
 /// Width of the Settings window, matching pictures 103–108.
 pub const WINDOW_WIDTH: f32 = 540.0;
-/// A model row's height, and the model list's inner height (92-point box less its 3-point padding).
-const MODEL_ROW: f32 = 28.0;
-const MODEL_VIEW: f32 = 86.0;
 /// The Settings window's one height, for every state: the Remove step's confirmation fits in it
 /// (`settings_has_one_size_that_holds_every_state`). A window that cannot change size is floated
 /// by tiling desktops.
@@ -726,6 +723,13 @@ pub struct SettingsState {
     pub tips: crate::tip::Tips,
     pub theme_hover: Option<usize>,
     pub model_hover: Option<usize>,
+    /// The drafter's chooser: what the keys and the pointer lit, its filter, and whether a key
+    /// is being handled from the filter.
+    pub nav: crate::chooser::Nav,
+    pub filter: TextEdit,
+    pub in_filter: bool,
+    /// The keys were put on the chosen model since Settings opened.
+    pub nav_started: bool,
     /// Callbacks wired to the main window's `AppHandle` (or recording closures in headless tests).
     pub on_theme: Option<Box<dyn Fn(ThemeChoice)>>,
     pub on_markdown: Option<Box<dyn Fn(MarkdownMode)>>,
@@ -773,6 +777,10 @@ impl Default for SettingsState {
             tips: crate::tip::Tips::default(),
             theme_hover: None,
             model_hover: None,
+            nav: crate::chooser::Nav::default(),
+            filter: TextEdit::new(""),
+            in_filter: false,
+            nav_started: false,
             on_theme: None,
             on_markdown: None,
             on_drafter_query: None,
@@ -820,6 +828,10 @@ impl SettingsState {
             tips: crate::tip::Tips::default(),
             theme_hover: None,
             model_hover: None,
+            nav: crate::chooser::Nav::default(),
+            filter: TextEdit::new(""),
+            in_filter: false,
+            nav_started: false,
             on_theme: None,
             on_markdown: None,
             on_drafter_query: None,
@@ -863,6 +875,13 @@ impl SettingsState {
         self.key_file = self.config_dir.as_deref().and_then(read_jev_key_file);
         self.key_source = snap.key_source;
         self.key_revealed = false;
+        // Opening, the keys start on the chosen tool's chosen model, as at the caret.
+        if !self.nav_started && !self.models_loading {
+            let mut c = self.chooser();
+            c.start();
+            self.nav = c.nav;
+            self.nav_started = true;
+        }
         if moved {
             self.reveal_model(tx);
         }
@@ -872,9 +891,37 @@ impl SettingsState {
     /// Scrolls the model list so the chosen model's row sits in the middle of its 86-point
     /// viewport (or the list's top when none is chosen), so a choice far down a long list shows.
     pub fn reveal_model(&self, tx: &mut Tx) {
-        let at = self.model.as_ref().and_then(|m| self.models.iter().position(|x| x == m));
-        let y = at.map_or(0.0, |i| (i as f32 * MODEL_ROW - (MODEL_VIEW - MODEL_ROW) / 2.0).max(0.0));
-        tx.scroll_to_y("settings-models-scroll", y);
+        match &self.model {
+            Some(m) if self.chooser().filtered().iter().any(|x| *x == m) => tx.scroll_into_view(crate::chooser::model_key(CHOOSER, &self.harness, m)),
+            _ => tx.scroll_to_y(crate::chooser::scroll_key(CHOOSER), 0.0),
+        }
+    }
+
+    /// The drafter's chooser as Settings draws it.
+    pub fn chooser(&self) -> crate::chooser::Chooser {
+        let kept = self.models_by_tool.get(&self.harness);
+        let models = if !self.has_server || (!self.models_loading && self.models.is_empty()) {
+            Some(Vec::new())
+        } else if self.models_loading {
+            None
+        } else {
+            Some(self.models.clone())
+        };
+        // The model's own steps when kept, else what the last answer said; none while loading.
+        let steps = models.as_ref().map(|_| kept.and_then(|k| k.steps_for(self.model.as_deref())).cloned().unwrap_or_else(|| self.efforts.clone()));
+        let empty = if !self.has_server { Some("No site open".to_string()) } else { self.drafter_error.clone() };
+        crate::chooser::Chooser {
+            tools: self.tools.iter().map(|t| crate::draft::Tool { installed: t.installed && self.has_server, ..t.clone() }).collect(),
+            tool: self.harness.clone(),
+            models,
+            model: self.model.clone(),
+            steps: if self.has_server { steps } else { None },
+            effort: self.effort.clone(),
+            filter: self.filter.text.clone(),
+            nav: self.nav.clone(),
+            empty,
+            ..Default::default()
+        }
     }
 
     /// Resets transient inline states when the Settings window closes, and tells the main
@@ -890,6 +937,8 @@ impl SettingsState {
         self.close_hover = false;
         self.theme_hover = None;
         self.model_hover = None;
+        self.nav_started = false;
+        self.filter = TextEdit::new("");
     }
 }
 
@@ -943,6 +992,9 @@ pub fn pick_tool(s: &mut SettingsState, harness: &str, tx: &mut Tx) {
     s.harness = harness.to_string();
     s.model = None;
     s.drafter_error = None;
+    s.filter = TextEdit::new("");
+    s.nav.model_at = 0;
+    s.nav.tool_at = s.tools.iter().position(|t| t.name == harness).unwrap_or(0);
     // At once, before the main window hears: this tool's list if kept, whole, with the model
     // and effort its answer will choose, and that model in view; else none, loading. The last
     // tool's are never shown under this one.
@@ -980,6 +1032,11 @@ pub fn pick_model(s: &mut SettingsState, model: &str, tx: &mut Tx) {
         return;
     }
     s.model = Some(model.to_string());
+    // The effort the model offers: the one set if it has it, else its first; none for a model
+    // with no steps.
+    if let Some(steps) = s.models_by_tool.get(&s.harness).and_then(|k| k.steps.get(model)) {
+        s.effort = crate::chooser::effort_for(steps, s.effort.as_deref());
+    }
     if let Some(cfg) = &s.config_dir {
         let _ = save_drafter(cfg, &SavedDrafter {
             harness: s.harness.clone(),
@@ -1199,18 +1256,126 @@ pub fn key(s: &mut SettingsState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             _ => {}
         }
     }
+    // Tab moves between Settings' controls, not inside the chooser.
+    if !s.key_editing && !s.folder_editing && !s.key_removing && ev.key != Key::Tab {
+        return chooser_key(s, ev, tx);
+    }
     false
 }
 
-fn effort_label(e: &str) -> String {
-    crate::draft::readable(e)
+/// The drafter's chooser's elements' keys in Settings.
+pub const CHOOSER: &str = "settings";
+
+/// A key for the drafter's chooser: the arrows, Tab and Return move in it and choose; typing
+/// goes to its filter when it has one. True when taken.
+fn chooser_key(s: &mut SettingsState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    use crate::chooser::Act;
+    let mut c = s.chooser();
+    let act = c.key(ev);
+    s.nav = c.nav.clone();
+    let taken = match act {
+        Act::Typing if s.in_filter => return false,
+        Act::Typing => {
+            match &ev.key {
+                Key::Text(t) => s.filter.insert(t),
+                Key::Backspace => {
+                    let end = s.filter.text.len();
+                    if let Some(start) = s.filter.text[..end].char_indices().next_back().map(|(i, _)| i) {
+                        s.filter.set_selection(start, end);
+                        s.filter.insert("");
+                    }
+                }
+                _ => {}
+            }
+            settings_filtered(s, tx);
+            true
+        }
+        Act::Back | Act::Pass => false,
+        Act::Moved => true,
+        other => {
+            settings_act(s, other, tx);
+            true
+        }
+    };
+    settings_follow(s, tx);
+    if s.nav.zone == crate::chooser::Zone::Models
+        && let Some(m) = s.chooser().filtered().get(s.nav.model_at)
+    {
+        tx.scroll_into_view(crate::chooser::model_key(CHOOSER, &s.harness, m));
+    }
+    taken
+}
+
+/// The filter has the keys while its zone is lit.
+fn settings_follow(s: &mut SettingsState, tx: &mut Tx) {
+    if s.nav.zone == crate::chooser::Zone::Filter {
+        tx.focus(crate::chooser::filter_key(CHOOSER), false);
+    } else if s.in_filter {
+        tx.blur();
+    }
+}
+
+fn settings_filtered(s: &mut SettingsState, tx: &mut Tx) {
+    s.nav.model_at = 0;
+    s.nav.zone = crate::chooser::Zone::Filter;
+    tx.scroll_to_y(crate::chooser::scroll_key(CHOOSER), 0.0);
+    settings_follow(s, tx);
+}
+
+/// A press, a hover or a key's choice in the chooser.
+fn settings_act(s: &mut SettingsState, act: crate::chooser::Act, tx: &mut Tx) {
+    use crate::chooser::{Act, Zone};
+    let mut c = s.chooser();
+    if crate::chooser::lit(&mut c, &act, tx) {
+        s.nav = c.nav;
+        return;
+    }
+    match act {
+        Act::Tool(t) => pick_tool(s, &t, tx),
+        Act::Model(m) => {
+            pick_model(s, &m, tx);
+            s.nav.zone = Zone::Models;
+        }
+        Act::Effort(e) => {
+            pick_effort(s, &e, tx);
+            s.nav.zone = Zone::Effort;
+        }
+        Act::Filter => {
+            s.nav.zone = Zone::Filter;
+            settings_follow(s, tx);
+        }
+        _ => {}
+    }
+    let mut c = s.chooser();
+    c.settle();
+    s.nav = c.nav;
+}
+
+impl crate::chooser::Owner for SettingsState {
+    fn act(s: &mut SettingsState, a: crate::chooser::Act, tx: &mut Tx) {
+        settings_act(s, a, tx);
+    }
+
+    fn filter(s: &mut SettingsState) -> &mut TextEdit {
+        &mut s.filter
+    }
+
+    fn filter_key(s: &mut SettingsState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        s.in_filter = true;
+        let taken = key(s, ev, tx);
+        s.in_filter = false;
+        taken
+    }
+
+    fn filtered(s: &mut SettingsState, tx: &mut Tx) {
+        settings_filtered(s, tx);
+    }
 }
 
 /// View for the Settings secondary window (pictures 103–108).
 pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
     let sys_dark = cx.system_dark();
     let p = s.look.palette;
-    let kit = crate::kit(&p);
     let linux = cfg!(target_os = "linux");
     let mono_125 = TextStyle { family: Family::Mono, ..TextStyle::new(12.5, 400.0) };
 
@@ -1293,115 +1458,13 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
         .child(text("Markdown").font(fonts::caption(400.0)).color(p.ink2).w(96.0))
         .child(md_seg);
 
-    // 3. Drafting tool: a list, as the models are, one row a tool the server names; one not
-    // installed is dimmed and takes no press.
-    let mut tool_items = col().w_full();
-    for t in &s.tools {
-        let active = s.harness == t.name;
-        let enabled = s.has_server && t.installed;
-        let name = t.name.clone();
-        let mut r = row().key(format!("settings-tool-{}", t.name)).w_full().h(MODEL_ROW).px(10.0).gap(8.0).center_y().radius(5.0)
-            .fill(if active { p.hover } else { p.pop.alpha(0.0) })
-            .child(text(t.label.clone()).font(fonts::ui(400.0)).color(if enabled { p.ink } else { p.ink3 }).truncate().shrink())
-            .child(el().grow(1.0));
-        if enabled {
-            r = r.cursor(Cursor::Pointer).on_press_tx(move |s: &mut SettingsState, tx| pick_tool(s, &name, tx));
-        }
-        if active {
-            r = r.child(text("✓").key("settings-check-tool").font(fonts::caption(400.0)).color(p.ink));
-        }
-        tool_items = tool_items.child(r);
-    }
-    let tool_vp = col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).instant_changes().child(tool_items);
-    let tool_scroll = rune_kit::scroll_bar(&kit, "settings-tools-list", "settings-tools-scroll", tool_vp).w_full().grow(1.0).min_h(0.0);
-    let tool_box = col().grow(1.0).min_w(0.0).h(92.0).radius(7.0).border(1.0, p.line).padding(3.0).fill(p.pop)
-        .child(tool_scroll);
-    let tool_row = row().w_full().gap(16.0).items_start()
-        .child(row().w(96.0).pt(7.0).child(text("Tool").font(fonts::caption(400.0)).color(p.ink2)))
-        .child(tool_box);
-
-    // 4. Model list (92 pt scrollable list fitting any model name, splitting provider/model).
-    let mut model_items = col().w_full();
-    if s.models.is_empty() {
-        let msg = if !s.has_server {
-            "No site open".to_string()
-        } else if s.models_loading {
-            "Loading".to_string()
-        } else if let Some(err) = &s.drafter_error {
-            err.clone()
-        } else {
-            "Default model".to_string()
-        };
-        model_items = model_items.child(
-            row().w_full().h(28.0).px(10.0).center_y()
-                .child(text(msg).font(fonts::ui(400.0)).color(p.ink3).truncate().shrink()),
+    // 3. Drafting: the drafter's chooser, the same element as at the caret.
+    let drafting = col().key("settings-drafting").w_full().gap(8.0)
+        .child(text("Drafting").font(fonts::caption(400.0)).color(p.ink2))
+        .child(
+            col().w_full().h(crate::chooser::BODY + 2.0).radius(7.0).border(1.0, p.line).fill(p.pop)
+                .child(crate::chooser::view::<SettingsState>(&s.chooser(), &p, &s.filter, crate::chooser::BODY, CHOOSER)),
         );
-    } else {
-        for (idx, m) in s.models.iter().enumerate() {
-            let active = s.model.as_deref() == Some(m.as_str());
-            let hovered = s.model_hover == Some(idx);
-            let bg = if active { p.hover } else if hovered { p.hover.alpha(0.55) } else { p.pop.alpha(0.0) };
-            let m_clone = m.clone();
-            let mut label_row = row().grow(1.0).min_w(0.0).center_y();
-            if let Some((prov, rest)) = m.split_once('/') {
-                label_row = label_row
-                    .child(text(format!("{prov}/")).font(fonts::ui(400.0)).color(p.ink2))
-                    .child(text(rest.to_string()).font(fonts::ui(400.0)).color(p.ink).truncate().shrink());
-            } else {
-                label_row = label_row.child(text(m.clone()).font(fonts::ui(400.0)).color(p.ink).truncate().shrink());
-            }
-            let mut r = row().key(model_key(&s.harness, m)).w_full().h(MODEL_ROW).px(10.0).gap(8.0).center_y().radius(5.0)
-                .fill(bg)
-                .cursor(Cursor::Pointer)
-                .on_hover_change(move |s: &mut SettingsState, on, tx| {
-                    tx.color_motion(Spring::NONE);
-                    if on {
-                        s.model_hover = Some(idx);
-                    } else if s.model_hover == Some(idx) {
-                        s.model_hover = None;
-                    }
-                })
-                .on_press_tx(move |s: &mut SettingsState, tx| pick_model(s, &m_clone, tx))
-                .child(label_row);
-            if active {
-                r = r.child(text("✓").key("settings-check-model").font(fonts::caption(400.0)).color(p.ink));
-            }
-            model_items = model_items.child(r);
-        }
-    }
-    let model_vp = col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).instant_changes().child(model_items);
-    let model_scroll = rune_kit::scroll_bar(&kit, "settings-models-list", "settings-models-scroll", model_vp).w_full().grow(1.0).min_h(0.0);
-    let model_box = col().grow(1.0).min_w(0.0).h(92.0).radius(7.0).border(1.0, p.line).padding(3.0).fill(p.pop)
-        .child(model_scroll);
-    let model_row = row().w_full().gap(16.0).items_start()
-        .child(row().w(96.0).pt(7.0).child(text("Model").font(fonts::caption(400.0)).color(p.ink2)))
-        .child(model_box);
-
-    // 5. Effort segmented control.
-    let effs: Vec<String> = if s.efforts.is_empty() {
-        vec!["low".into(), "medium".into(), "high".into()]
-    } else {
-        s.efforts.clone()
-    };
-    let eff_enabled = s.has_server && !s.efforts.is_empty();
-    let mut effort_seg = row().grow(1.0).h(28.0).padding(2.0).gap(2.0).radius(6.0).fill(p.hover);
-    for e in effs {
-        let active = s.effort.as_deref() == Some(e.as_str());
-        let e_clone = e.clone();
-        let mut cell = row().key(format!("settings-effort-{e}")).grow(1.0).h_full().justify_center().center_y().radius(4.0)
-            .fill(if active { p.pop } else { p.pop.alpha(0.0) })
-            .border(1.0, if active { p.line } else { p.line.alpha(0.0) })
-            .child(text(effort_label(&e)).font(fonts::ui(if active { 500.0 } else { 400.0 }))
-                .color(if !eff_enabled { p.ink3 } else if active { p.ink } else { p.ink2 }));
-        if eff_enabled {
-            cell = cell.cursor(Cursor::Pointer)
-                .on_press_tx(move |s: &mut SettingsState, tx| pick_effort(s, &e_clone, tx));
-        }
-        effort_seg = effort_seg.child(cell);
-    }
-    let effort_row = row().w_full().gap(16.0).center_y()
-        .child(text("Effort").font(fonts::caption(400.0)).color(p.ink2).w(96.0))
-        .child(effort_seg);
 
     // 6. Jev key row (pictures 103, 106, 107, 108).
     let mut key_col = col().grow(1.0).min_w(0.0).gap(8.0);
@@ -1539,9 +1602,7 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
         .child(theme_row)
         .child(md_row)
         .child(el().w_full().h(1.0).fill(p.line))
-        .child(tool_row)
-        .child(model_row)
-        .child(effort_row)
+        .child(drafting)
         .child(el().w_full().h(1.0).fill(p.line))
         .child(key_row)
         .child(el().w_full().h(1.0).fill(p.line))

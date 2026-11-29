@@ -8,13 +8,12 @@ This file is long because it is the shell's whole record. A new planning and rev
 
 **Built and committed on branch `shell-3`** (last commit `43f7619`, not merged to `main`): sitting 10, sitting 11 whole (Lucide icons, tips, the date picker, the stepper's end, the Draft strip), the server stopping when the app closes, nothing fading, a press outside closing what is open, the fixes from David's notes on section U (any reasonable date, ink instead of the accent, `Keep` and `Remove` in the key's row), and the page holding still when a post's details change (`src/server/hold.ts`, `rubric-live.js`). David passed sections U and V by hand on 2026-11-29.
 
-**Being built now:** sitting 12, the drafter control ("The fourth round, reviewed, and sitting 12: the drafter"). The next thing a reviewing session receives is the builder's report on it. The tool marks are in `app/marks/` (one flat shape a tool, `currentColor`; `SOURCES.md` beside them).
+**Built, not committed:** sitting 12, the drafter's chooser ("The fourth round, reviewed, and sitting 12: the drafter", and its "Decisions the build made"). Section W of `testing/TESTING.md` is David's to run; the findings' "Sitting 12" has what was seen and measured.
 
 **Left in the shell, in order:**
 
-1. Sitting 12, above.
-2. **The page view**: the page pulled back and moved about as a canvas, and a left click on a word or part in the page moving the writing there ("A behavior wanted, not yet planned"). Not planned. The plan starts with a check, headless, of whether the page scales cleanly below 50%.
-3. **The polish pass**: every "For the polish pass" section of this file, David's nits in the notes of `testing/TESTING.md` from section N on, less bold everywhere (16 places at weight 500 or more), the scroll bar's fade, hover one frame late, the drawer closing unlike the other menus on a press in the page, a right-click on another line while a menu is open, and `test/nvim.test.ts` moved to a slow suite so `bun test` is under 30 s (it is 50 s).
+1. **The page view**: the page pulled back and moved about as a canvas, and a left click on a word or part in the page moving the writing there ("A behavior wanted, not yet planned"). Not planned. The plan starts with a check, headless, of whether the page scales cleanly below 50%.
+2. **The polish pass**: every "For the polish pass" section of this file, David's nits in the notes of `testing/TESTING.md` from section N on, less bold everywhere (16 places at weight 500 or more), the scroll bar's fade, hover one frame late, the drawer closing unlike the other menus on a press in the page, a right-click on another line while a menu is open, and `test/nvim.test.ts` moved to a slow suite so `bun test` is under 30 s (it is 50 s).
 
 **After the shell** (David, 2026-11-29; this replaces the order in `plan.md`, step 9, from its point 3 on): a one-page roadmap is written first; then the theme picker ([app-theme.md](app-theme.md): the brief and the designer's round are done, the build plan is not written, and it starts with the server's sample page for a site with nothing written and a pass over the themes' names); real by default (the app starts the real server unless told to use the stand-in; a paid live session, asked first); Publish (build to a folder; no host); the Parts screen; the app running without the repo (the Bun server as one compiled file, the package); the Mac. The theme builder is its own slice, later. A Rust rewrite of the server and a small local model in Jev's place were discussed and are later still.
 
@@ -691,6 +690,20 @@ The designer's answer is version `1795971873-bef2` (pictures in `reference/rubri
 **Not in this sitting.** New tools on the server; installing a tool from the app; the theme picker.
 
 **Stop and report** if the server cannot say a model's steps before the model is chosen, or if the chooser cannot be one element in both windows.
+
+### Decisions the build made (sitting 12)
+
+- Step 1. `rubric/harnesses` already gave each tool, its shown name and whether it is installed, and `rubric/drafter` with `harness` (and `model`) gave the tool's models and one model's efforts. Added: the efforts least first (`ordered` in `harness.ts`; OpenCode lists its variants in its own order), `steps` in `rubric/drafter` (every listed model's efforts, so a model's bars draw the moment it is chosen, with nothing asked), and the drafter in parts for the row's note (`drafterNote` in a line's view, `note` in the answers to `rubric/drafter` and `rubric/setDrafter`). Under `--stub` the note is the stand-in in every answer, since the stand-in drafts whatever is set.
+- A drafter with no effort set (the tool's own default) has no meter on the Draft row, since its level is the tool's and the app cannot know it. In the chooser the model's bars are drawn with none filled and `default` beside them, so a step can still be pressed.
+- The effort's row keeps its place under the models when a model has no steps, so the list is the same height from model to model. The filter shows when the tool's whole list does not fit that room: OpenCode's 31 models here, not Claude Code's four.
+- A tool chosen at the caret starts with a model, as Settings already did (the one it offers first, else its first). Before, a tool chosen at the caret had no model until one was pressed.
+- A model chosen, or a tool's starting model, keeps the effort (`chooser::effort_for`, at the caret and in Settings): none stays none, since the tool's own default holds for every model; one the model offers stays; one it lacks becomes its nearest step, the lower on a tie (`xhigh` on a model of low, medium and high is `high`). Found in review: the first version took the lowest step, which for OpenAI's models is `none`, and turned a default into no reasoning.
+- The row's note names a `provider/model` by its model, as the tool spells it (`gpt-6-luna`), and a short name readably (`Sonnet`); it is cut at 120 points so the row's key cap stays.
+- The keys at the caret: Tab goes tools, filter, models, effort and round; Left from the tools goes back to the menu, as on any second panel; the filter has the keys while it is lit, and a letter typed on the tools or the models goes to it; while it is typed in, the row Return chooses is shaded. In a narrow pane Left and Right walk the marks and Down goes to the models.
+- The back row is Lucide's `chevron-left` and the menu's name for every panel drawn in another's place (it was a `‹` glyph). The design's `Esc` cap beside it is not drawn: keys go in tips, and Esc goes back from every panel.
+- The filter has Lucide's `search` and no placeholder word. A list with no match is one quiet row, `No match`; a tool that lists no models says `Default model`; Settings with no site says `No site open`.
+- In Settings the chooser is drawn full width under a `Drafting` caption, in place of the Tool, Model and Effort rows, and Settings keeps its one size. Settings gives the arrows, Return and typing to the chooser while no key or folder field is open, the keys starting on the chosen tool's chosen model each time Settings opens; Tab and Esc stay Settings' own.
+- The marks are compiled in (`include_str!`, `app/src/marks.rs`); a file that names a color, a gradient, a mask or a `url()` is refused and the tool draws `square-terminal`. All eleven in `app/marks/` pass.
 
 ### After sitting 11: David's notes on section U (2026-11-29)
 

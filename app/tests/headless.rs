@@ -645,8 +645,11 @@ fn offer(rt: &mut Runtime<State>, sent: &std::sync::mpsc::Receiver<Value>, harne
     for m in &all {
         match m["method"].as_str() {
             Some("rubric/harnesses") => answer(rt, m, json!([{ "name": "claude", "version": "2.1" }, { "name": "opencode", "version": null }])),
-            Some("rubric/drafter") => answer(rt, m, json!({ "harness": harness, "model": "opus", "effort": "low", "short": "opus, low",
-                "harnesses": ["claude", "opencode"], "models": models, "efforts": efforts })),
+            Some("rubric/drafter") => {
+                let steps: serde_json::Map<String, Value> = models.iter().map(|m| (m.to_string(), json!(efforts))).collect();
+                answer(rt, m, json!({ "harness": harness, "model": "opus", "effort": "low", "short": "opus, low",
+                    "harnesses": ["claude", "opencode"], "models": models, "efforts": efforts, "steps": steps }))
+            }
             _ => {}
         }
     }
@@ -659,16 +662,18 @@ fn a_drafter_chosen_rides_on_that_lines_build_and_reroll_and_not_on_the_next_lin
     press(&mut rt, Key::Right);
     offer(&mut rt, &sent, "claude", &["opus", "sonnet"], &["low", "medium", "high"]);
     assert_eq!(top(&rt).as_deref(), Some("drafter"));
-    rt.update(|s, _| { s.panels[1].focus("model:sonnet"); });
+    // The keys start on the chosen model: Down to Sonnet, Return chooses it.
+    press(&mut rt, Key::Down);
     press(&mut rt, Key::Enter);
-    offer(&mut rt, &sent, "claude", &["opus", "sonnet"], &["low", "medium", "high"]);
-    rt.update(|s, _| { s.panels[1].focus("effort"); });
+    // Tab to the effort; Right twice steps it from low to high.
+    press(&mut rt, Key::Tab);
+    assert_eq!(chooser_of(&rt).map(|c| c.nav.zone), Some(rubric_app::chooser::Zone::Effort));
     press(&mut rt, Key::Right);
     press(&mut rt, Key::Right);
     assert!(
         rt.state.panels[0].rows.iter().any(|r| matches!(r, rubric_app::panel::Row::Item(i)
-            if i.chip.as_deref() == Some("Sonnet"))),
-        "the row names the model chosen"
+            if i.note_of.as_ref().is_some_and(|n| n.name == "Sonnet" && n.bars == Some(vec![true, true, true])))),
+        "the row names the model chosen and its effort"
     );
     assert_eq!(rt.state.choice.as_ref().and_then(|(_, c)| c.effort.as_deref()), Some("high"), "the effort chosen is kept");
     press(&mut rt, Key::Escape);
@@ -711,9 +716,14 @@ fn the_draft_row_names_the_model_and_has_no_tip() {
     assert!(!rt.elements().into_iter().filter_map(|e| e.key).any(|k| k.starts_with("tip-at-") && k.ends_with("-build")), "no tip anchor on the row");
 }
 
-/// The ids of the drafter panel's rows that take a press.
-fn drafter_rows(rt: &Runtime<State>) -> Vec<String> {
-    rt.state.panels.get(1).map(|p| p.rows.iter().filter(|r| r.takes_focus()).filter_map(|r| r.id().map(str::to_string)).collect()).unwrap_or_default()
+/// The chooser at the caret, when open.
+fn chooser_of(rt: &Runtime<State>) -> Option<&rubric_app::chooser::Chooser> {
+    rt.state.panels.get(1).and_then(|p| p.chooser.as_deref())
+}
+
+/// The chooser's model rows drawn at the caret, by key.
+fn model_rows(rt: &Runtime<State>) -> Vec<String> {
+    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.key).filter(|k| k.starts_with("drafter-model-") && k != "drafter-model-check").collect()
 }
 
 #[test]
@@ -729,27 +739,32 @@ fn choosing_another_tool_in_the_drafters_panel_never_leaves_the_last_tools_model
             _ => {}
         }
     }
-    assert!(drafter_rows(&rt).contains(&"model:opus".to_string()));
-    let opus = rect_of(&rt, &rubric_app::look::row_key("drafter", "model:opus"));
+    settle(&mut rt);
+    assert!(model_rows(&rt).contains(&"drafter-model-claude-opus".to_string()), "{:?}", model_rows(&rt));
+    let opus = rect_of(&rt, "drafter-model-claude-opus");
 
     // OpenCode chosen: before its answer, Claude's models are gone and nothing in their place
     // takes a press.
-    click(&mut rt, "row-drafter-tool:opencode");
+    click(&mut rt, "drafter-tool-opencode");
     let asked = sent_to(&sent, "rubric/drafter");
     assert_eq!(asked.last().unwrap()["params"]["harness"], "opencode");
-    assert!(!drafter_rows(&rt).iter().any(|r| r.starts_with("model:")), "{:?}", drafter_rows(&rt));
+    assert!(model_rows(&rt).is_empty(), "{:?}", model_rows(&rt));
+    assert!(rt.find("drafter-models-loading").is_some());
     rt.pointer_down(opus[0] + 20.0, opus[1] + opus[3] / 2.0);
     rt.pointer_up(opus[0] + 20.0, opus[1] + opus[3] / 2.0);
     rt.frame(1.0 / 60.0);
     assert!(sent_to(&sent, "rubric/drafter").is_empty(), "pressing where Opus was asks nothing");
     assert_eq!(rt.state.choice.as_ref().map(|(_, c)| (c.harness.as_str(), c.model.clone())), Some(("opencode", None)));
 
-    // Its models arrive; back to Claude Code, whose models show at once, before any answer.
+    // Its models arrive, and it starts with the first; back to Claude Code, whose models show at
+    // once, before any answer.
     answer(&mut rt, asked.last().unwrap(), models(&["openai/gpt-6"]));
-    assert!(drafter_rows(&rt).contains(&"model:openai/gpt-6".to_string()));
-    click(&mut rt, "row-drafter-tool:claude");
-    let rows = drafter_rows(&rt);
-    assert!(rows.contains(&"model:opus".to_string()) && !rows.contains(&"model:openai/gpt-6".to_string()), "{rows:?}");
+    settle(&mut rt);
+    assert!(model_rows(&rt).contains(&"drafter-model-opencode-openai/gpt-6".to_string()));
+    assert_eq!(rt.state.choice.as_ref().and_then(|(_, c)| c.model.as_deref()), Some("openai/gpt-6"));
+    click(&mut rt, "drafter-tool-claude");
+    let rows = model_rows(&rt);
+    assert!(rows.contains(&"drafter-model-claude-opus".to_string()) && !rows.iter().any(|r| r.contains("gpt-6")), "{rows:?}");
 }
 
 #[test]
@@ -812,10 +827,12 @@ fn a_tool_that_is_not_installed_cannot_be_chosen() {
     let (mut rt, sent) = with_menu(NEW, 1, json!({ "words": "a tide clock", "drafter": "opus, low" }));
     press(&mut rt, Key::Right);
     offer(&mut rt, &sent, "claude", &["opus", "sonnet"], &["low"]);
-    assert_eq!(rt.state.panels[1].active_id(), Some("tool:claude"));
+    press(&mut rt, Key::Left);
+    let c = chooser_of(&rt).unwrap();
+    assert_eq!((c.nav.zone, c.nav.tool_at), (rubric_app::chooser::Zone::Tools, 0));
     press(&mut rt, Key::Down);
-    assert_eq!(rt.state.panels[1].active_id(), Some("model:opus"), "the keys pass over it");
-    click(&mut rt, "row-drafter-tool:opencode");
+    assert_eq!(chooser_of(&rt).unwrap().nav.tool_at, 0, "the keys pass over it");
+    click(&mut rt, "drafter-tool-opencode");
     let after: Vec<Value> = std::iter::from_fn(|| sent.try_recv().ok()).collect();
     assert!(after.is_empty(), "{after:?}");
     assert!(rt.state.choice.is_none());
@@ -6455,7 +6472,7 @@ fn a_tip_is_drawn_whole_in_the_frame_it_shows() {
 
 /// The drafter's panel's rows as drawn: each row's id and whether it is ticked, and any segment.
 fn drafter_drawn(rt: &Runtime<State>) -> Vec<String> {
-    rt.state.panels.iter().find(|p| p.id == "drafter").map(|p| p.rows.iter().map(|r| format!("{r:?}")).collect()).unwrap_or_default()
+    rt.state.panels.iter().find(|p| p.id == "drafter").and_then(|p| p.chooser.as_ref()).map(|c| vec![format!("{c:?}")]).unwrap_or_default()
 }
 
 #[test]
@@ -6463,7 +6480,7 @@ fn a_tool_chosen_again_in_the_drafters_panel_draws_its_list_whole_and_its_answer
     let (mut rt, sent) = with_menu(NEW, 1, json!({ "words": "a tide clock", "drafter": "opus, low" }));
     press(&mut rt, Key::Right);
     let offer = |m: &[&str], e: &[&str]| json!({ "harness": "claude", "model": "opus", "effort": "low", "short": "opus, low",
-        "models": m, "efforts": e, "suggested": null });
+        "models": m, "efforts": e, "suggested": null, "steps": m.iter().map(|x| (x.to_string(), json!(e))).collect::<serde_json::Map<_, _>>() });
     let claude = offer(&["opus", "sonnet"], &["low", "high"]);
     let opencode = offer(&["openai/gpt-6", "openai/gpt-6-fast"], &["medium"]);
     let reply = |rt: &mut Runtime<State>, body: &Value| {
@@ -6477,13 +6494,13 @@ fn a_tool_chosen_again_in_the_drafters_panel_draws_its_list_whole_and_its_answer
     };
     reply(&mut rt, &claude);
     // Both tools' lists kept: OpenCode once, then back to Claude Code.
-    click(&mut rt, "row-drafter-tool:opencode");
+    click(&mut rt, "drafter-tool-opencode");
     reply(&mut rt, &opencode);
-    click(&mut rt, "row-drafter-tool:claude");
+    click(&mut rt, "drafter-tool-claude");
     reply(&mut rt, &claude);
 
     for (tool, body) in [("opencode", &opencode), ("claude", &claude)] {
-        click(&mut rt, &format!("row-drafter-tool:{tool}"));
+        click(&mut rt, &format!("drafter-tool-{tool}"));
         let pressed = drafter_drawn(&rt);
         let frame = drawn(&rt);
         let asked = sent_to(&sent, "rubric/drafter");
@@ -6498,8 +6515,8 @@ fn a_tool_chosen_again_in_the_drafters_panel_draws_its_list_whole_and_its_answer
         assert!(!changed, "{tool}: an answer that changes nothing asks for no frame");
         assert_eq!(drawn(&rt), frame, "{tool}: nothing drawn changed");
     }
-    let rows = drafter_drawn(&rt).join("\n");
-    assert!(rows.contains("model:opus") && rows.contains("effort"), "{rows}");
+    let c = chooser_of(&rt).unwrap();
+    assert!(c.models.as_ref().is_some_and(|m| m.contains(&"opus".to_string())) && c.meter().is_some(), "{c:?}");
 }
 
 #[test]
@@ -6507,7 +6524,7 @@ fn a_tool_chosen_again_in_settings_draws_its_list_whole_ticked_in_view_and_the_a
     let cfg = config("s11-models-whole");
     let mut rt = settings_runtime(&cfg, false);
     let many: Vec<String> = (0..30).map(|i| format!("openai/model-{i}")).collect();
-    let kept = rubric_app::draft::Kept { models: many.clone(), efforts: vec!["medium".into(), "high".into()], suggested: Some("openai/model-20".into()) };
+    let kept = rubric_app::draft::Kept { models: many.clone(), efforts: vec!["medium".into(), "high".into()], suggested: Some("openai/model-20".into()), ..Default::default() };
     let k = kept.clone();
     rt.update(move |s, tx| {
         let mut snap = rubric_app::state::settings_snapshot(&State::open(PathBuf::from("/nonexistent/p.md"), String::new()));
@@ -6519,7 +6536,7 @@ fn a_tool_chosen_again_in_settings_draws_its_list_whole_ticked_in_view_and_the_a
         snap.effort = Some("low".into());
         snap.models = vec!["opus".into(), "sonnet".into()];
         snap.efforts = vec!["low".into(), "high".into()];
-        snap.models_by_tool.insert("claude".into(), rubric_app::draft::Kept { models: snap.models.clone(), efforts: snap.efforts.clone(), suggested: None });
+        snap.models_by_tool.insert("claude".into(), rubric_app::draft::Kept { models: snap.models.clone(), efforts: snap.efforts.clone(), suggested: None, ..Default::default() });
         snap.models_by_tool.insert("opencode".into(), k);
         s.apply_snapshot(snap, tx);
         s.on_drafter_query = Some(Box::new(|_, _, _| {}));
@@ -7061,11 +7078,11 @@ fn the_chosen_day_and_the_chosen_tools_and_models_checks_are_ink_never_the_accen
     });
     st.frame(1.0 / 60.0);
     let sp = st.state.look.palette;
-    for key in ["settings-check-tool", "settings-check-model"] {
-        let e = st.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}"));
-        assert_eq!(e.text_color, Some(sp.ink), "{key} is ink");
-        assert_eq!(e.text_style.map(|t| t.weight), Some(400.0));
-    }
+    let check = st.elements().into_iter().find(|e| e.key.as_deref() == Some("settings-model-check")).expect("the chosen model's check");
+    assert_eq!(check.text_color, Some(sp.ink), "the check is ink");
+    let tool = st.elements().into_iter().find(|e| e.key.as_deref() == Some("settings-tool-claude")).expect("the chosen tool");
+    assert_eq!(tool.fill, sp.hover, "the chosen tool is shaded");
+    assert!(!st.elements().into_iter().any(|e| e.fill == sp.accent || e.border_color == Some(sp.accent)), "no accent in the chooser");
     std::fs::remove_dir_all(&cfg).unwrap();
 }
 
@@ -7254,4 +7271,270 @@ fn the_draft_switch_during_a_slide_lands_the_page_under_the_strip() {
     settle_slide(&mut rt);
     assert!(rt.state.view_slide.get().is_none(), "nothing left sliding");
     assert_eq!(rt.state.bounds.get(), Some((6, 40 + BAND, 994, (660 - BAND) as u32)));
+}
+
+// Sitting 12: the drafter's chooser.
+
+const FIVE: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// A `rubric/drafter` answer as the server gives it: each model's steps with the models.
+fn drafter_answer(models: &[&str], steps: impl Fn(&str) -> Vec<&'static str>, effort: Option<&str>) -> Value {
+    let each: serde_json::Map<String, Value> = models.iter().map(|m| (m.to_string(), json!(steps(m)))).collect();
+    json!({ "harness": "claude", "model": "opus", "effort": effort, "short": "opus, low", "models": models, "efforts": FIVE, "steps": each, "suggested": null })
+}
+
+/// The menu on `line` of `text` in a window of `size`, then its Draft row's note pressed and
+/// the server's answers: the chooser is open on Claude Code's three models.
+fn chooser_open_sized(text: &str, line: u32, size: (f32, f32), effort: Option<&str>) -> (Runtime<State>, std::sync::mpsc::Receiver<Value>) {
+    let mut rt = runtime_sized(text, rubric_app::position::line_range(text, line).end, size);
+    let (client, sent) = rubric_app::lsp::Client::recording();
+    rubric_app::state::connected(&mut rt.state, client);
+    rubric_app::state::moved(&mut rt.state);
+    while sent.try_recv().is_ok() {}
+    press(&mut rt, Key::Tab);
+    let look = drafts(&sent);
+    answer(&mut rt, &look[0], json!({ "words": "a tide clock", "drafter": "opus, low", "drafterNote": { "harness": "claude", "model": "opus", "effort": effort, "efforts": FIVE } }));
+    press(&mut rt, Key::Right);
+    for m in std::iter::from_fn(|| sent.try_recv().ok()).collect::<Vec<_>>() {
+        match m["method"].as_str() {
+            Some("rubric/harnesses") => answer(&mut rt, &m, json!([{ "name": "claude", "label": "Claude Code", "version": "2.1" }, { "name": "opencode", "label": "OpenCode", "version": "1.2" }])),
+            Some("rubric/drafter") => answer(&mut rt, &m, drafter_answer(&["opus", "sonnet", "haiku"], |_| FIVE.to_vec(), effort)),
+            _ => {}
+        }
+    }
+    settle(&mut rt);
+    assert!(chooser_of(&rt).is_some(), "the chooser is open");
+    (rt, sent)
+}
+
+fn chooser_open(effort: Option<&str>) -> (Runtime<State>, std::sync::mpsc::Receiver<Value>) {
+    chooser_open_sized(NEW, 1, (1000.0, 700.0), effort)
+}
+
+/// OpenCode chosen, and its forty models answered: twenty from each of two providers.
+fn opencode_forty(rt: &mut Runtime<State>, sent: &std::sync::mpsc::Receiver<Value>) -> Vec<String> {
+    click(rt, "drafter-tool-opencode");
+    let forty: Vec<String> = (0..40).map(|i| if i % 2 == 0 { format!("openai/gpt-{i}") } else { format!("anthropic/claude-{i}") }).collect();
+    let names: Vec<&str> = forty.iter().map(String::as_str).collect();
+    let asked = sent_to(sent, "rubric/drafter");
+    answer(rt, asked.last().unwrap(), drafter_answer(&names, |m| if m.starts_with("openai") { vec!["none", "low", "high", "xhigh"] } else { vec!["high", "max"] }, None));
+    settle(rt);
+    forty
+}
+
+#[test]
+fn a_press_on_a_model_and_a_bar_chooses_them_for_the_line_and_the_row_shows_them() {
+    let (mut rt, sent) = chooser_open(Some("low"));
+    click(&mut rt, "drafter-model-claude-haiku");
+    assert_eq!(rt.state.choice.as_ref().map(|(_, c)| (c.model.as_deref(), c.effort.as_deref())), Some((Some("haiku"), Some("low"))));
+    click(&mut rt, "drafter-bar-2");
+    assert_eq!(rt.state.choice.as_ref().and_then(|(_, c)| c.effort.as_deref()), Some("high"));
+    let note = rt.state.panels[0].rows.iter().find_map(|r| match r {
+        rubric_app::panel::Row::Item(i) => i.note_of.clone(),
+        _ => None,
+    }).expect("the Draft row's note");
+    assert_eq!((note.name.as_str(), note.bars), ("Haiku", Some(vec![true, true, true, false, false])));
+    assert!(drafts(&sent).is_empty(), "choosing drafts nothing");
+    // Back to the menu; Return drafts with what was chosen.
+    click(&mut rt, "panel-back");
+    assert_eq!(top(&rt).as_deref(), Some("draft"));
+    press(&mut rt, Key::Enter);
+    assert_eq!(drafts(&sent)[0]["params"]["drafter"], json!({ "harness": "claude", "model": "haiku", "effort": "high" }));
+}
+
+#[test]
+fn a_press_on_a_tool_asks_for_its_models_and_no_step_of_the_last_tool_can_be_pressed_meanwhile() {
+    let (mut rt, sent) = chooser_open(Some("medium"));
+    let bar = rect_of(&rt, "drafter-bar-4");
+    click(&mut rt, "drafter-tool-opencode");
+    let asked = sent_to(&sent, "rubric/drafter");
+    assert_eq!(asked.last().unwrap()["params"]["harness"], "opencode");
+    assert!(chooser_of(&rt).unwrap().meter().is_none(), "no meter while its models load");
+    assert!(!rt.elements().iter().any(|e| e.key.as_deref().is_some_and(|k| k.starts_with("drafter-bar-"))));
+    rt.pointer_down(bar[0] + bar[2] / 2.0, bar[1] + bar[3] / 2.0);
+    rt.pointer_up(bar[0] + bar[2] / 2.0, bar[1] + bar[3] / 2.0);
+    rt.frame(1.0 / 60.0);
+    assert_ne!(rt.state.choice.as_ref().and_then(|(_, c)| c.effort.as_deref()), Some("max"), "the press where Claude's top step was chose nothing");
+    // Its answer: its first model, and that model's own steps.
+    answer(&mut rt, asked.last().unwrap(), drafter_answer(&["openai/gpt-6"], |_| vec!["none", "low", "high", "xhigh"], None));
+    settle(&mut rt);
+    let c = chooser_of(&rt).unwrap();
+    assert_eq!((c.model.as_deref(), c.steps.as_ref().map(Vec::len)), (Some("openai/gpt-6"), Some(4)));
+    assert_eq!(rt.find("drafter-bar-4"), None, "four bars, not five");
+}
+
+#[test]
+fn a_typed_filter_narrows_the_models_that_can_be_pressed() {
+    let (mut rt, sent) = chooser_open(Some("low"));
+    let forty = opencode_forty(&mut rt, &sent);
+    assert!(rt.find("drafter-filter").is_some(), "forty do not fit: a filter");
+    for ch in "claude-1".chars() {
+        press(&mut rt, Key::Text(ch.to_string()));
+    }
+    settle(&mut rt);
+    let rows = model_rows(&rt);
+    let want: Vec<String> = forty.iter().filter(|m| m.contains("claude-1")).map(|m| format!("drafter-model-opencode-{m}")).collect();
+    assert_eq!(rows.len(), want.len(), "{rows:?}");
+    assert!(rows.iter().all(|r| want.contains(r)), "{rows:?}");
+    assert_eq!(rt.state.edit.text, NEW, "the typing went to the filter, not the writing");
+    // Return chooses the lit match, the first.
+    press(&mut rt, Key::Enter);
+    let first = forty.iter().find(|m| m.contains("claude-1")).unwrap();
+    assert_eq!(rt.state.choice.as_ref().and_then(|(_, c)| c.model.clone()).as_ref(), Some(first));
+    // A filter that matches nothing leaves nothing to press.
+    for ch in "zz".chars() {
+        press(&mut rt, Key::Text(ch.to_string()));
+    }
+    settle(&mut rt);
+    assert!(model_rows(&rt).is_empty());
+    assert!(rt.find("drafter-models-none").is_some());
+}
+
+#[test]
+fn the_chooser_is_inside_the_window_at_the_top_middle_and_foot_of_the_writing_and_opens_upward_at_the_foot() {
+    let mut upward = 0;
+    for before in [0usize, 7, 14] {
+        let text = format!("{}::: new: a tide clock\n:::\n{}", "A line of writing.\n\n".repeat(before), "After.\n\n".repeat(30));
+        let line = (before * 2) as u32;
+        let (rt, _sent) = chooser_open_sized(&text, line, (1000.0, 700.0), Some("low"));
+        let r = rect_of(&rt, "panel-1");
+        assert!(r[0] >= 0.0 && r[1] >= rubric_app::TITLE && r[0] + r[2] <= 1000.0 && r[1] + r[3] <= 700.0, "{before}: {r:?}");
+        let at = rect_of(&rt, "panel-anchor");
+        if r[1] < at[1] {
+            assert!(r[1] + r[3] <= at[1], "{before}: above, it ends above its line: {r:?} {at:?}");
+            upward += 1;
+        } else {
+            assert!(r[1] >= at[1] + at[3], "{before}: under its line: {r:?} {at:?}");
+        }
+    }
+    assert!(upward >= 1, "near the window's foot it opens upward");
+}
+
+#[test]
+fn in_a_narrow_pane_the_tools_are_a_row_of_marks_above_the_models() {
+    let (rt, _sent) = chooser_open_sized(NEW, 1, (760.0, 700.0), Some("low"));
+    assert!(chooser_of(&rt).unwrap().narrow);
+    let r = rect_of(&rt, "panel-1");
+    assert!(r[0] + r[2] <= rt.state.pane[0] + rt.state.pane[2], "inside the writing pane: {r:?} {:?}", rt.state.pane);
+    let claude = rect_of(&rt, "drafter-tool-claude");
+    let opencode = rect_of(&rt, "drafter-tool-opencode");
+    assert_eq!(claude[1], opencode[1], "one row");
+    let opus = rect_of(&rt, "drafter-model-claude-opus");
+    assert!(opus[1] > claude[1] + claude[3], "the models under the marks");
+}
+
+#[test]
+fn a_drafter_with_no_effort_set_has_no_meter_on_its_row_and_none_lit_in_the_chooser() {
+    let (rt, _sent) = chooser_open(None);
+    let c = chooser_of(&rt).unwrap();
+    assert_eq!(c.meter(), Some(vec![false; 5]), "the model's five steps, none lit");
+    assert!(rt.find("drafter-bar-0").is_some());
+    let note = rt.state.panels[0].rows.iter().find_map(|r| match r {
+        rubric_app::panel::Row::Item(i) => i.note_of.clone(),
+        _ => None,
+    }).unwrap();
+    assert_eq!(note.bars, None, "no meter on the row: its level is the tool's to say");
+}
+
+#[test]
+fn the_stand_in_shows_its_flask_and_test_and_no_meter() {
+    let (rt, _sent) = with_menu(NEW, 1, json!({ "words": "a tide clock", "drafter": "Test", "drafterNote": { "standIn": true } }));
+    let note = rt.state.panels[0].rows.iter().find_map(|r| match r {
+        rubric_app::panel::Row::Item(i) => i.note_of.clone(),
+        _ => None,
+    }).unwrap();
+    assert_eq!((note.mark, note.bars), (rubric_app::draft::NoteMark::StandIn, None));
+    assert!(rt.find("chip-meter-0-0").is_none());
+}
+
+#[test]
+fn settings_draws_the_same_chooser_and_a_press_on_a_model_or_a_bar_sets_the_drafter() {
+    let cfg = config("s12-settings-chooser");
+    let mut rt = settings_runtime(&cfg, false);
+    let set = std::rc::Rc::new(std::cell::RefCell::new(Vec::<(Option<String>, Option<String>)>::new()));
+    let seen = set.clone();
+    rt.update(move |s, tx| {
+        let mut snap = rubric_app::state::settings_snapshot(&State::open(PathBuf::from("/nonexistent/p.md"), String::new()));
+        snap.config_dir = s.config_dir.clone();
+        snap.has_server = true;
+        snap.tools = rubric_app::draft::Tool::list(&json!([{ "name": "claude", "label": "Claude Code", "version": "2.1" }, { "name": "opencode", "label": "OpenCode", "version": null }]));
+        snap.harness = "claude".into();
+        snap.model = Some("opus".into());
+        snap.effort = Some("low".into());
+        snap.models = vec!["opus".into(), "sonnet".into(), "haiku".into()];
+        let steps = snap.models.iter().map(|m| (m.clone(), FIVE.map(String::from).to_vec())).collect();
+        snap.models_by_tool.insert("claude".into(), rubric_app::draft::Kept { models: snap.models.clone(), steps, ..Default::default() });
+        s.apply_snapshot(snap, tx);
+        s.on_set_drafter = Some(Box::new(move |_, m, e| seen.borrow_mut().push((m, e))));
+        s.on_drafter_query = Some(Box::new(|_, _, _| {}));
+    });
+    settle_any(&mut rt);
+    let chooser = rect_in(&rt, "settings-chooser");
+    assert!(chooser[1] + chooser[3] <= rubric_app::settings::WINDOW_HEIGHT, "inside Settings' one size: {chooser:?}");
+    assert!(rt.find("settings-filter").is_none(), "three fit: no filter");
+    click_settings(&mut rt, "settings-bar-3");
+    click_settings(&mut rt, "settings-model-claude-sonnet");
+    assert_eq!(set.borrow().as_slice(), [(Some("opus".into()), Some("xhigh".into())), (Some("sonnet".into()), Some("xhigh".into()))]);
+    // OpenCode is not installed: a press on it chooses nothing.
+    click_settings(&mut rt, "settings-tool-opencode");
+    assert_eq!(rt.state.harness, "claude");
+    std::fs::remove_dir_all(&cfg).unwrap();
+}
+
+#[test]
+fn left_from_the_tools_goes_back_to_the_menu_and_leaves_the_caret() {
+    let (mut rt, _sent) = chooser_open(Some("low"));
+    let caret = rt.state.edit.focus;
+    press(&mut rt, Key::Left);
+    assert_eq!(chooser_of(&rt).unwrap().nav.zone, rubric_app::chooser::Zone::Tools);
+    press(&mut rt, Key::Left);
+    assert_eq!(top(&rt).as_deref(), Some("draft"), "back to the menu");
+    assert_eq!(rt.state.edit.focus, caret, "the caret did not move");
+}
+
+#[test]
+fn the_first_letter_typed_after_the_chooser_reopens_reaches_its_filter() {
+    let (mut rt, sent) = chooser_open(Some("low"));
+    opencode_forty(&mut rt, &sent);
+    press(&mut rt, Key::Text("g".into()));
+    settle(&mut rt);
+    click(&mut rt, "panel-back");
+    press(&mut rt, Key::Right);
+    for m in std::iter::from_fn(|| sent.try_recv().ok()).collect::<Vec<_>>() {
+        if m["method"] == "rubric/harnesses" {
+            answer(&mut rt, &m, json!([{ "name": "claude", "version": "2.1" }, { "name": "opencode", "version": "1.2" }]));
+        }
+    }
+    settle(&mut rt);
+    assert!(rt.find("drafter-filter").is_some(), "OpenCode's list again, with its filter");
+    press(&mut rt, Key::Text("p".into()));
+    assert_eq!(rt.state.chooser_filter.text, "p");
+}
+
+#[test]
+fn settings_opens_with_the_keys_on_the_chosen_tool_and_return_leaves_it() {
+    let cfg = config("s12-settings-start");
+    let mut rt = settings_runtime(&cfg, false);
+    rt.update(|s, tx| {
+        let mut snap = rubric_app::state::settings_snapshot(&State::open(PathBuf::from("/nonexistent/p.md"), String::new()));
+        snap.config_dir = s.config_dir.clone();
+        snap.has_server = true;
+        snap.tools = rubric_app::draft::Tool::list(&json!([{ "name": "claude", "version": "2.1" }, { "name": "opencode", "version": "1.2" }]));
+        snap.harness = "opencode".into();
+        snap.model = Some("openai/gpt-6".into());
+        snap.models = vec!["openai/gpt-6".into(), "openai/gpt-6-fast".into()];
+        snap.models_by_tool.insert("opencode".into(), rubric_app::draft::Kept { models: snap.models.clone(), ..Default::default() });
+        s.apply_snapshot(snap, tx);
+        s.on_set_drafter = Some(Box::new(|_, _, _| {}));
+        s.on_drafter_query = Some(Box::new(|_, _, _| {}));
+    });
+    settle_any(&mut rt);
+    let p = rt.state.look.palette;
+    let fill = |rt: &Runtime<rubric_app::settings::SettingsState>, k: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(k)).unwrap().fill;
+    assert_eq!(fill(&rt, "settings-tool-opencode"), p.hover);
+    assert_ne!(fill(&rt, "settings-tool-claude"), p.hover, "only the chosen tool is shaded");
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+    rt.frame(1.0 / 60.0);
+    assert_eq!((rt.state.harness.as_str(), rt.state.model.as_deref()), ("opencode", Some("openai/gpt-6")));
+    std::fs::remove_dir_all(&cfg).unwrap();
 }

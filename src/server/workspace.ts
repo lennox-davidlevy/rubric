@@ -15,7 +15,7 @@ import {
 import { catalogFiles, changeable, DRAFT_INDEX, DRAFT_LOGS, draftKey, DRAFTS, keepLocal, keepTake, makeGlobal, ownKey, putAway, readDrafts, setEverywhere, shownTake, takesFor, variantKey, variantsOf, writeHugoTree, type DraftState } from "../parts.ts";
 import { openSite, pageKind, pagePath, type Site } from "../site.ts";
 import { LOG, newDraft, runDraft, saveState, type Harness } from "./draft.ts";
-import { brief as shortDrafter, type Drafter, type HarnessName, type Mode } from "./harness.ts";
+import { brief as shortDrafter, type Drafter, type HarnessName, type Mode, type DrafterNote } from "./harness.ts";
 import { themeList, type ThemeList, type ThemeRanker } from "./themes.ts";
 import { fileExists, isSiteAddress, pictures } from "./files.ts";
 import { listSitePages, type SitePages } from "./pages.ts";
@@ -102,6 +102,9 @@ export interface DraftView {
   // tool that runs it as the writer reads it.
   drafter?: string;
   drafterTool?: string;
+  // The same in parts, for the app's note: tool, model, effort and the
+  // model's efforts least first; or the stand-in, which has none of them.
+  drafterNote?: DrafterNote | { standIn: true };
 }
 
 // What the editor puts in place of the `new:` line once the writer chose.
@@ -216,7 +219,7 @@ export interface Options {
   // Which tool and model draft, recorded with each draft.
   // The drafter, the writer's default or the one chosen for a draft, in
   // full, for the record, and in a few words, for the menu ("sonnet, low").
-  drafter?: (use?: Drafter) => { full: string; short: string; tool?: string };
+  drafter?: (use?: Drafter) => { full: string; short: string; tool?: string; note?: DrafterNote | { standIn: true } };
   // How drafts are asked for, when each starts: with tools unless "fast",
   // one turn with the files in the reply.
   mode?: () => Mode;
@@ -850,7 +853,7 @@ export class Workspace {
       words,
       ...(at.of !== undefined ? { of: at.of, ...this.#kind(at.of) } : {}),
       ...(at.variant !== undefined ? { newVariant: at.variant } : {}),
-      ...(this.#drafter ? (({ short, tool }) => ({ drafter: short, ...(tool ? { drafterTool: tool } : {}) }))(this.#drafter()) : {}),
+      ...(this.#drafter ? (({ short, tool, note }) => ({ drafter: short, ...(tool ? { drafterTool: tool } : {}), ...(note ? { drafterNote: note } : {}) }))(this.#drafter()) : {}),
       ...(at.of !== undefined && at.d.refine && refineWords(at.d.refine.words) !== "" ? { change: { words: refineWords(at.d.refine.words), colon: at.d.refine.colon } } : {}),
       // A ready line names the take on screen, which is the one Keep keeps.
       ...(latest ? { status: latest.status, ...((latest.status === "ready" ? shown?.name : latest.name) ? { name: latest.status === "ready" ? shown!.name : latest.name } : {}), ...(latest.message ? { message: latest.message } : {}) } : {}),

@@ -292,6 +292,13 @@ pub struct State {
     pub drafter: Option<String>,
     /// The tool that runs it, as the server names it.
     pub drafter_tool: Option<String>,
+    /// The same in parts, for a Draft row's note.
+    pub drafter_note: Option<crate::draft::Drafter>,
+    /// The drafter's chooser's filter at the caret, and whether it has the keys.
+    pub chooser_filter: TextEdit,
+    pub chooser_filter_live: bool,
+    /// The chooser's chosen model is to be scrolled into view after this answer.
+    pub chooser_reveal: bool,
     /// A panel opened by an answer has a field with the focus: the keys go to it.
     pub focus_field: bool,
     /// A site's initial post just opened from `rubric/pages`: focus `"editor"` on follow-up.
@@ -495,7 +502,7 @@ impl State {
             bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_url: None, page_path: None, ghost: None, asked: None, height: 0.0,
             view: None, choice: None, drafts: Vec::new(), jev_errors: Vec::new(), flash: None, now_ms: draft::now_ms(),
             pending: HashMap::new(), looked: std::cell::Cell::new(None), looked_sent: None, looked_server_ms: 0.0, sent_at: HashMap::new(), ticker: None, look, title, pane: [0.0; 4],
-            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, setting: false, insert: None, drafter: None, drafter_tool: None, focus_field: false, focus_editor: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, band_synced: false, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_models_loading: false, tool_models: HashMap::new(), tool_models_reqs: HashMap::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_close_settings: None, settings_open: false, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
+            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, setting: false, insert: None, drafter: None, drafter_tool: None, drafter_note: None, chooser_filter: TextEdit::new(""), chooser_filter_live: false, chooser_reveal: false, focus_field: false, focus_editor: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, band_synced: false, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_models_loading: false, tool_models: HashMap::new(), tool_models_reqs: HashMap::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_close_settings: None, settings_open: false, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
             view_btn_rect: [0.0; 4], toolbar_hover: None, tips: crate::tip::Tips::default(),
             current_site, site_gen: 0, sites: crate::sites::Sites::default(), cover_fallback: false, on_switch_site: None, site_failed: false, date_typed: None, date_picker: None, jev_key_source: None, jev_key_req: None,
         };
@@ -1467,6 +1474,9 @@ fn marks_sig(marks: &[draft::Mark]) -> u64 {
 /// After a message from the server: a field a panel opened with takes the keys, any queued
 /// autosave is armed on the window's clock, and any new or removed draft line updates its box.
 pub fn follow_up(s: &mut State, tx: &mut Tx) {
+    if std::mem::take(&mut s.chooser_reveal) {
+        crate::draft::reveal_chosen(s, tx);
+    }
     if std::mem::take(&mut s.focus_field) {
         crate::look::give_field(s, tx);
     } else if std::mem::take(&mut s.focus_editor) && s.split > 0.0 && !s.drawer.open && !s.sites.open && !s.site_settings.open {
@@ -1664,10 +1674,11 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
                     if let Some(short) = text("short") {
                         s.drafter = Some(short);
                         s.drafter_tool = text("tool");
+                        s.drafter_note = v.get("note").and_then(crate::draft::Drafter::parse);
                     }
                     if auto_apply {
                         // As choosing the tool picked from what was kept (`Kept::pick`).
-                        let answer = crate::draft::Kept { models: s.settings_models.clone(), efforts: s.settings_efforts.clone(), suggested: text("suggested") };
+                        let answer = crate::draft::Kept { models: s.settings_models.clone(), efforts: s.settings_efforts.clone(), suggested: text("suggested"), steps: crate::draft::steps_of(&v) };
                         let (picked_model, picked_effort) = answer.pick(s.settings_drafter.effort.as_deref());
                         s.settings_drafter.model = picked_model.clone();
                         s.settings_drafter.effort = picked_effort.clone();
@@ -1701,6 +1712,7 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
                     if let Some(short) = v.get("short").and_then(serde_json::Value::as_str) {
                         s.drafter = Some(short.to_string());
                         s.drafter_tool = v.get("tool").and_then(serde_json::Value::as_str).map(str::to_string);
+                        s.drafter_note = v.get("note").and_then(crate::draft::Drafter::parse);
                     }
                     if let Some(err) = v.get("error").and_then(serde_json::Value::as_str) {
                         s.settings_drafter_error = Some(err.to_string());
