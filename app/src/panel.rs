@@ -14,6 +14,7 @@ pub const STEP: f32 = 32.0;
 pub const FIELD: f32 = 36.0;
 pub const TITLE: f32 = 28.0;
 pub const TEXT: f32 = 40.0;
+pub const WARN: f32 = 56.0;
 /// The surface's padding and border, the gap to the line, between two panels, and what a
 /// panel keeps clear of the pane's edges.
 pub const PAD: f32 = 4.0;
@@ -97,8 +98,6 @@ pub struct Item {
     pub chip: Option<String>,
     /// The chip drawn as this icon (a name in `icons::named`), `chip` its name and tip.
     pub chip_icon: Option<&'static str>,
-    /// The row's tip.
-    pub tip: Option<String>,
     pub key: Option<Chord>,
     /// The one chosen.
     pub check: bool,
@@ -118,10 +117,10 @@ impl Item {
         self.note = Some(n.into());
         self
     }
-    /// The drafter: its model's name at the row's right, and tool, model and effort in its tip.
+    /// The drafter: its model's name at the row's right. No tip: the row already shows it
+    /// (David, R4).
     pub fn drafter(mut self, d: &crate::draft::Named) -> Item {
         self.chip = Some(d.label.clone());
-        self.tip = Some(d.tip.clone());
         self
     }
 
@@ -201,6 +200,9 @@ pub enum Row {
     Field { id: String, label: Option<String>, placeholder: String, value: String },
     Title(String),
     Text(String),
+    /// What is wrong with the row above, in the failed color, and its one fix, a button that
+    /// Return or a press takes (`Not a date`, `Use 29 November`).
+    Warn { id: String, name: String, fix: String },
 }
 
 impl Row {
@@ -214,6 +216,7 @@ impl Row {
             Row::Field { .. } => FIELD,
             Row::Title(_) => TITLE,
             Row::Text(_) => TEXT,
+            Row::Warn { .. } => WARN,
         }
     }
 
@@ -221,7 +224,7 @@ impl Row {
     pub fn takes_focus(&self) -> bool {
         match self {
             Row::Item(i) => !i.off,
-            Row::Seg { .. } | Row::Icons { .. } | Row::Step { .. } | Row::Field { .. } => true,
+            Row::Seg { .. } | Row::Icons { .. } | Row::Step { .. } | Row::Field { .. } | Row::Warn { .. } => true,
             _ => false,
         }
     }
@@ -229,7 +232,7 @@ impl Row {
     pub fn id(&self) -> Option<&str> {
         match self {
             Row::Item(i) => Some(&i.id),
-            Row::Seg { id, .. } | Row::Icons { id, .. } | Row::Step { id, .. } | Row::Field { id, .. } => Some(id),
+            Row::Seg { id, .. } | Row::Icons { id, .. } | Row::Step { id, .. } | Row::Field { id, .. } | Row::Warn { id, .. } => Some(id),
             _ => None,
         }
     }
@@ -392,6 +395,7 @@ pub fn key(stack: &mut Vec<Panel>, ev: &KeyEvent, text: &str, live: bool) -> Tak
         }
         Key::Enter if !ev.mods.shift => match panel.row().cloned() {
             Some(Row::Item(i)) => Taken::Chose(i.id),
+            Some(Row::Warn { id, .. }) => Taken::Chose(id),
             Some(Row::Step { id, .. }) => Taken::Step(id, 0),
             // Return takes the icon chosen again (Both panes puts the divider back at half).
             Some(Row::Icons { id, on, .. }) => Taken::Set(id, on),

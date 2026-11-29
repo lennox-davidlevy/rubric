@@ -1601,7 +1601,7 @@ fn grid_body(s: &State, p: &Palette) -> El {
 fn new_site_tile(s: &State, p: &Palette, w: f32, card_h: f32) -> El {
     let hovered = s.sites.hovered == Some(0);
     let selected = s.sites.selected == 0;
-    let mut card = row().key("site-tile-new")
+    let card = row().key("site-tile-new")
         .w(w).h(card_h).radius(6.0).center()
         .fill(if hovered { p.hover } else { p.pane.alpha(0.0) })
         .border(1.0, p.ink3)
@@ -1613,10 +1613,16 @@ fn new_site_tile(s: &State, p: &Palette, w: f32, card_h: f32) -> El {
         })
         .on_press_tx(|s: &mut State, tx| open_new_site_sheet(s, tx))
         .child(icon(&crate::icons::PLUS, crate::icons::TILE).color(p.ink2));
-    if selected {
-        card = card.outline(2.0, 2.0, p.accent);
-    }
-    col().w(w).gap(10.0).child(tip::with::<State>(card.role("button").label("New site"), "site-tile-new", Tip::new("New site")))
+    col().w(w).gap(10.0).child(ring("site-ring-new", selected, p, tip::with::<State>(card.role("button").label("New site"), "site-tile-new", Tip::new("New site"))))
+}
+
+/// The tile with the keys: a 1-point ink hairline 2 points outside it, on the window's ground,
+/// where ink shows whatever the site's colors (David, 2026-11-29: never a colored ring). Drawn
+/// clear on every tile, so the keys moving moves nothing.
+fn ring(key: &str, on: bool, p: &Palette, tile: El) -> El {
+    row().key(key.to_string()).mx(-3.0).my(-3.0).padding(3.0).radius(9.0)
+        .border(1.0, if on { p.ink } else { p.ink.alpha(0.0) })
+        .child(tile)
 }
 
 fn site_tile(s: &State, tile: &TilePreview, idx: usize, p: &Palette, w: f32, card_h: f32) -> El {
@@ -1656,10 +1662,6 @@ fn site_tile(s: &State, tile: &TilePreview, idx: usize, p: &Palette, w: f32, car
         .child(el().w_full().h(3.0).fill(tile.ink.alpha(0.18)).mb(5.0))
         .child(el().w(w * 0.5).h(3.0).fill(tile.ink.alpha(0.18)));
 
-    if is_current || is_selected {
-        card = card.outline(2.0, 2.0, p.accent);
-    }
-
     let path_for_press = tile.path.clone();
     let missing = tile.missing;
     card = card.on_press_tx(move |s: &mut State, tx| {
@@ -1671,9 +1673,15 @@ fn site_tile(s: &State, tile: &TilePreview, idx: usize, p: &Palette, w: f32, car
     });
 
     let mut meta_left = col().grow(1.0).min_w(0.0).gap(2.0);
-    meta_left = meta_left.child(
-        text(tile.name.clone()).font(fonts::ui(500.0)).color(p.ink).truncate().shrink(),
-    );
+    // The open site: a check after its name.
+    let mut name_row = row().w_full().gap(6.0).center_y()
+        .child(text(tile.name.clone()).font(fonts::ui(500.0)).color(p.ink).truncate().shrink());
+    if is_current {
+        name_row = name_row.child(
+            el().key(format!("site-current-{idx}")).role("image").label("Open").child(icon(&crate::icons::CHECK, crate::icons::STATUS).color(p.ink2)),
+        );
+    }
+    meta_left = meta_left.child(name_row);
 
     if !tile.updated.is_empty() {
         meta_left = meta_left.child(
@@ -1715,7 +1723,7 @@ fn site_tile(s: &State, tile: &TilePreview, idx: usize, p: &Palette, w: f32, car
             if on { s.sites.hovered = Some(slot); } else if s.sites.hovered == Some(slot) { s.sites.hovered = None; }
         })
         .on_secondary_press(move |s: &mut State, _, tx| open_tile_menu(s, idx, tx))
-        .child(card)
+        .child(ring(&format!("site-ring-{idx}"), is_selected, p, card))
         .child(meta)
 }
 

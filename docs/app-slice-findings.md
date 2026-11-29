@@ -1277,3 +1277,34 @@ Built on `shell-3`, in `app/` only. Every check used the stub and a temp copy of
 - The folder field in Settings, which needs the portal to be absent.
 - HiDPI.
 - The `Loading` row.
+
+### Sitting 11, steps 0b, 1 and 3: no colored rings, the key's buttons, the date's picker, a stepper's end (2026-11-29)
+
+Built on `shell-3`, in `app/` only. Step 2, the Draft band, is not built: where it costs least is below, for David to decide.
+
+**Step 0b.**
+- **Rings.** The drawer's site name, gear and the row the keys are on are shaded with `hover`, as a hovered row is; the open post stays weight alone. In Sites the tile with the keys has a 1-point ink line on a ring 3 points outside the card (`sites::ring`, negative margins, so nothing moves), and the open site has Lucide's `check` after its name. A hairline on the card itself was tried first: in Ink, light ink on the site's light card could not be seen.
+- **Search of `app/src` for the accent on a border, outline or ring:** none left. The one other `outline` is the drawer's rename field, in the hairline color. The app sets no Rune `focus_ring`. The accent remains as fills (Save, a chosen day) and the caret.
+- **The key's buttons.** `Save key` reads `Save`, and is unlit (`hover`, `ink3`, as the design's `BTNS`) and takes no press while the field is empty; `Remove key` in the Remove step reads `Remove`. Field, Cancel and Save are each 26 points tall (`ROW`), lit and unlit (a test measures all three in both states). Pressing the dimmed Save no longer takes the caret out of the field (`preserve_focus_on_press`).
+- **The Draft row's tip** is gone, with `Item::tip` and `tip::with_full`. `Named::tip` is left for sitting 12, which replaces the row's note.
+
+**Step 1, the date's picker** (`calendar.rs`; `post::toggle_picker`, `picker_key`, `pick_day`, `sync_warning`; drawn by `date_picker_view` and `date_end` in `lib.rs`).
+- The Date field ends with Lucide's `calendar` (tip `Choose a date`, `Alt+Down`). A month opens under the field, as wide as it, six weeks always so it keeps its height; over it when the pane has no room below. The post's day is filled with the accent; the day the keys or the pointer are on is shaded. `‹` and `›` (Lucide `chevron-left`, `chevron-right`, tips with `Page Up` and `Page Down`).
+- Keys while it is open: the arrows move a day and a week, across months and years; Page Up and Page Down a month; Return writes the day; Esc closes the month alone. Any other key closes it and goes on.
+- A press outside the month closes it alone and goes no further: its own scrim in the window, and `pressed_outside` for a press in the page.
+- The week's first day: `nl_langinfo_l` on a locale of the writer's `LC_TIME` alone (`newlocale`, so the global locale is untouched), items 102 (`week_1stday`) and 104 (`first_weekday`), which the libc crate does not name; their values were read from glibc's header. Sunday when either cannot be read, and off glibc.
+- A date typed another way shows how it reads at the field's right (`6/20/2026` shows `20 June`). Text left or submitted that cannot be read is red, with `Not a date` and one fix, `Use <today>`, under it (`Row::Warn`, a row the keys reach). The warning goes while the field is typed in, and comes back on Return or leaving. A post whose date on disk cannot be read opens with it.
+- Not built from the design: its red field border (the no-colored-border rule; the text is red instead) and its `None` placeholder (sitting 9's `12 June 2026` stays).
+
+**Step 3.** A stepper's `−` or `+` at its end stays where it is, transparent with a 1-point hairline in `line` and its icon in `ink3`, and takes no press (as before).
+
+**Step 2, where the Draft band costs least (not built).**
+- **(c) In the catalog's `layouts/baseof.html`, inside `<body>`, behind `hugo.IsServer` (recommended).** One `{{ if .Draft }}` element. Nothing runs per keystroke beyond the rebuild that already happens, and `rubric-live.js` morphs `<body>` after each rebuild, so the band comes and goes with the Draft switch without a reload. It cannot go in `<head>`: a head change makes the page reload (`rubric-live.js:161`). Never in a built site, three ways: `hugo.IsServer` is false under `rubric build`, the build passes no `--buildDrafts` so a draft page is not rendered at all, and `testing/TESTING-full.md:446` checks `public/` for the live layer. The cost: it shows in every live preview, Neovim's and a browser's included, not only in the app's page; and it is in the universal catalog's template, so the other catalogs (`blog`, `slice`) do not show it.
+- **(b) The app injects it into its web view** (`evaluate_script`, none in the app today). App-only and safe from builds by construction, but new plumbing to the web view's thread, redone after every page load, and placed outside `<body>` or the morph removes it.
+- **(a) A relay message from the server to `rubric-live.js`.** A new broadcast on each change and new script to draw it; no gain over (c).
+
+**Seen on Xvfb** (release build, a temp copy of `sites/app-slice` with temp `XDG_CONFIG_HOME` and `XDG_RUNTIME_DIR`, the stub, Paper and Ink at 100%; keys reach the window only after `xdotool windowfocus` on the window named `Rubric`): the Date field's end, the month (Sunday first on this en_US system), the keys' day moving into December, `Esc` closing the month alone, `20 June` beside `6/20/2026`, `Not a date` with `Use 29 November`, View's `−` at 80% outlined and dimmed, the drawer's keyed row shaded with the open post bold, Sites' ring on the open tile and on `+`, and the check after the open site's name. Every run was stopped and checked gone.
+
+**Not seen running:** HiDPI; a Monday-first locale (only the unit test of glibc's two items); the month opening over the field at the pane's foot; Settings' key buttons on Xvfb (only measured headless: 26, 26, 26 points); the fix row reached by the keys.
+
+**Measured.** `cargo test` 330 (138 unit + 192 headless) in under 2 s; `cargo test -- --ignored` 11 of 11; `bun test` 345 pass in 49.5 s (over 30 s, `test/nvim.test.ts`, as before); the typecheck passes. Typing, release, p95: start 0.211 ms, middle 0.317 ms, end 0.186 ms, at 200% 0.308 ms, on a `new:` line 0.308 ms, all under 0.4 ms.

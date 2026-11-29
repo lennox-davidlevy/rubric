@@ -92,11 +92,6 @@ pub fn with_grow<S: HasTips>(control: El, id: impl Into<String>, tip: Tip) -> El
     wrap::<S>(row().grow(1.0).h_full(), control, id.into(), tip)
 }
 
-/// [`with`], for a control as wide as its column.
-pub fn with_full<S: HasTips>(control: El, id: impl Into<String>, tip: Tip) -> El {
-    wrap::<S>(row().w_full(), control, id.into(), tip)
-}
-
 fn wrap<S: HasTips>(wrapper: El, control: El, id: String, tip: Tip) -> El {
     wrapper.key(anchor(&id))
         .hover_delays(DELAY, Duration::ZERO)

@@ -66,6 +66,10 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> Taken {
     let Some(top) = s.panels.last().map(|p| p.id.clone()) else { return Taken::Passed };
     // What a panel changes shows at once: the row lit, a theme drawn.
     tx.color_motion(Spring::NONE);
+    // The Date field's month has the keys while it is open.
+    if top == crate::post::PANEL && let Some(taken) = crate::post::picker_key(s, ev, tx) {
+        return taken;
+    }
     // The key that opens the list of themes closes it.
     if top == THEMES && themes_key(ev) {
         close_panels(s);
@@ -343,6 +347,7 @@ fn restore(s: &mut State) {
 pub fn close_panels(s: &mut State) {
     // Text typed in the Date field is read as the panel goes.
     crate::post::leave_date(s);
+    s.date_picker = None;
     // The next panel to open hangs from its own line.
     s.anchor = None;
     s.anchor_wait = false;
@@ -436,6 +441,7 @@ pub fn pressed(s: &mut State, depth: usize, i: usize, segment: Option<usize>, tx
             give_field(s, tx);
             return;
         }
+        (Row::Warn { id, .. }, _) => Taken::Chose(id.clone()),
         _ => return,
     };
     act(s, &id, taken, tx);

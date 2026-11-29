@@ -1,5 +1,6 @@
 //! Rubric's app: the writing beside the page, on Rune.
 
+pub mod calendar;
 pub mod draft;
 pub mod drawer;
 pub mod editor;
@@ -314,6 +315,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         let placed = panel::place(post::anchor_rect(s), s.pane, &s.panels);
         if let Some(rect) = placed.rects.first() {
             layer.push(panel_view(s, &s.panels[0], 0, *rect, None));
+            // The Date field's month: a press outside it closes it alone and goes no further.
+            if let Some(pk) = s.date_picker
+                && let Some(month) = date_picker_view(s, pk, *rect)
+            {
+                layer.push(rune_kit::scrim_tx("date-picker-scrim", |s: &mut State, tx| post::close_picker(s, tx)).preserve_focus_on_press(true));
+                layer.push(month);
+            }
         }
     } else if !s.panels.is_empty() && !s.anchor_wait {
         // A press outside a line's menus closes them, as Esc does, and goes no further.
@@ -433,13 +441,8 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
                 .fill(if on { c.hover } else { c.pop.alpha(0.0) })
                 .on_pointer_move_local(hover)
                 .on_press_tx(move |s: &mut State, tx| look::pressed(s, depth, i, None, tx));
-            let e = match &key {
+            return match &key {
                 Some(k) => e.key(k.clone()),
-                None => e,
-            };
-            // A row's tip (the drafter's tool, model and effort) beside the panel.
-            return match &item.tip {
-                Some(t) => tip::with_full::<State>(e, format!("{}-{}", p.id, item.id), Tip::new(t.clone()).side(rune::Side::Left)),
                 None => e,
             };
         }
@@ -493,7 +496,13 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
         Row::Step { id, label, value, changed, can_dec, can_inc, key: reset_key, dec_key, inc_key, .. } => {
             let base_key = key.clone().unwrap_or_else(|| format!("step-{i}"));
             let active_btn_bg = if on { c.line } else { c.hover };
-            let dim_btn_bg = c.hover.alpha(0.45);
+            // At an end the button stays where it is, outlined in the hairline, dimmed, and takes
+            // no press (the design's stepper `end`).
+            let end = |b: El, can: bool| if can {
+                b.fill(active_btn_bg).border(1.0, c.line.alpha(0.0))
+            } else {
+                b.fill(c.pop.alpha(0.0)).border(1.0, c.line).disabled(true)
+            };
             // Each button's tip: its name and key, then the reset and its key.
             let with_tip = |b: El, id: String, name: &str, k: &Option<panel::Chord>| {
                 let mut t = Tip::new(name).key_opt(k.as_ref().map(panel::Chord::label));
@@ -502,8 +511,7 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
                 }
                 tip::with::<State>(b.role("button").label(name.to_string()), id, t)
             };
-            let mut dec = row().key(format!("{base_key}-dec")).w(24.0).h(24.0).radius(5.0).center()
-                .fill(if *can_dec { active_btn_bg } else { dim_btn_bg })
+            let mut dec = end(row().key(format!("{base_key}-dec")).w(24.0).h(24.0).radius(5.0).center(), *can_dec)
                 .preserve_focus_on_press(true)
                 .child(rune::icon(&icons::MINUS, icons::PANEL).color(if *can_dec { c.ink } else { c.ink3 }));
             if *can_dec {
@@ -514,8 +522,7 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
             }
             let val = row().key(format!("{base_key}-val")).w(44.0).justify_center().center_y()
                 .child(text(value.clone()).font(fonts::ui(if *changed { 600.0 } else { 400.0 })).color(if *changed { c.ink } else { c.ink2 }));
-            let mut inc = row().key(format!("{base_key}-inc")).w(24.0).h(24.0).radius(5.0).center()
-                .fill(if *can_inc { active_btn_bg } else { dim_btn_bg })
+            let mut inc = end(row().key(format!("{base_key}-inc")).w(24.0).h(24.0).radius(5.0).center(), *can_inc)
                 .preserve_focus_on_press(true)
                 .child(rune::icon(&icons::PLUS, icons::PANEL).color(if *can_inc { c.ink } else { c.ink3 }));
             if *can_inc {
@@ -550,10 +557,14 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
         Row::Field { id, label, placeholder, value } if depth + 1 < s.panels.len() || !on => {
             // Not the one typed in (under a second panel, or another row has the focus): its
             // text, not a field.
-            let ink = if p.id == post::PANEL && id == "date" && post::date_unread(s, value) { c.fail } else { c.ink };
+            let is_date = p.id == post::PANEL && id == "date";
+            let ink = if is_date && post::date_unread(s, value) { c.fail } else { c.ink };
             let shown = if value.is_empty() { (placeholder.clone(), c.ink3) } else { (value.clone(), ink) };
-            let boxed = row().grow(1.0).h(30.0).px(9.0).center_y().radius(6.0).fill(c.pane).border(1.0, c.line)
+            let mut boxed = row().grow(1.0).h(30.0).px(9.0).center_y().radius(6.0).fill(c.pane).border(1.0, c.line)
                 .child(text(shown.0).font(fonts::ui(400.0)).color(shown.1).truncate().shrink());
+            if is_date {
+                boxed = date_end(s, boxed.child(el().grow(1.0)), value);
+            }
             let mut line = row().w_full().h(panel::FIELD).py(3.0).px(2.0).gap(8.0).center_y();
             if depth + 1 == s.panels.len() {
                 line = line.on_pointer_move_local(hover).on_press_tx(move |s: &mut State, tx| look::pressed(s, depth, i, None, tx));
@@ -565,10 +576,12 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
         }
         Row::Field { id, label, placeholder, .. } => {
             let ink = if p.id == post::PANEL && id == "date" && post::date_unread(s, &s.field.text) { c.fail } else { c.ink };
+            let is_date = p.id == post::PANEL && id == "date";
             let input = text_input(&s.field, fonts::ui(400.0))
                 .key("panel-field")
                 .label(placeholder.clone())
-                .w_full()
+                .grow(1.0)
+                .min_w(0.0)
                 .color(ink)
                 .caret(c.accent, c.accent.alpha(0.25))
                 .placeholder(placeholder.clone(), c.ink3)
@@ -579,7 +592,10 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
                     post::typed(s, tx);
                 })
                 .on_input_key(editor::field_key);
-            let boxed = row().grow(1.0).h(30.0).px(9.0).center_y().radius(6.0).fill(c.pane).border(1.0, c.line).child(input);
+            let mut boxed = row().grow(1.0).h(30.0).px(9.0).center_y().radius(6.0).fill(c.pane).border(1.0, c.line).child(input);
+            if is_date {
+                boxed = date_end(s, boxed, &s.field.text);
+            }
             let mut line = row().w_full().h(panel::FIELD).py(3.0).px(2.0).gap(8.0).center_y().on_pointer_move_local(hover)
                 .on_press_tx(move |s: &mut State, tx| look::pressed(s, depth, i, None, tx));
             if let Some(l) = label {
@@ -591,11 +607,142 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
             .child(text(t.clone()).font(fonts::ui(600.0)).color(c.ink).truncate().shrink()),
         Row::Text(t) => col().w_full().h(panel::TEXT).pt(4.0).px(10.0).pb(8.0)
             .child(text(t.clone()).font(fonts::caption(400.0)).color(c.ink2).wrap()),
+        // Under a field: what is wrong, and its fix, indented to the field's left edge.
+        Row::Warn { id, name, fix } => {
+            let fix_btn = row().key(format!("warn-fix-{id}")).h(24.0).px(8.0).center_y().radius(5.0)
+                .role("button")
+                .label(fix.clone())
+                .fill(if on { c.hover } else { c.pop.alpha(0.0) })
+                .border(1.0, c.line)
+                .cursor(Cursor::Pointer)
+                .preserve_focus_on_press(true)
+                .on_press_tx(move |s: &mut State, tx| look::pressed(s, depth, i, None, tx))
+                .child(text(fix.clone()).font(fonts::caption(400.0)).color(c.ink));
+            col().w_full().h(panel::WARN).pt(2.0).pr(6.0).pb(6.0).pl(FIELD_LEFT).gap(4.0)
+                .child(text(name.clone()).key(format!("warn-{id}")).font(fonts::caption(600.0)).color(c.fail))
+                .child(row().child(fix_btn))
+                .on_pointer_move_local(hover)
+        }
     };
     match key {
         Some(k) => el.key(k),
         None => el,
     }
+}
+
+/// A labeled field's left edge inside its row: the row's 10-point inset, the 56-point label and
+/// the 8-point gap.
+const FIELD_LEFT: f32 = 74.0;
+
+/// The Date field's end: what the text typed reads as, when it is not already written that way,
+/// and the calendar that opens the month.
+fn date_end(s: &State, boxed: El, typed: &str) -> El {
+    let c = s.look.palette;
+    let mut boxed = boxed.pr(4.0).gap(6.0);
+    if let Some(iso) = post::parse_date(typed)
+        && post::panel_date(&iso) != typed.trim()
+        && let Some(read) = drawer::format_date(&iso, drawer::current_year())
+    {
+        boxed = boxed.child(text(read).key("date-read").font(fonts::caption(400.0)).color(c.ink2));
+    }
+    let open = s.date_picker.is_some();
+    let b = row().key("date-pick").w(24.0).h(22.0).radius(4.0).center()
+        .role("button")
+        .label("Choose a date")
+        .fill(if open { c.hover } else { c.pop.alpha(0.0) })
+        .cursor(Cursor::Pointer)
+        .preserve_focus_on_press(true)
+        .on_press_tx(|s: &mut State, tx| post::toggle_picker(s, tx))
+        .child(rune::icon(&icons::CALENDAR, icons::PANEL).color(c.ink2));
+    boxed.child(tip::with::<State>(b, "date-pick", Tip::new("Choose a date").key("Alt+Down")))
+}
+
+/// The Date field's month (the design's "Date: picker"): under the field, as wide as it, or over
+/// it when the pane has no room below. Six weeks always, so it keeps its height.
+fn date_picker_view(s: &State, pk: calendar::Picker, panel_rect: [f32; 4]) -> Option<El> {
+    let c = s.look.palette;
+    let kit = kit(&c);
+    let p = s.panels.first()?;
+    let at = p.rows.iter().position(|r| r.id() == Some("date"))?;
+    let x = panel_rect[0] + panel::BORDER + panel::PAD + FIELD_LEFT + 1.0;
+    let w = panel_rect[2] - (x - panel_rect[0]) - panel::BORDER - panel::PAD - 2.0;
+    let top = panel_rect[1] + p.row_top(at);
+    let h = date_picker::HEIGHT;
+    let below = top + panel::FIELD;
+    let y = if below + h <= s.pane[1] + s.pane[3] - panel::MARGIN { below } else { (top - h).max(s.pane[1] + panel::MARGIN) };
+    let start = calendar::week_start();
+    let chosen = s.post.details().and_then(|d| d.date.as_deref()).and_then(post::parse_date);
+    let arrow = |key: &'static str, name: &'static str, cap: &'static str, ic: &'static rune::Icon, n: i32| {
+        let b = row().key(key).w(24.0).h(24.0).radius(5.0).center()
+            .role("button")
+            .label(name)
+            .cursor(Cursor::Pointer)
+            .preserve_focus_on_press(true)
+            .on_press_tx(move |s: &mut State, tx| post::picker_month(s, n, tx))
+            .child(rune::icon(ic, icons::PANEL).color(c.ink2));
+        tip::with::<State>(b, key, Tip::new(name).key(cap))
+    };
+    let head = row().w_full().h(date_picker::HEAD).pl(6.0).pr(2.0).center_y()
+        .child(text(pk.title()).key("date-month").font(fonts::ui(600.0)).color(c.ink).grow(1.0))
+        .child(arrow("date-prev", "Previous month", "Page Up", &icons::CHEVRON_LEFT, -1))
+        .child(arrow("date-next", "Next month", "Page Down", &icons::CHEVRON_RIGHT, 1));
+    let mut letters = row().w_full().h(date_picker::DOW);
+    for l in calendar::letters(start) {
+        letters = letters.child(row().grow(1.0).h_full().center().child(text(l).font(fonts::caption(400.0)).color(c.ink2)));
+    }
+    let mut grid = col().w_full().gap(1.0);
+    for week in calendar::cells(pk.year, pk.month, start).chunks(7) {
+        let mut r = row().w_full().gap(1.0);
+        for cell in week {
+            let Some(d) = *cell else {
+                r = r.child(el().grow(1.0).h(date_picker::DAY));
+                continue;
+            };
+            let iso = calendar::iso(pk.year, pk.month, d);
+            let is_chosen = chosen.as_deref() == Some(iso.as_str());
+            let (fill, ink, weight) = if is_chosen {
+                (c.accent, c.on, 600.0)
+            } else if d == pk.day {
+                (c.hover, c.ink, 400.0)
+            } else {
+                (c.pop.alpha(0.0), c.ink, 400.0)
+            };
+            r = r.child(
+                row().key(format!("date-day-{d}")).grow(1.0).h(date_picker::DAY).radius(5.0).center()
+                    .role("button")
+                    .label(iso.clone())
+                    .fill(fill)
+                    .cursor(Cursor::Pointer)
+                    .preserve_focus_on_press(true)
+                    .on_pointer_move_local(move |s: &mut State, _, tx| post::picker_hover(s, d, tx))
+                    .on_press_tx(move |s: &mut State, tx| post::pick_day(s, &iso, tx))
+                    .child(text(d.to_string()).font(fonts::caption(weight)).color(ink)),
+            );
+        }
+        grid = grid.child(r);
+    }
+    let body = col().w_full().pt(4.0).px(6.0).pb(6.0).child(head).child(letters).child(grid);
+    Some(
+        popover::raised(&kit, col().key("date-picker").child(body), 8.0)
+            .fill(c.pop)
+            .border(panel::BORDER, c.line)
+            .absolute(x, y)
+            .w(w)
+            .h(h)
+            .transition(Transition::none())
+            // A press on its padding stays in it, never reaching the scrim under it.
+            .preserve_focus_on_press(true)
+            .on_press(|_: &mut State| {}),
+    )
+}
+
+/// The Date field's month's sizes, in points.
+pub mod date_picker {
+    pub const HEAD: f32 = 28.0;
+    pub const DOW: f32 = 22.0;
+    pub const DAY: f32 = 26.0;
+    /// Padding, the head, the weekdays, six weeks with their 1-point gaps, and the border.
+    pub const HEIGHT: f32 = 4.0 + HEAD + DOW + 6.0 * DAY + 5.0 + 6.0 + 2.0;
 }
 
 /// An item's row: its label, then any note, chip, check, key and "more" mark; its tip, if any.

@@ -667,9 +667,10 @@ fn a_drafter_chosen_rides_on_that_lines_build_and_reroll_and_not_on_the_next_lin
     press(&mut rt, Key::Right);
     assert!(
         rt.state.panels[0].rows.iter().any(|r| matches!(r, rubric_app::panel::Row::Item(i)
-            if i.chip.as_deref() == Some("Sonnet") && i.tip.as_deref().is_some_and(|t| t.ends_with("high")))),
-        "the row names the model chosen, and its tip the effort"
+            if i.chip.as_deref() == Some("Sonnet"))),
+        "the row names the model chosen"
     );
+    assert_eq!(rt.state.choice.as_ref().and_then(|(_, c)| c.effort.as_deref()), Some("high"), "the effort chosen is kept");
     press(&mut rt, Key::Escape);
     assert!(drafts(&sent).is_empty(), "choosing sends no draft");
     press(&mut rt, Key::Enter);
@@ -695,7 +696,7 @@ fn a_drafter_chosen_rides_on_that_lines_build_and_reroll_and_not_on_the_next_lin
 }
 
 #[test]
-fn the_draft_row_names_the_model_and_its_tip_the_tool_model_and_effort() {
+fn the_draft_row_names_the_model_and_has_no_tip() {
     let (mut rt, _sent) = with_menu(NEW, 1, json!({ "words": "a tide clock", "drafter": "opus, low", "drafterTool": "Claude Code" }));
     let row = rubric_app::look::row_key(rubric_app::draft::MENU, "build");
     assert!(named(&rt, "Opus").is_some(), "the model alone, pressable");
@@ -706,9 +707,8 @@ fn the_draft_row_names_the_model_and_its_tip_the_tool_model_and_effort() {
     for _ in 0..40 {
         rt.frame(1.0 / 60.0);
     }
-    let (tip, at) = shown_tip(&rt).expect("the row's tip");
-    assert_eq!(tip.split(" · ").collect::<Vec<_>>(), ["Claude Code", "Opus", "low"]);
-    assert!(!overlaps(at, rect_of(&rt, "page")), "the tip {at:?} is clear of the page");
+    assert!(shown_tip(&rt).is_none(), "the row has no tip (David, R4)");
+    assert!(!rt.elements().into_iter().filter_map(|e| e.key).any(|k| k.starts_with("tip-at-") && k.ends_with("-build")), "no tip anchor on the row");
 }
 
 /// The ids of the drafter panel's rows that take a press.
@@ -6304,12 +6304,6 @@ fn a_tip_beside_its_control_is_level_with_it_in_the_toolbar_drawer_a_panel_and_t
     let at = rect_of(&rt, "tip-at-toolbar-settings");
     assert!(((tip[1] + tip[3] / 2.0) - (at[1] + at[3] / 2.0)).abs() <= 0.5 && tip[1] == tip[1].round(), "{tip:?} {at:?}");
 
-    // A panel's row: the Draft row's tip, to the menu's left.
-    let (mut rt, _sent) = with_menu(NEW, 1, json!({ "words": "a tide clock", "drafter": "opus, low", "drafterTool": "Claude Code" }));
-    let row = rubric_app::look::row_key(rubric_app::draft::MENU, "build");
-    let anchor = rt.elements().into_iter().filter_map(|e| e.key).find(|k| k.starts_with("tip-at-") && k.ends_with("-build")).unwrap_or_else(|| panic!("the Draft row ({row}) has a tip"));
-    assert_level(&mut rt, &anchor);
-
     // The drawer.
     let (mut rt, _sent, dir) = drawer_with_rows("s11-tip-level");
     settle_slide(&mut rt);
@@ -6881,4 +6875,258 @@ fn a_sync_that_hides_the_key_draws_it_hidden() {
     assert!(changed, "hiding the key is a change drawn");
     assert!(!rt.state.key_revealed);
     let _ = std::fs::remove_dir_all(&cfg);
+}
+
+// Sitting 11, step 0b: David's notes on sections R and S.
+
+#[test]
+fn the_drawers_keyed_controls_are_shaded_and_never_ringed() {
+    let (mut rt, _sent, dir) = drawer_with_rows("s11b-drawer-keys");
+    settle_slide(&mut rt);
+    let p = rt.state.look.palette;
+    let fill = |rt: &Runtime<State>, key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}")).fill;
+    let no_accent = |rt: &Runtime<State>| {
+        let ringed: Vec<String> = rt.elements().into_iter().filter(|e| e.border_color == Some(p.accent)).map(|e| e.key.unwrap_or(e.path)).collect();
+        assert!(ringed.is_empty(), "accent borders: {ringed:?}");
+    };
+    // The keys on a row that is not the open post: shaded as hovered; the open post is not.
+    rt.pointer_move(1000.0, 700.0);
+    press(&mut rt, Key::Up);
+    assert_eq!((rt.state.drawer.at, rt.state.drawer.selected), (rubric_app::drawer::At::Row, 0));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(fill(&rt, "drawer-row-0"), p.hover);
+    assert_ne!(fill(&rt, "drawer-row-1"), p.hover, "the open post is weight alone");
+    no_accent(&rt);
+    // The site's name.
+    press(&mut rt, Key::Up);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Header);
+    assert_eq!(fill(&rt, "drawer-site"), p.hover);
+    assert_ne!(fill(&rt, "drawer-row-0"), p.hover, "the row left is no longer shaded");
+    no_accent(&rt);
+    // The gear.
+    press(&mut rt, Key::Tab);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Gear);
+    assert_eq!(fill(&rt, "drawer-gear"), p.hover);
+    no_accent(&rt);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn in_sites_the_keyed_tile_has_an_ink_hairline_and_the_open_site_a_check() {
+    let (mut rt, root, _cfg, site_a, _site_b) = two_sites_runtime("s11b-sites-keys", 1200.0);
+    let a = std::fs::canonicalize(&site_a).unwrap();
+    rt.update(move |s, _| s.current_site = Some(a));
+    rt.update(|s, tx| rubric_app::sites::open(s, tx));
+    settle_any(&mut rt);
+    let p = rt.state.look.palette;
+    let open = rt.state.sites.tiles.iter().position(|t| std::fs::canonicalize(&t.path).ok() == std::fs::canonicalize(&site_a).ok()).expect("A's tile");
+    let other = 1 - open;
+    let border = |rt: &Runtime<State>, key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}")).border_color;
+    let present = |rt: &Runtime<State>, key: &str| rt.elements().into_iter().any(|e| e.key.as_deref() == Some(key) && !e.exiting);
+    // Opened, the keys are on the open site's tile; its ring sits 3 points outside the card.
+    assert_eq!(rt.state.sites.selected, open + 1);
+    let (card, ring) = (rect_of(&rt, &format!("site-card-{open}")), rect_of(&rt, &format!("site-ring-{open}")));
+    assert_eq!([ring[0] + 3.0, ring[1] + 3.0, ring[2] - 6.0, ring[3] - 6.0], card, "the ring is outside the card");
+    let (card_o, tile_o) = (rect_of(&rt, &format!("site-card-{other}")), rect_of(&rt, &format!("site-tile-{other}")));
+    assert_eq!([card_o[0], card_o[1], card_o[2]], [tile_o[0], tile_o[1], tile_o[2]], "the card fills its tile, as without a ring");
+    assert_eq!(border(&rt, &format!("site-ring-{open}")), Some(p.ink));
+    assert_ne!(border(&rt, &format!("site-ring-{other}")), Some(p.ink));
+    assert!(present(&rt, &format!("site-current-{open}")) && !present(&rt, &format!("site-current-{other}")), "the check is after the open site's name only");
+    // The keys moved to the New site tile: its hairline is ink; the open site keeps its check.
+    while rt.state.sites.selected > 0 {
+        press(&mut rt, Key::Left);
+    }
+    rt.frame(1.0 / 60.0);
+    assert_eq!(border(&rt, "site-ring-new"), Some(p.ink));
+    assert_ne!(border(&rt, &format!("site-ring-{open}")), Some(p.ink));
+    assert!(present(&rt, &format!("site-current-{open}")));
+    assert!(!rt.elements().into_iter().any(|e| e.border_color == Some(p.accent)), "no accent border");
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn the_keys_save_is_as_tall_as_cancel_and_the_field_lit_or_not_and_takes_a_press_only_when_lit() {
+    let cfg = config("s11b-key-save");
+    let mut rt = settings_runtime(&cfg, false);
+    settle_any(&mut rt);
+    press_settings_named(&mut rt, "Change key");
+    settle_any(&mut rt);
+    let heights = |rt: &Runtime<rubric_app::settings::SettingsState>| ["settings-jev-field", "settings-jev-cancel", "settings-jev-save"].map(|k| rect_in(rt, k)[3]);
+    let unlit = heights(&rt);
+    assert_eq!(unlit, [unlit[0]; 3], "field, Cancel and Save: {unlit:?}");
+    let save = rect_in(&rt, "settings-jev-save");
+    rt.pointer_down(save[0] + save[2] / 2.0, save[1] + save[3] / 2.0);
+    rt.pointer_up(save[0] + save[2] / 2.0, save[1] + save[3] / 2.0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.key_editing, "an unlit Save takes no press");
+    type_settings(&mut rt, "jev_test_0123");
+    settle_any(&mut rt);
+    let lit = heights(&rt);
+    assert_eq!(lit, unlit, "lit, the same heights");
+    click_settings(&mut rt, "settings-jev-save");
+    assert!(!rt.state.key_editing);
+    assert!(rubric_app::settings::jev_key_path(&cfg).is_file());
+    std::fs::remove_dir_all(&cfg).unwrap();
+}
+
+// Sitting 11, step 1: the date's picker.
+
+const DATED: &str = "---\ntitle: Three days\ndate: 2026-06-12\ntags: [coast]\n---\n\nThe path.\n";
+
+/// A post with a date, its Post panel open, the server recording.
+fn details_open(raw: &str) -> (Runtime<State>, std::sync::mpsc::Receiver<Value>) {
+    let mut rt = runtime(raw, 0);
+    let (client, sent) = rubric_app::lsp::Client::recording();
+    rubric_app::state::connected(&mut rt.state, client);
+    rt.frame(1.0 / 60.0);
+    while sent.try_recv().is_ok() {}
+    cmd_key(&mut rt, 'i', true);
+    rt.frame(1.0 / 60.0);
+    assert!(rubric_app::post::open(&rt.state));
+    (rt, sent)
+}
+
+fn date_line(rt: &Runtime<State>) -> Option<String> {
+    rubric_app::state::full_text(&rt.state).lines().find(|l| l.starts_with("date:")).map(str::to_string)
+}
+
+#[test]
+fn the_calendar_opens_a_month_under_the_date_field_and_a_day_pressed_writes_it_and_closes() {
+    let (mut rt, _sent) = details_open(DATED);
+    click(&mut rt, "date-pick");
+    let pk = rt.state.date_picker.expect("the month is open");
+    assert_eq!((pk.year, pk.month, pk.day), (2026, 6, 12), "on the post's date");
+    let field = rect_of(&rt, "date-pick");
+    let month = rect_of(&rt, "date-picker");
+    assert!(month[1] >= field[1] + field[3], "under the field: {month:?} {field:?}");
+    // The week starts on the system's first day.
+    let (d1, d2) = (rect_of(&rt, "date-day-1"), rect_of(&rt, "date-day-2"));
+    let pitch = d2[0] - d1[0];
+    let left = month[0] + 1.0 + 6.0;
+    let start = rubric_app::calendar::week_start();
+    let want = (rubric_app::calendar::weekday(2026, 6, 1) + 7 - start) % 7;
+    assert_eq!(((d1[0] - left) / pitch).round() as u32, want, "the 1st in its weekday's column");
+    // A day pressed: the date written, the month closed, the panel still open.
+    click(&mut rt, "date-day-20");
+    assert_eq!(date_line(&rt).as_deref(), Some("date: 2026-06-20"));
+    assert!(rt.state.date_picker.is_none());
+    assert!(rubric_app::post::open(&rt.state));
+    // Another month, by its arrow.
+    click(&mut rt, "date-pick");
+    click(&mut rt, "date-next");
+    assert_eq!(rt.state.date_picker.map(|p| (p.year, p.month)), Some((2026, 7)));
+    click(&mut rt, "date-day-3");
+    assert_eq!(date_line(&rt).as_deref(), Some("date: 2026-07-03"));
+}
+
+#[test]
+fn the_month_takes_the_keys_and_esc_closes_it_alone() {
+    let (mut rt, _sent) = details_open(DATED);
+    press(&mut rt, Key::Down); // Date
+    alt_key(&mut rt, Key::Down);
+    assert_eq!(rt.state.date_picker.map(|p| p.day), Some(12), "Alt+Down opens it");
+    press(&mut rt, Key::Right);
+    press(&mut rt, Key::Down);
+    assert_eq!(rt.state.date_picker.map(|p| p.iso()).as_deref(), Some("2026-06-20"));
+    press(&mut rt, Key::PageDown);
+    assert_eq!(rt.state.date_picker.map(|p| p.iso()).as_deref(), Some("2026-07-20"));
+    let before = date_line(&rt);
+    press(&mut rt, Key::Escape);
+    assert!(rt.state.date_picker.is_none(), "Esc closes the month");
+    assert!(rubric_app::post::open(&rt.state), "and only the month");
+    assert_eq!(date_line(&rt), before, "nothing written");
+    alt_key(&mut rt, Key::Down);
+    press(&mut rt, Key::Left);
+    press(&mut rt, Key::Enter);
+    assert_eq!(date_line(&rt).as_deref(), Some("date: 2026-06-11"));
+    assert!(rt.state.date_picker.is_none());
+}
+
+#[test]
+fn a_press_outside_the_month_closes_it_and_goes_no_further() {
+    let (mut rt, _sent) = details_open(DATED);
+    click(&mut rt, "date-pick");
+    let active = rt.state.panels[0].active;
+    let title = rubric_app::state::full_text(&rt.state);
+    // On the panel's Title row, which is outside the month.
+    let panel = rect_of(&rt, "panel-0");
+    rt.pointer_down(panel[0] + 40.0, panel[1] + 20.0);
+    rt.pointer_up(panel[0] + 40.0, panel[1] + 20.0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.date_picker.is_none());
+    assert!(rubric_app::post::open(&rt.state));
+    assert_eq!(rt.state.panels[0].active, active, "the Title row did not take the press");
+    assert_eq!(rubric_app::state::full_text(&rt.state), title);
+    // A press in the page closes the month alone too.
+    click(&mut rt, "date-pick");
+    rt.update(|s, tx| rubric_app::state::page_pressed_covered(s, tx));
+    assert!(rt.state.date_picker.is_none());
+    assert!(rubric_app::post::open(&rt.state));
+}
+
+#[test]
+fn a_date_that_cannot_be_read_offers_today_and_one_that_can_says_how_it_reads() {
+    let (mut rt, _sent) = details_open(DATED);
+    press(&mut rt, Key::Down); // Date
+    press(&mut rt, Key::Enter);
+    cmd_key(&mut rt, 'a', false);
+    rt.frame(1.0 / 60.0);
+    rt.ime(Ime::Commit("6/12/2026".into()));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("date-read").is_some(), "a date typed another way shows how it reads");
+    cmd_key(&mut rt, 'a', false);
+    rt.frame(1.0 / 60.0);
+    rt.ime(Ime::Commit("next tuesdya".into()));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("date-read").is_none());
+    assert!(rt.find("warn-date-fix").is_none(), "no warning while it is typed");
+    press(&mut rt, Key::Enter);
+    assert!(rt.find("warn-date-fix").is_some(), "Not a date, once read");
+    assert_eq!(date_line(&rt).as_deref(), Some("date: 2026-06-12"), "nothing written");
+    click(&mut rt, "warn-fix-date-fix");
+    assert_eq!(date_line(&rt), Some(format!("date: {}", rubric_app::posts::today_iso())));
+    assert!(rt.find("warn-date-fix").is_none(), "the warning goes with the fix");
+    // A post whose date on disk cannot be read opens with the warning.
+    let (rt, _sent) = details_open("---\ntitle: T\ndate: early summer\n---\n\nB.\n");
+    assert!(rt.find("warn-date-fix").is_some());
+}
+
+fn alt_key(rt: &mut Runtime<State>, key: Key) {
+    rt.key(KeyEvent { key, mods: Mods { alt: true, ..Mods::default() } });
+    rt.frame(1.0 / 60.0);
+}
+
+// Sitting 11, step 3: a stepper at its end.
+
+#[test]
+fn a_steppers_button_at_its_end_stays_in_place_outlined_in_the_hairline_and_takes_no_press() {
+    let mut rt = runtime("---\ntitle: Zoom\n---\n\nThe path.\n", 0);
+    rt.frame(1.0 / 60.0);
+    let (vx, vy) = rt.find("toolbar-view").unwrap();
+    rt.pointer_down(vx, vy);
+    rt.pointer_up(vx, vy);
+    rt.frame(1.0 / 60.0);
+    let c = rt.state.look.palette;
+    let info = |rt: &Runtime<State>, k: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(k) && !e.exiting).unwrap_or_else(|| panic!("no {k}"));
+    let dec = "row-view-writing-zoom-dec";
+    let free = info(&rt, dec);
+    assert!(free.border_color.is_none_or(|b| b.a == 0.0), "no outline while it can step");
+    for _ in 0..3 {
+        rt.key(KeyEvent { key: Key::Command('-'), mods: Mods { cmd: true, ctrl: true, ..Mods::default() } });
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(rt.state.writing_zoom, 80);
+    let at_end = info(&rt, dec);
+    assert_eq!(at_end.rect, free.rect, "it stays where it was");
+    assert_eq!(at_end.border_color, Some(c.line), "outlined in the hairline");
+    assert_eq!(at_end.fill.a, 0.0, "no fill");
+    assert_ne!(at_end.border_color, Some(c.accent));
+    let (x, y) = rt.find(dec).unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.writing_zoom, 80, "no press taken");
+    assert!(rubric_app::toolbar::view_open(&rt.state));
 }

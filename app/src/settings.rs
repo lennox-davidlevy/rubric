@@ -1423,7 +1423,7 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
                 s.key_revealed = !s.key_revealed;
             });
         // As tall as the row it replaces (`ROW`), so nothing under it moves.
-        let input_box = row().grow(1.0).min_w(0.0).h(ROW).px(9.0).center_y().radius(6.0).fill(p.pane)
+        let input_box = row().key("settings-jev-field").grow(1.0).min_w(0.0).h(ROW).px(9.0).center_y().radius(6.0).fill(p.pane)
             .border(1.0, p.line)
             .child(key_input);
         let cancel_btn = row().key("settings-jev-cancel").h(ROW).px(10.0).center_y().radius(6.0)
@@ -1431,11 +1431,19 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
             .cursor(Cursor::Pointer)
             .on_press_tx(|s: &mut SettingsState, tx| cancel_change_key(s, tx))
             .child(text("Cancel").font(fonts::caption(400.0)).color(p.ink));
+        // Lit once something is typed; the same height either way, as Cancel and the field are.
+        let typed = !s.key_edit.text.trim().is_empty();
         let save_btn = row().key("settings-jev-save").h(ROW).px(12.0).center_y().radius(6.0)
-            .fill(p.accent)
-            .cursor(Cursor::Pointer)
-            .on_press_tx(|s: &mut SettingsState, tx| commit_change_key(s, tx))
-            .child(text("Save key").font(fonts::caption(500.0)).color(p.on));
+            .role("button")
+            .label("Save")
+            .fill(if typed { p.accent } else { p.hover })
+            .preserve_focus_on_press(true)
+            .child(text("Save").font(fonts::caption(500.0)).color(if typed { p.on } else { p.ink3 }));
+        let save_btn = if typed {
+            save_btn.cursor(Cursor::Pointer).on_press_tx(|s: &mut SettingsState, tx| commit_change_key(s, tx))
+        } else {
+            save_btn.disabled(true).on_press(|_: &mut SettingsState| {})
+        };
         key_col = key_col.child(row().w_full().gap(6.0).center_y().child(input_box).child(show_btn).child(cancel_btn).child(save_btn));
     } else if let Some(key) = s.key_file.as_ref().filter(|_| !key_outside(s)) {
         let shown = if s.key_revealed { key.clone() } else { mask_jev_key(key) };
@@ -1474,7 +1482,7 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
             .border(1.0, p.line)
             .cursor(Cursor::Pointer)
             .on_press_tx(|s: &mut SettingsState, tx| confirm_remove_key(s, tx))
-            .child(text("Remove key").font(fonts::caption(500.0)).color(p.fail));
+            .child(text("Remove").font(fonts::caption(500.0)).color(p.fail));
         let confirm_box = col().key("settings-jev-confirm").w_full().radius(7.0).border(1.0, p.line).pt(10.0).pr(10.0).pb(10.0).pl(12.0).gap(8.0)
             .child(text("Parts stop being suggested").font(fonts::ui(600.0)).color(p.ink))
             .child(row().w_full().gap(6.0).child(el().grow(1.0)).child(keep_btn).child(confirm_btn));

@@ -1115,13 +1115,17 @@ pub fn panel(s: &State) -> Option<Panel> {
             .unwrap_or_else(|| "None".into());
         Row::Item(Item::new("cover", "Cover").note(cover_name).chip_icon(crate::icons::IMAGE.name, "Change cover"))
     };
-    let rows = vec![
+    let unread = date_unread(s, &date_val);
+    let mut rows = vec![
         Row::Field { id: "title".into(), label: Some("Title".into()), placeholder: "Untitled".into(), value: details.title.clone() },
         Row::Field { id: "date".into(), label: Some("Date".into()), placeholder: "12 June 2026".into(), value: date_val },
         Row::Item(Item::new("draft", "Draft").check(details.draft)),
         Row::Field { id: "tags".into(), label: Some("Tags".into()), placeholder: "coast, walking".into(), value: details.tags.join(", ") },
         cover_row,
     ];
+    if unread {
+        rows.insert(2, date_warning());
+    }
     Some(Panel::new(PANEL, "Post", WIDTH, rows))
 }
 
@@ -1276,6 +1280,9 @@ pub fn typed(s: &mut State, tx: &mut Tx) {
         s.field.set_caret(end);
     }
     apply_field(s, &row_id, &val, false, tx);
+    if row_id == "date" {
+        sync_warning(s);
+    }
 }
 
 /// Leaving the Date field (another row, a click elsewhere, or the panel closing): the text typed
@@ -1285,6 +1292,138 @@ pub fn leave_date(s: &mut State) {
     if s.post.front_matter_mut().is_some_and(|fm| fm.set_date(&raw)) {
         state::details_changed_quiet(s);
     }
+    sync_warning(s);
+}
+
+/// The id of the row under the Date field when what it holds cannot be read.
+pub const DATE_FIX: &str = "date-fix";
+
+/// `Not a date`, and its one fix: today.
+fn date_warning() -> Row {
+    let today = crate::posts::today_iso();
+    let shown = format_date(&today, current_year()).unwrap_or(today);
+    Row::Warn { id: DATE_FIX.into(), name: "Not a date".into(), fix: format!("Use {shown}") }
+}
+
+/// The Date row's value: what it shows, and what was typed in it while it has the keys.
+fn date_value(s: &State) -> Option<String> {
+    s.panels.first().filter(|p| p.id == PANEL)?.rows.iter().find_map(|r| match r {
+        Row::Field { id, value, .. } if id == "date" => Some(value.clone()),
+        _ => None,
+    })
+}
+
+/// Puts the warning under the Date row when what it holds was left or submitted and cannot be
+/// read, and takes it away otherwise; the row with the focus stays the same row.
+fn sync_warning(s: &mut State) {
+    let Some(value) = date_value(s) else { return };
+    let want = date_unread(s, &value);
+    let Some(p) = s.panels.first_mut().filter(|p| p.id == PANEL) else { return };
+    let Some(date) = p.rows.iter().position(|r| r.id() == Some("date")) else { return };
+    let has = p.rows.get(date + 1).is_some_and(|r| r.id() == Some(DATE_FIX));
+    if want && !has {
+        p.rows.insert(date + 1, date_warning());
+        if p.active > date {
+            p.active += 1;
+        }
+    } else if !want && has {
+        p.rows.remove(date + 1);
+        if p.active > date + 1 {
+            p.active -= 1;
+        } else if p.active == date + 1 {
+            p.active = date;
+        }
+    }
+}
+
+/// Writes `iso` as the post's date, as Return in the Date field does, and closes its month.
+fn use_date(s: &mut State, iso: &str, tx: &mut Tx) {
+    s.date_picker = None;
+    apply_field(s, "date", iso, true, tx);
+    sync_warning(s);
+}
+
+/// The Date row's index and whether its field has the keys.
+fn date_row(s: &State) -> Option<usize> {
+    s.panels.first().filter(|p| p.id == PANEL)?.rows.iter().position(|r| r.id() == Some("date"))
+}
+
+/// The calendar in the Date field: opens its month under it, on the field's date or today's, or
+/// closes it. The Date row takes the focus as a press on it would.
+pub fn toggle_picker(s: &mut State, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    if s.date_picker.take().is_some() {
+        return;
+    }
+    let Some(i) = date_row(s) else { return };
+    if s.panels.first().is_some_and(|p| p.active != i) || !s.field_live {
+        crate::look::pressed(s, 0, i, None, tx);
+    }
+    let shown = if s.field_live && s.panels.first().is_some_and(|p| p.active == i) { s.field.text.clone() } else { date_value(s).unwrap_or_default() };
+    let start = parse_date(&shown).or_else(|| s.post.details().and_then(|d| d.date.as_deref()).and_then(parse_date)).unwrap_or_else(crate::posts::today_iso);
+    s.date_picker = crate::calendar::Picker::at(&start).or_else(|| crate::calendar::Picker::at(&crate::posts::today_iso()));
+}
+
+/// A day of the month pressed: it is the post's date.
+pub fn pick_day(s: &mut State, iso: &str, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    use_date(s, iso, tx);
+}
+
+/// The previous (`-1`) or next (`1`) month.
+pub fn picker_month(s: &mut State, n: i32, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    if let Some(p) = &mut s.date_picker {
+        p.months(n);
+    }
+}
+
+/// The pointer over a day: the keys go there, as a menu's row under the pointer takes them.
+pub fn picker_hover(s: &mut State, day: u32, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    if let Some(p) = &mut s.date_picker {
+        p.day = day;
+    }
+}
+
+/// Closes the Date field's month and nothing else: Esc, or a press outside it.
+pub fn close_picker(s: &mut State, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    s.date_picker = None;
+}
+
+/// A key while the Post panel is on top. With the month open: the arrows move the day (a week
+/// up and down), Page Up and Page Down the month, Return writes the day, Esc closes the month;
+/// any other key closes it and goes on. With it closed, Alt+Down on the Date row opens it.
+pub fn picker_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> Option<Taken> {
+    use rune::Key;
+    let plain = !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift;
+    let Some(p) = &mut s.date_picker else {
+        let on_date = s.panels.first().and_then(Panel::active_id) == Some("date");
+        if on_date && ev.key == Key::Down && ev.mods.alt && !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.shift {
+            toggle_picker(s, tx);
+            return Some(Taken::Moved);
+        }
+        return None;
+    };
+    match ev.key {
+        Key::Left if plain => p.days(-1),
+        Key::Right if plain => p.days(1),
+        Key::Up if plain => p.days(-7),
+        Key::Down if plain => p.days(7),
+        Key::PageUp if plain => p.months(-1),
+        Key::PageDown if plain => p.months(1),
+        Key::Enter if plain => {
+            let iso = p.iso();
+            use_date(s, &iso, tx);
+        }
+        Key::Escape if plain => s.date_picker = None,
+        _ => {
+            s.date_picker = None;
+            return None;
+        }
+    }
+    Some(Taken::Moved)
 }
 
 /// Whether the Date field shows text that was left or submitted and cannot be read.
@@ -1307,8 +1446,13 @@ pub fn act(s: &mut State, taken: Taken, tx: &mut Tx) {
         Taken::Chose(id) | Taken::Chip(id) if id == "cover" => {
             choose_cover(s, tx);
         }
+        Taken::Chose(id) if id == DATE_FIX => {
+            let today = crate::posts::today_iso();
+            use_date(s, &today, tx);
+        }
         Taken::Submitted(id, val) => {
             apply_field(s, &id, &val, true, tx);
+            sync_warning(s);
         }
         Taken::Closed | Taken::Passed => {
             close(s, tx);

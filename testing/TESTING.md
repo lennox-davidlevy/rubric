@@ -648,6 +648,34 @@ Start as for section O (release app, fresh `$TMP_CFG`, the stub), on a post with
 
 **After section S:** as after section O.
 
+## U. The shell, sitting 11: no colored rings, the key's buttons, the date's picker, a stepper's end (branch `shell-3`)
+
+Start as for section O (release app, fresh `$TMP_CFG`, the stub), on `sites/app-slice/pages/posts/first-post.md`. Check U1–U4 and U9 in Paper and in Ink (`Ctrl+T`). The Draft band on the page is not built yet.
+
+| # | Do | Expect |
+|---|---|---|
+| U1 | `Ctrl+O`, then `Up`, `Up` | The row the keys are on is shaded, as a hovered row is; the open post is bold and not shaded. On the site's name: the name is shaded. No blue ring anywhere. |
+| U2 | `Tab` | The gear at the drawer's foot is shaded; no ring. |
+| U3 | `Ctrl+Shift+O` | The open site's tile has a thin ink line a little outside it, and a check after its name. No blue ring. |
+| U4 | `Left` | The line moves to the `+` tile; the open site keeps its check. In Ink the line shows light on the dark ground. |
+| U5 | `Ctrl+,`, the key's pencil | Beside the field: Cancel, then `Save`, dimmed while the field is empty. Field, Cancel and Save are one height. |
+| U6 | Press the dimmed `Save`, then type a few letters | Nothing happens; the caret stays in the field and the letters go in. Save lights, still the same height. `Esc`. |
+| U7 | With a key in `jev.key`: the bin | The step's button reads `Remove`. `Keep`. |
+| U8 | `Tab` on a `::: new: a tide clock` line, rest on `Draft` | No tip. |
+| U9 | `Ctrl+Shift+I` | The Date field ends with a calendar icon; resting on it shows `Choose a date` with `Alt+Down`. |
+| U10 | Press the calendar | A month opens under the field, as wide as it, the post's day filled. The week starts on your system's first day (`locale first_weekday`: 1 is Sunday, 2 is Monday). |
+| U11 | Press `›`, then a day | The next month shows. The day pressed is the date: the month closes, the field and the quiet line show it. |
+| U12 | `Down` to Date, `Alt+Down`; arrows, `Page Down`, `Return` | The shaded day moves by a day and by a week, `Page Down` goes a month on; `Return` writes the shaded day. |
+| U13 | Open the month, `Esc` | The month closes; the details stay open. |
+| U14 | Open the month, press the Title row; open it again, press the page | Each press closes the month alone: the Title field does not take it, the page does not follow a link. |
+| U15 | In Date, type `6/20/2026` | At the field's right, quiet: `20 June`. |
+| U16 | Type `next tuesdya`, `Return` | The text in red; under it `Not a date` and one button, `Use <today>`. |
+| U17 | Press `Use <today>` | Today's date is written; the warning goes. |
+| U18 | Type in Date again | The warning goes while you type. |
+| U19 | View; `Ctrl+-` until 80% | The writing stepper's `−` stays where it was, outlined in a gray line, dimmed. Pressing it does nothing and View stays open. Same for `+` at 200%, and the page's at 50% and 150%. |
+
+**After section U:** as after section O.
+
 ## Notes
 App starts well
 A2 - so there is a bit of a delay in the typing, and if we can get it instant or as close to that woudl be a priority.

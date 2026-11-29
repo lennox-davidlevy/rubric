@@ -572,7 +572,7 @@ One line each: what was chosen, and why the plan did not settle it.
    - **The key's buttons.** `Save key` reads `Save` and `Remove key` (the Remove step's button) reads `Remove`; the pencil's and bin's tips keep their names. Save is the same height as Cancel and the field beside it when it is lit and when it is not: measure all three and say the numbers.
    - **The Draft row's note has no tip.** The tip beside `Draft`, `Reroll`, `Draft variant` and `Draft new part` that names the tool, model and effort goes (David, R4: it says what the row already shows). Sitting 12 keeps it gone.
 1. **The date's picker** (the design's cards "Date: none", "typed", "unreadable", "another year", "picker"). The field keeps sitting 9's rules. A calendar icon in the field opens a month under it; a day pressed writes the date and closes it; the week starts on the system's first day (`nl_langinfo(_NL_TIME_FIRST_WEEKDAY)` through `libc`, Sunday when it cannot be read). Text that cannot be read shows `Not a date` once and one fix, `Use <today>`.
-2. **Draft on the page.** A quiet band above the page that says `Draft`, drawn only in the app's page, never by `rubric build`. Find out first where it costs least: the server's live layer (`assets/js/rubric-live.js`, which is not in a built site) is the likely place. It follows the Draft switch without a reload.
+2. **Draft on the page.** Decided 2026-11-29 after the builder's find: the app draws the band itself, as a strip of its own above the page, not in the page. The page pane gives up the strip's height at its top (as it gives up the foot strip for the status line in page-only view), and the strip reads `Draft` in the caption font on the pane's ground color with a hairline under it. It shows when the open post's front matter says `draft: true`, from the app's own copy of the front matter, so it follows the Draft switch in the same frame with no rebuild; it is there in both panes and in page-only view, at every zoom and width, and it does not scale with the page. Nothing changes in any catalog, so nothing can reach `rubric build`, and every catalog gets it. One element with the text as a parameter: the theme picker's `Sample` band is the same strip. Why not in the catalog's `baseof.html` behind `hugo.IsServer` (the builder's cheapest): it waits for a rebuild, it covers one catalog, it shrinks with the page when the view pulls back, and it cannot say `Sample`. Tests: the strip is there for a draft and gone for a published post, the page's rectangle is shorter by the strip's height and back again, and the switch moves it in the frame it is pressed.
 3. **A stepper at its end.** The `−` or `+` that cannot go further stays in place, outlined and dimmed (`Row::Step` in `panel.rs`); it takes no press.
 4. Rows for David in section P of `testing/TESTING.md`, and the record as in sitting 10.
 
@@ -624,6 +624,16 @@ Seen in the app, not from rows. Built by an Opus session on `shell-3`, in `app/`
 5. Rows for David in `testing/TESTING.md`, a new section: one for each step, the Model list twice (Settings and the drafter's panel).
 
 **Stop and report** if the Model list's flicker cannot be seen in captured frames (say what was captured), or if a press in the main window cannot reach it while Settings is open.
+
+### Decisions the build made (sitting 11, steps 0b, 1 and 3)
+
+- The Sites tile with the keys has its ink line on a ring 3 points outside the card: on the card, light ink on a light site's card cannot be seen in Ink.
+- The key's Save is unlit (`hover` fill, `ink3`, the design's `BTNS`) and takes no press while the field is empty.
+- The month opens with `Alt+Down` on the Date row as well as the calendar, and takes the arrows, Page Up, Page Down, Return and Esc while open; Esc and a press outside close it alone.
+- The month is always six weeks tall, so it keeps its height from one month to the next.
+- A date typed another way shows how it reads at the field's right, as the design's "typed" card; the design's red field border is not built (the text is red), nor its `None` placeholder.
+- `Not a date` and its fix are a panel row of their own (`Row::Warn`), there only when the Date row's text was left or submitted and cannot be read, and gone while it is typed in.
+- Step 2 waits for David: where the band costs least is in the findings, "Sitting 11, steps 0b, 1 and 3".
 
 ## The fourth round, reviewed (2026-11-29), and sitting 12: the drafter
 

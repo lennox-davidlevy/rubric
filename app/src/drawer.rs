@@ -731,10 +731,10 @@ pub fn view(s: &State) -> Vec<El> {
 
     let site_name = s.site_pages.as_ref().map(|sp| sp.site.as_str()).unwrap_or("");
     let header_on = s.drawer.at == At::Header && s.drawer.moved;
-    let mut name_btn = row().key("drawer-site").grow(1.0).min_w(0.0).h(32.0).px(10.0).center_y().radius(6.0)
+    let name_btn = row().key("drawer-site").grow(1.0).min_w(0.0).h(32.0).px(10.0).center_y().radius(6.0)
         .role("button")
         .label("Site name and address")
-        .fill(if s.drawer.site_hover || s.site_settings.open { p.hover } else { p.pop.alpha(0.0) })
+        .fill(if s.drawer.site_hover || s.site_settings.open || header_on { p.hover } else { p.pop.alpha(0.0) })
         .cursor(Cursor::Pointer)
         .preserve_focus_on_press(true)
         .on_hover_change(|s: &mut State, on, tx| {
@@ -755,9 +755,6 @@ pub fn view(s: &State) -> Vec<El> {
             }
         })
         .child(text(site_name.to_string()).font(TextStyle::new(14.0, 600.0)).color(p.ink).truncate().shrink());
-    if header_on {
-        name_btn = name_btn.outline(1.5, -1.5, p.accent);
-    }
     let sites_btn = row().key("drawer-sites").w(30.0).h(28.0).radius(6.0).center()
         .role("button")
         .label("Sites")
@@ -809,10 +806,10 @@ pub fn view(s: &State) -> Vec<El> {
     // The foot: a hairline and the gear at the right, which opens Settings. Theme and Parts are
     // not drawn until those screens exist.
     let gear_on = s.drawer.at == At::Gear;
-    let mut gear = row().key("drawer-gear").w(34.0).h(30.0).radius(6.0).center()
+    let gear = row().key("drawer-gear").w(34.0).h(30.0).radius(6.0).center()
         .role("button")
         .label("Settings")
-        .fill(if s.drawer.foot_hover { p.hover } else { p.pop.alpha(0.0) })
+        .fill(if s.drawer.foot_hover || gear_on { p.hover } else { p.pop.alpha(0.0) })
         .cursor(Cursor::Pointer)
         .preserve_focus_on_press(true)
         .on_hover_change(|s: &mut State, on, tx| {
@@ -821,9 +818,6 @@ pub fn view(s: &State) -> Vec<El> {
         })
         .on_press_tx(|s: &mut State, _| crate::state::open_settings(s))
         .child(icon(&crate::icons::SETTINGS, crate::icons::DRAWER).color(p.ink));
-    if gear_on {
-        gear = gear.outline(1.5, -1.5, p.accent);
-    }
     let gear = tip::with::<State>(gear, "drawer-gear", Tip::new("Settings").key(crate::toolbar::chord(crate::toolbar::Shortcut::Settings).label()).side(rune::Side::Left));
     let foot = row().key("drawer-foot").w_full().pt(6.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], p.line)
@@ -910,6 +904,8 @@ fn row_el(
     let has_menu = s.drawer.menu.as_ref().is_some_and(|m| state::unescaped(&m.uri) == entry_bytes);
     let is_renaming = s.drawer.renaming_uri.as_ref().is_some_and(|u| state::unescaped(u) == entry_bytes);
     let is_hovered = !is_renaming && s.drawer.hovered == Some(idx);
+    // The row the keys are on is shaded as a hovered row is: no ring (David, 2026-11-29).
+    let keys_on = is_selected && !is_renaming && s.drawer.at == At::Row;
 
     let mut content = col().grow(1.0).min_w(0.0).gap(1.0);
     if is_renaming {
@@ -970,7 +966,7 @@ fn row_el(
         .gap(4.0)
         .radius(6.0)
         .items_center()
-        .fill(if is_hovered || has_menu { p.hover } else { p.pop.alpha(0.0) })
+        .fill(if is_hovered || has_menu || keys_on { p.hover } else { p.pop.alpha(0.0) })
         .on_layout_tx(move |s: &mut State, rect, tx| {
             s.drawer.row_rects.insert(uri_for_layout.clone(), rect);
             tx.live_only();
@@ -1011,9 +1007,6 @@ fn row_el(
         }
     }
 
-    if is_selected && !is_renaming && s.drawer.at == At::Row {
-        r = r.outline(1.5, -1.5, p.accent);
-    }
     r
 }
 

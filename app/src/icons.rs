@@ -92,7 +92,7 @@ lucide!(
 );
 
 lucide!(
-    /// Back from Sites.
+    /// Back from Sites; the previous month.
     CHEVRON_LEFT,
     "chevron-left",
     r#"<path d="m15 18-6-6 6-6" />"#
@@ -190,13 +190,27 @@ lucide!(
 );
 
 
+lucide!(
+    /// The Date field's month.
+    CALENDAR,
+    "calendar",
+    r#"<path d="M8 2v3" /><path d="M16 2v3" /><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18" />"#
+);
+
+lucide!(
+    /// The next month.
+    CHEVRON_RIGHT,
+    "chevron-right",
+    r#"<path d="m9 18 6-6-6-6" />"#
+);
+
 /// The icon named `name` (`lucide-<name>`), for a row that names its icon.
 pub fn named(name: &str) -> Option<&'static Icon> {
     ALL.iter().copied().find(|ic| ic.name == name)
 }
 
 /// Every icon above, for the test that each draws.
-pub const ALL: &[&Icon] = &[&SETTINGS, &GLOBE, &PANEL_LEFT, &COLUMNS_2, &FILE_TEXT, &APP_WINDOW, &MONITOR, &SMARTPHONE, &CHEVRON_DOWN, &CHEVRON_LEFT, &EXTERNAL_LINK, &X, &PLUS, &MINUS, &ELLIPSIS, &FOLDER, &EYE, &PENCIL, &TRASH_2, &IMAGE, &SQUARE, &ROTATE_CW, &CHECK];
+pub const ALL: &[&Icon] = &[&SETTINGS, &GLOBE, &PANEL_LEFT, &COLUMNS_2, &FILE_TEXT, &APP_WINDOW, &MONITOR, &SMARTPHONE, &CHEVRON_DOWN, &CHEVRON_LEFT, &EXTERNAL_LINK, &X, &PLUS, &MINUS, &ELLIPSIS, &FOLDER, &EYE, &PENCIL, &TRASH_2, &IMAGE, &SQUARE, &ROTATE_CW, &CHECK, &CALENDAR, &CHEVRON_RIGHT];
 
 #[cfg(test)]
 mod tests {

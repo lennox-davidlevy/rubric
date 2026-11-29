@@ -927,7 +927,6 @@ pub fn refresh_menu(s: &mut State) {
                 && i.id == "draft"
             {
                 i.chip = chip.as_ref().map(|c| c.label.clone());
-                i.tip = chip.as_ref().map(|c| c.tip.clone());
             }
         }
         return;
