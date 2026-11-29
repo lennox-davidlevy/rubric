@@ -269,11 +269,18 @@ fn main() {
                 }
                 oh.open();
             }));
+            let ch = sync_h.clone();
+            s.on_close_settings = Some(Box::new(move || {
+                ch.update(|st, tx| {
+                    st.on_closed();
+                    tx.close_window();
+                });
+            }));
             let sh = sync_h.clone();
             s.on_sync_settings = Some(Box::new(move |s: &State| {
                 if sh.is_visible() {
                     let snap = state::settings_snapshot(s);
-                    sh.update(move |st, tx| st.apply_snapshot(snap, tx));
+                    sh.update_if(move |st, tx| st.apply_snapshot(snap, tx));
                 }
             }));
         });
@@ -313,6 +320,10 @@ fn main() {
                     state::ask_jev_key_source(s);
                     false
                 });
+            }));
+            let h7 = main_h.clone();
+            st.on_hidden = Some(Box::new(move || {
+                h7.update_if(|s, _| std::mem::replace(&mut s.settings_open, false));
             }));
             let h5 = main_h.clone();
             st.on_new_sites_in = Some(Box::new(move |dir| {
@@ -367,6 +378,9 @@ fn main() {
     // A caret moved by keys or the pointer is no edit, and nothing reports it. `AppSpec::poll`
     // runs at the start of a frame, before its input, so a move was seen a frame late, and never
     // when the app then rested. After each drawn frame instead: a move goes to the state.
+    // Set after each frame while something is open over the window: the page's presses close it.
+    let covered_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let page_covered = covered_flag.clone();
     let moves = app.handle();
     let handle = app.handle();
     app.on_frame_drawn(move |rt| {
@@ -400,6 +414,8 @@ fn main() {
         if rt.state.edit.range() != rt.state.last_range {
             moves.update_if(|s, _| state::moved(s));
         }
+        // What the page's press does next: its own, or closing what is open over the window.
+        covered_flag.store(state::covered(&rt.state), std::sync::atomic::Ordering::Relaxed);
     })
     .on_window(move |window| {
         if let Ok(mut w) = main_window.lock() {
@@ -446,7 +462,11 @@ fn main() {
                 tx.send_key(ev);
             });
         };
-        let page = Page::attach(id, "about:blank", loaded, |e| eprintln!("page failed: {e}"), died, pressed, on_key);
+        let outside_handle = handle.clone();
+        let outside = move || {
+            outside_handle.update(|s, tx| state::page_pressed_covered(s, tx));
+        };
+        let page = Page::attach(id, "about:blank", loaded, |e| eprintln!("page failed: {e}"), died, pressed, on_key, page_covered.clone(), outside);
         handle.update(move |s, _| state::page_attached(s, page));
     })
     // Linux runs `on_close` when the window closes but not `on_quit`, so the server and the page go here.

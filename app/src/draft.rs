@@ -350,6 +350,47 @@ impl Tool {
     }
 }
 
+/// What a tool offers, kept from its `rubric/drafter` answers: its models, the efforts it
+/// offers with no model asked, and the model it offers first. Choosing the tool again draws its
+/// list whole, ticked, at once, and an answer that says the same draws nothing.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Kept {
+    pub models: Vec<String>,
+    pub efforts: Vec<String>,
+    pub suggested: Option<String>,
+}
+
+impl Kept {
+    /// An answer's models, efforts and suggestion; none for an answer with an error.
+    pub fn parse(v: &Value) -> Option<Kept> {
+        if v.get("error").is_some() {
+            return None;
+        }
+        let list = |k: &str| v.get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect::<Vec<_>>());
+        Some(Kept {
+            models: list("models")?,
+            efforts: list("efforts").unwrap_or_default(),
+            suggested: v.get("suggested").and_then(Value::as_str).map(str::to_string),
+        })
+    }
+
+    /// Keeps `answer` for `tool` in `kept`. The efforts come from an answer asked with no
+    /// model: a model's own efforts are not the tool's.
+    pub fn keep(kept: &mut std::collections::HashMap<String, Kept>, tool: &str, answer: Kept, asked_model: bool) {
+        let entry = kept.entry(tool.to_string()).or_default();
+        let efforts = if asked_model && !entry.efforts.is_empty() { std::mem::take(&mut entry.efforts) } else { answer.efforts };
+        *entry = Kept { efforts, ..answer };
+    }
+
+    /// The model and effort a tool starts with when chosen: the model it offers first, else
+    /// its first; `effort` when it offers it, else its first.
+    pub fn pick(&self, effort: Option<&str>) -> (Option<String>, Option<String>) {
+        let model = self.suggested.clone().filter(|m| self.models.contains(m)).or_else(|| self.models.first().cloned());
+        let effort = effort.map(str::to_string).filter(|e| self.efforts.contains(e)).or_else(|| self.efforts.first().cloned());
+        (model, effort)
+    }
+}
+
 /// What `rubric/drafter` answers for the drafter's panel.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Offer {
@@ -362,7 +403,7 @@ pub struct Offer {
 }
 
 impl Offer {
-    fn parse(v: &Value) -> Option<Offer> {
+    pub fn parse(v: &Value) -> Option<Offer> {
         let list = |k: &str| v.get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
         let text = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
         let harness = text("harness")?;
@@ -387,7 +428,7 @@ pub struct Open {
     pub offer: Option<Offer>,
     /// The last `rubric/drafter` asked for the panel: its id, and the tool asked about (none for
     /// the drafter's own). An answer to an earlier one is dropped.
-    pub offer_for: Option<(i64, Option<String>)>,
+    pub offer_for: Option<(i64, Option<String>, bool)>,
     /// On a placed part's line: the part, its settings and values.
     pub part: Option<crate::part::Part>,
 }
@@ -993,14 +1034,18 @@ fn answer(s: &mut State, id: i64, asked: Asked, result: Result<Value, String>) {
         }
         What::Offer => {
             let Some(open) = s.view.as_mut().filter(|o| o.asked.text == asked.text) else { return };
-            let Some((_, tool)) = open.offer_for.clone().filter(|(at, _)| *at == id) else { return };
+            let Some((_, tool, asked_model)) = open.offer_for.clone().filter(|(at, ..)| *at == id) else { return };
             let Some(mut offer) = Offer::parse(&answer) else { return };
             // The server names its own drafter; the models are the tool's asked about.
             if let Some(tool) = tool {
                 offer.tool = tool;
             }
-            if answer.get("error").is_none() {
-                s.tool_models.insert(offer.tool.clone(), offer.models.clone());
+            if let Some(kept) = Kept::parse(&answer) {
+                Kept::keep(&mut s.tool_models, &offer.tool, kept, asked_model);
+            }
+            // The same as drawn already: nothing to draw.
+            if s.view.as_ref().is_some_and(|o| o.offer.as_ref() == Some(&offer)) {
+                return;
             }
             if let Some(open) = s.view.as_mut() {
                 open.offer = Some(offer);
@@ -1283,8 +1328,12 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
                     return;
                 }
                 c = Choice { harness: tool.to_string(), model: None, effort: None };
+                // Its list whole at once when kept: its models and efforts, as its answer will
+                // say them; else `Loading` until it comes.
+                let kept = s.tool_models.get(tool).cloned();
                 if let Some(o) = &mut s.view {
-                    o.offer = None;
+                    let default = o.offer.as_ref().map(|f| f.default.clone()).unwrap_or_default();
+                    o.offer = kept.map(|k| Offer { default, tool: tool.to_string(), models: k.models, efforts: k.efforts });
                 }
                 s.choice = Some((text.clone(), c.clone()));
                 ask_offer(s, &c, line, &text);
@@ -1329,10 +1378,11 @@ pub fn open_drafter(s: &mut State) {
     }
     send(s, "rubric/harnesses", What::Tools, line, text.clone(), json!({}));
     let tool = c.as_ref().map(|c| c.harness.clone());
+    let asked_model = c.as_ref().is_some_and(|c| c.model.is_some());
     let p = c.map_or_else(|| json!({}), |c| json!({ "harness": c.harness, "model": c.model }));
     let id = send(s, "rubric/drafter", What::Offer, line, text, p);
     if let Some(o) = &mut s.view {
-        o.offer_for = id.map(|id| (id, tool));
+        o.offer_for = id.map(|id| (id, tool, asked_model));
     }
 }
 
@@ -1344,7 +1394,7 @@ fn ask_offer(s: &mut State, c: &Choice, line: u32, text: &str) {
     }
     let id = send(s, "rubric/drafter", What::Offer, line, text.to_string(), p);
     if let Some(o) = &mut s.view {
-        o.offer_for = id.map(|id| (id, Some(c.harness.clone())));
+        o.offer_for = id.map(|id| (id, Some(c.harness.clone()), c.model.is_some()));
     }
 }
 
@@ -1365,7 +1415,7 @@ fn drafter_panel(s: &mut State) {
         let item = Item::new(format!("tool:{}", t.name), t.label.clone()).check(t.name == c.harness);
         rows.push(Row::Item(if t.installed { item } else { item.note("Not installed").off() }));
     }
-    let models = offer.map(|o| &o.models).or_else(|| s.tool_models.get(&c.harness));
+    let models = offer.map(|o| &o.models).or_else(|| s.tool_models.get(&c.harness).map(|k| &k.models));
     match models {
         Some(models) if !models.is_empty() => {
             rows.extend([Row::Sep, Row::Head { name: "Model".into(), note: String::new() }]);

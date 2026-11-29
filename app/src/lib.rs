@@ -25,7 +25,7 @@ pub mod tip;
 pub mod toolbar;
 pub mod trace;
 
-use rune::{Cursor, Curve, Cx, Easing, Effect, El, Phase, ScrollSpec, Spring, SpringPair, Transition, col, el, row, text, text_input};
+use rune::{Cursor, Curve, Cx, Easing, El, Phase, ScrollSpec, Spring, Transition, col, el, row, text, text_input};
 use rune_kit::{Kit, PaletteSeed, popover};
 
 use panel::{Item, Panel, Row};
@@ -86,8 +86,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
     if s.sites.open {
         let (window, mut layer) = sites::view(s);
+        layer.extend(settings_scrim(s));
         layer.extend(tip::layer::<State>(toolbar::tip_shown(s), &p));
-        return rune_kit::root(sync_sys(window), layer)
+        return at_once(rune_kit::root(sync_sys(window), layer))
             .on_window_focus(|s: &mut State, focused, tx| state::window_focused(s, focused, tx));
     }
     let scale = cx.env().scale;
@@ -167,9 +168,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     page = match slide.map(|v| v.curve) {
         None => page.instant_changes(),
-        Some(state::SlideCurve::Spring) => page,
-        Some(state::SlideCurve::DrawerOpen) => page.frame_motion(Curve::tween(drawer::SLIDE_SECS, Easing::EASE_OUT)),
-        Some(state::SlideCurve::DrawerClose) => page.frame_motion(Curve::tween(drawer::SLIDE_SECS, Easing::EASE_IN)),
+        Some(state::SlideCurve::Spring) => page.animated_changes(),
+        Some(state::SlideCurve::DrawerOpen) => page.animated_changes().frame_motion(Curve::tween(drawer::SLIDE_SECS, Easing::EASE_OUT)),
+        Some(state::SlideCurve::DrawerClose) => page.animated_changes().frame_motion(Curve::tween(drawer::SLIDE_SECS, Easing::EASE_IN)),
     };
     let mut writing_pane = writing(s, !wide_status).w(shown_left);
     if instant_under {
@@ -188,7 +189,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .instant_changes(),
         );
     }
-    let panes = panes.child(page);
+    let mut panes = panes.child(page);
+    // A change of view slides the panes, writing and page together.
+    if slide.is_some() {
+        panes = panes.animated_changes();
+    }
     let mut window = col().key("window").w_full().h_full().fill(p.bg)
         .on_any_press(|s: &mut State, _, _, _| {
             state::app_pressed(s);
@@ -271,21 +276,23 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // A post's menu (or its Delete confirmation step) opens inside the drawer above its rows.
     if drawer::menu_open(s) {
         let h = (s.height - TITLE).max(0.0);
+        // Outside the drawer, the toolbar included, a press closes the menu with the drawer;
+        // elsewhere in the drawer, the menu alone. Neither goes further.
+        layer.push(
+            el().key("drawer-menu-scrim-out")
+                .absolute(0.0, 0.0)
+                .w(s.width)
+                .h(s.height)
+                .on_press_tx(|s: &mut State, tx| drawer::close(s, tx))
+                .on_secondary_press(|s: &mut State, _, tx| drawer::close(s, tx)),
+        );
         layer.push(
             el().key("drawer-menu-scrim")
                 .absolute(0.0, TITLE)
                 .w(drawer::WIDTH)
                 .h(h)
-                .transition(Transition::none())
-                .on_press_tx(|s: &mut State, tx| drawer::close_menu(s, tx)),
-        );
-        layer.push(
-            el().key("drawer-menu-scrim-out")
-                .absolute(drawer::WIDTH, TITLE)
-                .w((s.width - drawer::WIDTH).max(0.0))
-                .h(h)
-                .transition(Transition::none())
-                .on_press_tx(|s: &mut State, tx| drawer::close(s, tx)),
+                .on_press_tx(|s: &mut State, tx| drawer::close_menu(s, tx))
+                .on_secondary_press(|s: &mut State, _, tx| drawer::close_menu(s, tx)),
         );
         let rect = drawer::current_menu_rect(s);
         layer.push(panel_view(s, &s.panels[0], 0, rect, None));
@@ -309,6 +316,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             layer.push(panel_view(s, &s.panels[0], 0, *rect, None));
         }
     } else if !s.panels.is_empty() && !s.anchor_wait {
+        // A press outside a line's menus closes them, as Esc does, and goes no further.
+        layer.push(rune_kit::scrim_tx("panel-scrim", |s: &mut State, tx| {
+            state::pressed_outside(s, tx);
+        }).wheel_scrolls("writing").preserve_focus_on_press(true));
         // The editor panels, in the layer above the window's, hang from the left edge of their
         // line's text and its bottom, taken when they open: a caret moving along the line (a
         // setting written) leaves them where they are; scrolling and a resize move them with it.
@@ -339,19 +350,28 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             layer.push(panel_view(s, p, first + n, *rect, back));
         }
     }
+    layer.extend(settings_scrim(s));
     layer.extend(tip::layer::<State>(toolbar::tip_shown(s), &p));
-    rune_kit::root(sync_sys(window), layer)
+    at_once(rune_kit::root(sync_sys(window), layer))
         .on_window_focus(|s: &mut State, focused, tx| state::window_focused(s, focused, tx))
 }
 
-/// The design's spring for menus: fade, and scale from 0.98; a 60 ms fade out.
-fn opening() -> Transition {
-    Transition {
-        insertion: Effect::opacity(0.0).combined(Effect::scale(0.98)),
-        removal: Effect::opacity(0.0),
-        springs: SpringPair::new(Spring::from_stiffness_damping(700.0, 50.0, 1.0), Spring::new(0.06, 0.0)),
-        ..Transition::identity()
-    }
+/// While Settings is open, a press anywhere in this window closes it and does nothing else; the
+/// wheel still scrolls the writing.
+fn settings_scrim(s: &State) -> Option<El> {
+    s.settings_open.then(|| {
+        rune_kit::scrim_tx("settings-scrim", |s: &mut State, tx| {
+            state::pressed_outside(s, tx);
+        })
+        .preserve_focus_on_press(true)
+        .wheel_scrolls("writing")
+    })
+}
+
+/// A window whose every change lands in the frame that makes it: nothing fades, scales or
+/// eases in or out. What slides (the drawer, the page) says so with `El::animated_changes`.
+pub fn at_once(root: El) -> El {
+    root.instant_changes()
 }
 
 /// One panel at `rect`; `back` names the panel it replaced, drawn as a first row that goes back.
@@ -391,7 +411,7 @@ pub(crate) fn panel_view(s: &State, p: &Panel, depth: usize, rect: [f32; 4], bac
         .absolute(rect[0], rect[1])
         .w(rect[2])
         .h(rect[3])
-        .transition(opening());
+        .transition(Transition::none());
     if p.id == toolbar::VIEW {
         // Swallow clicks on disabled stepper buttons, separators, and padding inside View so
         // they never fall through to `panel-scrim` and close the popover.
@@ -430,9 +450,6 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
             .child(text(note.clone()).font(fonts::small(400.0)).color(c.ink2)),
         Row::Seg { label, choices, on: chosen, .. } => {
             let mut segs = row().grow(1.0).h(26.0).padding(2.0).gap(2.0).radius(6.0).fill(c.hover);
-            if on {
-                segs = segs.border(2.0, c.accent);
-            }
             for (n, choice) in choices.iter().enumerate() {
                 let picked = n == *chosen;
                 let key = format!("{}-{n}", key.clone().unwrap_or_default());
@@ -452,9 +469,6 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
         }
         Row::Icons { choices, on: chosen, .. } => {
             let mut segs = row().grow(1.0).h(26.0).padding(2.0).gap(2.0).radius(6.0).fill(c.hover);
-            if on {
-                segs = segs.border(2.0, c.accent);
-            }
             for (n, choice) in choices.iter().enumerate() {
                 let picked = n == *chosen;
                 let mut seg = row().key(look::row_key(&p.id, &choice.id)).grow(1.0).h_full().justify_center().center_y().radius(4.0)
@@ -470,7 +484,9 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
                 let t = Tip::new(choice.name.clone()).key_opt(choice.key.as_ref().map(panel::Chord::label));
                 segs = segs.child(tip::with_grow::<State>(seg, look::row_key(&p.id, &choice.id), t));
             }
+            // The keyboard's row is shaded, as a menu's is.
             row().w_full().h(panel::SEG).px(6.0).center_y().radius(5.0)
+                .fill(if on { c.hover } else { c.pop.alpha(0.0) })
                 .child(segs)
                 .on_pointer_move_local(hover)
         }
@@ -563,10 +579,7 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
                     post::typed(s, tx);
                 })
                 .on_input_key(editor::field_key);
-            let mut boxed = row().grow(1.0).h(30.0).px(9.0).center_y().radius(6.0).fill(c.pane).border(1.0, c.line).child(input);
-            if on {
-                boxed = boxed.border(2.0, c.accent);
-            }
+            let boxed = row().grow(1.0).h(30.0).px(9.0).center_y().radius(6.0).fill(c.pane).border(1.0, c.line).child(input);
             let mut line = row().w_full().h(panel::FIELD).py(3.0).px(2.0).gap(8.0).center_y().on_pointer_move_local(hover)
                 .on_press_tx(move |s: &mut State, tx| look::pressed(s, depth, i, None, tx));
             if let Some(l) = label {

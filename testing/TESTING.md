@@ -619,6 +619,35 @@ Start as for section O (release app, fresh `$TMP_CFG`, the stub). Check R1–R4 
 
 **After section R:** as after section O.
 
+## S. Nothing waits on an animation, fields, the Model list, a press outside (branch `shell-3`)
+
+Start as for section O (release app, fresh `$TMP_CFG`, the stub), on a post with a `::: new: a tide clock` line. Check S1–S4 in Paper and in Ink.
+
+| # | Do | Expect |
+|---|---|---|
+| S1 | Open View, `Esc`; `Tab` on the `new:` line, `Right`, `Esc`, `Esc` | Each menu is whole in the frame it opens: no fade, no shrink, no icons sharpening. Each is gone at once. |
+| S2 | `Ctrl+O`, right-click a post, choose `Delete…`, `Esc`; press the site's name, `Esc`; rest on a toolbar button | The post's menu, the Delete step, the site's form and the tip each appear whole at once and go at once. |
+| S3 | `Ctrl+,` | Settings is whole in its first frame. |
+| S4 | In Settings, the key's pencil; type a few letters; `Esc` | The field takes the row's place: the rows under it do not move. A gray hairline, no colored outline; the caret shows where keys go. |
+| S5 | `Ctrl+O`, right-click a post, `Rename`; `Esc`. Then `Ctrl+Shift+I` and press the Title field | The title becomes a field where it was: the row keeps its height. Every field has a gray hairline, none a colored outline. |
+| S6 | Open View and move with `Up` and `Down` | The row with the keys is shaded, as a menu's row is; no colored ring. |
+| S7 | `Ctrl+,`. Tool: `OpenCode`, wait for its models; `Claude Code`; then switch between them several times | Each switch changes the list once: models, tick and Effort together, the ticked model in view. Nothing changes after. |
+| S8 | `Tab` on the `new:` line, `Right`, then as S7 with the drafter's panel's tools | As S7. |
+| S9 | `Ctrl+,`, then press on a word of the writing; press again | The first press closes Settings and the caret stays; the second puts the caret there. |
+| S10 | `Ctrl+,`, then press on the page (a link, if one shows) | Settings closes; the page does not follow the link. |
+| S11 | `Ctrl+,`, type part of a key, then press the main window | Settings closes; opened again, the key's field is closed and the letters are gone. |
+| S12 | `Ctrl+,`, move the pointer over the main window without pressing | Settings stays open. |
+| S13 | `Tab` on the `new:` line; press another line. Again; press the drawer button. Again; press a link in the page | Each press closes the menu and does nothing else: the caret stays, the drawer stays closed, the page stays. |
+| S14 | `Tab`, `Right` to the drafter's panel; press the writing | Both close; the caret stays. |
+| S15 | Open View; press the drawer button. Again; press a link in the page | View closes; the drawer stays closed; the page stays. |
+| S16 | `Ctrl+Shift+I`; press the writing | Post details close; the caret stays. |
+| S17 | `Ctrl+O`, right-click a post; press the View button. Again; press another post | The menu closes (with the drawer, for View); View does not open; the other post does not open. |
+| S18 | `Ctrl+O`, `Ctrl+Delete` on a post; press the writing | The Delete step closes; the post is still there. |
+| S19 | `Ctrl+O`, press the site's name; press the View button | The form closes; View does not open. |
+| S20 | `Ctrl+Shift+O`; open `New site`, press a tile. Open a tile's `···`, press another tile | Each closes; no site opens. |
+
+**After section S:** as after section O.
+
 ## Notes
 App starts well
 A2 - so there is a bit of a delay in the typing, and if we can get it instant or as close to that woudl be a priority.
@@ -838,3 +867,13 @@ same issue with effort. its messy, in one row, maybe a drop down? is this someth
 Also, i see what `test` is supposed to mean now. It says the model that that draft will use. We should also have gorgeous harness specific icons (claude, opencode, pi, codex etc) to the left of the model. so it would look like <claude icon> sonnet and maybe a energy meter? elegant simple etc, for low, mdedium high xhigh effort? dynamic of course. energy meter being clear and intuitive and elegant. we will discuss this.
 
 The keep tool tip after draft next to the check, its not aligned with teh check box, it is lsightly higher, so that needs to be fixed.
+
+## R and S notes
+R4 I do not see the value of the tool tip for `test` when moved to opencode it just says what i have? Get rid of it. Not necessary.
+
+
+S4 - jev key in settings is better. Save Key is too tall compared to rest when lit up. Also. Just `Save` always less is more.
+
+General. Always err to white/black border outlines never glowing blue, for all menus, including the drawer where we see the pages. a selected page has that blue border. make rule, no glowing borders, err to white or black hairline.
+
+

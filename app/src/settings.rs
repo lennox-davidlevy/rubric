@@ -35,6 +35,10 @@ pub fn centered_over(content_position: (i32, i32), content_size: (u32, u32), sca
     )
 }
 
+/// The height of a row of Settings that a field can take the place of: the key's and the
+/// folder's, shown or typed in.
+const ROW: f32 = 26.0;
+
 /// A 28 by 26 point button holding one icon, with its name as its tip and accessible name;
 /// `press` is what it does. Wrapped for its tip once whole, so the button keeps its press.
 fn icon_button(
@@ -46,7 +50,7 @@ fn icon_button(
     on: bool,
     press: impl Fn(&mut SettingsState, &mut Tx) + 'static,
 ) -> El {
-    let b = icon_body(p, key, name, ic, ink, on).h(26.0).on_press_tx(press);
+    let b = icon_body(p, key, name, ic, ink, on).h(ROW).on_press_tx(press);
     crate::tip::with::<SettingsState>(b, key, crate::tip::Tip::new(name))
 }
 
@@ -54,7 +58,7 @@ fn icon_button(
 /// leaving the keys in the field when pressed.
 fn typing_eye(p: &Palette, name: &'static str, on: bool, press: impl Fn(&mut SettingsState, &mut Tx) + 'static) -> El {
     let key = "settings-jev-show";
-    let b = icon_body(p, key, name, &crate::icons::EYE, p.ink, on).h(28.0).preserve_focus_on_press(true).on_press_tx(press);
+    let b = icon_body(p, key, name, &crate::icons::EYE, p.ink, on).h(ROW).preserve_focus_on_press(true).on_press_tx(press);
     crate::tip::with::<SettingsState>(b, key, crate::tip::Tip::new(name))
 }
 
@@ -583,7 +587,7 @@ pub fn site_form_view(s: &State) -> Vec<El> {
             .on_submit(|s: &mut State, tx| submit_site_settings(s, tx))
             .on_input_key(site_settings_key);
         let boxed = row().grow(1.0).min_w(0.0).h(30.0).px(9.0).center_y().radius(6.0).fill(p.pane)
-            .border(if edit.focused { 2.0 } else { 1.0 }, if edit.focused { p.accent } else { p.line })
+            .border(1.0, p.line)
             .on_press_tx(move |_: &mut State, tx| tx.focus(key, false))
             .child(input);
         row().w_full().h(36.0).gap(8.0).center_y()
@@ -634,15 +638,22 @@ pub fn site_form_view(s: &State) -> Vec<El> {
         .transition(Transition::none())
         .preserve_focus_on_press(true)
         .on_press(|_: &mut State| {});
-    // A press elsewhere in the drawer closes the form, as it does a post's menu.
+    // A press elsewhere in the drawer closes the form, as it does a post's menu; outside the
+    // drawer, the toolbar included, the drawer with it. Neither goes further.
     let h = (s.height - TITLE).max(0.0);
+    let out = el().key("site-form-scrim-out")
+        .absolute(0.0, 0.0)
+        .w(s.width)
+        .h(s.height)
+        .on_press_tx(|s: &mut State, tx| crate::drawer::close(s, tx))
+        .on_secondary_press(|s: &mut State, _, tx| crate::drawer::close(s, tx));
     let scrim = el().key("site-form-scrim")
         .absolute(0.0, TITLE)
         .w(crate::drawer::WIDTH)
         .h(h)
-        .transition(Transition::none())
-        .on_press_tx(|s: &mut State, tx| close_site_settings(s, tx));
-    vec![scrim, card]
+        .on_press_tx(|s: &mut State, tx| close_site_settings(s, tx))
+        .on_secondary_press(|s: &mut State, _, tx| close_site_settings(s, tx));
+    vec![out, scrim, card]
 }
 
 // ---------------------------------------------------------------------------
@@ -665,8 +676,8 @@ pub struct Snapshot {
     pub models: Vec<String>,
     /// The chosen tool's models have not arrived yet.
     pub models_loading: bool,
-    /// Each tool's models, kept once loaded.
-    pub models_by_tool: std::collections::HashMap<String, Vec<String>>,
+    /// What each tool offers, kept once loaded.
+    pub models_by_tool: std::collections::HashMap<String, crate::draft::Kept>,
     pub efforts: Vec<String>,
     pub drafter_error: Option<String>,
     /// Where the server's Jev key comes from, when it answered (`environment`, `file`, `none`).
@@ -705,8 +716,9 @@ pub struct SettingsState {
     pub models: Vec<String>,
     /// The chosen tool's models have not arrived yet: one quiet `Loading` row.
     pub models_loading: bool,
-    /// Each tool's models, kept once loaded, so choosing a tool again shows them at once.
-    pub models_by_tool: std::collections::HashMap<String, Vec<String>>,
+    /// What each tool offers, kept once loaded, so choosing a tool again shows its list whole
+    /// at once.
+    pub models_by_tool: std::collections::HashMap<String, crate::draft::Kept>,
     pub efforts: Vec<String>,
     pub drafter_error: Option<String>,
     pub close_hover: bool,
@@ -718,6 +730,8 @@ pub struct SettingsState {
     pub on_theme: Option<Box<dyn Fn(ThemeChoice)>>,
     pub on_markdown: Option<Box<dyn Fn(MarkdownMode)>>,
     pub on_drafter_query: Option<Box<dyn Fn(String, Option<String>, bool)>>,
+    /// Tells the main window Settings closed.
+    pub on_hidden: Option<Box<dyn Fn()>>,
     pub on_set_drafter: Option<Box<dyn Fn(String, Option<String>, Option<String>)>>,
     pub on_new_sites_in: Option<Box<dyn Fn(PathBuf)>>,
 }
@@ -762,6 +776,7 @@ impl Default for SettingsState {
             on_theme: None,
             on_markdown: None,
             on_drafter_query: None,
+            on_hidden: None,
             on_set_drafter: None,
             on_new_sites_in: None,
         }
@@ -808,13 +823,22 @@ impl SettingsState {
             on_theme: None,
             on_markdown: None,
             on_drafter_query: None,
+            on_hidden: None,
             on_set_drafter: None,
             on_new_sites_in: None,
         }
     }
 
+    /// What the window draws from a snapshot, to tell whether one changed anything.
+    fn drawn(&self) -> String {
+        format!("{:?} {:?}", (&self.look.palette, &self.look.name, self.look.follow_system, self.markdown, &self.new_sites_in, self.has_server, &self.tools, &self.harness, &self.model),
+            (&self.effort, &self.models, self.models_loading, &self.efforts, &self.drafter_error, &self.key_file, &self.key_source, self.key_revealed))
+    }
+
     /// Applies a snapshot pushed from the main window and refreshes the Jev key file from disk.
-    pub fn apply_snapshot(&mut self, snap: Snapshot, tx: &mut Tx) {
+    /// False when it changed nothing drawn: the window draws nothing for it.
+    pub fn apply_snapshot(&mut self, snap: Snapshot, tx: &mut Tx) -> bool {
+        let before = self.drawn();
         let moved = snap.model != self.model || snap.models != self.models;
         self.look = snap.look;
         self.markdown = snap.markdown;
@@ -842,6 +866,7 @@ impl SettingsState {
         if moved {
             self.reveal_model(tx);
         }
+        self.drawn() != before
     }
 
     /// Scrolls the model list so the chosen model's row sits in the middle of its 86-point
@@ -852,8 +877,12 @@ impl SettingsState {
         tx.scroll_to_y("settings-models-scroll", y);
     }
 
-    /// Resets transient inline states when the Settings window closes.
+    /// Resets transient inline states when the Settings window closes, and tells the main
+    /// window it is closed.
     pub fn on_closed(&mut self) {
+        if let Some(cb) = &self.on_hidden {
+            cb();
+        }
         self.key_revealed = false;
         self.key_editing = false;
         self.key_removing = false;
@@ -914,13 +943,19 @@ pub fn pick_tool(s: &mut SettingsState, harness: &str, tx: &mut Tx) {
     s.harness = harness.to_string();
     s.model = None;
     s.drafter_error = None;
-    // At once, before the main window hears: this tool's models if kept, else none, loading.
-    // The last tool's are never shown under this one.
+    // At once, before the main window hears: this tool's list if kept, whole, with the model
+    // and effort its answer will choose, and that model in view; else none, loading. The last
+    // tool's are never shown under this one.
     s.model_hover = None;
-    match s.models_by_tool.get(harness) {
-        Some(m) => {
-            s.models = m.clone();
+    match s.models_by_tool.get(harness).cloned() {
+        Some(k) => {
+            let (model, effort) = k.pick(s.effort.as_deref());
+            s.models = k.models;
+            s.efforts = k.efforts;
+            s.model = model;
+            s.effort = effort;
             s.models_loading = false;
+            s.reveal_model(tx);
         }
         None => {
             s.models.clear();
@@ -930,6 +965,12 @@ pub fn pick_tool(s: &mut SettingsState, harness: &str, tx: &mut Tx) {
     if let Some(cb) = &s.on_drafter_query {
         cb(harness.to_string(), None, true);
     }
+}
+
+/// The key of a model's row in Settings: its tool and its name, so one tool's rows never turn
+/// into another's.
+pub fn model_key(harness: &str, model: &str) -> String {
+    format!("settings-model-{harness}-{model}")
 }
 
 /// Selects a model for the active drafting tool, persists to `app.json`, and sends `rubric/setDrafter`.
@@ -1309,7 +1350,7 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
             } else {
                 label_row = label_row.child(text(m.clone()).font(fonts::ui(400.0)).color(p.ink).truncate().shrink());
             }
-            let mut r = row().key(format!("settings-model-{idx}")).w_full().h(MODEL_ROW).px(10.0).gap(8.0).center_y().radius(5.0)
+            let mut r = row().key(model_key(&s.harness, m)).w_full().h(MODEL_ROW).px(10.0).gap(8.0).center_y().radius(5.0)
                 .fill(bg)
                 .cursor(Cursor::Pointer)
                 .on_hover_change(move |s: &mut SettingsState, on, tx| {
@@ -1381,15 +1422,16 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
                 tx.color_motion(Spring::NONE);
                 s.key_revealed = !s.key_revealed;
             });
-        let input_box = row().grow(1.0).min_w(0.0).h(28.0).px(9.0).center_y().radius(6.0).fill(p.pane)
-            .border(2.0, p.accent)
+        // As tall as the row it replaces (`ROW`), so nothing under it moves.
+        let input_box = row().grow(1.0).min_w(0.0).h(ROW).px(9.0).center_y().radius(6.0).fill(p.pane)
+            .border(1.0, p.line)
             .child(key_input);
-        let cancel_btn = row().key("settings-jev-cancel").h(28.0).px(10.0).center_y().radius(6.0)
+        let cancel_btn = row().key("settings-jev-cancel").h(ROW).px(10.0).center_y().radius(6.0)
             .border(1.0, p.line)
             .cursor(Cursor::Pointer)
             .on_press_tx(|s: &mut SettingsState, tx| cancel_change_key(s, tx))
             .child(text("Cancel").font(fonts::caption(400.0)).color(p.ink));
-        let save_btn = row().key("settings-jev-save").h(28.0).px(12.0).center_y().radius(6.0)
+        let save_btn = row().key("settings-jev-save").h(ROW).px(12.0).center_y().radius(6.0)
             .fill(p.accent)
             .cursor(Cursor::Pointer)
             .on_press_tx(|s: &mut SettingsState, tx| commit_change_key(s, tx))
@@ -1410,7 +1452,7 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
     } else if key_outside(s) {
         // No Change: a key saved here would not be the one in use while the environment's is.
         key_col = key_col.child(
-            row().w_full().h(26.0).center_y()
+            row().w_full().h(ROW).center_y()
                 .child(text("Set outside the app").key("settings-jev-value").font(fonts::ui(400.0)).color(p.ink2).grow(1.0)),
         );
     } else {
@@ -1424,7 +1466,7 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
     if s.key_removing {
         let keep_btn = row().key("settings-jev-keep").h(26.0).px(12.0).center_y().radius(5.0)
             .fill(p.hover)
-            .border(2.0, p.accent)
+            .border(1.0, p.line)
             .cursor(Cursor::Pointer)
             .on_press_tx(|s: &mut SettingsState, tx| keep_key(s, tx))
             .child(text("Keep").font(fonts::caption(500.0)).color(p.ink));
@@ -1454,10 +1496,10 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
             .on_edit(|s: &mut SettingsState| &mut s.folder_edit)
             .on_submit(|s: &mut SettingsState, tx| commit_folder_edit(s, tx))
             .on_input_key(key);
-        let input_box = row().grow(1.0).min_w(0.0).h(28.0).px(9.0).center_y().radius(6.0).fill(p.pane)
-            .border(2.0, if s.folder_error.is_some() { p.fail } else { p.accent })
+        let input_box = row().grow(1.0).min_w(0.0).h(ROW).px(9.0).center_y().radius(6.0).fill(p.pane)
+            .border(1.0, p.line)
             .child(folder_input);
-        let cancel_btn = row().key("settings-folder-cancel").h(28.0).px(10.0).center_y().radius(6.0)
+        let cancel_btn = row().key("settings-folder-cancel").h(ROW).px(10.0).center_y().radius(6.0)
             .border(1.0, p.line)
             .cursor(Cursor::Pointer)
             .on_press_tx(|s: &mut SettingsState, tx| {
@@ -1465,7 +1507,7 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
                 tx.blur();
             })
             .child(text("Cancel").font(fonts::caption(400.0)).color(p.ink));
-        let save_btn = row().key("settings-folder-save").h(28.0).px(12.0).center_y().radius(6.0)
+        let save_btn = row().key("settings-folder-save").h(ROW).px(12.0).center_y().radius(6.0)
             .fill(p.accent)
             .cursor(Cursor::Pointer)
             .on_press_tx(|s: &mut SettingsState, tx| commit_folder_edit(s, tx))
@@ -1519,7 +1561,7 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
         );
     }
 
-    rune_kit::root(root, crate::tip::layer::<SettingsState>(&s.tips, &p))
+    crate::at_once(rune_kit::root(root, crate::tip::layer::<SettingsState>(&s.tips, &p)))
 }
 
 fn seg_control(

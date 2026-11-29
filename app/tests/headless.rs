@@ -767,20 +767,21 @@ fn choosing_another_tool_in_settings_never_leaves_the_last_tools_models_to_press
         snap.harness = "claude".into();
         snap.model = Some("opus".into());
         snap.models = vec!["opus".into(), "sonnet".into()];
-        snap.models_by_tool.insert("claude".into(), snap.models.clone());
+        snap.models_by_tool.insert("claude".into(), rubric_app::draft::Kept { models: snap.models.clone(), ..Default::default() });
         s.apply_snapshot(snap, tx);
         s.on_set_drafter = Some(Box::new(move |_, m, _| pk.borrow_mut().push(m.unwrap_or_default())));
         s.on_drafter_query = Some(Box::new(move |h, _, _| q.borrow_mut().push(h)));
     });
     rt.frame(1.0 / 60.0);
-    let sonnet = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("settings-model-1")).expect("Sonnet's row").rect;
+    let sonnet_key = rubric_app::settings::model_key("claude", "sonnet");
+    let sonnet = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(sonnet_key.as_str())).expect("Sonnet's row").rect;
 
     // OpenCode chosen: until its models come, no model row, and pressing where Sonnet was
     // chooses nothing.
     click_settings(&mut rt, "settings-tool-opencode");
     assert_eq!(queried.borrow().as_slice(), ["opencode"]);
     assert!(rt.state.models_loading);
-    assert!(rt.find("settings-model-0").is_none() && rt.find("settings-model-1").is_none());
+    assert!(!rt.elements().iter().any(|e| e.key.as_deref().is_some_and(|k| k.starts_with("settings-model-"))));
     rt.pointer_down(sonnet[0] + 20.0, sonnet[1] + sonnet[3] / 2.0);
     rt.pointer_up(sonnet[0] + 20.0, sonnet[1] + sonnet[3] / 2.0);
     rt.frame(1.0 / 60.0);
@@ -790,7 +791,7 @@ fn choosing_another_tool_in_settings_never_leaves_the_last_tools_models_to_press
     // Back to Claude Code: its models at once, kept from before.
     click_settings(&mut rt, "settings-tool-claude");
     assert!(!rt.state.models_loading);
-    assert!(rt.find("settings-model-1").is_some());
+    assert!(rt.find(&sonnet_key).is_some());
     std::fs::remove_dir_all(&cfg).unwrap();
 }
 
@@ -1829,12 +1830,16 @@ fn right_click_inside_a_selection_keeps_it_and_enables_copy() {
 }
 
 #[test]
-fn right_click_with_a_panel_open_on_another_line_replaces_it_with_the_pressed_lines_panel() {
+fn right_click_with_a_panel_open_on_another_line_closes_it_and_the_next_opens_the_pressed_lines_panel() {
     let text = "\nsecond line\nthird line\nfourth line";
     let (mut rt, _sent) = on_line(text, 0);
     press(&mut rt, Key::Tab);
     assert_eq!(rt.state.panels.len(), 1);
     assert_eq!(rt.state.panels[0].rows.iter().filter_map(|r| r.id()).collect::<Vec<_>>(), ["insert", "new", "cut", "copy", "paste"]);
+    let caret = rt.state.edit.focus;
+    right_click_line(&mut rt, 3);
+    assert!(rt.state.panels.is_empty(), "a press outside the menu closes it");
+    assert_eq!(rt.state.edit.focus, caret, "and does nothing else");
     let box_ = right_click_line(&mut rt, 3);
     assert_eq!(rt.state.panels.len(), 1);
     assert_eq!(rt.state.panels[0].rows.iter().filter_map(|r| r.id()).collect::<Vec<_>>(), ["cut", "copy", "paste"]);
@@ -3903,6 +3908,8 @@ fn the_gears_open_settings_from_the_drawer_and_the_toolbar() {
         cmd_key(&mut rt, 'o', false);
         settle(&mut rt);
         assert!(!rt.state.drawer.open);
+        // Settings closed (with its Esc): while open, a press here only closes it.
+        rt.update(|s, _| rubric_app::state::close_settings(s));
         press_named(&mut rt, "Settings");
         assert_eq!(opened.get(), 2, "the toolbar's gear opens Settings");
         let gear = rect_of(&rt, "toolbar-settings");
@@ -4298,17 +4305,22 @@ fn drawer_post_menu_stays_inside_drawer_for_first_and_last_row() {
     assert!(first_rect[0] >= 0.0 && first_rect[0] + first_rect[2] <= rubric_app::drawer::WIDTH + 0.5, "first menu inside drawer X: {first_rect:?}");
     assert!(first_rect[1] >= rubric_app::TITLE && first_rect[1] + first_rect[3] <= rt.state.height + 0.5, "first menu inside drawer Y: {first_rect:?}");
 
-    // Last post row (index 18, simulate scrolled-to-bottom row near drawer bottom).
-    let last_uri = rubric_app::drawer::rows(&rt.state)[18].uri.clone();
-    rt.update(move |s, tx| {
-        s.drawer.row_rects.insert(last_uri, [8.0, 646.0, 284.0, 46.0]);
-        rubric_app::drawer::open_post_menu(s, 18, tx);
-    });
+    // The lowest post row the drawer shows, near its bottom: its menu flips above it.
+    press(&mut rt, Key::Escape);
+    settle(&mut rt);
+    let visible_bottom = rt.state.height - 60.0;
+    let (idx, row) = rubric_app::drawer::rows(&rt.state).iter().enumerate()
+        .filter(|(_, e)| e.kind == "post")
+        .filter_map(|(i, e)| rt.state.drawer.row_rects.get(&e.uri).map(|r| (i, *r)))
+        .filter(|(_, r)| r[1] + r[3] <= visible_bottom)
+        .max_by(|a, b| a.1[1].total_cmp(&b.1[1]))
+        .expect("a post row near the drawer's bottom");
+    rt.update(move |s, tx| rubric_app::drawer::open_post_menu(s, idx, tx));
     rt.frame(1.0 / 60.0);
     let last_rect = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("panel-0")).expect("post menu drawn for last row").rect;
     assert!(last_rect[0] >= 0.0 && last_rect[0] + last_rect[2] <= rubric_app::drawer::WIDTH + 0.5, "last menu inside drawer X: {last_rect:?}");
     assert!(last_rect[1] >= rubric_app::TITLE && last_rect[1] + last_rect[3] <= rt.state.height + 0.5, "last menu inside drawer Y: {last_rect:?}");
-    assert!(last_rect[1] + last_rect[3] <= 646.0, "last row menu flips upward above row: {last_rect:?}");
+    assert!(last_rect[1] + last_rect[3] <= row[1], "last row menu flips upward above row: {last_rect:?} {row:?}");
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -5220,7 +5232,9 @@ fn the_keys_and_the_folders_icons_show_change_and_remove() {
     assert!(rt.state.key_editing);
     // Beside the key being typed, the eye is the field's height and takes its own press.
     let eye = rt.elements().into_iter().find(|e| e.role == "button" && e.label.as_deref() == Some("Show key")).expect("Show key");
-    assert_eq!(eye.rect[3], 28.0, "as tall as the field: {:?}", eye.rect);
+    let field = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("settings-jev-input")).expect("the key's field");
+    let boxed = rt.elements()[field.parent.expect("the field's box")].rect;
+    assert_eq!(eye.rect[3], boxed[3], "as tall as the field: {:?} {boxed:?}", eye.rect);
     press_settings_named(&mut rt, "Show key");
     assert!(rt.state.key_revealed);
     let _ = std::fs::remove_dir_all(&dir);
@@ -5507,7 +5521,7 @@ fn settings_drafter_model_list_follows_tool_and_sends_set_drafter() {
         rubric_app::state::incoming(s, Incoming::Response { id: early_id, result: Ok(json!({ "harness": "claude", "models": ["openai/gpt-6"], "efforts": ["low"] })) });
     });
     let snap = synced.borrow_mut().take().expect("Settings is told");
-    assert_eq!(snap.models_by_tool.get("opencode").map(Vec::as_slice), Some(&["openai/gpt-6".to_string()][..]));
+    assert_eq!(snap.models_by_tool.get("opencode").map(|k| k.models.as_slice()), Some(&["openai/gpt-6".to_string()][..]));
     assert_eq!(rt.state.settings_models, vec!["opus", "sonnet"], "Claude Code's list stays while it is chosen");
     rt.update(|s, _| s.on_sync_settings = None);
 
@@ -5553,10 +5567,11 @@ fn settings_drafter_model_list_follows_tool_and_sends_set_drafter() {
     // Verify Settings UI renders OpenCode's models and sends pick callbacks.
     let mut srt = settings_runtime(&dir, false);
     let snap = rubric_app::state::settings_snapshot(&rt.state);
-    srt.update(move |s, tx| s.apply_snapshot(snap, tx));
+    srt.update(move |s, tx| { s.apply_snapshot(snap, tx); });
     srt.frame(1.0 / 60.0);
-    assert!(srt.find("settings-model-0").is_some());
-    assert!(srt.find("settings-model-2").is_some());
+    let codex = rubric_app::settings::model_key("opencode", "openai/gpt-5.1-codex");
+    assert!(srt.find(&rubric_app::settings::model_key("opencode", "anthropic/claude-opus-4-5")).is_some());
+    assert!(srt.find(&codex).is_some());
     let chosen = std::sync::Arc::new(std::sync::Mutex::new(None));
     {
         let ch = chosen.clone();
@@ -5564,7 +5579,7 @@ fn settings_drafter_model_list_follows_tool_and_sends_set_drafter() {
             s.on_set_drafter = Some(Box::new(move |h, m, e| *ch.lock().unwrap() = Some((h, m, e))));
         });
     }
-    click_settings(&mut srt, "settings-model-2");
+    click_settings(&mut srt, &codex);
     assert_eq!(*chosen.lock().unwrap(), Some(("opencode".into(), Some("openai/gpt-5.1-codex".into()), Some("low".into()))));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -5579,11 +5594,11 @@ fn settings_model_list_scrolls_to_the_chosen_model() {
     snap.models = (0..20).map(|i| format!("openai/model-{i}")).collect();
     snap.model = Some("openai/model-15".into());
     let mut srt = settings_runtime(&dir, false);
-    srt.update(move |s, tx| s.apply_snapshot(snap, tx));
+    srt.update(move |s, tx| { s.apply_snapshot(snap, tx); });
     srt.frame(1.0 / 60.0);
     srt.frame(1.0 / 60.0);
     let rect = |key: &str| srt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}")).rect;
-    let (list, row) = (rect("settings-models-scroll"), rect("settings-model-15"));
+    let (list, row) = (rect("settings-models-scroll"), rect(&rubric_app::settings::model_key("opencode", "openai/model-15")));
     assert!(row[1] >= list[1] && row[1] + row[3] <= list[1] + list[3], "chosen row {row:?} outside the list {list:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -6301,4 +6316,569 @@ fn a_tip_beside_its_control_is_level_with_it_in_the_toolbar_drawer_a_panel_and_t
     assert_level(&mut rt, "tip-at-drawer-new-post");
     assert_level(&mut rt, "tip-at-drawer-gear");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Before sitting 11: nothing waits on an animation.
+
+/// What one frame draws, element by element: its place, opacity, scale and colors. Elements
+/// still leaving count as drawn: a fade out is motion too.
+fn drawn<S: 'static>(rt: &Runtime<S>) -> Vec<String> {
+    let r = |v: f32| (v * 10.0).round() / 10.0;
+    rt.elements().into_iter()
+        .map(|e| format!("{} {:?} [{} {} {} {}] o{} s{} {:?} {:?} {:?}{}",
+            e.key.clone().unwrap_or_else(|| e.path.clone()), e.text,
+            r(e.rect[0]), r(e.rect[1]), r(e.rect[2]), r(e.rect[3]), r(e.opacity), r(e.scale),
+            e.fill, e.border_color, e.text_color, if e.exiting { " exiting" } else { "" }))
+        .collect()
+}
+
+/// What differs between the frame an action drew first, the third, and the frame once still.
+fn moved_after<S: 'static>(rt: &mut Runtime<S>) -> Vec<String> {
+    let first = drawn(rt);
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    let third = drawn(rt);
+    for _ in 0..40 {
+        rt.frame(1.0 / 60.0);
+    }
+    let still = drawn(rt);
+    let diff = |a: &Vec<String>, b: &Vec<String>, when: &str| -> Vec<String> {
+        let gone = a.iter().filter(|x| !b.contains(x)).map(|x| format!("{when} -{x}"));
+        let came = b.iter().filter(|x| !a.contains(x)).map(|x| format!("{when} +{x}"));
+        gone.chain(came).collect()
+    };
+    let mut out = diff(&first, &third, "1→3");
+    out.extend(diff(&first, &still, "1→still"));
+    out
+}
+
+/// Opens with `open` and checks the frame it drew first is the frame drawn once still.
+fn whole_at_once<S: 'static>(rt: &mut Runtime<S>, what: &str, key: &str) {
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some(key) && !e.exiting), "{what}: {key} is drawn in the first frame");
+    let moved = moved_after(rt);
+    assert!(moved.is_empty(), "{what} moved after its first frame:\n{}", moved.join("\n"));
+}
+
+/// Closes with `close` and checks nothing is left leaving in the next frame.
+fn gone_at_once<S: 'static>(rt: &mut Runtime<S>, what: &str, key: &str) {
+    let left: Vec<String> = rt.elements().into_iter().filter(|e| e.exiting).map(|e| e.key.clone().unwrap_or(e.path)).collect();
+    assert!(left.is_empty(), "{what}: still leaving after it closed: {left:?}");
+    assert!(rt.find(key).is_none(), "{what}: {key} is gone");
+}
+
+#[test]
+fn every_menu_is_drawn_whole_in_the_frame_that_opens_it_and_gone_in_the_frame_that_closes_it() {
+    // View.
+    let mut rt = runtime("# Hi\n\nbody", 0);
+    settle(&mut rt);
+    let (x, y) = rt.find("toolbar-view").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+    whole_at_once(&mut rt, "View", "panel-0");
+    press(&mut rt, Key::Escape);
+    gone_at_once(&mut rt, "View", "panel-0");
+
+    // A line's menu, the drafter's panel beside it, and each closing.
+    let (mut rt, _sent) = with_menu(NEW, 1, json!({ "words": "a tide clock", "drafter": "opus, low" }));
+    whole_at_once(&mut rt, "a line's menu", "panel-0");
+    let (mut rt, sent) = (rt, _sent);
+    press(&mut rt, Key::Right);
+    assert!(moved_after(&mut rt).is_empty(), "nothing moves while the drafter's panel is asked for");
+    for m in std::iter::from_fn(|| sent.try_recv().ok()).collect::<Vec<_>>() {
+        let result = match m["method"].as_str() {
+            Some("rubric/harnesses") => json!([{ "name": "claude", "version": "2.1" }]),
+            Some("rubric/drafter") => json!({ "harness": "claude", "model": "opus", "effort": "low", "short": "opus, low",
+                "harnesses": ["claude"], "models": ["opus", "sonnet"], "efforts": ["low"] }),
+            _ => continue,
+        };
+        rt.update(|s, tx| {
+            rubric_app::state::incoming(s, Incoming::Response { id: m["id"].as_i64().unwrap(), result: Ok(result) });
+            rubric_app::state::follow_up(s, tx);
+        });
+    }
+    rt.frame(1.0 / 60.0);
+    assert_eq!(top(&rt).as_deref(), Some("drafter"));
+    whole_at_once(&mut rt, "the drafter's panel", "panel-1");
+    press(&mut rt, Key::Escape);
+    gone_at_once(&mut rt, "the drafter's panel", "panel-1");
+    press(&mut rt, Key::Escape);
+    gone_at_once(&mut rt, "a line's menu", "panel-0");
+
+    // A post's menu in the drawer, and the site's form.
+    let (mut rt, _sent, dir, home, first, second) = site_runtime("whole");
+    cmd_key(&mut rt, 'o', false);
+    settle(&mut rt);
+    rt.update(move |s, _| s.site_pages = rubric_app::state::SitePages::parse(&pages_reply(&home, &first, &second)));
+    settle(&mut rt);
+    let (x, y) = rt.find("drawer-row-2").unwrap();
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(1.0 / 60.0);
+    whole_at_once(&mut rt, "a post's menu", "panel-0");
+    press(&mut rt, Key::Escape);
+    gone_at_once(&mut rt, "a post's menu", "panel-0");
+    let (x, y) = named(&rt, "Site name and address").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+    whole_at_once(&mut rt, "the site's form", "site-form");
+    press(&mut rt, Key::Escape);
+    gone_at_once(&mut rt, "the site's form", "site-form");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_tip_is_drawn_whole_in_the_frame_it_shows() {
+    let mut rt = runtime("# Hi\n\nbody", 0);
+    settle(&mut rt);
+    let (x, y) = rt.find("toolbar-view").unwrap();
+    rt.pointer_move(x, y);
+    for _ in 0..120 {
+        rt.frame(1.0 / 60.0);
+        if rt.find("tip").is_some() {
+            break;
+        }
+    }
+    whole_at_once(&mut rt, "a tip", "tip");
+    rt.pointer_move(x, y + 200.0);
+    rt.frame(1.0 / 60.0);
+    gone_at_once(&mut rt, "a tip", "tip");
+}
+
+/// The drafter's panel's rows as drawn: each row's id and whether it is ticked, and any segment.
+fn drafter_drawn(rt: &Runtime<State>) -> Vec<String> {
+    rt.state.panels.iter().find(|p| p.id == "drafter").map(|p| p.rows.iter().map(|r| format!("{r:?}")).collect()).unwrap_or_default()
+}
+
+#[test]
+fn a_tool_chosen_again_in_the_drafters_panel_draws_its_list_whole_and_its_answer_draws_nothing() {
+    let (mut rt, sent) = with_menu(NEW, 1, json!({ "words": "a tide clock", "drafter": "opus, low" }));
+    press(&mut rt, Key::Right);
+    let offer = |m: &[&str], e: &[&str]| json!({ "harness": "claude", "model": "opus", "effort": "low", "short": "opus, low",
+        "models": m, "efforts": e, "suggested": null });
+    let claude = offer(&["opus", "sonnet"], &["low", "high"]);
+    let opencode = offer(&["openai/gpt-6", "openai/gpt-6-fast"], &["medium"]);
+    let reply = |rt: &mut Runtime<State>, body: &Value| {
+        for m in std::iter::from_fn(|| sent.try_recv().ok()).collect::<Vec<_>>() {
+            match m["method"].as_str() {
+                Some("rubric/harnesses") => answer(rt, &m, json!([{ "name": "claude", "version": "2.1" }, { "name": "opencode", "version": "1.2" }])),
+                Some("rubric/drafter") => answer(rt, &m, body.clone()),
+                _ => {}
+            }
+        }
+    };
+    reply(&mut rt, &claude);
+    // Both tools' lists kept: OpenCode once, then back to Claude Code.
+    click(&mut rt, "row-drafter-tool:opencode");
+    reply(&mut rt, &opencode);
+    click(&mut rt, "row-drafter-tool:claude");
+    reply(&mut rt, &claude);
+
+    for (tool, body) in [("opencode", &opencode), ("claude", &claude)] {
+        click(&mut rt, &format!("row-drafter-tool:{tool}"));
+        let pressed = drafter_drawn(&rt);
+        let frame = drawn(&rt);
+        let asked = sent_to(&sent, "rubric/drafter");
+        let asked = asked.last().expect("the tool's list is asked for");
+        let changed = rt.update_if(|s, tx| {
+            let drew = rubric_app::state::incoming(s, Incoming::Response { id: asked["id"].as_i64().unwrap(), result: Ok(body.clone()) });
+            rubric_app::state::follow_up(s, tx);
+            drew
+        });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(drafter_drawn(&rt), pressed, "{tool}: the press drew the list its answer says");
+        assert!(!changed, "{tool}: an answer that changes nothing asks for no frame");
+        assert_eq!(drawn(&rt), frame, "{tool}: nothing drawn changed");
+    }
+    let rows = drafter_drawn(&rt).join("\n");
+    assert!(rows.contains("model:opus") && rows.contains("effort"), "{rows}");
+}
+
+#[test]
+fn a_tool_chosen_again_in_settings_draws_its_list_whole_ticked_in_view_and_the_answer_draws_nothing() {
+    let cfg = config("s11-models-whole");
+    let mut rt = settings_runtime(&cfg, false);
+    let many: Vec<String> = (0..30).map(|i| format!("openai/model-{i}")).collect();
+    let kept = rubric_app::draft::Kept { models: many.clone(), efforts: vec!["medium".into(), "high".into()], suggested: Some("openai/model-20".into()) };
+    let k = kept.clone();
+    rt.update(move |s, tx| {
+        let mut snap = rubric_app::state::settings_snapshot(&State::open(PathBuf::from("/nonexistent/p.md"), String::new()));
+        snap.config_dir = s.config_dir.clone();
+        snap.has_server = true;
+        snap.tools = rubric_app::draft::Tool::list(&json!([{ "name": "claude", "version": "2.1" }, { "name": "opencode", "version": "1.2" }]));
+        snap.harness = "claude".into();
+        snap.model = Some("opus".into());
+        snap.effort = Some("low".into());
+        snap.models = vec!["opus".into(), "sonnet".into()];
+        snap.efforts = vec!["low".into(), "high".into()];
+        snap.models_by_tool.insert("claude".into(), rubric_app::draft::Kept { models: snap.models.clone(), efforts: snap.efforts.clone(), suggested: None });
+        snap.models_by_tool.insert("opencode".into(), k);
+        s.apply_snapshot(snap, tx);
+        s.on_drafter_query = Some(Box::new(|_, _, _| {}));
+    });
+    settle_any(&mut rt);
+
+    // OpenCode: its kept list, the model its answer will choose ticked and in view, its efforts.
+    click_settings(&mut rt, "settings-tool-opencode");
+    assert_eq!(rt.state.model.as_deref(), Some("openai/model-20"));
+    assert_eq!(rt.state.effort.as_deref(), Some("medium"));
+    assert_eq!(rt.state.efforts, kept.efforts);
+    settle_any(&mut rt);
+    let list = rect_in(&rt, "settings-models-scroll");
+    let row = rect_in(&rt, &rubric_app::settings::model_key("opencode", "openai/model-20"));
+    assert!(row[1] >= list[1] && row[1] + row[3] <= list[1] + list[3], "chosen row {row:?} outside the list {list:?}");
+
+    // The main window's answer says the same: nothing drawn changes.
+    let still = drawn(&rt);
+    let mut snap = rubric_app::state::settings_snapshot(&State::open(PathBuf::from("/nonexistent/p.md"), String::new()));
+    snap.config_dir = rt.state.config_dir.clone();
+    snap.has_server = true;
+    snap.tools = rt.state.tools.clone();
+    snap.harness = "opencode".into();
+    snap.model = Some("openai/model-20".into());
+    snap.effort = Some("medium".into());
+    snap.models = many;
+    snap.efforts = kept.efforts.clone();
+    snap.models_by_tool = rt.state.models_by_tool.clone();
+    snap.key_source = rt.state.key_source.clone();
+    let changed = rt.update_if(move |s, tx| s.apply_snapshot(snap, tx));
+    rt.frame(1.0 / 60.0);
+    assert!(!changed, "an answer that changes nothing asks for no frame");
+    assert_eq!(drawn(&rt), still);
+    std::fs::remove_dir_all(&cfg).unwrap();
+}
+
+fn settle_any<S: 'static>(rt: &mut Runtime<S>) {
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+fn rect_in<S: 'static>(rt: &Runtime<S>, key: &str) -> [f32; 4] {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}")).rect
+}
+
+/// Every element's place, by key, for those with keys.
+fn places<S: 'static>(rt: &Runtime<S>) -> std::collections::BTreeMap<String, [f32; 4]> {
+    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.key.clone().map(|k| (k, e.rect))).collect()
+}
+
+#[test]
+fn opening_the_keys_field_leaves_every_row_where_it_was_and_no_field_has_a_colored_outline() {
+    let cfg = config("s11-key-field");
+    let mut rt = settings_runtime(&cfg, false);
+    settle_any(&mut rt);
+    let before = places(&rt);
+    let field_row = rect_in(&rt, "settings-jev-value");
+    press_settings_named(&mut rt, "Change key");
+    settle_any(&mut rt);
+    assert!(rt.state.key_editing);
+    let input = rect_in(&rt, "settings-jev-input");
+    assert!(input[1] >= field_row[1] - 6.0 && input[1] + input[3] <= field_row[1] + field_row[3] + 6.0, "the field is on the key's row");
+    let under = |r: &[f32; 4]| r[1] >= field_row[1] + field_row[3];
+    let after = places(&rt);
+    for (k, r) in before.iter().filter(|(_, r)| under(r)) {
+        if let Some(now) = after.get(k) {
+            assert_eq!(now, r, "{k} moved when the key's field opened");
+        }
+    }
+    let accent = rt.state.look.palette.accent;
+    let outlined: Vec<String> = rt.elements().into_iter().filter(|e| e.border_color == Some(accent)).map(|e| e.key.unwrap_or(e.path)).collect();
+    assert!(outlined.is_empty(), "accent borders: {outlined:?}");
+    std::fs::remove_dir_all(&cfg).unwrap();
+}
+
+#[test]
+fn renaming_a_post_in_the_drawer_keeps_its_row_and_words_in_place() {
+    let (mut rt, _sent, dir, home, first, second) = site_runtime("s11-rename");
+    cmd_key(&mut rt, 'o', false);
+    settle(&mut rt);
+    rt.update(move |s, _| s.site_pages = rubric_app::state::SitePages::parse(&pages_reply(&home, &first, &second)));
+    settle(&mut rt);
+    let row = rect_of(&rt, "drawer-row-2");
+    let title = rect_of(&rt, "drawer-title-2");
+    rt.update(|s, tx| rubric_app::drawer::open_post_menu(s, 2, tx));
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, Key::Enter);
+    settle(&mut rt);
+    assert!(rt.state.drawer.renaming_uri.is_some());
+    assert_eq!(rect_of(&rt, "drawer-row-2"), row, "the row keeps its height");
+    let field = rect_of(&rt, "drawer-rename");
+    assert_eq!([field[0], field[1], field[3]], [title[0], title[1], title[3]], "the words stay where they were");
+    let accent = rt.state.look.palette.accent;
+    assert!(!rt.elements().into_iter().any(|e| e.border_color == Some(accent)), "no accent border");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// A press outside what is open closes it, as Esc does, and does nothing else; the next acts.
+
+/// A primary press and release at `(x, y)`, then the frame.
+fn tap(rt: &mut Runtime<State>, x: f32, y: f32) {
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+}
+
+/// A point on the writing's lowest line in view: a press there would move the caret.
+fn on_writing(rt: &Runtime<State>) -> (f32, f32) {
+    let r = rect_of(rt, "editor");
+    let v = rect_of(rt, "writing");
+    (r[0] + 20.0, (r[1] + r[3]).min(v[1] + v[3]) - 14.0)
+}
+
+/// What a press could change besides closing: the caret, the text, the drawer, View.
+fn untouched(rt: &Runtime<State>) -> (usize, String, bool, bool) {
+    (rt.state.edit.focus, rt.state.edit.text.clone(), rt.state.drawer.open, rubric_app::toolbar::view_open(&rt.state))
+}
+
+/// A menu's line near the top and the last line far under any panel.
+const LINES: &str = "first line here\n\n::: new: a tide clock\n:::\n\none\n\ntwo\n\nthree\n\nfour\n\nfive\n\nsix\n\nlast line here";
+
+#[test]
+fn a_press_outside_a_lines_menu_closes_it_and_the_next_press_acts() {
+    for target in ["writing", "toolbar"] {
+        let (mut rt, sent) = with_menu(LINES, 2, json!({ "words": "a tide clock", "drafter": "opus, low" }));
+        settle(&mut rt);
+        let before = untouched(&rt);
+        let (x, y) = if target == "writing" { on_writing(&rt) } else { rt.find("toolbar-drawer").unwrap() };
+        tap(&mut rt, x, y);
+        assert!(rt.state.panels.is_empty(), "{target}: closed");
+        assert_eq!(untouched(&rt), before, "{target}: nothing else");
+        assert!(drafts(&sent).is_empty(), "{target}: nothing sent");
+        tap(&mut rt, x, y);
+        assert_ne!(untouched(&rt), before, "{target}: the next press acts");
+    }
+}
+
+#[test]
+fn a_press_outside_a_lines_second_panel_closes_both_and_sends_nothing() {
+    let (mut rt, sent) = with_menu(LINES, 2, json!({ "words": "a tide clock", "drafter": "opus, low" }));
+    press(&mut rt, Key::Right);
+    for m in std::iter::from_fn(|| sent.try_recv().ok()).collect::<Vec<_>>() {
+        match m["method"].as_str() {
+            Some("rubric/harnesses") => answer(&mut rt, &m, json!([{ "name": "claude", "version": "2.1" }])),
+            Some("rubric/drafter") => answer(&mut rt, &m, json!({ "harness": "claude", "model": "opus", "models": ["opus"], "efforts": ["low"] })),
+            _ => {}
+        }
+    }
+    settle(&mut rt);
+    assert_eq!(rt.state.panels.len(), 2);
+    let before = untouched(&rt);
+    let (x, y) = on_writing(&rt);
+    tap(&mut rt, x, y);
+    assert!(rt.state.panels.is_empty());
+    assert_eq!(untouched(&rt), before);
+    assert!(std::iter::from_fn(|| sent.try_recv().ok()).all(|m| m["method"] != "rubric/draft" && m["method"] != "rubric/setDrafter"));
+}
+
+#[test]
+fn a_press_outside_view_closes_it_and_does_nothing_else() {
+    let mut rt = runtime(LINES, 0);
+    settle(&mut rt);
+    click(&mut rt, "toolbar-view");
+    assert!(rubric_app::toolbar::view_open(&rt.state));
+    let (x, y) = rt.find("toolbar-drawer").unwrap();
+    tap(&mut rt, x, y);
+    settle(&mut rt);
+    assert!(!rubric_app::toolbar::view_open(&rt.state));
+    assert!(!rt.state.drawer.open, "the drawer's button under the press did nothing");
+    tap(&mut rt, x, y);
+    assert!(rt.state.drawer.open, "the next press acts");
+}
+
+#[test]
+fn a_press_outside_post_details_closes_them_and_does_nothing_else() {
+    let mut rt = runtime(&format!("---\ntitle: Walk\n---\n\n{LINES}"), 30);
+    settle(&mut rt);
+    cmd_key(&mut rt, 'i', true);
+    settle(&mut rt);
+    assert!(rubric_app::post::open(&rt.state));
+    let before = untouched(&rt);
+    let (x, y) = on_writing(&rt);
+    tap(&mut rt, x, y);
+    assert!(!rubric_app::post::open(&rt.state));
+    assert_eq!(untouched(&rt), before);
+}
+
+/// The drawer open on `site_runtime`'s pages.
+fn drawer_open(name: &str) -> (Runtime<State>, PathBuf, PathBuf) {
+    let (mut rt, _sent, dir, home, first, second) = site_runtime(name);
+    cmd_key(&mut rt, 'o', false);
+    settle(&mut rt);
+    let s2 = second.clone();
+    rt.update(move |s, _| s.site_pages = rubric_app::state::SitePages::parse(&pages_reply(&home, &first, &s2)));
+    settle(&mut rt);
+    (rt, dir, second)
+}
+
+#[test]
+fn a_press_outside_a_posts_menu_closes_it_and_does_nothing_else() {
+    // On the toolbar: the menu and the drawer close; View does not open.
+    let (mut rt, dir, _) = drawer_open("s11-out-menu");
+    rt.update(|s, tx| rubric_app::drawer::open_post_menu(s, 2, tx));
+    settle(&mut rt);
+    let (x, y) = rt.find("toolbar-view").unwrap();
+    tap(&mut rt, x, y);
+    settle(&mut rt);
+    assert!(!rubric_app::drawer::menu_open(&rt.state) && !rt.state.drawer.open);
+    assert!(!rubric_app::toolbar::view_open(&rt.state));
+    let _ = std::fs::remove_dir_all(dir);
+    // On another row: the menu closes; that post does not open.
+    let (mut rt, dir, _) = drawer_open("s11-out-menu-row");
+    let path = rt.state.path.clone();
+    rt.update(|s, tx| rubric_app::drawer::open_post_menu(s, 2, tx));
+    settle(&mut rt);
+    let (x, y) = rt.find("drawer-row-0").unwrap();
+    tap(&mut rt, x, y);
+    assert!(!rubric_app::drawer::menu_open(&rt.state) && rt.state.drawer.open);
+    assert_eq!(rt.state.path, path);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_press_outside_the_delete_step_closes_it_and_deletes_nothing() {
+    let (mut rt, dir, second) = drawer_open("s11-out-delete");
+    rt.update(|s, tx| rubric_app::drawer::open_delete_for_row(s, 2, tx));
+    settle(&mut rt);
+    assert!(rubric_app::drawer::menu_open(&rt.state));
+    let before = untouched(&rt);
+    let (x, y) = (600.0, 400.0);
+    tap(&mut rt, x, y);
+    settle(&mut rt);
+    assert!(!rubric_app::drawer::menu_open(&rt.state));
+    assert!(second.exists(), "nothing deleted");
+    assert_eq!(untouched(&rt).0, before.0);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_press_outside_the_sites_form_closes_it_and_does_nothing_else() {
+    let (mut rt, dir, _) = drawer_open("s11-out-form");
+    let (x, y) = named(&rt, "Site name and address").unwrap();
+    tap(&mut rt, x, y);
+    assert!(rt.state.site_settings.open);
+    let (x, y) = rt.find("toolbar-view").unwrap();
+    tap(&mut rt, x, y);
+    settle(&mut rt);
+    assert!(!rt.state.site_settings.open && !rt.state.drawer.open);
+    assert!(!rubric_app::toolbar::view_open(&rt.state), "View under the press did nothing");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_press_in_the_main_window_closes_settings_and_does_nothing_else() {
+    let mut rt = runtime(LINES, 0);
+    settle(&mut rt);
+    let opened = settings_opened(&mut rt);
+    let closed = std::rc::Rc::new(std::cell::Cell::new(0));
+    let c = closed.clone();
+    rt.update(move |s, _| s.on_close_settings = Some(Box::new(move || c.set(c.get() + 1))));
+    cmd_key(&mut rt, ',', false);
+    assert_eq!(opened.get(), 1);
+    for (x, y) in [on_writing(&rt), rt.find("toolbar-drawer").unwrap()] {
+        if !rt.state.settings_open {
+            cmd_key(&mut rt, ',', false);
+        }
+        let before = untouched(&rt);
+        tap(&mut rt, x, y);
+        assert!(!rt.state.settings_open);
+        assert_eq!(untouched(&rt), before, "nothing else");
+        assert!(editor_focused(&rt), "the writing keeps the keys");
+    }
+    assert_eq!(closed.get(), 2, "each press closed Settings");
+    // Settings closed by its own Esc: the next press acts.
+    let (x, y) = on_writing(&rt);
+    let caret = rt.state.edit.focus;
+    tap(&mut rt, x, y);
+    assert_ne!(rt.state.edit.focus, caret);
+}
+
+#[test]
+fn a_press_in_the_page_while_something_is_open_closes_it_and_the_page_never_has_it() {
+    let mut rt = runtime(LINES, 0);
+    settle(&mut rt);
+    assert!(!rubric_app::state::covered(&rt.state), "nothing open: the page's press is the page's");
+    // Settings.
+    let _opened = settings_opened(&mut rt);
+    cmd_key(&mut rt, ',', false);
+    assert!(rubric_app::state::covered(&rt.state));
+    rt.update(|s, tx| rubric_app::state::page_pressed_covered(s, tx));
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.settings_open && !rt.state.page_has_keys);
+    // A line's menu.
+    let (mut rt, _sent) = with_menu(LINES, 2, json!({ "words": "a tide clock", "drafter": "opus, low" }));
+    assert!(rubric_app::state::covered(&rt.state));
+    rt.update(|s, tx| rubric_app::state::page_pressed_covered(s, tx));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.panels.is_empty() && !rt.state.page_has_keys);
+    assert!(!rubric_app::state::covered(&rt.state));
+}
+
+/// Sites with two sites on the list.
+fn sites_open(name: &str) -> (Runtime<State>, PathBuf) {
+    let cfg = config(name);
+    let root = cfg.join("sites");
+    std::fs::create_dir_all(&root).unwrap();
+    let a = make_temp_site(&root, "low-tide", "Low Tide", "paper", "Coast walk");
+    let b = make_temp_site(&root, "kiln", "Kiln & Clay", "terminal", "Ash glaze");
+    let mut list = Vec::new();
+    rubric_app::sites::upsert_site(&mut list, a, "Low Tide".into(), 200);
+    rubric_app::sites::upsert_site(&mut list, b, "Kiln & Clay".into(), 100);
+    let mut s = State::open_sites(list, Some(cfg.clone()));
+    s.width = 1200.0;
+    s.height = 800.0;
+    s.sites.default_parent = root;
+    let mut rt = Runtime::with_text(s, rubric_app::view, (1200.0, 800.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.frame(0.0);
+    settle(&mut rt);
+    (rt, cfg)
+}
+
+#[test]
+fn a_press_outside_sites_sheet_or_tile_menu_closes_it_and_opens_no_site() {
+    let (mut rt, cfg) = sites_open("s11-out-sites");
+    rt.update(|s, tx| rubric_app::sites::open_new_site_sheet(s, tx));
+    settle(&mut rt);
+    assert!(rt.state.sites.sheet.is_some());
+    let (x, y) = rt.find("site-tile-1").unwrap();
+    tap(&mut rt, x, y);
+    assert!(rt.state.sites.sheet.is_none());
+    assert!(rt.state.sites.open, "the tile under the press opened no site");
+    rt.update(|s, tx| rubric_app::sites::open_tile_menu(s, 0, tx));
+    settle(&mut rt);
+    assert!(rubric_app::sites::menu_open(&rt.state));
+    tap(&mut rt, x, y);
+    assert!(!rubric_app::sites::menu_open(&rt.state));
+    assert!(rt.state.sites.open, "the tile under the press opened no site");
+    // Settings opened from Sites: a press on a tile closes it and opens no site.
+    let _opened = settings_opened(&mut rt);
+    cmd_key(&mut rt, ',', false);
+    assert!(rt.state.settings_open);
+    tap(&mut rt, x, y);
+    assert!(!rt.state.settings_open);
+    assert!(rt.state.sites.open, "the tile under the press opened no site");
+    let _ = std::fs::remove_dir_all(cfg);
+}
+
+#[test]
+fn a_sync_that_hides_the_key_draws_it_hidden() {
+    let cfg = config("s11-sync-reveal");
+    let mut rt = settings_runtime(&cfg, false);
+    let mut snap = rubric_app::state::settings_snapshot(&State::open(PathBuf::from("/nonexistent/p.md"), String::new()));
+    snap.config_dir = rt.state.config_dir.clone();
+    let first = snap.clone();
+    rt.update(move |s, tx| { s.apply_snapshot(first, tx); });
+    rt.frame(1.0 / 60.0);
+    rt.update(|s, _| s.key_revealed = true);
+    rt.frame(1.0 / 60.0);
+    // The same snapshot again: only the key's showing changes, and that is drawn.
+    let changed = rt.update_if(move |s, tx| s.apply_snapshot(snap, tx));
+    assert!(changed, "hiding the key is a change drawn");
+    assert!(!rt.state.key_revealed);
+    let _ = std::fs::remove_dir_all(&cfg);
 }

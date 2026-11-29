@@ -118,7 +118,9 @@ mod linux {
         /// each URL that finishes loading, `failed` once if it cannot attach, `died` each time
         /// the web view's process ends (a crash, or the system ending it) with the reason,
         /// `pressed` when a pointer press lands in the page (giving it keys), and `key` for every
-        /// key event delivered to the page's X11 window while the page does not hold keys.
+        /// key event delivered to the page's X11 window while the page does not hold keys. While
+        /// `covered` is set (something open over the window), a press in the page is the page's
+        /// no longer: it and its release stop before WebKit, and `outside` is called instead.
         #[allow(clippy::too_many_arguments)]
         pub fn attach(
             parent_x11_window: u32,
@@ -128,6 +130,8 @@ mod linux {
             died: impl Fn(String) + Send + 'static,
             pressed: impl Fn() + Send + 'static,
             key: impl Fn(rune::KeyEvent) + Send + 'static,
+            covered: std::sync::Arc<std::sync::atomic::AtomicBool>,
+            outside: impl Fn() + Send + 'static,
         ) -> Page {
             let (tx, rx) = mpsc::channel();
             let url = url.to_string();
@@ -170,9 +174,22 @@ mod linux {
                                 hook_keys(webview.upcast_ref::<gtk::Widget>(), keys_held.clone(), on_key);
                             }
                             let held_press = keys_held.clone();
+                            let swallowed = Rc::new(Cell::new(false));
+                            let swallowed_up = swallowed.clone();
                             webview.connect_button_press_event(move |_, _| {
+                                if covered.load(std::sync::atomic::Ordering::Relaxed) {
+                                    swallowed.set(true);
+                                    outside();
+                                    return glib::Propagation::Stop;
+                                }
                                 if !held_press.replace(true) {
                                     pressed();
+                                }
+                                glib::Propagation::Proceed
+                            });
+                            webview.connect_button_release_event(move |_, _| {
+                                if swallowed_up.replace(false) {
+                                    return glib::Propagation::Stop;
                                 }
                                 glib::Propagation::Proceed
                             });
@@ -545,6 +562,8 @@ impl Page {
         _died: impl Fn(String) + Send + 'static,
         _pressed: impl Fn() + Send + 'static,
         _key: impl Fn(rune::KeyEvent) + Send + 'static,
+        _covered: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        _outside: impl Fn() + Send + 'static,
     ) -> Page {
         failed("no web view on this system yet".into());
         Page

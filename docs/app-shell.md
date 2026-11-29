@@ -567,6 +567,10 @@ One line each: what was chosen, and why the plan did not settle it.
    - **A tip sits level with its control.** The tip's center line is its control's center line (David, O22: the Keep tip sat higher than its tick). Check every place a tip is drawn: toolbar, drawer, panels, status line.
    - **Models while a tool is chosen** (David, O18). Choosing another tool empties the Model list at once and shows one quiet row, `Loading`, until that tool's models arrive; the last tool's models are never shown under the new tool. A tool's models are kept once loaded, so going back is instant, and Settings asks for every installed tool's models when it opens. The same in the Draft menu's drafter panel. A test: after the tool changes and before the answer, no row of the old tool's models can be pressed.
    - **A tip's contents line up.** The name and the key cap share one row and one center line: the cap is centered on the name's x-height, with the same space above and below both. If Rune's `.help` cannot do that with a cap, say so and draw the tip with the app's own element everywhere.
+0b. **David's notes on sections R and S (2026-11-29), before the rest.**
+   - **No colored border anywhere.** The rule: nothing in the app has an accent-colored border, ring or outline. A keyboard highlight, a selected row and the current item are a shaded fill, or where a fill cannot be seen, a 1-point hairline in the ink color (dark on a light theme, light on a dark one). Left today: the drawer's ring on the site's name, the gear and the row the keys are on (`drawer.rs:759`, `825`, `1015`), and Sites' ring on the tile the keys are on and the current site (`sites.rs:1617`, `1660`). A drawer row with the keys is shaded as a hovered row is; the open post stays weight alone, so the two can be told apart. In Sites the tile with the keys gets the ink hairline and the current site a check after its name (the design's fourth round). Then search `app/src` for any other use of the accent color on a border or outline and say what was found. A test: no element with the keys has an accent outline, in the drawer and in Sites.
+   - **The key's buttons.** `Save key` reads `Save` and `Remove key` (the Remove step's button) reads `Remove`; the pencil's and bin's tips keep their names. Save is the same height as Cancel and the field beside it when it is lit and when it is not: measure all three and say the numbers.
+   - **The Draft row's note has no tip.** The tip beside `Draft`, `Reroll`, `Draft variant` and `Draft new part` that names the tool, model and effort goes (David, R4: it says what the row already shows). Sitting 12 keeps it gone.
 1. **The date's picker** (the design's cards "Date: none", "typed", "unreadable", "another year", "picker"). The field keeps sitting 9's rules. A calendar icon in the field opens a month under it; a day pressed writes the date and closes it; the week starts on the system's first day (`nl_langinfo(_NL_TIME_FIRST_WEEKDAY)` through `libc`, Sunday when it cannot be read). Text that cannot be read shows `Not a date` once and one fix, `Use <today>`.
 2. **Draft on the page.** A quiet band above the page that says `Draft`, drawn only in the app's page, never by `rubric build`. Find out first where it costs least: the server's live layer (`assets/js/rubric-live.js`, which is not in a built site) is the likely place. It follows the Draft switch without a reload.
 3. **A stepper at its end.** The `−` or `+` that cannot go further stays in place, outlined and dimmed (`Row::Step` in `panel.rs`); it takes no press.
@@ -620,3 +624,36 @@ Seen in the app, not from rows. Built by an Opus session on `shell-3`, in `app/`
 5. Rows for David in `testing/TESTING.md`, a new section: one for each step, the Model list twice (Settings and the drafter's panel).
 
 **Stop and report** if the Model list's flicker cannot be seen in captured frames (say what was captured), or if a press in the main window cannot reach it while Settings is open.
+
+## The fourth round, reviewed (2026-11-29), and sitting 12: the drafter
+
+The designer's answer is version `1795971873-bef2` (pictures in `reference/rubric-design/shots-round4b/`: the row `262`, the chooser `278`, `282`, `290`, opening upward `296`, in Settings `294`). It passes after one send-back: the meter is drawn for two to five steps, the chooser fits inside the window and opens upward when there is no room below, and the step's name sits beside the meter where it is set. Built after sitting 11, by an Opus session on `shell-3`.
+
+### Decisions, made here (David may overrule any)
+
+| Decision | Choice | Why |
+|---|---|---|
+| The Draft row's note | The tool's mark, the model's name, the effort as bars; no word for the effort; no meter for a model with no effort. No tip on it. The same on Reroll, Draft variant and Draft new part | The design; David's O20 |
+| The meter | As many equal bars as the model has steps (two to five today, whatever the server lists), the chosen step and those under it filled. It is drawn by the app, not an icon | The steps differ by model: Claude Code five, OpenAI four, others two or none |
+| The chooser | One panel, 432 points wide and a set height: tools at the left, each with its mark; the tool's models at the right, scrolling inside; under them `Effort`, the meter and the step's name. A filter field above the models only when they do not all fit. At the caret it takes the menu's place with `‹ Draft` to go back, and opens upward when there is no room below. In Settings it is drawn in place under `Drafting`, replacing the Tool, Model and Effort rows | One control in both places |
+| Tools listed | Those the server names, one not installed dimmed and not pressable. The design's Codex, Antigravity and Pi rows are not drawn until the server has them. The design's Install action is not built | Nothing that does nothing |
+| Marks | David's files in `app/marks/<tool>.svg` (from Lobe Icons, 24-unit box), named as the server names the tool, compiled into the app and drawn in the text's color. Only a mark that is one flat shape is used; one with gradients, a mask or several colors is not drawn until its one-color version replaces it. `app/marks/SOURCES.md` says where each came from and its license. A tool with no usable mark gets Lucide `square-terminal` | The design |
+| The stand-in | Lucide `flask-conical` and `Test`, no meter | The design |
+| The field and the highlight | The filter field has a hairline border and no accent outline; a highlighted row is shaded. Nothing in the chooser fades or scales in | David's rules of 2026-11-29, which the design's cards predate |
+| Effort while models load | The meter and its name are not drawn until the tool's models and the model's steps are known; never another tool's steps | Left open by the models fix |
+
+### Sitting 12
+
+**Files.** `app/src/draft.rs`, `settings.rs`, `panel.rs`, `look.rs`, `lib.rs`, `state.rs`, `icons.rs` (or a `marks.rs` beside it), `part.rs`, `insert.rs`, `app/tests/headless.rs`, `app/tests/server.rs`; `src/server/main.ts` and `harness.ts` only if an answer lacks what the chooser needs; `testing/TESTING.md`; the findings; this file; `CLAUDE.md`.
+
+1. **What the server says, checked first.** For the chosen tool and model the app needs: the tools with their shown names and whether installed, the tool's models, and the chosen model's effort steps in order. Say which request gives each today (`rubric/harnesses`, `rubric/drafter`) and add only what is missing, with a test. A model's steps must be asked per model, since OpenCode's differ by model.
+2. **The meter.** One element: `n` bars, `k` filled, at two sizes (the row's and the chooser's). In the chooser each bar is pressable and has its step's name as its tip; Left and Right step it when it has the keys; the name beside it follows. A direct test of what is filled for 2, 3, 4 and 5 steps and for none.
+3. **The row's note** (Decisions) in place of today's model name, everywhere `with_chip` is used.
+4. **The chooser at the caret**, replacing the drafter panel (`DRAFTER` in `draft.rs`): the two columns, the set height, the models' scroll with the chosen one in view, the filter (shown only when the list scrolls; typing filters at once on any part of `provider/model`; nothing matching shows one quiet row), `Loading` as built, `‹ Draft` and Esc, Tab from tools to models to effort, and upward when the line is near the window's foot. In a narrow writing pane the tools are a row of marks above the models (the design's card 298). A choice is kept as it is made, as now.
+5. **The chooser in Settings**, the same element, in place of the three rows; Settings keeps its one size.
+6. **Tests** assert state: what a press on a tool, a model and a bar chooses and sends; that a filter narrows what can be pressed; that the chooser's rectangle is inside the window at the top, middle and foot of the writing; that no step of another tool's can be pressed while loading.
+7. Rows for David in a new section of `testing/TESTING.md`, and the record as in sitting 10.
+
+**Not in this sitting.** New tools on the server; installing a tool from the app; the theme picker.
+
+**Stop and report** if the server cannot say a model's steps before the model is chosen, or if the chooser cannot be one element in both windows.

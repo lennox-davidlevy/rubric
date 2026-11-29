@@ -375,6 +375,19 @@ pub fn close_panels(s: &mut State) {
     }
 }
 
+/// A press outside the panels: each closes as Esc closes it, the top first (a take shown goes
+/// back, a field's words are dropped), and what Esc only steps back from closes too.
+pub fn outside(s: &mut State, tx: &mut Tx) {
+    let esc = KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() };
+    while !s.panels.is_empty() {
+        let n = s.panels.len();
+        key(s, &esc, tx);
+        if s.panels.len() >= n {
+            close_panels(s);
+        }
+    }
+}
+
 /// The pointer is over a row: it takes the focus, and the owner hears of it as a move.
 pub fn hovered(s: &mut State, depth: usize, i: usize, tx: &mut Tx) {
     tx.color_motion(Spring::NONE);

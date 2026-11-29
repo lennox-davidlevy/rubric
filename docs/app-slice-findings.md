@@ -1147,3 +1147,133 @@ It fails on the old `tip.rs` (679 against 683).
 - The `Loading` row in a picture: on Xvfb both tools' models had arrived before the tool was chosen. Only the tests cover it.
 - The drafter panel with its tool changed, on screen.
 - Under OpenCode, Settings showed no effort chosen. That was there before, and was not changed.
+
+### Before sitting 11: what David saw on 2026-11-29 (motion, fields, the model list, a press outside)
+
+Built on `shell-3`, in `app/` only. Every check used the stub and a temp copy of `sites/app-slice` on a private Xvfb with lavapipe and a temp config folder. Frames were grabbed at 66 a second (about 15 ms apart) with `ffmpeg -f x11grab`, and consecutive frames were compared with `magick compare`.
+
+**1. A menu appears whole.**
+- **Cause:** two kinds of motion.
+  - `opening()` faded each panel in and scaled it from 0.98.
+  - Rune gives every element without a transition a 0.3 s fade in and a 0.24 s fade out. That covered the draft line's edge and label, tips, the drawer's menus and forms, and rows that change.
+  - Headless, on the old code, a line's menu drew its first frame at opacity 0.2 and 98% size, and the draft marks at opacity 0.3.
+- **Fix:**
+  - Each window's root lands every change at once (`at_once` in `lib.rs`: `instant_changes`). `opening()` is gone.
+  - Only the drawer and the panes keep their motion (`animated_changes`): the drawer's slide, and the panes during a change of view. What the drawer holds still lands at once.
+- **Tests:**
+  - `every_menu_is_drawn_whole_in_the_frame_that_opens_it_and_gone_in_the_frame_that_closes_it` covers View, a line's menu, the drafter's panel, a post's menu and the site's form.
+  - `a_tip_is_drawn_whole_in_the_frame_it_shows`.
+  - Both compare every element's place, opacity, scale and colors between the first frame, the third and the still one. Both fail on the old code.
+- **A test that only passed because of the spring:** `drawer_post_menu_stays_inside_drawer_for_first_and_last_row` read the menu mid-move. The row it injected is laid out again at 971 pt, outside the drawer, in the same frame. It now uses the lowest row the drawer shows.
+- **Seen on Xvfb:** View, a line's menu, the drafter's panel, a post's menu, the site's form and Settings each change in one frame, with nothing after it; each closing is one frame too. The drawer still slides over 10 frames.
+- **Not fixed:**
+  - When a menu closes with the pointer resting on a control, that control's hover comes back one frame later (View's button, the drawer's row, the site's name). The scrim held the hover, and Rune hands it back a frame after the scrim goes. It is one step, not an ease.
+  - In Settings, the model list's scroll bar (rune_kit's, shown on a scroll) fades in and out. That is the kit's indicator, and it was left alone.
+- **Cost:** a menu's opening frame is drawn whole now. On the typing bench, `menu_open` went from 0.48 to 0.62 ms and `part_menu_open` from 0.54 to 0.84 ms (medians). The cost is `instant_changes` on the root, measured by taking it out.
+
+**2. A text field never changes its row's height, and has no colored outline.**
+- **Hairlines:** every field has a 1-point hairline:
+  - the key's and the folder's in Settings;
+  - the site's form;
+  - a panel's field (post details, Insert part…);
+  - the drawer's rename;
+  - Sites' Name, Kept in and the folder field.
+  - No accent border or ring remains on a field, focused or not, and the folder field's error is its line of text alone.
+- **Heights:**
+  - The key's and the folder's fields, their eye, Cancel and Save are 26 points, the height of the row they replace (`ROW` in `settings.rs`).
+  - Sites' Kept in field is 34 points, like its box.
+  - The drawer's rename draws its hairline as an outline 3 points outside the title, so the row keeps its height and the words stay put.
+- **Other accents:** View's keyboard row is shaded, as a menu's row is, and the Remove step's Keep has a hairline. The accent rings left are focus rings on buttons, rows and Sites' open tile.
+- **Tests:**
+  - `opening_the_keys_field_leaves_every_row_where_it_was_and_no_field_has_a_colored_outline`.
+  - `renaming_a_post_in_the_drawer_keeps_its_row_and_words_in_place`.
+  - Both fail on the old code.
+- **Seen on Xvfb:** opening the key's field changed 0 pixels in the rows under it, and the drawer's rename changed 0 pixels in the rows below it.
+
+**3. The Model list changes once.**
+- **Captured with the code before this section,** with both tools' models already kept, for 2 s after each press:
+  - **Settings:** one changed frame per switch, both ways, four times. With the stub, the answer came within that frame.
+  - **The drafter's panel, OpenCode to Claude Code:**
+    - Frame 16: the panel jumps, still holding OpenCode's list.
+    - Frame 17: the panel is at its new size, still with OpenCode's list and tick.
+    - Frames 19 to 35: Claude Code's names fade in over OpenCode's in the same rows, and the ticks cross-fade.
+    - Frames 19 to 56: the panel eases to its new place.
+    - Frame 63 (about 0.7 s, when the answer came): the same list is drawn again.
+  - **The drafter's panel, back to OpenCode:** the panel grows over about 40 frames, and the list is drawn again at frame 63.
+  - **With step 1 alone:** the list landed in two steps. Frame 16 had Claude Code's models with no tick and no Effort row. Frame 17 added both.
+- **The causes, against the plan's list:**
+  - **The list was set twice: confirmed, in both places.**
+    - Choosing a tool cleared the offer. The panel was drawn from the kept models without the tick or the efforts, and the answer then added them.
+    - Settings set no model and kept the last tool's efforts until the answer.
+  - **The rows' change was eased: confirmed.**
+    - Settings keyed rows by position (`settings-model-{idx}`).
+    - The drafter's panel keyed them by name, but every row faded out and in by default.
+  - **`reveal_model`:** Settings scrolled with the answer, not at the press. Now it scrolls in the same handler as the press.
+  - **The tick moving:** it is the tick arriving with the answer (cause 1). It never moved to another model.
+- **Fix:**
+  - `draft::Kept` holds each tool's models, its efforts asked with no model, and its suggested model, filled from every answer.
+  - Choosing a kept tool draws its whole list at the press:
+    - the drafter's panel builds the offer from it;
+    - Settings picks the model and effort the answer would pick (`Kept::pick`, also used where the answer is applied).
+  - Settings' rows are keyed by tool and model (`settings::model_key`).
+  - An answer that changes nothing draws nothing: `incoming` returns false when no panel changed, and `apply_snapshot` answers whether anything drawn changed (`update_if`).
+- **Tests:**
+  - `a_tool_chosen_again_in_the_drafters_panel_draws_its_list_whole_and_its_answer_draws_nothing`.
+  - `a_tool_chosen_again_in_settings_draws_its_list_whole_ticked_in_view_and_the_answer_draws_nothing`.
+  - Each fails with its fix taken out.
+- **Seen on Xvfb after the fix:** one changed frame per switch, both ways, four times each, in Settings and in the drafter's panel. The frame has the tick and the Effort row, and nothing changes in the 2 s after.
+
+**4. A press outside closes it.**
+- **What a press outside did before, and does now:**
+
+| Open | Before | Now |
+|---|---|---|
+| Settings | The press acted in the main window (caret, buttons, the page's links), and Settings stayed open | Settings closes, as its Esc does: a key half typed is dropped. Nothing else happens, and the writing keeps the keys. In the page too |
+| A line's menu (a `new:` line's, a part's, Insert part…, the words menu, the themes list) | On another line, the caret moved there and the menu closed because the caret left. On the toolbar, the button acted, opening the drawer for instance. A right-click on another line opened that line's menu. In the page, the press reached the page and the menu stayed | Closes as Esc does, top panel first (a take shown goes back), and the press goes no further. The wheel still scrolls the writing |
+| A second panel (the drafter's, takes, notes, similar parts) | As a line's menu | Both close; nothing is sent |
+| View | Closed, and nothing else in the app. In the page, it closed, but the press reached the page (a link was followed) | As before in the app. In the page, the press is swallowed |
+| Post details | As View | As View |
+| A post's menu, and its Delete step | In the drawer: closed. Outside the drawer, below the toolbar: closed with the drawer. On the toolbar: the button acted. In the page: closed with the drawer, and the press reached the page | On the toolbar: closes with the drawer, and the button does nothing. In the page: the press is swallowed. In the drawer and below the toolbar: as before |
+| The site's form | As a post's menu | As a post's menu |
+| Sites' new-site sheet and a tile's menu | Closed, nothing else (full-window scrims). The page is hidden on Sites | Unchanged |
+| The date's picker | Not built yet | Not built yet |
+| The drawer itself (not in the list) | Below the toolbar: closed. On the toolbar: the button acted. In the page: closed, and the press reached the page | Unchanged |
+
+- **How the page swallows a press:**
+  - The web view is a native window over the app, so Rune's scrims do not cover it.
+  - After each frame the app sets a shared flag while something is open (`state::covered`).
+  - The web view's `button-press-event` then stops the press, and its release, before WebKit, and calls `state::page_pressed_covered`.
+  - Closing is never tied to losing focus.
+- **Wiring Settings:**
+  - Settings tells the main window when it closes (`on_hidden`).
+  - The main window closes Settings through `on_close_settings`.
+  - Its scrim keeps the focus where it was (`preserve_focus_on_press`).
+- **Tests:** one for each row, `a_press_outside_…` and `a_press_in_…`.
+  - The four for a line's menu, a second panel, a post's menu and the site's form fail on the old code.
+  - View, post details, the Delete step and Sites already closed in the app, and their tests guard that.
+  - `right_click_with_a_panel_open_on_another_line_…` now expects the first right-click to close the menu and the next to open the pressed line's.
+  - `the_gears_open_settings_from_the_drawer_and_the_toolbar` closes Settings before pressing the second gear.
+  - The key's eye is checked against the field's height, not 28.
+- **Seen on Xvfb:**
+  - With Settings open, a press on the writing closed it, and the next press placed the caret.
+  - A press on the page clear of Settings closed it.
+  - With a line's menu open, a press on the page's RSS link closed the menu, and the page loaded nothing. With nothing open, the same press loaded `index.xml`.
+  - With View open, a press on the link closed View, and nothing loaded.
+
+**The review's fixes:**
+- **Settings opened from Sites** now has its scrim there too. A press on a tile closes Settings and opens no site.
+- **The wheel over the Settings scrim** still scrolls the writing.
+- **A sync that only hides the key** draws: `drawn()` now includes `key_revealed`, the theme's name and whether it follows the system (`a_sync_that_hides_the_key_draws_it_hidden`).
+- **A page press that closes something** asks for its slide with `tx.animated()`.
+- **The slide on a page press, on Xvfb:**
+  - With the drawer open alone, a press in the page closes it in one frame on the code before this section too. Esc, or a press in the writing, slides it over 9 frames.
+  - With a post's menu open, a page press also closes it in one frame, so `tx.animated()` does not bring the slide back.
+  - This was already so, and it is left as found.
+
+**Not seen running:**
+- Ink on Xvfb: only Paper was captured.
+- Presses outside a post's menu, the Delete step, the site's form, post details and Sites on Xvfb: only headless.
+- Focus following the pointer on Hyprland (S12).
+- The folder field in Settings, which needs the portal to be absent.
+- HiDPI.
+- The `Loading` row.

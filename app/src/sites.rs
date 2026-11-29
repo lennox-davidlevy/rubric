@@ -1751,7 +1751,7 @@ fn sheet_view(s: &State, sheet: &Sheet, p: &Palette) -> El {
                 .child(text("Name").font(fonts::caption(400.0)).color(p.ink2).w(54.0))
                 .child(
                     row().grow(1.0).h(32.0).px(10.0).center_y().radius(6.0)
-                        .fill(p.pane).border(1.5, if existing.is_none() && !*editing_path { p.accent } else { p.line })
+                        .fill(p.pane).border(1.0, p.line)
                         .child(name_input),
                 );
 
@@ -1768,8 +1768,9 @@ fn sheet_view(s: &State, sheet: &Sheet, p: &Palette) -> El {
                     })
                     .on_submit(|s: &mut State, tx| submit_new_site(s, tx))
                     .on_input_key(sheet_key);
-                row().grow(1.0).h(32.0).px(10.0).center_y().radius(6.0)
-                    .fill(p.pane).border(1.5, p.accent)
+                // As tall as the box it replaces.
+                row().grow(1.0).h(34.0).px(10.0).center_y().radius(6.0)
+                    .fill(p.pane).border(1.0, p.line)
                     .child(p_input)
             } else {
                 let change_btn = row().key("sites-new-change")
@@ -1779,7 +1780,7 @@ fn sheet_view(s: &State, sheet: &Sheet, p: &Palette) -> El {
                     .on_press_tx(|s: &mut State, tx| change_new_site_folder(s, tx))
                     .child(text("Change…").font(fonts::caption(400.0)).color(p.ink));
                 row().grow(1.0).h(34.0).pl(10.0).pr(5.0).gap(8.0).center_y().radius(6.0)
-                    .fill(p.pane).border(if existing.is_some() { 1.5 } else { 1.0 }, if existing.is_some() { p.accent } else { p.line })
+                    .fill(p.pane).border(1.0, p.line)
                     .child(text(shorten_home(&folder)).font(fonts::caption(400.0)).color(p.ink).truncate().shrink())
                     .child(el().grow(1.0))
                     .child(change_btn)
@@ -1867,7 +1868,7 @@ fn sheet_view(s: &State, sheet: &Sheet, p: &Palette) -> El {
                 .child(text(title).font(fonts::ui(600.0)).color(p.ink))
                 .child(
                     row().w_full().h(32.0).px(10.0).center_y().radius(6.0)
-                        .fill(p.pane).border(1.5, p.accent)
+                        .fill(p.pane).border(1.0, p.line)
                         .child(input),
                 );
             if let Some(err) = error {

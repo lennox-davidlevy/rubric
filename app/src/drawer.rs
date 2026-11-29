@@ -839,14 +839,14 @@ pub fn view(s: &State) -> Vec<El> {
         .pt(10.0)
         .px(8.0)
         .pb(8.0)
-        .child(header)
-        .child(scrolled)
-        .child(foot);
+        .child(col().w_full().grow(1.0).min_h(0.0).instant_changes().child(header).child(scrolled).child(foot));
 
     if under_page {
         drawer = drawer.transition(Transition::none()).instant_changes();
     } else {
+        // It slides; what it holds lands at once.
         drawer = drawer
+            .animated_changes()
             .transition(Transition::move_edge(Edge::Leading))
             .transition_motion(
                 Curve::tween(SLIDE_SECS, Easing::EASE_OUT),
@@ -933,7 +933,9 @@ fn row_el(
                 }
             })
             .on_input_key(rename_key);
-        let framed = row().w_full().px(6.0).py(2.0).radius(6.0).fill(p.pane).border(1.5, p.accent).child(input);
+        // The title's own line: a hairline drawn round it takes no room, so the row keeps its
+        // height and the words stay where they were.
+        let framed = row().w_full().radius(4.0).outline(1.0, 3.0, p.line).child(input);
         content = content.child(framed);
     } else {
         content = content.child(

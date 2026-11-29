@@ -354,7 +354,7 @@ pub struct State {
     pub settings_models_loading: bool,
     /// Each tool's models, kept once loaded (by Settings or the Draft menu's drafter panel), so
     /// going back to a tool is instant.
-    pub tool_models: HashMap<String, Vec<String>>,
+    pub tool_models: HashMap<String, crate::draft::Kept>,
     /// `rubric/drafter` asked for a tool's models alone (Settings opening), by request id.
     pub tool_models_reqs: HashMap<i64, String>,
     /// Cached effort list from `rubric/drafter` for Settings.
@@ -364,11 +364,16 @@ pub struct State {
     /// In-flight `rubric/harnesses` request id for Settings.
     pub settings_harnesses_req: Option<i64>,
     /// In-flight `rubric/drafter` request id for Settings and whether to auto-apply via `setDrafter`.
-    pub settings_drafter_req: Option<(i64, bool)>,
+    pub settings_drafter_req: Option<(i64, bool, bool)>,
     /// In-flight `rubric/setDrafter` request id for Settings.
     pub settings_set_drafter_req: Option<i64>,
     /// Hook run when opening Settings (`Ctrl+,`).
     pub on_open_settings: Option<Box<dyn Fn(&State)>>,
+    /// Closes the Settings window, as its Esc does (wired in `main`).
+    pub on_close_settings: Option<Box<dyn Fn()>>,
+    /// The Settings window is open: a press anywhere in this window closes it and does nothing
+    /// else.
+    pub settings_open: bool,
     /// Hook run when pushing updated state (theme, drafter list) to an open Settings window.
     pub on_sync_settings: Option<Box<dyn Fn(&State)>>,
     /// The page's process over the run: media off, restarted, stopped.
@@ -486,7 +491,7 @@ impl State {
             bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_url: None, page_path: None, ghost: None, asked: None, height: 0.0,
             view: None, choice: None, drafts: Vec::new(), jev_errors: Vec::new(), flash: None, now_ms: draft::now_ms(),
             pending: HashMap::new(), looked: std::cell::Cell::new(None), looked_sent: None, looked_server_ms: 0.0, sent_at: HashMap::new(), ticker: None, look, title, pane: [0.0; 4],
-            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, setting: false, insert: None, drafter: None, drafter_tool: None, focus_field: false, focus_editor: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_models_loading: false, tool_models: HashMap::new(), tool_models_reqs: HashMap::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
+            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, setting: false, insert: None, drafter: None, drafter_tool: None, focus_field: false, focus_editor: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_models_loading: false, tool_models: HashMap::new(), tool_models_reqs: HashMap::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_close_settings: None, settings_open: false, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
             view_btn_rect: [0.0; 4], toolbar_hover: None, tips: crate::tip::Tips::default(),
             current_site, site_gen: 0, sites: crate::sites::Sites::default(), cover_fallback: false, on_switch_site: None, site_failed: false, date_typed: None, jev_key_source: None, jev_key_req: None,
         };
@@ -633,11 +638,13 @@ pub fn open_settings(s: &mut State) {
         if let Some(m) = &s.settings_drafter.model {
             p["model"] = json!(m);
         }
-        s.settings_drafter_req = request(s, "rubric/drafter", p).map(|id| (id, false));
+        let asked_model = s.settings_drafter.model.is_some();
+        s.settings_drafter_req = request(s, "rubric/drafter", p).map(|id| (id, false, asked_model));
         show_tool_models(s);
     }
     ask_jev_key_source(s);
     if let Some(cb) = &s.on_open_settings {
+        s.settings_open = true;
         cb(s);
     }
 }
@@ -649,23 +656,33 @@ pub fn query_settings_drafter(s: &mut State, harness: String, model: Option<Stri
     // Never the last tool's models under this one: its own, kept from before, or none yet.
     show_tool_models(s);
     if auto_apply {
-        s.settings_drafter.model = None;
+        // Kept: the model and effort its answer will choose, now, as Settings shows them.
+        let picked = s.tool_models.get(&harness).map(|k| (k.efforts.clone(), k.pick(s.settings_drafter.effort.as_deref())));
+        match picked {
+            Some((efforts, (model, effort))) => {
+                s.settings_efforts = efforts;
+                s.settings_drafter.model = model;
+                s.settings_drafter.effort = effort;
+            }
+            None => s.settings_drafter.model = None,
+        }
     } else if let Some(m) = &model {
         s.settings_drafter.model = Some(m.clone());
     }
     s.settings_drafter_error = None;
     let mut p = json!({ "harness": harness });
+    let asked_model = model.is_some();
     if let Some(m) = model {
         p["model"] = json!(m);
     }
-    s.settings_drafter_req = request(s, "rubric/drafter", p).map(|id| (id, auto_apply));
+    s.settings_drafter_req = request(s, "rubric/drafter", p).map(|id| (id, auto_apply, asked_model));
 }
 
 /// Settings' model list for its chosen tool: the models kept for it, or none while they load.
 fn show_tool_models(s: &mut State) {
     match s.tool_models.get(&s.settings_drafter.harness) {
-        Some(m) => {
-            s.settings_models = m.clone();
+        Some(k) => {
+            s.settings_models = k.models.clone();
             s.settings_models_loading = false;
         }
         None => {
@@ -676,12 +693,10 @@ fn show_tool_models(s: &mut State) {
 }
 
 /// The models in a `rubric/drafter` answer, when it has no error: kept for `tool`.
-fn keep_tool_models(s: &mut State, tool: &str, v: &serde_json::Value) -> Option<Vec<String>> {
-    if v.get("error").is_some() {
-        return None;
-    }
-    let models: Vec<String> = v.get("models")?.as_array()?.iter().filter_map(|x| x.as_str().map(str::to_string)).collect();
-    s.tool_models.insert(tool.to_string(), models.clone());
+fn keep_tool_models(s: &mut State, tool: &str, v: &serde_json::Value, asked_model: bool) -> Option<Vec<String>> {
+    let kept = crate::draft::Kept::parse(v)?;
+    let models = kept.models.clone();
+    crate::draft::Kept::keep(&mut s.tool_models, tool, kept, asked_model);
     Some(models)
 }
 
@@ -1611,7 +1626,7 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
             }
             if let Some(tool) = s.tool_models_reqs.remove(&id) {
                 if let Ok(v) = result
-                    && let Some(models) = keep_tool_models(s, &tool, &v)
+                    && let Some(models) = keep_tool_models(s, &tool, &v, false)
                 {
                     if s.settings_models_loading && s.settings_drafter.harness == tool {
                         s.settings_models = models;
@@ -1623,14 +1638,14 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
                 }
                 return false;
             }
-            if let Some((req_id, auto_apply)) = s.settings_drafter_req
+            if let Some((req_id, auto_apply, asked_model)) = s.settings_drafter_req
                 && req_id == id
             {
                 s.settings_drafter_req = None;
                 s.settings_models_loading = false;
                 if let Ok(v) = result {
                     let asked = s.settings_drafter.harness.clone();
-                    keep_tool_models(s, &asked, &v);
+                    keep_tool_models(s, &asked, &v, asked_model);
                     let list = |k: &str| {
                         v.get(k)
                             .and_then(serde_json::Value::as_array)
@@ -1646,13 +1661,9 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
                         s.drafter_tool = text("tool");
                     }
                     if auto_apply {
-                        let suggested = text("suggested");
-                        let picked_model = suggested
-                            .filter(|m| s.settings_models.contains(m))
-                            .or_else(|| s.settings_models.first().cloned());
-                        let picked_effort = s.settings_drafter.effort.clone()
-                            .filter(|e| s.settings_efforts.contains(e))
-                            .or_else(|| s.settings_efforts.first().cloned());
+                        // As choosing the tool picked from what was kept (`Kept::pick`).
+                        let answer = crate::draft::Kept { models: s.settings_models.clone(), efforts: s.settings_efforts.clone(), suggested: text("suggested") };
+                        let (picked_model, picked_effort) = answer.pick(s.settings_drafter.effort.as_deref());
                         s.settings_drafter.model = picked_model.clone();
                         s.settings_drafter.effort = picked_effort.clone();
                         let harness = s.settings_drafter.harness.clone();
@@ -1737,8 +1748,14 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
             }
             if let Some(about) = s.pending.remove(&id) {
                 let pair = matches!(about.what, draft::What::Part(_) | draft::What::PartLook(_));
+                // The drafter's lists: an answer that changes no panel draws nothing.
+                let offer = matches!(about.what, draft::What::Offer | draft::What::Tools);
+                let before = offer.then(|| s.panels.clone());
                 let shifted = result.map(|v| crate::post::incoming_response_from_file(v, shift));
                 draft::answered(s, id, about, shifted);
+                if before.is_some_and(|b| b == s.panels) {
+                    return false;
+                }
                 return !(pair && s.part_wait.is_some() && s.flash.is_none());
             }
             let Some((asked, version, line)) = s.asked else { return false };
@@ -2640,6 +2657,52 @@ pub fn page_attached(s: &mut State, page: crate::page::Page) {
     s.page = Some(page);
 }
 
+/// Something is open over the window that a press outside it closes: Settings, a menu or panel,
+/// the drawer's post menu, the site's form. The page swallows its press then (`page_pressed_tx`).
+pub fn covered(s: &State) -> bool {
+    s.settings_open || !s.panels.is_empty() || (s.drawer.open && s.site_settings.open) || s.sites.sheet.is_some()
+}
+
+/// A press outside what is open: it closes, as its Esc closes it, and the press goes no further.
+/// Settings first, when open; else the panels, the drawer's post menu (with the drawer, as a
+/// press outside the drawer does) or the site's form. Answers whether anything closed.
+pub fn pressed_outside(s: &mut State, tx: &mut Tx) -> bool {
+    tx.color_motion(rune::Spring::NONE);
+    if s.settings_open {
+        close_settings(s);
+        return true;
+    }
+    if crate::drawer::menu_open(s) || (s.drawer.open && s.site_settings.open) {
+        crate::drawer::close(s, tx);
+        return true;
+    }
+    if crate::post::open(s) {
+        crate::post::close(s, tx);
+        return true;
+    }
+    if s.panels.is_empty() {
+        return false;
+    }
+    let view = crate::toolbar::view_open(s);
+    let prev_cover = s.left_cover;
+    crate::look::outside(s, tx);
+    if view {
+        begin_cover_slide(s, tx.scale(), false, prev_cover);
+    }
+    if s.split > 0.0 {
+        tx.focus("editor", false);
+    }
+    true
+}
+
+/// Closes the Settings window from this one, as its Esc does: a key half typed is dropped.
+pub fn close_settings(s: &mut State) {
+    s.settings_open = false;
+    if let Some(cb) = &s.on_close_settings {
+        cb();
+    }
+}
+
 /// A press landed inside the page: it holds keys until the next press in the app, and closes
 /// an open drawer or View popover.
 pub fn page_pressed(s: &mut State) {
@@ -2661,6 +2724,22 @@ pub fn page_pressed(s: &mut State) {
         crate::look::close_panels(s);
     }
     crate::toolbar::sync_cover(s);
+}
+
+/// A press in the page while something is open over the window (`covered`): it closes that, as
+/// a press anywhere outside it does, and the page never sees the press nor takes the keys.
+pub fn page_pressed_covered(s: &mut State, tx: &mut Tx) {
+    let prev_cover = s.left_cover;
+    let had_drawer = s.drawer.open;
+    pressed_outside(s, tx);
+    if prev_cover > 0.0 && s.left_cover < prev_cover && s.view_slide.get().is_none() {
+        begin_cover_slide(s, tx.scale(), had_drawer, prev_cover);
+    }
+    // The press came from the page's thread, not Rune's input: the drawer's and the page's
+    // slides play only when said so.
+    if s.view_slide.get().is_some() {
+        tx.animated();
+    }
 }
 
 /// Like `page_pressed`, with `tx` so closing an open drawer or View popover over a yielding page
