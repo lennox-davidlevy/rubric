@@ -486,3 +486,63 @@ Across the whole app, for this round and every screen already drawn:
 8. **The Draft row.** The row that starts a draft names what drafts it (`Draft (the stub)` in the test build, the model's name otherwise). Say what the row shows, in the fewest words, and where the tool, model and effort are seen when wanted.
 
 Rules: text states the action or the fact, never addresses the writer; a warning is a title, one sentence and one fix that starts with a verb; no number the writer does not act on; very few animations, nothing loops, no glow, only the motion table's movements unless another is argued for; not a code editor; every screen in Paper, and the page's view, the drawer and Settings in Ink too. Not in the round: Parts, the theme picker and builder, and what Publish does once pressed. At the end, the decisions David might overrule and what could not be settled.
+
+## Part 3: the third round, reviewed (2026-11-28), and sittings 10 and 11
+
+The designer answered the brief above in three passes; the last is version `1795916113-289d` of the artifact, pulled into `reference/rubric-design/` (pictures of the drawer and Settings in `shots-round3c/` and `shots-round3d/`). It passes. Part 2 with sitting 9 is on `main` (PR #18) after David's rows in section N. Two sittings, built by an Opus session on branch `shell-3`, under "Rules for every sitting" and Part 2's changes to them. The page's view (pulling back) is its own slice after these and is not planned here.
+
+The rule both sittings serve, David's, and a failed review when broken: **an icon where an icon says it, the fewest words, keys in tips, never in rows outside a menu, and never capitals.** The Overview's table "Words that went" is the list; where this plan and that table differ, this plan holds.
+
+### What is known, checked 2026-11-28
+
+- `drawer.rs:684` to `727` draws the header as the site's name, the word `Sites` and its key, then a `New post` row with its key; `drawer.rs:760` draws the foot as one row, `Site settings`. `post_sub` already gives `12 June · Draft`, and the open post is weight alone.
+- Tips exist only in the toolbar (`.help(…)` with `.help_side(…)`, seven uses in `toolbar.rs`). Whether a tip can be drawn in the drawer, a panel or the status line without leaving the app's own window is not known.
+- Settings is a second Rune window (`main.rs:181`: borderless on Linux, not resizable, `min_size` only). It changes height for the key's Remove step (`settings.rs:23`, `25`, `1054`). On David's Hyprland it opened tiled at the top left. Rune's `WindowOptions` at the pin has `position`, `min_size` and `max_size`, and no window type or parent.
+- The server's stand-in names itself `the stub` (`src/server/main.ts:160`); the app runs the stand-in unless started with `--live`. A real drafter's short name is its model and effort (`brief` in `src/server/harness.ts`).
+- The drafting tools are a fixed pair (`HARNESSES` in `src/server/harness.ts:15`), and Settings draws them as two segments (`settings.rs:1280`). The Draft menu's drafter panel already lists them as rows.
+- There is no Theme screen and no Parts screen in the app, and the page draws nothing for a draft.
+
+### Decisions, made here (David may overrule any)
+
+| Decision | Choice | Why |
+|---|---|---|
+| The drawer's top | The site's name alone, and at the right the Sites icon (the design's stacked squares). The name opens the site's form; the icon opens Sites. No word, no key | David: "just have the title of the site" |
+| New post | A `+` at the right of the `Posts` heading. The row is gone | The drawer is already open |
+| The drawer's foot | One icon, the gear, at the right, opening Settings. The design's Theme and Parts icons are not drawn until those screens exist | No control that does nothing |
+| A site's name and address | A form inside the drawer under the name: Name, Address, Cancel, Save, with sitting 9's rules for what is written. The full-window screen and its `‹` are removed. The design's `Publishes to` row is not built | It is empty until Publish is decided |
+| `Changed` under a post | Not built | It means nothing until Publish exists |
+| Settings, found without a key | The drawer's gear, and on Linux a gear in the toolbar left of the close button. `Ctrl+,` stays | The design |
+| Settings on a tiling desktop | The window has one size for every state (the Remove step fits inside it), `max_size` equal to `min_size`, and `position` centered over the main window when it opens | A window that cannot change size is floated by Hyprland and its like; Rune offers no dialog type. Not seen working: see step 5 |
+| The drafting tool in Settings | A list, drawn as the Model list is, one row for each tool the server names, the chosen one checked, one not installed dimmed. The label is `Tool`. A tool's shown name comes from the server | David will add Codex, Antigravity and others; two segments do not hold five. A new tool must need no change in the app |
+| The Draft row | `Draft` and, quiet at its right, the model's name alone (`Opus`); the row's tip has tool, model and effort (`Claude Code · Opus · low`). The same for Reroll, Draft variant and Draft new part. The bordered chip is gone | The design |
+| The stand-in's name | `Test`, in the row and the tip | `the stub` says nothing to a reader |
+| Rename | The title only; the folder keeps its name | David, K13: an address that changes breaks links |
+| Keys | Printed only in a menu's rows and beside ghost text and a fix (`Tab`). Everywhere else in the control's tip, after its name | The design's "Icons, words, keys" |
+
+### Sitting 10: fewer words
+
+**Files.** `app/src/drawer.rs`, `toolbar.rs`, `settings.rs`, `main.rs`, `panel.rs`, `draft.rs`, `part.rs`, `insert.rs`, `sites.rs`, `lib.rs`, `state.rs`, `look.rs`, `app/tests/headless.rs`, `app/tests/server.rs`; `src/server/main.ts`, `src/server/harness.ts` and their tests; `testing/TESTING.md`; `docs/app-slice-findings.md`; this file; `CLAUDE.md`.
+
+1. **Tips, found out first.** Draw a tip (name, then key) on a control in the drawer, in a panel and in the status line, on Xvfb. If `.help` works outside the toolbar and stays inside the window and off the page, use it; if not, one small tip element drawn by the app, used everywhere below. Say which in the findings. Every icon this sitting adds has a tip and an accessible name, and a test finds each by that name.
+2. **The drawer** (Decisions). The header, the `+` beside `Posts` (tip `New post`, `Ctrl+N`), the gear foot. `FOOT_HEIGHT` and the keyboard order follow: Up from the first row reaches the header, Tab reaches the gear. `No posts` stays.
+3. **The site's form.** `settings::open_site_settings` and its screen become a form in the drawer (the design's card "Site name and address"): opened by the name, closed by Cancel, Esc or Save; Save is unavailable until something differs; `save_site_settings` is called unchanged. A refused save shows its one sentence in the form. The rows under it stay where they are (the form covers, it does not push).
+4. **The toolbar.** On Linux the gear, left of close, with its tip. The `‹ site` button shown from Sites loses its printed `Esc`.
+5. **Settings.** One size, fixed hints and the centered place (Decisions). The Tool list. The key's Show, Change and Remove and the folder's Change are icons (eye, pencil, bin, folder) with tips; `Drafting tool` reads `Tool` and `New sites in` reads `New sites`; the sentence under a missing key goes. David's row for this step is the only proof of floating: he opens Settings on Hyprland and says whether it floats, centered. If it does not, stop and report with what `hyprctl clients -j` says of the window; do not add a desktop rule and do not move Settings into the main window unasked.
+6. **The Draft row** (Decisions). `with_chip` in `draft.rs` and its users in `part.rs` and `insert.rs`; the server's stand-in name in `src/server/main.ts:160` with the test that reads it. The row's tip is the server's `full` form reshaped as tool, model, effort.
+7. **Heads and words that repeat.** Panel heads that say what the row or line already says go (the design's list: the part's name, `Similar parts`, `Takes`, `Change …`, `Reroll with changes`, a group's name, `Drafting 0:14` where the status line has it, `Post` over the details). The status line's Stop, Retry, Reload and Keep are icons with tips; `Post not saved` reads `Not saved` and its sentence `The folder can't be written.`. View's three panes and two widths are icons in a row each, and the reset keys beside the steppers go to the `−` and `+` tips. In Sites: `Open folder…` is a folder icon (the words stay on the empty screen), the `+` tile has no label, `Updated …` goes and `Folder missing` stays, and the tile menu has no Rename. First run reads `No drafting tool` / `Drafting needs Claude Code or OpenCode.` and `No parts are suggested without it.`.
+8. **No capitals.** Search `app/src` for text drawn in capitals and for any uppercase transform; there should be none, and a test over the app's text constants is not wanted. Say what was found.
+9. **Tests.** Each change above has a test that fails without it and asserts state, not wording: what a press of the named control opens, what is saved, what is enabled. Tests that pinned a removed word are rewritten, not deleted, unless they covered only that word.
+10. **The record.** `testing/TESTING.md`, a new section O, one row a test: the drawer's top, `+`, the gear, the site's form (Save, Cancel, a refused save), Settings floating on Hyprland, the Tool list, the key's icons, the Draft row and its tip, a tip in each of the four places, the status line's icons. The findings get a "Sitting 10" section; `CLAUDE.md`'s State says what is built.
+
+**Not in this sitting.** Sitting 11's list; the page's view; a new drafting tool on the server (each needs its own way to run headless, resume and stay apart from the writer's settings, and a paid bench run: its own plan); Theme and Parts screens; Publish.
+
+**Stop and report** when a tip cannot be kept inside the window, when a decision above cannot be built as written, or when a test passes without its change.
+
+### Sitting 11: the date, the draft and a control at its end
+
+1. **The date's picker** (the design's cards "Date: none", "typed", "unreadable", "another year", "picker"). The field keeps sitting 9's rules. A calendar icon in the field opens a month under it; a day pressed writes the date and closes it; the week starts on the system's first day (`nl_langinfo(_NL_TIME_FIRST_WEEKDAY)` through `libc`, Sunday when it cannot be read). Text that cannot be read shows `Not a date` once and one fix, `Use <today>`.
+2. **Draft on the page.** A quiet band above the page that says `Draft`, drawn only in the app's page, never by `rubric build`. Find out first where it costs least: the server's live layer (`assets/js/rubric-live.js`, which is not in a built site) is the likely place. It follows the Draft switch without a reload.
+3. **A stepper at its end.** The `−` or `+` that cannot go further stays in place, outlined and dimmed (`Row::Step` in `panel.rs`); it takes no press.
+4. Rows for David in section P of `testing/TESTING.md`, and the record as in sitting 10.
+
+**Not in these sittings, still open.** Jev behind the parts search (C61, C62); the polish notes from sections N and earlier; moving `test/nvim.test.ts` to a slow suite so `bun test` is under 30 s.
