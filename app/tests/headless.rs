@@ -711,6 +711,89 @@ fn the_draft_row_names_the_model_and_its_tip_the_tool_model_and_effort() {
     assert!(!overlaps(at, rect_of(&rt, "page")), "the tip {at:?} is clear of the page");
 }
 
+/// The ids of the drafter panel's rows that take a press.
+fn drafter_rows(rt: &Runtime<State>) -> Vec<String> {
+    rt.state.panels.get(1).map(|p| p.rows.iter().filter(|r| r.takes_focus()).filter_map(|r| r.id().map(str::to_string)).collect()).unwrap_or_default()
+}
+
+#[test]
+fn choosing_another_tool_in_the_drafters_panel_never_leaves_the_last_tools_models_to_press() {
+    let (mut rt, sent) = with_menu(NEW, 1, json!({ "words": "a tide clock", "drafter": "opus, low" }));
+    press(&mut rt, Key::Right);
+    let both = json!([{ "name": "claude", "version": "2.1" }, { "name": "opencode", "version": "1.2" }]);
+    let models = |m: &[&str]| json!({ "harness": "claude", "model": "opus", "effort": "low", "short": "opus, low", "models": m, "efforts": ["low"] });
+    for m in std::iter::from_fn(|| sent.try_recv().ok()).collect::<Vec<_>>() {
+        match m["method"].as_str() {
+            Some("rubric/harnesses") => answer(&mut rt, &m, both.clone()),
+            Some("rubric/drafter") => answer(&mut rt, &m, models(&["opus", "sonnet"])),
+            _ => {}
+        }
+    }
+    assert!(drafter_rows(&rt).contains(&"model:opus".to_string()));
+    let opus = rect_of(&rt, &rubric_app::look::row_key("drafter", "model:opus"));
+
+    // OpenCode chosen: before its answer, Claude's models are gone and nothing in their place
+    // takes a press.
+    click(&mut rt, "row-drafter-tool:opencode");
+    let asked = sent_to(&sent, "rubric/drafter");
+    assert_eq!(asked.last().unwrap()["params"]["harness"], "opencode");
+    assert!(!drafter_rows(&rt).iter().any(|r| r.starts_with("model:")), "{:?}", drafter_rows(&rt));
+    rt.pointer_down(opus[0] + 20.0, opus[1] + opus[3] / 2.0);
+    rt.pointer_up(opus[0] + 20.0, opus[1] + opus[3] / 2.0);
+    rt.frame(1.0 / 60.0);
+    assert!(sent_to(&sent, "rubric/drafter").is_empty(), "pressing where Opus was asks nothing");
+    assert_eq!(rt.state.choice.as_ref().map(|(_, c)| (c.harness.as_str(), c.model.clone())), Some(("opencode", None)));
+
+    // Its models arrive; back to Claude Code, whose models show at once, before any answer.
+    answer(&mut rt, asked.last().unwrap(), models(&["openai/gpt-6"]));
+    assert!(drafter_rows(&rt).contains(&"model:openai/gpt-6".to_string()));
+    click(&mut rt, "row-drafter-tool:claude");
+    let rows = drafter_rows(&rt);
+    assert!(rows.contains(&"model:opus".to_string()) && !rows.contains(&"model:openai/gpt-6".to_string()), "{rows:?}");
+}
+
+#[test]
+fn choosing_another_tool_in_settings_never_leaves_the_last_tools_models_to_press() {
+    let cfg = config("s11-models-loading");
+    let mut rt = settings_runtime(&cfg, false);
+    let picked = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let queried = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let (pk, q) = (picked.clone(), queried.clone());
+    rt.update(move |s, tx| {
+        let mut snap = rubric_app::state::settings_snapshot(&State::open(PathBuf::from("/nonexistent/p.md"), String::new()));
+        snap.config_dir = s.config_dir.clone();
+        snap.has_server = true;
+        snap.tools = rubric_app::draft::Tool::list(&json!([{ "name": "claude", "version": "2.1" }, { "name": "opencode", "version": "1.2" }]));
+        snap.harness = "claude".into();
+        snap.model = Some("opus".into());
+        snap.models = vec!["opus".into(), "sonnet".into()];
+        snap.models_by_tool.insert("claude".into(), snap.models.clone());
+        s.apply_snapshot(snap, tx);
+        s.on_set_drafter = Some(Box::new(move |_, m, _| pk.borrow_mut().push(m.unwrap_or_default())));
+        s.on_drafter_query = Some(Box::new(move |h, _, _| q.borrow_mut().push(h)));
+    });
+    rt.frame(1.0 / 60.0);
+    let sonnet = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("settings-model-1")).expect("Sonnet's row").rect;
+
+    // OpenCode chosen: until its models come, no model row, and pressing where Sonnet was
+    // chooses nothing.
+    click_settings(&mut rt, "settings-tool-opencode");
+    assert_eq!(queried.borrow().as_slice(), ["opencode"]);
+    assert!(rt.state.models_loading);
+    assert!(rt.find("settings-model-0").is_none() && rt.find("settings-model-1").is_none());
+    rt.pointer_down(sonnet[0] + 20.0, sonnet[1] + sonnet[3] / 2.0);
+    rt.pointer_up(sonnet[0] + 20.0, sonnet[1] + sonnet[3] / 2.0);
+    rt.frame(1.0 / 60.0);
+    assert!(picked.borrow().is_empty(), "nothing chosen: {:?}", picked.borrow());
+    assert_eq!(rt.state.model, None);
+
+    // Back to Claude Code: its models at once, kept from before.
+    click_settings(&mut rt, "settings-tool-claude");
+    assert!(!rt.state.models_loading);
+    assert!(rt.find("settings-model-1").is_some());
+    std::fs::remove_dir_all(&cfg).unwrap();
+}
+
 #[test]
 fn esc_in_the_drafters_panel_sends_nothing() {
     let (mut rt, sent) = with_menu(NEW, 1, json!({ "words": "a tide clock", "drafter": "opus, low" }));
@@ -5412,9 +5495,27 @@ fn settings_drafter_model_list_follows_tool_and_sends_set_drafter() {
         });
     });
     assert_eq!(rt.state.settings_models, vec!["opus", "sonnet"]);
+    // Opening asks every other installed tool's models too (left unanswered here).
+    let early = sent.try_recv().expect("OpenCode's models asked as Settings opens");
+    assert_eq!((early["method"].as_str(), early["params"]["harness"].as_str()), (Some("rubric/drafter"), Some("opencode")));
+    // Its answer reaches the Settings window, so choosing OpenCode there shows them at once.
+    let synced = std::rc::Rc::new(std::cell::RefCell::new(None::<rubric_app::settings::Snapshot>));
+    let sy = synced.clone();
+    rt.update(move |s, _| s.on_sync_settings = Some(Box::new(move |st| *sy.borrow_mut() = Some(rubric_app::state::settings_snapshot(st)))));
+    let early_id = early["id"].as_i64().unwrap();
+    rt.update(move |s, _| {
+        rubric_app::state::incoming(s, Incoming::Response { id: early_id, result: Ok(json!({ "harness": "claude", "models": ["openai/gpt-6"], "efforts": ["low"] })) });
+    });
+    let snap = synced.borrow_mut().take().expect("Settings is told");
+    assert_eq!(snap.models_by_tool.get("opencode").map(Vec::as_slice), Some(&["openai/gpt-6".to_string()][..]));
+    assert_eq!(rt.state.settings_models, vec!["opus", "sonnet"], "Claude Code's list stays while it is chosen");
+    rt.update(|s, _| s.on_sync_settings = None);
 
     // Switching tool to OpenCode asks rubric/drafter { harness: "opencode" }, populates OpenCode models, and sends rubric/setDrafter.
     rt.update(|s, _| rubric_app::state::query_settings_drafter(s, "opencode".into(), None, true));
+    // Kept from the answer as Settings opened: at once, never Claude's under OpenCode.
+    assert_eq!(rt.state.settings_models, vec!["openai/gpt-6"]);
+    assert!(!rt.state.settings_models_loading);
     let q = sent.try_recv().expect("drafter query for opencode");
     assert_eq!(q["method"], "rubric/drafter");
     assert_eq!(q["params"]["harness"], "opencode");
@@ -6128,5 +6229,76 @@ fn a_date_typed_and_not_yet_read_is_saved_when_the_window_closes() {
     rt.update(|s, _| s.date_typed = Some("7/4/2026".into()));
     rubric_app::state::shut(&mut rt.state);
     assert!(std::fs::read_to_string(&first).unwrap().contains("date: 2026-07-04\n"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Rests the pointer on the control whose tip is anchored at `anchor`, and returns the shown
+/// tip's rect and the control's.
+fn rest_for_tip(rt: &mut Runtime<State>, anchor: &str) -> ([f32; 4], [f32; 4]) {
+    let at = rect_of(rt, anchor);
+    rt.pointer_move(at[0] + at[2] / 2.0, at[1] + at[3] / 2.0);
+    for _ in 0..40 {
+        rt.frame(1.0 / 60.0);
+    }
+    let (_, tip) = shown_tip(rt).unwrap_or_else(|| panic!("a tip for {anchor}"));
+    (tip, rect_of(rt, anchor))
+}
+
+/// A tip level with its control: beside it, the same middle down; under or over it, the same
+/// middle across. On whole points, and never over the control.
+fn assert_level(rt: &mut Runtime<State>, anchor: &str) {
+    let (tip, at) = rest_for_tip(rt, anchor);
+    let beside = tip[0] + tip[2] <= at[0] || tip[0] >= at[0] + at[2];
+    let under = tip[1] >= at[1] + at[3] || tip[1] + tip[3] <= at[1];
+    assert!(beside || under, "{anchor}: {tip:?} over its control {at:?}");
+    let axis = if beside { 1 } else { 0 };
+    let (mid, control) = (tip[axis] + tip[axis + 2] / 2.0, at[axis] + at[axis + 2] / 2.0);
+    assert!((mid - control).abs() <= 0.5, "{anchor}: tip's middle {mid}, control's {control}");
+    assert_eq!(tip[1], tip[1].round(), "{anchor}: on a whole point");
+}
+
+#[test]
+fn a_tip_beside_its_control_is_level_with_it_in_the_toolbar_drawer_a_panel_and_the_status_line() {
+    // The status line, at the window's foot: Keep's tip (David, O22).
+    let (mut rt, _sent) = on_line(NEW, 1);
+    diagnostics(&mut rt, ready(1));
+    assert_level(&mut rt, "tip-at-status-action");
+    // The toolbar, at its top: a tip to the right and one to the left.
+    assert_level(&mut rt, "tip-at-toolbar-drawer");
+    assert_level(&mut rt, "tip-at-toolbar-settings");
+    // A panel: View's stepper, whose tip, under it, has two rows.
+    let view = rect_of(&rt, "tip-at-toolbar-view");
+    rt.pointer_down(view[0] + view[2] / 2.0, view[1] + view[3] / 2.0);
+    rt.pointer_up(view[0] + view[2] / 2.0, view[1] + view[3] / 2.0);
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+    let stepper = rt.elements().into_iter().filter_map(|e| e.key).find(|k| k.starts_with("tip-at-") && k.ends_with("-dec")).expect("a stepper's -");
+    assert_level(&mut rt, &stepper);
+    let rows = rt.state.tips.over.as_ref().map(|(_, t)| t.rows.len());
+    assert_eq!(rows, Some(2), "the stepper's tip has its reset row");
+
+    // A tip beside its control of two rows, an odd height: still level, on whole points.
+    rt.update(|s, _| {
+        s.tips.over = Some(("toolbar-settings".into(), rubric_app::tip::Tip::new("One").key("A").row("Two").key("B").side(rune::Side::Left)));
+    });
+    rt.frame(1.0 / 60.0);
+    let (_, tip) = shown_tip(&rt).expect("the two-row tip");
+    assert_eq!(rubric_app::tip::height(&rt.state.tips.over.as_ref().unwrap().1), tip[3], "height() is the laid-out height");
+    assert_eq!(tip[3] % 2.0, 1.0, "an odd height");
+    let at = rect_of(&rt, "tip-at-toolbar-settings");
+    assert!(((tip[1] + tip[3] / 2.0) - (at[1] + at[3] / 2.0)).abs() <= 0.5 && tip[1] == tip[1].round(), "{tip:?} {at:?}");
+
+    // A panel's row: the Draft row's tip, to the menu's left.
+    let (mut rt, _sent) = with_menu(NEW, 1, json!({ "words": "a tide clock", "drafter": "opus, low", "drafterTool": "Claude Code" }));
+    let row = rubric_app::look::row_key(rubric_app::draft::MENU, "build");
+    let anchor = rt.elements().into_iter().filter_map(|e| e.key).find(|k| k.starts_with("tip-at-") && k.ends_with("-build")).unwrap_or_else(|| panic!("the Draft row ({row}) has a tip"));
+    assert_level(&mut rt, &anchor);
+
+    // The drawer.
+    let (mut rt, _sent, dir) = drawer_with_rows("s11-tip-level");
+    settle_slide(&mut rt);
+    assert_level(&mut rt, "tip-at-drawer-new-post");
+    assert_level(&mut rt, "tip-at-drawer-gear");
     std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -603,6 +603,22 @@ Start as for section O, with no Neovim open on `sites/app-slice`. Each row start
 
 **After section Q:** run `app/scripts/clean-test.sh`.
 
+## R. Tips level with their controls, and models while a tool is chosen (branch `shell-3`)
+
+Start as for section O (release app, fresh `$TMP_CFG`, the stub). Check R1–R4 in Paper and in Ink.
+
+| # | Do | Expect |
+|---|---|---|
+| R1 | Type `::: new: a tide clock`, `Ctrl+Enter`, wait for Ready, rest on the status line's tick | Tip `Keep` with `Ctrl+Enter` to its left, its middle level with the tick's: as much of it above the tick as below. |
+| R2 | Rest on the drawer button, then on the gear and on close | Each tip level with its control. |
+| R3 | `Ctrl+O`, rest on `+` beside `Posts`, then on the gear at the drawer's foot | Each tip level with its control, the gear's too, though it is near the window's bottom. |
+| R4 | `Tab` on the `new:` line, rest on `Reroll` | The tip `Test` to the menu's left, level with the row. |
+| R5 | `Ctrl+,`; Tool: choose `OpenCode` | The Model list shows only OpenCode's models, or a quiet `Loading` until they come. Claude Code's models never show under OpenCode. |
+| R6 | Choose `Claude Code` again | Its models show at once. |
+| R7 | Close Settings. `Tab` on the `new:` line, open the drafter's panel (`Right` on its row), choose `OpenCode` | As R5: OpenCode's models or `Loading`, never Claude Code's; Effort comes back with OpenCode's models. |
+
+**After section R:** as after section O.
+
 ## Notes
 App starts well
 A2 - so there is a bit of a delay in the typing, and if we can get it instant or as close to that woudl be a priority.

@@ -112,16 +112,37 @@ fn wrap<S: HasTips>(wrapper: El, control: El, id: String, tip: Tip) -> El {
         .child(control)
 }
 
+/// Points above a tip's first row.
+const PAD_TOP: f32 = 4.0;
+/// Points under its last row: 5 with a cap, 6 without, so the lowercase letters' middle, and
+/// the cap's, are the tip's middle.
+const fn pad_bottom(keyed: bool) -> f32 {
+    if keyed { 5.0 } else { 6.0 }
+}
+/// Points between rows.
+const ROW_GAP: f32 = 4.0;
+
+/// A tip's height as laid out: its padding and rows, a row with a cap `CAP_DROP` taller.
+pub fn height(tip: &Tip) -> f32 {
+    let keyed = tip.rows.iter().any(|(_, k)| !k.is_empty());
+    let rows: f32 = tip.rows.iter().map(|(_, k)| if k.is_empty() { LINE } else { LINE + CAP_DROP }).sum();
+    PAD_TOP + rows + ROW_GAP * (tip.rows.len().saturating_sub(1)) as f32 + pad_bottom(keyed)
+}
+
 /// The tip that shows, anchored beside its control; drawn last so it is over everything.
+///
+/// Beside its control (Left or Right), its middle is its control's middle wherever the control
+/// is. Rune keeps an anchored element 8 points inside the window, which moved a tip by a
+/// control near the top or bottom edge off its line (the status line's, 17 points from the
+/// bottom, sat 4 points high). So the element Rune places beside the control has no height
+/// (one point when the tip's height is odd, to keep it on whole points), and the tip hangs
+/// centered from it; only a control within 8 points of the edge moves it. Above or below its
+/// control, Rune keeps it inside the window as before.
 pub fn layer<S: HasTips>(tips: &Tips, p: &Palette) -> Option<El> {
     let (id, tip) = tips.over.as_ref()?;
     let keyed = tip.rows.iter().any(|(_, k)| !k.is_empty());
-    // 4 points above the first row and 5 (6 with no cap) under the last: the lowercase letters'
-    // middle, and the cap's, are the tip's middle.
-    let mut c = col().key("tip").pt(4.0).pb(if keyed { 5.0 } else { 6.0 }).px(9.0).gap(4.0).radius(6.0)
+    let mut c = col().key("tip").pt(PAD_TOP).pb(pad_bottom(keyed)).px(9.0).gap(ROW_GAP).radius(6.0)
         .fill(p.pop).border(1.0, p.line)
-        .anchored(anchor(id), tip.side, Align::Center, GAP)
-        .anchored_round()
         .on_any_press(|s: &mut S, _, _, _| s.tips().over = None);
     for (name, keys) in &tip.rows {
         let mut r = row().gap(8.0).items_start()
@@ -136,7 +157,16 @@ pub fn layer<S: HasTips>(tips: &Tips, p: &Palette) -> Option<El> {
         }
         c = c.child(r);
     }
-    Some(c)
+    Some(match tip.side {
+        Side::Left | Side::Right => {
+            let hang = height(tip) % 2.0;
+            row().key("tip-beside").h(hang).items_center()
+                .anchored(anchor(id), tip.side, Align::Center, GAP)
+                .anchored_round()
+                .child(c)
+        }
+        Side::Top | Side::Bottom => c.anchored(anchor(id), tip.side, Align::Center, GAP).anchored_round(),
+    })
 }
 
 #[cfg(test)]

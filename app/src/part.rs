@@ -304,7 +304,7 @@ fn open_part_menu(s: &mut State, w: Pending, asked: Asked) {
     let (Some(part), Some(view)) = (w.part, w.view) else { return };
     s.drafter = view.drafter.clone().or(s.drafter.take());
     s.drafter_tool = view.drafter_tool.clone().or(s.drafter_tool.take());
-    let open = Open { view, asked: Asked { what: What::Look, ..asked }, take_before: None, tools: None, offer: None, part: Some(part) };
+    let open = Open { view, asked: Asked { what: What::Look, ..asked }, take_before: None, tools: None, offer: None, offer_for: None, part: Some(part) };
     let anchor = state::keep_anchor(s);
     crate::look::close_panels(s);
     s.anchor = anchor;

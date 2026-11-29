@@ -1098,3 +1098,52 @@ A word typed and followed at once by SIGTERM was in the file. The ignored test `
 - Neovim beside the app (Q5).
 - The `Connection is disposed` line still logged as an editor leaves. It comes from a request answered after its editor left, and does no harm.
 - The Mac build of the signal handler (`libc::pipe`, `sigaction`), which was not compiled here.
+
+### Sitting 11, step 0: a tip level with its control, and models while a tool is chosen (2026-11-29)
+
+**Why Keep's tip sat high.** Rune keeps every anchored overlay 8 points inside the window (`MARGIN` in Rune's `runtime/anchor.rs`). It has no setting for that.
+- The status line's tick is centered 17 points above the window's bottom.
+- A 26-point tip centered on it would end 4 points from the edge.
+- So Rune moved it up 4 points: the tip's middle was at 679, the tick's at 683, in a 700-point window.
+
+The toolbar's tips sit just clear of the top margin, and the drawer's gear is 23 points from the bottom. Any control within 8 points plus half a tip of the top or bottom edge was moved off its line the same way.
+
+**The fix** (`app/src/tip.rs`).
+- **A tip beside its control:** Rune places an element with no height there, and the tip hangs centered from it.
+  - The element is one point tall when the tip's height is odd (`height()`), so the tip stays on whole points.
+  - The margin can only move a tip whose control's middle is within 8 points of the edge, and none is.
+- **A tip above or below its control:** Rune places it as before, kept inside the window. Settings' close tip needs this, being near the window's right edge.
+
+**The test** (`a_tip_beside_its_control_is_level_with_it_in_the_toolbar_drawer_a_panel_and_the_status_line`) checks that each tip's middle is its control's middle, on whole points:
+- the status line's Keep;
+- the toolbar's drawer button and gear;
+- View's stepper (under it, two rows);
+- the drawer's `+` and gear;
+- the menu's Draft row;
+- a two-row tip beside the toolbar's gear, whose height is odd, with `height()` checked against the laid-out height.
+
+It fails on the old `tip.rs` (679 against 683).
+
+**Seen on Xvfb**, release build, Paper and Ink. Each tip was level with its control:
+- the status line's `Draft` and Keep (tick);
+- the toolbar's drawer button and gear;
+- the drawer's `+` and gear;
+- the menu's `Test` beside Draft and Reroll.
+
+**Models while a tool is chosen.**
+- **What went wrong:** the server's `rubric/drafter` answer names the server's own drafter, not the tool asked about. The app kept one model list and replaced it only when the answer came, so the last tool's models stayed, and could be pressed, under the new tool. In the Draft menu's drafter panel, choosing a tool cleared the offer, and the panel was then not drawn again until the answer.
+- **One store of each tool's models** (`tool_models` on `State`), filled by every answer for the tool that was asked about. Both Settings and the drafter panel read it.
+- **Settings:**
+  - Choosing a tool shows its stored models at once, or one quiet `Loading` row and no model rows.
+  - Settings asks for every other installed tool's models when it opens (after `rubric/harnesses`). Each answer is passed on to the Settings window, which keeps its own copy. The review found that at first they were passed on only for the chosen tool, so choosing another one showed `Loading` for the whole round trip.
+  - A site switch drops those requests, so a request id can't catch the new server's answer.
+- **The drafter panel:**
+  - It drops an answer to an earlier request (`offer_for`).
+  - It draws the tool's stored models or `Loading` at once.
+  - It shows Effort only with the offer for the chosen tool.
+- **Tests:** two cover pressing where the old model's row was before the answer comes, in Settings and in the drafter panel. The Settings drafter test also checks the request as Settings opens, and that the list is empty and loading in between.
+
+**Not seen:**
+- The `Loading` row in a picture: on Xvfb both tools' models had arrived before the tool was chosen. Only the tests cover it.
+- The drafter panel with its tool changed, on screen.
+- Under OpenCode, Settings showed no effort chosen. That was there before, and was not changed.

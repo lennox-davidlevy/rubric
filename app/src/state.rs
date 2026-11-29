@@ -347,8 +347,16 @@ pub struct State {
     pub settings_drafter: crate::settings::SavedDrafter,
     /// Whether `settings_drafter` was loaded from `app.json` (sent to server on connect).
     pub has_saved_drafter: bool,
-    /// Cached model list from `rubric/drafter` for Settings.
+    /// The model list Settings shows: the chosen tool's, once known (`settings_models_loading`
+    /// until then, never another tool's).
     pub settings_models: Vec<String>,
+    /// Settings' tool changed and its models have not arrived yet.
+    pub settings_models_loading: bool,
+    /// Each tool's models, kept once loaded (by Settings or the Draft menu's drafter panel), so
+    /// going back to a tool is instant.
+    pub tool_models: HashMap<String, Vec<String>>,
+    /// `rubric/drafter` asked for a tool's models alone (Settings opening), by request id.
+    pub tool_models_reqs: HashMap<i64, String>,
     /// Cached effort list from `rubric/drafter` for Settings.
     pub settings_efforts: Vec<String>,
     /// Error from `rubric/drafter`, if any.
@@ -478,7 +486,7 @@ impl State {
             bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_url: None, page_path: None, ghost: None, asked: None, height: 0.0,
             view: None, choice: None, drafts: Vec::new(), jev_errors: Vec::new(), flash: None, now_ms: draft::now_ms(),
             pending: HashMap::new(), looked: std::cell::Cell::new(None), looked_sent: None, looked_server_ms: 0.0, sent_at: HashMap::new(), ticker: None, look, title, pane: [0.0; 4],
-            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, setting: false, insert: None, drafter: None, drafter_tool: None, focus_field: false, focus_editor: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
+            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, setting: false, insert: None, drafter: None, drafter_tool: None, focus_field: false, focus_editor: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_models_loading: false, tool_models: HashMap::new(), tool_models_reqs: HashMap::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
             view_btn_rect: [0.0; 4], toolbar_hover: None, tips: crate::tip::Tips::default(),
             current_site, site_gen: 0, sites: crate::sites::Sites::default(), cover_fallback: false, on_switch_site: None, site_failed: false, date_typed: None, jev_key_source: None, jev_key_req: None,
         };
@@ -595,6 +603,8 @@ pub fn settings_snapshot(s: &State) -> crate::settings::Snapshot {
         model: s.settings_drafter.model.clone(),
         effort: s.settings_drafter.effort.clone(),
         models: s.settings_models.clone(),
+        models_loading: s.settings_models_loading,
+        models_by_tool: s.tool_models.clone(),
         efforts: s.settings_efforts.clone(),
         drafter_error: s.settings_drafter_error.clone(),
         key_source: s.jev_key_source.clone(),
@@ -624,6 +634,7 @@ pub fn open_settings(s: &mut State) {
             p["model"] = json!(m);
         }
         s.settings_drafter_req = request(s, "rubric/drafter", p).map(|id| (id, false));
+        show_tool_models(s);
     }
     ask_jev_key_source(s);
     if let Some(cb) = &s.on_open_settings {
@@ -635,6 +646,8 @@ pub fn open_settings(s: &mut State) {
 /// suggested/first model via `rubric/setDrafter` when switching tools).
 pub fn query_settings_drafter(s: &mut State, harness: String, model: Option<String>, auto_apply: bool) {
     s.settings_drafter.harness = harness.clone();
+    // Never the last tool's models under this one: its own, kept from before, or none yet.
+    show_tool_models(s);
     if auto_apply {
         s.settings_drafter.model = None;
     } else if let Some(m) = &model {
@@ -646,6 +659,30 @@ pub fn query_settings_drafter(s: &mut State, harness: String, model: Option<Stri
         p["model"] = json!(m);
     }
     s.settings_drafter_req = request(s, "rubric/drafter", p).map(|id| (id, auto_apply));
+}
+
+/// Settings' model list for its chosen tool: the models kept for it, or none while they load.
+fn show_tool_models(s: &mut State) {
+    match s.tool_models.get(&s.settings_drafter.harness) {
+        Some(m) => {
+            s.settings_models = m.clone();
+            s.settings_models_loading = false;
+        }
+        None => {
+            s.settings_models.clear();
+            s.settings_models_loading = true;
+        }
+    }
+}
+
+/// The models in a `rubric/drafter` answer, when it has no error: kept for `tool`.
+fn keep_tool_models(s: &mut State, tool: &str, v: &serde_json::Value) -> Option<Vec<String>> {
+    if v.get("error").is_some() {
+        return None;
+    }
+    let models: Vec<String> = v.get("models")?.as_array()?.iter().filter_map(|x| x.as_str().map(str::to_string)).collect();
+    s.tool_models.insert(tool.to_string(), models.clone());
+    Some(models)
 }
 
 /// Persists the chosen drafter to `app.json` and sends `rubric/setDrafter` to the server.
@@ -1558,6 +1595,30 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
                     && let Some(arr) = v.as_array()
                 {
                     s.settings_tools = crate::draft::Tool::list(&serde_json::Value::Array(arr.clone()));
+                    // Every other installed tool's models, so choosing one shows them at once.
+                    let others: Vec<String> = s.settings_tools.iter()
+                        .filter(|t| t.installed && t.name != s.settings_drafter.harness && !s.tool_models.contains_key(&t.name))
+                        .map(|t| t.name.clone())
+                        .collect();
+                    for tool in others {
+                        if let Some(id) = request(s, "rubric/drafter", json!({ "harness": tool })) {
+                            s.tool_models_reqs.insert(id, tool);
+                        }
+                    }
+                    sync_settings(s);
+                }
+                return false;
+            }
+            if let Some(tool) = s.tool_models_reqs.remove(&id) {
+                if let Ok(v) = result
+                    && let Some(models) = keep_tool_models(s, &tool, &v)
+                {
+                    if s.settings_models_loading && s.settings_drafter.harness == tool {
+                        s.settings_models = models;
+                        s.settings_models_loading = false;
+                    }
+                    // Settings keeps its own copy of every tool's models: choosing this tool
+                    // there shows them at once.
                     sync_settings(s);
                 }
                 return false;
@@ -1566,7 +1627,10 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
                 && req_id == id
             {
                 s.settings_drafter_req = None;
+                s.settings_models_loading = false;
                 if let Ok(v) = result {
+                    let asked = s.settings_drafter.harness.clone();
+                    keep_tool_models(s, &asked, &v);
                     let list = |k: &str| {
                         v.get(k)
                             .and_then(serde_json::Value::as_array)

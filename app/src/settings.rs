@@ -663,6 +663,10 @@ pub struct Snapshot {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub models: Vec<String>,
+    /// The chosen tool's models have not arrived yet.
+    pub models_loading: bool,
+    /// Each tool's models, kept once loaded.
+    pub models_by_tool: std::collections::HashMap<String, Vec<String>>,
     pub efforts: Vec<String>,
     pub drafter_error: Option<String>,
     /// Where the server's Jev key comes from, when it answered (`environment`, `file`, `none`).
@@ -699,6 +703,10 @@ pub struct SettingsState {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub models: Vec<String>,
+    /// The chosen tool's models have not arrived yet: one quiet `Loading` row.
+    pub models_loading: bool,
+    /// Each tool's models, kept once loaded, so choosing a tool again shows them at once.
+    pub models_by_tool: std::collections::HashMap<String, Vec<String>>,
     pub efforts: Vec<String>,
     pub drafter_error: Option<String>,
     pub close_hover: bool,
@@ -743,6 +751,8 @@ impl Default for SettingsState {
             model: app_cfg.drafter.as_ref().and_then(|d| d.model.clone()),
             effort: app_cfg.drafter.as_ref().and_then(|d| d.effort.clone()),
             models: Vec::new(),
+            models_loading: false,
+            models_by_tool: std::collections::HashMap::new(),
             efforts: vec!["low".into(), "medium".into(), "high".into()],
             drafter_error: None,
             close_hover: false,
@@ -787,6 +797,8 @@ impl SettingsState {
             model: app_cfg.drafter.as_ref().and_then(|d| d.model.clone()),
             effort: app_cfg.drafter.as_ref().and_then(|d| d.effort.clone()),
             models: Vec::new(),
+            models_loading: false,
+            models_by_tool: std::collections::HashMap::new(),
             efforts: vec!["low".into(), "medium".into(), "high".into()],
             drafter_error: None,
             close_hover: false,
@@ -818,6 +830,8 @@ impl SettingsState {
         self.model = snap.model;
         self.effort = snap.effort;
         self.models = snap.models;
+        self.models_loading = snap.models_loading;
+        self.models_by_tool = snap.models_by_tool;
         if !snap.efforts.is_empty() {
             self.efforts = snap.efforts;
         }
@@ -900,6 +914,19 @@ pub fn pick_tool(s: &mut SettingsState, harness: &str, tx: &mut Tx) {
     s.harness = harness.to_string();
     s.model = None;
     s.drafter_error = None;
+    // At once, before the main window hears: this tool's models if kept, else none, loading.
+    // The last tool's are never shown under this one.
+    s.model_hover = None;
+    match s.models_by_tool.get(harness) {
+        Some(m) => {
+            s.models = m.clone();
+            s.models_loading = false;
+        }
+        None => {
+            s.models.clear();
+            s.models_loading = true;
+        }
+    }
     if let Some(cb) = &s.on_drafter_query {
         cb(harness.to_string(), None, true);
     }
@@ -1257,6 +1284,8 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
     if s.models.is_empty() {
         let msg = if !s.has_server {
             "No site open".to_string()
+        } else if s.models_loading {
+            "Loading".to_string()
         } else if let Some(err) = &s.drafter_error {
             err.clone()
         } else {

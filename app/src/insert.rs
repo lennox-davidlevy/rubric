@@ -128,7 +128,7 @@ pub fn words_menu(s: &mut State, asked: Asked) {
     s.insert = Some(Insert { line: asked.line, text: asked.text.clone(), wanted: Some(words.clone()), ..Insert::default() });
     // The line's drafts, for the drafter's chip.
     let view = View { words: words.clone(), drafter: s.drafter.clone(), drafter_tool: s.drafter_tool.clone(), ..View::default() };
-    s.view = Some(Open { view, asked: Asked { what: What::Look, ..asked.clone() }, take_before: None, tools: None, offer: None, part: None });
+    s.view = Some(Open { view, asked: Asked { what: What::Look, ..asked.clone() }, take_before: None, tools: None, offer: None, offer_for: None, part: None });
     let p = json!({ "uri": s.uri, "words": words });
     draft::send(s, "rubric/parts", What::Parts, asked.line, words, p);
 }

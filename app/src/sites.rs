@@ -992,6 +992,8 @@ pub fn switch_to_site(s: &mut State, target_site: PathBuf, tx: &mut Tx) -> bool 
     s.settings_harnesses_req = None;
     s.settings_drafter_req = None;
     s.settings_set_drafter_req = None;
+    s.tool_models_reqs.clear();
+    s.settings_models_loading = false;
     s.jev_key_req = None;
     s.jev_key_source = None;
     s.post = crate::post::Post::Raw;
