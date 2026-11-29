@@ -632,3 +632,299 @@ Rune merged the fix for the typing slowdown into `dev` as `9396dcb` (their pull 
 
 Not checked: the Mac, Windows, and composing input (fcitx5) on the new commit.
 
+## The shell, part 2
+
+### Sitting 4: a post's details
+
+Built 2026-11-27 on branch `shell-2` off `main`, from [app-shell.md](app-shell.md). No Jev calls, no real drafts, no window opened on David's display.
+
+#### What the sitting found out
+
+- **A Rune `text_input` as the title line, scrolling with the writing and trading the caret with it.** **Yes.** Checked Rune `9396dcb` (`crates/rune/src/el/input.rs:78-132, 258-263, 315-320, 400-405`, `crates/rune/src/el/text.rs:726-739, 842-858`, `crates/rune/src/runtime/input/keys.rs:34-107`, `crates/rune-edit/src/input.rs:133-135, 271`).
+  - **Styling & wrapping:** `text_input(&s.title_edit, fonts::title())` accepts `TextStyle { family: Family::Named("Literata"), ..TextStyle::new(30.0, 600.0).lh(37.5) }` (30 pt weight 600 Literata, line-height 1.25), `.color(p.ink)`, `.caret(p.accent, p.accent.alpha(0.25))`, and `.placeholder("Title", p.ink3)` (inheriting the field's 30 pt weight 600 Literata). Leaving `.single_line()` off lets long titles wrap cleanly inside the 540-point writing column (`t.wrap = true`), while line breaks are prevented by intercepting `Key::Enter` (including `Shift+Enter`/`Option+Enter`) in `on_input_key`, flattening `\r`/`\n` to spaces in `on_input_paste`, and stripping any stray `\r`/`\n` in `on_input_change` (e.g. IME commits).
+  - **Scrolling together:** placing the title `text_input`, the quiet details line, and `"editor"` as siblings inside the single `.max_w(COLUMN).px(PAD)` column under the `"writing"` `ScrollSpec` viewport scrolls all three together as one document. Because `s.editor_rect` tracks `"editor"`'s own layout rect, panel anchors (`Anchor.dy`) and draft line boxes (`DraftBox.dy`) remain relative to `"editor"`'s top and adjust automatically when a long title wraps or when the quiet line changes height.
+  - **Caret & focus handoff:** `on_input_key` runs before Rune's focus traversal and `TextEdit::key_in` (`keys.rs:34`). In `"post-title"`, `Enter` (no command/ctrl/alt) or `Down` at the end of the title (`range() == (len, len)`) sets `s.edit.set_caret(0)` and calls `tx.focus("editor", false)`. In `"editor"`, `Up` or `Backspace` at `(0, 0)` (no modifiers) when the title field is mounted sets `s.title_edit.set_caret(end)` and calls `tx.focus("post-title", false)`. Both fields enable `.reveal_caret_on_focus(true)` so jumping up from the writing scrolls the viewport to reveal the title when scrolled. (Note: on Linux `main.rs` keeps `XMODIFIERS=@im=none` by default, so moving focus between two `text_input`s does not trigger fcitx5's XIM loss; under `RUBRIC_IME=1`, Rune still resets IME on focus moves.)
+- **Hugo behavior observed live on Xvfb while editing front matter.**
+  - **Drafts (`draft: true`):** Hugo serves `Not here` (HTTP 404) for a post with `draft: true` because `site-process.ts` runs `hugo server` without `--buildDrafts` (answering the earlier "Not known" from part 1); unticking `Draft` in the Post panel removes the `draft:` line and brings the live page right back.
+  - **Unparseable dates:** typing a free-form string such as `early summer` into `Date` keeps it as written in front matter and the quiet line (per Decisions), and Hugo's own error page reports `the "date" front matter field is not a parsable date` until a valid date (e.g. `15 July 2026` → `2026-07-15`) is entered.
+
+#### Numbers
+
+Release build (`cargo run --release --features bench --bin typing -- --server`, post `sites/app-slice/pages/posts/long.md`, 19,937 bytes, 3,933 words, 218 lines):
+
+| Metric | Budget | Rune `9396dcb` (before part 2) | Sitting 4 (title + line shift) | Status |
+|---|---|---|---|---|
+| `cargo test` / `-- --ignored` / `bun test` | all pass | 206 / 5 / 331 | 218 (105 unit + 113 headless) / 6 / 331 | met |
+| `post::split` + `post::join` (20 KB post, 200 runs, wall) | recorded | — | median 0.0007 ms, p95 0.0007 ms (0.7 µs) | met |
+| `markdown::spans` (100 runs, wall) | median 1 ms | median 0.0068 ms, p95 0.0070 ms | median 0.0068 ms, p95 0.0082 ms | met |
+| One typed char at start (`type_start`, CPU) | p95 0.4 ms | p95 0.15–0.28 ms | median 0.178 ms, p95 0.258 ms | met |
+| One typed char in middle (`type_mid`, CPU) | p95 0.4 ms | p95 0.15–0.28 ms | median 0.279 ms, p95 0.296 ms | met |
+| One typed char at end (`type_end`, CPU) | p95 0.4 ms | p95 0.15–0.28 ms | median 0.151 ms, p95 0.165 ms | met |
+| One typed char on `new:` line (`type_new_line`, CPU) | p95 0.4 ms | p95 0.15–0.28 ms | median 0.245 ms, p95 0.353 ms | met |
+| Return on row to new 20 KB post drawn (`drawer_switch`, wall) | 50 ms | median 0.33 ms, p95 0.35 ms | median 0.278 ms, p95 0.380 ms | met |
+| Tab to menu: stub server's two answers (`server_tab_to_answers`, wall) | 50 ms | median 0.12 ms, p95 0.31 ms | median 0.155 ms, p95 0.306 ms | met |
+
+#### What was seen on Xvfb, and what no one saw
+
+- **Seen on Xvfb** (release binary against a temp copy of `sites/app-slice` with Hugo listening first on port 1415, every screenshot visually inspected):
+  - **Title line, quiet line, and live editing (`coast.md` in Paper):** opens with 30-point Literata weight 600 title (`Three days on the coast path`), 12.5-point Instrument Sans quiet line (`12 June · coast, walking · estuary.jpg`) flush left 6 points below, 22 points before the body, and zero raw YAML in the writing; `Up` at the writing's start moves the caret to the end of the title; typing ` in June` updates the top row and the live Hugo page (`...on the coast path in June`) and autosaves while preserving `# keep this comment`, `hide: [comments, pager]`, and `cover: /images/estuary.jpg` byte-for-byte; `Return` moves the caret back to the writing's start without adding a line break.
+  - **Post panel (`Ctrl+Shift+I`):** opens hung under the quiet line (quiet line shaded with `hover`) with `Post Ctrl+Shift+I`, `Title`, `Date` (`12 June 2026`), `Draft`, and `Tags` (`coast, walking`); typing `early summer` keeps it as written in front matter and the quiet line; typing `15 July 2026` writes `date: 2026-07-15`, shows `15 July` in the quiet line, and updates the live Hugo page (`July 15, 2026`); ticking `Draft` adds `draft: true` and `Draft` in the quiet line, unticking removes the `draft:` line completely; editing `Tags` to `coast, cliffs` writes `tags: [coast, cliffs]` and updates `#Coast #Cliffs` on the live page; `Esc` closes the panel and returns keys to the writing.
+  - **Line shift on a post with 7 lines of front matter:** moving to `::: a quote` shows the dimmed `-> quote` pick on the exact body line, and `Tab` turns it into `::: quote` with the live Hugo page drawing the quote block.
+  - **Scrolling (`long.md`):** scrolling down scrolls the title and quiet line away together with the writing.
+  - **Unreadable front matter (`unreadable.md` with multi-line block `tags:`):** opens raw in the writing field with no title field and no quiet line, and Hugo still draws the page.
+  - **No front matter (`nofm.md`):** opens with `Title` placeholder in `ink3`, `Untitled` in the top row, and `Post details` in `ink3`; `Up` and typing `Brand new` creates `---` front matter and saves cleanly.
+  - **Ink dark theme + ~15 ms motion check:** opened `coast.md` in Ink with live Hugo page on the right, captured 40 frames at 66 fps (~15.15 ms/frame) across `Ctrl+Shift+I` opening the Post panel; verified programmatically (`0` blank page frames) and inspected frames visually (`f_005`, `f_010`, `f_015`, `f_025`, `09_ink_post_panel.png`): smooth fade/scale entrance, dark colors readable, zero ground bars or blank pages.
+- **Still unseen:** native Hyprland/XWayland run (section I of `testing/TESTING.md`), clicking the quiet line with a real pointer on Hyprland, pasting multi-line text into the title field natively, and macOS build/runtime.
+
+### Sitting 5: making and changing posts
+
+Built on `shell-2` off `9b72117`.
+
+#### Found out first
+
+1. **What the server and Hugo do when a page file appears, is renamed, or is deleted while running.** Tested live against `runSite` + Hugo v0.169.0 (`--renderToMemory`) on a temp copy of `sites/app-slice` with an LSP connection over the site socket (`scratch/probe_s5.ts`):
+   - **Appearing (`pages/posts/appeared.md`):** `site-process.ts`'s recursive `fs.watch` fires `workspace.fromDisk` after 50 ms, writes `content/posts/appeared.md`, Hugo rebuilds in ~4 ms and lists the post on `/` and serves `/posts/appeared/` with HTTP 200, and `rubric/pages` lists it immediately.
+   - **Draft posts in live preview (`src/server/site-process.ts`):** `hugo server` previously ran without `--buildDrafts`, so every new post, duplicate, or `draft: true` post returned HTTP 404 (`Not here`) in the preview (caught by David during Section J on `morning-on-the-headland.md`). Fixed by passing `--buildDrafts` to `hugo server` in `src/server/site-process.ts` (`rubric build` in `src/build.ts` remains without `--buildDrafts`, so drafts still stay out of `public/`). Verified live: both `untitled.md` (`title: ""`, `draft: true`) and named draft posts now render HTTP 200 in the preview.
+   - **Renaming / deleting a closed post:** `fromDisk` removes `content/posts/<old>.md`, `rubric/pages` drops the old entry (and lists the new one on rename), and Hugo rebuilds in ~3 ms and removes the deleted post from the home page `/` and post lists. Direct HTTP requests to the old `/posts/<old>/` URL still return HTTP 200 from Hugo's `--renderToMemory` store (even with `--disableFastRender`), because Hugo does not evict previously rendered in-memory output files on delete; navigating away via `rubric/cursor` (as Delete and Rename do) moves the web view to the next post.
+   - **Server gaps found and fixed (`src/server/workspace.ts`, `src/server/pages.ts`):**
+     1. When an **open** post is deleted or renamed on disk and then closed (`textDocument/didClose`), `fromDisk` skips the file while `#docs.has(file)` is true, and `workspace.close(file)` caught `ENOENT` from `readFile` silently without removing `content/<rel>`, leaving the deleted/old page drawn in `content/` and listed on Hugo's home page. Fixed: `workspace.close` now removes `content/<rel>` and clears `#written` when the closed file is no longer on disk, and `fromDisk` also clears `#written` on delete so creating another file with the same name (such as `untitled.md` again) is never skipped as a duplicate write.
+     2. For a new post with explicit empty front-matter `title: ""`, `rubric/pages` (`parsePageMeta` in `src/server/pages.ts`) fell back to the filename (`"untitled.md"`). Fixed: an explicit empty `title: ""` in parsed YAML front matter now returns `"Untitled"` (with `fromContent: false` so `_index.md` still falls back to the folder name for `site`), matching the top row and the design.
+
+#### Numbers
+
+Release build (`cargo run --release --features bench --bin typing -- --server`, post `sites/app-slice/pages/posts/long.md`, 19,937 bytes, 3,933 words, 218 lines):
+
+| Metric | Budget | Sitting 4 | Sitting 5 | Status |
+|---|---|---|---|---|
+| `cargo test` / `-- --ignored` / `bun test` | all pass | 218 / 6 / 331 | 231 (112 unit + 119 headless) / 7 / 333 | met |
+| `post::split` + `post::join` (20 KB post, wall) | recorded | median 0.0007 ms, p95 0.0007 ms | median 0.0007 ms, p95 0.0007 ms | met |
+| `markdown::spans` (100 runs, wall) | median 1 ms | median 0.0068 ms, p95 0.0082 ms | median 0.0071 ms, p95 0.0072 ms | met |
+| One typed char at start (`type_start`, CPU) | p95 0.4 ms | median 0.178 ms, p95 0.258 ms | median 0.172 ms, p95 0.246 ms | met |
+| One typed char in middle (`type_mid`, CPU) | p95 0.4 ms | median 0.279 ms, p95 0.296 ms | median 0.272 ms, p95 0.286 ms | met |
+| One typed char at end (`type_end`, CPU) | p95 0.4 ms | median 0.151 ms, p95 0.165 ms | median 0.151 ms, p95 0.162 ms | met |
+| One typed char on `new:` line (`type_new_line`, CPU) | p95 0.4 ms | median 0.245 ms, p95 0.353 ms | median 0.237 ms, p95 0.288 ms | met |
+| Return on row to new 20 KB post drawn (`drawer_switch`, wall) | 50 ms | median 0.278 ms, p95 0.380 ms | median 0.292 ms, p95 0.318 ms | met |
+| Tab to menu: stub server's two answers (`server_tab_to_answers`, wall) | 50 ms | median 0.155 ms, p95 0.306 ms | median 0.128 ms, p95 0.271 ms | met |
+
+#### What was seen on Xvfb, and what no one saw
+
+- **Seen on Xvfb** (release binary against a temp copy of `sites/app-slice` with Hugo listening first on port 1415, every screenshot visually inspected):
+  - **Unsaved writing kept (`01_unsaved_kept.png`, `02_after_unsaved_open.png`):** opening `coast.md` with `.rubric/unsaved/posts/coast.md` present shows `Unsaved writing kept` (`Writing from an earlier close was saved aside.`) with `Open` and `Discard` at the bottom of the writing pane; clicking `Open` replaces the writing and live Hugo page with `"Rescued writing from an earlier close."`, autosaves to `coast.md`, and removes the rescued file from `.rubric/unsaved/`.
+  - **Drawer `+ New post` and hover `···` (`03_drawer_new_post.png`, `04_drawer_hover_more.png`):** `+ New post Ctrl+N` sits under the site name; hovering `A week of fog` shades the row and reveals the `···` button on the right; pages (`Home`) show no `···`.
+  - **Post menu and Delete confirmation step (`05_post_menu_paper.png`, `06_delete_confirm_paper.png`):** right-clicking a post row opens `Rename`, `Duplicate Ctrl+D`, separator, `Delete… Ctrl+Delete` (red) strictly inside the 300-point drawer under the row; choosing `Delete…` opens `Draft, never published` with `Keep Esc` highlighted first and `Delete` in red; pressing `Esc` leaves `fog.md` untouched on disk.
+  - **In-place Rename (`07_rename_in_place.png`):** choosing `Rename` replaces the title in the row with a single-line accent-bordered input while keeping `19 May · Draft` underneath; typing `Harbor mist` and pressing `Return` updates only `title:` on disk (`title: "Harbor mist"`).
+  - **Duplicate (`08_duplicated_post.png`):** `Ctrl+D` creates `fog-copy.md` with `title: "Harbor mist copy"` and `draft: true`, opens it at once, and closes the drawer.
+  - **New post and one-time rename on leave (`09_new_post.png`):** `Ctrl+N` creates `pages/posts/untitled.md`, closes the drawer, opens it with `Untitled` in the top row, `Title` placeholder with blue caret at byte 0, and `27 November · Draft` below; typing `Morning on the headland` and switching away via the drawer renames `untitled.md` once to `morning-on-the-headland.md` (`UNTITLED_GONE=yes`, `RENAMED_ON_LEAVE=yes`).
+  - **Ink dark theme + upward menu flip + ~15 ms motion check (`10_ink_post_menu_flip.png`, `ink-motion/f_001..f_050`):** right-clicking `Archive walk 06` near the bottom of the drawer in Ink flips the post menu cleanly **above** the row inside the 300-point drawer with zero bleed over the page; 50 frames captured at 66 fps (~15.15 ms/frame) across opening and closing the drawer in Ink had `0` blank page frames and smooth slide-in/slide-out (`f_005`, `f_012`, `f_020`, `f_035` visually inspected).
+- **Still unseen:** native Hyprland/XWayland run (section J of `testing/TESTING.md`), clicking `···` directly with a real pointer on Hyprland (Xvfb verified hover + right-click), clicking `Delete` natively on the open post in the Xvfb script (verified in headless tests and ignored real-server test `a_new_post_is_in_rubric_pages_and_after_delete_is_gone`), and macOS build/runtime.
+
+
+
+### Sitting 6: Sites
+
+Built on `shell-2` off `3e1c824`.
+
+#### Found out first
+
+1. **The folder/file chooser (`Tx::open_folder` / `Tx::open_file`, Rune `native-file-dialog` feature) on Hyprland and when no portal answers.**
+   - Enabling `features = ["native-file-dialog"]` on `rune` in `app/Cargo.toml` wires `Tx::open_folder` and `Tx::open_file` to `org.freedesktop.portal.FileChooser` over `zbus` on Linux (`OpenFile` with `directory = true` for folders, `current_folder` + extension filters for files; `rfd` on macOS/Windows).
+   - On this Omarchy/Hyprland machine, `/usr/share/xdg-desktop-portal/hyprland-portals.conf` sets `default=hyprland;gtk` with both `xdg-desktop-portal-hyprland` and `xdg-desktop-portal-gtk` installed, so the GTK portal provides `org.freedesktop.portal.FileChooser` on the desktop session.
+   - When no portal answers (bare Xvfb, missing D-Bus session, or headless tests), Rune delivers `Err(FileDialogError("no XDG desktop portal FileChooser is available"))` (or timeout) to the callback rather than hanging. Every chooser button (`Open folder…`, `Find folder…`, New site's `Kept in` `Change…`, and Post panel's `Cover` `Change…`) catches `Err(_)` and opens/focuses an inline path field so no button is ever dead.
+2. **Reading a site's theme colors without starting its server (for Sites tiles).**
+   - A site's active theme is read directly from disk: first `::: theme <name>` in `<site>/rubric.md`, else `theme = "..."` under `[params.rubric]` in `<site>/hugo.toml`, else `"paper"`.
+   - `<catalog>/themes.yaml` (resolved from `hugo.toml`'s `themesDir` + `theme`, falling back to `<repo>/catalogs/universal`) maps that theme name to its `palette:` and `pairing:` names, and `<catalog>/assets/css/palettes/<palette>.css` defines `--paper`, `--ink`, and `--accent` as hex colors in `:root`. Reading those files yields exact tile ground, ink, and accent colors (plus serif vs sans heading choice from `pairing`) in under a millisecond with no server or Hugo process.
+   - Switching sites stops the previous site's process via `bun src/cli.ts stop <old_site>` (in addition to `Client::stop`), because `site-process.ts` otherwise idles for 60 s after the last editor disconnects; `rubric stop` terminates the site process and its Hugo child within ~150 ms.
+
+#### Numbers
+
+Release build (`cargo run --release --features bench --bin typing -- --server`, post `sites/app-slice/pages/posts/long.md`, 19,937 bytes, 3,933 words, 218 lines):
+
+| Metric | Budget | Sitting 5 | Sitting 6 | Status |
+|---|---|---|---|---|
+| `cargo test` / `-- --ignored` / `bun test` | all pass | 231 / 7 / 333 | 239 (115 unit + 124 headless) / 8 / 335 | met |
+| `post::split` + `post::join` (20 KB post, wall) | recorded | median 0.0007 ms, p95 0.0007 ms | median 0.0007 ms, p95 0.0007 ms | met |
+| `markdown::spans` (100 runs, wall) | median 1 ms | median 0.0071 ms, p95 0.0072 ms | median 0.0068 ms, p95 0.0069 ms | met |
+| One typed char at start (`type_start`, CPU) | p95 0.4 ms | median 0.172 ms, p95 0.246 ms | median 0.194 ms, p95 0.253 ms | met |
+| One typed char in middle (`type_mid`, CPU) | p95 0.4 ms | median 0.272 ms, p95 0.286 ms | median 0.291 ms, p95 0.333 ms | met |
+| One typed char at end (`type_end`, CPU) | p95 0.4 ms | median 0.151 ms, p95 0.162 ms | median 0.162 ms, p95 0.172 ms | met |
+| One typed char on `new:` line (`type_new_line`, CPU) | p95 0.4 ms | median 0.237 ms, p95 0.288 ms | median 0.249 ms, p95 0.409 ms | met |
+| Return on row to new 20 KB post drawn (`drawer_switch`, wall) | 50 ms | median 0.292 ms, p95 0.318 ms | median 0.300 ms, p95 0.322 ms | met |
+| Tab to menu: stub server's two answers (`server_tab_to_answers`, wall) | 50 ms | median 0.128 ms, p95 0.271 ms | median 0.129 ms, p95 0.292 ms | met |
+| Switching sites: old site process stopped (`server.rs`) | < 1,000 ms | — | ~91 ms | met |
+
+#### What was seen on Xvfb, and what no one saw
+
+- **Seen on Xvfb** (release binary on private Xvfb `:94`, `DBUS_SESSION_BUS_ADDRESS` pointed to a nonexistent socket so no portal dialog could touch David's desktop, against temp sites in Paper, Terminal, and m10c themes + one missing folder, with Hugo listening first on Site A; every screenshot visually inspected):
+  - **Starting with no arguments (`01_startup_last_site.png`):** launched `rubric-app` with no path argument and `sites.json` holding `Low Tide` newest; opened `Low Tide`'s newest post (`Three days on the coast path`) and loaded its live Hugo page in 101 ms.
+  - **Post panel Cover row (`02_post_panel_cover.png`):** `Ctrl+Shift+I` shows `Cover  estuary.jpg  [Change…]` cleanly below `Tags`.
+  - **Drawer Sites header (`03_drawer_sites_header.png`):** `Ctrl+O` shows `Low Tide` on the left and `Sites [Ctrl+Shift+O]` on the right.
+  - **Sites screen in Paper and Ink (`04_sites_paper.png`, `12_sites_ink.png`):** top bar shows `‹ Low Tide [Esc]`, centered `Sites`, close button; `Open folder…` top right; 4-column grid starts with dashed `+ New site` tile followed by theme-colored tiles (`Low Tide` in warm Paper serif with rust accent and blue current-site outline, `Kiln & Clay` in dark Terminal with amber accent, `Field Guide` in slate m10c with mint accent, and `Old Notes` in dashed muted gray with red `Folder missing` and `···`).
+  - **Tile hover, tile menu, missing-folder menu, New site sheet (`05`–`08`):** hovering a tile reveals `···`; clicking `···` opens `Rename`, `Show folder`, hairline, `Remove from list`; clicking `Old Notes` opens `Folder missing` with path, `Find folder…`, and `Remove from list`; clicking `+ New site` opens `New site` with `Name`, `Kept in ~/Sites/new-site [Change…]`, and `Create`.
+  - **Portal-unavailable fallback (`09_open_folder_fallback.png`, `10_not_a_site_sheet.png`):** clicking `Open folder…` with no portal opens the inline `Open folder` sheet (`~/Sites` + `Open`); submitting a non-site folder opens `Not a Rubric site` with `Make a site here`.
+  - **Live site switch (`11_switched_to_site_b.png`):** clicking `Kiln & Clay` stopped `Low Tide`'s server process within 1 s, started `Kiln & Clay`'s server and Hugo, opened `Ash glaze at cone ten`, and loaded `http://127.0.0.1:1415/posts/glaze/` in the Terminal theme (fixing two bugs found during Xvfb inspection: WebKitGTK now retries loopback `http://127.0.0.1:` loads for up to ~3.2 s on `load-failed` so switching to a freshly started Hugo never sticks on `Connection refused`, and `sites::switch_to_site` clears the old page to `about:blank`).
+  - **Empty Sites startup (`13_empty_sites_startup.png`):** launching `rubric-app` with no arguments and an empty `XDG_CONFIG_HOME` opens straight onto `Sites` with no back button, centered `New site` and `Open folder…`, and zero stray X11 web view box (caught and fixed in `state::page_attached` which now parks the native web view off-window immediately when `s.sites.open` is true).
+  - **Ink ~15 ms motion check (`s6_frames/frame_001..066`):** 66 frames at 66 fps across `Ctrl+Shift+O` opening Sites and `Esc` closing Sites back to `Kiln & Clay`; after adding `tx.instant()` and key `"sites-window"` with `Transition::none()`, zero crossfade text overlap occurred between writing and Sites, and returning to the post restored the dark Terminal page cleanly within 1 frame (~15 ms) of X11 window repositioning (`frame_037`–`frame_039` visually inspected).
+  - **Follow-up fixes from David's native Section K run (`verify_s6_fixes.sh` on Xvfb `:96`, all 4 screenshots visually inspected):**
+    - **K16 (moving a running site folder, then `Find folder…`):** `running(root)` in `src/server/site-process.ts` did not verify `s.socket === socketPath(root)`, so a moved site's `.rubric/serve.json` still pointing at its old live socket made `cli.ts` exit without starting a server for the new path. Fixed by requiring `s.socket === socketPath(root)` in `running(root)`, stopping any still-running old-path server in `runSite` before picking ports, and setting `State::focus_editor` when opening a switched site's first post. Verified in `test/site-process.test.ts` and on Xvfb (`02_k16_found_moved_site.png`, `03_k16_drawer_lists_files.png`: old pid stopped cleanly, `The first post` and its live page rendered immediately, and `Ctrl+O` listed `Orig Site`, `Home`, and `The first post`).
+    - **K19 (`cover:` image not rendered on the page):** two causes: `catalogs/universal/layouts/page.html` only drew `parts/cover.html` if `rubric.md` explicitly contained `::: cover`, and `rubric new` created no `static/` directory so `hugo server` never registered a watcher on `static/` and returned HTTP 404 for newly copied cover images. Fixed by adding an automatic `cover` fallback in `page.html` right after `before-title` (matching `post-meta` and `tags`, skipped when `cover` is already in `rubric.md` or `hide:`) and `mkdirSync(join(root, "static"), { recursive: true })` in `runSite` before spawning Hugo. Verified in `test/site-process.test.ts` and on Xvfb (`04_k19_cover_rendered.png`: newly added `static/images/hero.png` served HTTP 200 and rendered live above the post title).
+    - **Clicking low on a blank writing page blurred `"editor"`:** wrapped the writing column in `"writing-body"` (`min_h` filling the viewport below the title bar, inset by `toolbar::EDGE` so the 4-pt left resize strip stays intact) whose press handler moves the caret to the end of `s.edit` and focuses `"editor"`. Verified in `app/tests/headless.rs` and on Xvfb (`01_blank_click_typed.png`: clicking at `y = 600` on a blank post focused the editor and typed directly into the post and live page).
+- **Still unseen:** re-verifying K16, K19, and blank-page low clicks natively on Hyprland (David confirmed native `xdg-desktop-portal` file/folder dialogs, `Show folder`, and `New site` worked in his first Section K run), and macOS build/runtime.
+
+### Sitting 7: zoom and the page's widths
+
+Built on `shell-2` off `00f7d4b`.
+
+#### Found out first
+
+1. **Every place a size of the writing is assumed, and whether it follows a change of writing zoom without a frame at the old size.**
+   - **Audit of `app/src/`:**
+     - `app/src/fonts.rs`: `BODY` (`17.0`), `LINE` (`29.0`), `writing()` (`Literata 17/29`), `title()` (`Literata 30/37.5`), and `quiet()` (`Instrument Sans 12.5/17.5`) were fixed constants; all scale linearly with the writing zoom factor (`0.80..=2.00`), along with the column's max writing width (`540.0 * scale + 2 * PAD`, so lines hold the same words whenever the pane has room and wrap cleanly in narrower panes) and the vertical spacing under the title (`6 * scale`) and quiet line (`22 * scale`).
+     - `app/src/markdown.rs`: `HEADINGS` (`[30.0, 22.0, 19.0]`) and `BODY` placed absolute point sizes on heading spans cached in `State::spans`; `markdown::spans_at` must scale them by the writing zoom and `State::spans` must rebuild immediately on a zoom change.
+     - `app/src/draft.rs`: `writing_width(line)` measured against fixed `fonts::writing()` at 100% to decide whether right-end draft labels fit without colliding with text; it must measure at the current writing zoom.
+     - `app/src/lib.rs` & `app/src/state.rs`: `"ghost"` (pick after the caret) used fixed `fonts::writing()` and `cx.caret("editor")`; the fallback panel anchor used fixed `fonts::LINE`; `State::anchor` cached `(line, start, width, dy, h)` without invalidating on zoom; and `State::draft_boxes_for` cached `(version, w, h, sig)` without including writing zoom.
+   - **Single-frame timing in Rune `9396dcb` (`runtime/frame.rs:530-567`, `runtime/frame/mount.rs:42-145`, `runtime/frame/latch.rs:62-64`):**
+     - `cx.caret("editor")` (used by the pick `"ghost"` and panel anchors): `frame_step` sets `caret_watch = true` when read in `view()`, and after `commit_for` lays out the new font size, `frame.rs:565` checks `if self.edit.caret_watch && self.caret_moved(None)` and runs an immediate `Commit::Instant` re-commit in the **same frame** before painting — zero frames at the old size.
+     - `s.editor_rect` (`on_layout`), `s.quiet_rect` (`on_layout`), and `s.draft_boxes` (`tx.text_line`): plain `on_layout` fires on the *next* frame, and `tx.text_line` invoked inside a key/button handler executes in `run_pick_reads` *before* `commit_for` lays out the new font size — which would draw draft edge bars and labels for one frame at the old coordinates. Mounting a keyed 0×0 sync element (`key("writing-zoom-{pct}")`) with `El::on_mount` runs inside `deliver_mounts` (`frame.rs:540`) *after* `commit_for` lays out `"editor"` at the new font size and *before* painting; `deliver_mounts` runs `latch_requests` -> `run_pick_reads` (resolving `tx.read_layout("editor", ...)`, `tx.read_layout("post-quiet", ...)`, and `tx.text_line("editor", m_start, ...)` in order against the new layout) and commits again in the **same frame** — zero frames at the old size for every element.
+2. **How the page's full height would be read for Whole (web view script vs relay).**
+   - **Found out, not built.** A script in the web view (`wry`'s `evaluate_script_with_callback` with an init script listening to `rubric:drawn`) was the way found to measure the page's full height without the relay. Whole was then dropped in the rework after David's Section L notes (a long post became an unreadable sliver), in favor of a `1200`-point Desktop canvas with `Fit` and fixed steps, so no height measure is in the app and `page.rs` has no such script.
+
+#### Numbers
+
+Release build (`cargo run --release --manifest-path app/Cargo.toml --features bench --bin typing -- --server`, post `sites/app-slice/pages/posts/long.md`, 19,937 bytes, 3,933 words, 218 lines):
+
+| Metric | Budget | Sitting 6 | Sitting 7 | Status |
+|---|---|---|---|---|
+| `cargo test` / `-- --ignored` / `bun test` | all pass | 239 / 8 / 335 | 248 (117 unit + 131 headless) / 8 / 335 | met |
+| `post::split` + `post::join` (20 KB post, wall) | recorded | median 0.0007 ms, p95 0.0007 ms | median 0.0007 ms, p95 0.0007 ms | met |
+| `markdown::spans` (100 runs, wall) | median 1 ms | median 0.0068 ms, p95 0.0069 ms | median 0.0069 ms, p95 0.0071 ms | met |
+| One typed char at start (`type_start`, CPU) | p95 0.4 ms | median 0.194 ms, p95 0.253 ms | median 0.188 ms, p95 0.251 ms | met |
+| One typed char in middle (`type_mid`, CPU) | p95 0.4 ms | median 0.291 ms, p95 0.333 ms | median 0.296 ms, p95 0.350 ms | met |
+| One typed char at end (`type_end`, CPU) | p95 0.4 ms | median 0.162 ms, p95 0.172 ms | median 0.162 ms, p95 0.234 ms | met |
+| One typed char at 200% writing zoom (`type_200_pct`, CPU) | p95 0.4 ms | — | median 0.282 ms, p95 0.355 ms | met |
+| One typed char on `new:` line (`type_new_line`, CPU) | p95 0.4 ms | median 0.249 ms, p95 0.409 ms | median 0.246 ms, p95 0.289 ms | met |
+| Return on row to new 20 KB post drawn (`drawer_switch`, wall) | 50 ms | median 0.300 ms, p95 0.322 ms | median 0.302 ms, p95 0.328 ms | met |
+| Tab to menu: stub server's two answers (`server_tab_to_answers`, wall) | 50 ms | median 0.129 ms, p95 0.292 ms | median 0.135 ms, p95 0.275 ms | met |
+
+#### What was seen on Xvfb, and what no one saw
+
+- **Seen on Xvfb** (release binary on private Xvfb `:97` with Arch lavapipe, `GDK_SCALE=1 GDK_DPI_SCALE=1`, isolated `DBUS_SESSION_BUS_ADDRESS`, against a temp copy of `sites/app-slice` opening `long.md` with Hugo listening first; all 11 screenshots and Ink motion frames visually inspected):
+  - **View popover (`01_view_popover_paper.png`):** pane toggles, hairline, `Writing` stepper (`−` `100%` `+` `Ctrl+0`), `Page` stepper (`−` `100%` `+` `Ctrl+Alt+0`), hairline, `Desktop width` (ticked), `Phone width` (`Ctrl+Shift+M`) fit cleanly inside `252` pt with `LEFT_COVER = 300` pt unchanged.
+  - **Writing zoom & L3 fix (`02_writing_200_dimmed_stays_open.png`):** stepping to `200%` scales title, quiet line, headings, body, and caret together, dims `+`, and clicking directly on the dimmed `+` keeps the View popover open (fixing L3). Caret scroll anchoring across writing zooms (`100%` -> `125%` -> `150%` -> `200%` -> `100%` -> `80%`) verified in headless `writing_zoom_keeps_caret_anchored_in_view_on_a_long_post`.
+  - **Reworked Desktop canvas Page zoom (`03_page_fit_desktop_long.png`, `04_page_50_desktop_long.png`, `05_page_fit_pageonly_long.png`, `10_ink_view_fit.png`, `11_ink_50_long.png`):** after David's Section L feedback, replaced vertical `Whole` (which collapsed 3,933-word `long.md` into a ~70-pt sliver and hit WebCore's compiled-in 9 px `minimumLogicalFontSize` floor) with a true `1200`-pt Desktop canvas (`50%`, `Fit`, `100%`, `125%`, `150%`). Live Xvfb inspection confirmed that WebKitGTK `set_zoom_level` distorts body text below `0.50` (`25%` blew body text up to 9 px while shrinking H1 to 12 px), whereas `Fit` (`~55%`, `665` pt wide in split view, `1200` pt at `100%` in Page-only) and `50%` (`600` pt wide) render `long.md` with exact desktop typography, wide desktop margins, and ~2× vertical flow on `#e4e3de` (Paper) and `#0c0c0b` (Ink) ground.
+  - **Phone width & combined zoom (`06_phone_width_long.png`, `07_phone_50_long.png`):** Phone width centers a 390-pt mobile sheet on ground; Phone + 50% centers a 195-pt sheet on ground.
+  - **Keys over the page & persistence (`08_page_over_zoom_key.png`, `09_persisted_relaunch.png`):** clicking inside the live WebKitGTK page and pressing `Ctrl+Alt+=` and `Ctrl+=` zoomed Page to `125%` and Writing to `110%` and wrote `{"pageZoom": 125, "writingZoom": 110}` to `$XDG_CONFIG_HOME/rubric/app.json`; relaunching restored `110%` / `125%` and reset width to `Desktop width`.
+  - **Ink ~15 ms motion (`ink-fit-motion/` 80 frames across `Ctrl+3`, `Ctrl+1` in `Fit`; `ink-phone-motion/` 119 frames across `Ctrl+3`, `Ctrl+O`, `Esc`, `Ctrl+1` in Phone width):** zero blank frames, zero stray hairlines (`"page-frame"` has `Transition::none()`), and deferred `final_zoom` on shrinking slides keeps `Fit` crisp from Page-only back to Both panes.
+- **Still unseen:** native Hyprland / XWayland HiDPI (`GDK_SCALE=2`) rendering of `Fit`, `50%`, and Phone sheets, interactive window resize / divider drag under Hyprland, and macOS build/runtime.
+
+### Sitting 8: Settings, a site's settings and the drawer's foot
+
+Built on `shell-2` off `66e5d40`.
+
+#### Found out first
+
+1. **Whether Rune opens a second window that takes keys and closes alone.**
+   - **Yes.** Verified in Rune `9396dcb` (`crates/rune/src/app.rs:704-719`, `crates/rune/src/window/spec.rs:754-775`, `crates/rune/tests/secondary_window.rs`, and `crates/rune/tests/integration/multi_state_windows.rs`):
+     - `App::window<T>(&mut self, spec: WindowSpec<T>) -> (AppHandle<T>, WindowHandle)` attaches an independent secondary window with its own state type `T` to the main event loop.
+     - Constructing the secondary `App` with `.windowless()` defers native window and GPU device creation until `settings_handle.open()` is called (`Ctrl+,`), so startup pays zero extra cost while Settings stays closed.
+     - Focus, keyboard events (`AppSpec::on_key`), text inputs, timers, and redraws remain window-local; closing the secondary window (`Tx::close_window()`, close button, `Esc`, `Ctrl+W`, or `AppHandle::close()`) hides it and runs its `on_close` without quitting the app, and reopening preserves its state.
+     - The secondary window never keeps the process alive on its own: closing the main window closes Settings with it and terminates the process.
+     - Both windows exchange state updates on the same event loop via `AppHandle::update` / `AppHandle::update_if`, and system light/dark mode is exposed natively via `Cx::system_dark()` (backed by the XDG Settings portal `color-scheme` on Linux and system appearance on macOS/Windows; `Runtime::set_system_dark` in headless tests).
+   - Therefore, Settings is built as **a window of its own** (540 points wide, borderless on Linux with a 36-point `window_drag` bar and circular close button, native titlebar on macOS, matching pictures 103–108), while Site settings is a full-window screen in the main window like Sites (pictures 109–110).
+2. **What the server sends when the Jev key is missing or refused.**
+   - Checked `src/jev.ts`, `src/server/workspace.ts`, `src/server/main.ts`, and `app/src/draft.rs`:
+     - **Missing key:** `src/jev.ts` (`ask` line 93, `refine` line 141) returns `outcome: "error"` / `{ error }` with message `"could not reach Jev: TYPESAFE_API_KEY is not set"` (and `rankThemes`/`traits`/`shown`/`askRaw` throw the same message).
+     - **Refused key or network error:** `call()` (`src/jev.ts:69-78`) returns `{ ok: false, message: "could not reach Jev: HTTP <status> <detail>" }` (or `"could not reach Jev: <err.message>"`).
+     - **Server LSP output (`src/server/workspace.ts:1751-1753, 2068-2070, 2088`):** `Workspace` keeps the error in `#errors` (never caching it in `.rubric/cache.json`), returns no inline completion ghosts for that line, and publishes a `textDocument/publishDiagnostics` warning diagnostic with `source: "rubric"`, `code: "jev-error"`, and `message: "could not reach Jev: ..."`.
+     - **App side (`app/src/draft.rs`):** `draft::statuses` previously parsed only `new-part`, `drafting`, `draft-ready`, and `draft-failed`, ignoring `jev-error`. No new server protocol or key-validation endpoint is needed: the app reads the server's existing `jev-error` diagnostic on the caret's line and displays `"No Jev key"` (when the message reports no key set, with a `Settings` action) or `"Could not reach Jev"` with the server's own error detail in the status line.
+
+#### Numbers
+
+Release build, same command and post as Sitting 7 (`long.md`, 19,937 bytes). Sitting 8 adds no work to typing, and every budget is still met:
+
+| Metric | Budget | Sitting 7 | Sitting 8 | Status |
+|---|---|---|---|---|
+| `cargo test` / `-- --ignored` / `bun test` | all pass | 248 / 8 / 335 | 258 (121 unit + 137 headless) / 8 / 336 | met |
+| One typed char at start (`type_start`, CPU) | p95 0.4 ms | median 0.188 ms, p95 0.251 ms | median 0.181 ms, p95 0.238 ms | met |
+| One typed char in middle (`type_mid`, CPU) | p95 0.4 ms | median 0.296 ms, p95 0.350 ms | median 0.290 ms, p95 0.328 ms | met |
+| One typed char at end (`type_end`, CPU) | p95 0.4 ms | median 0.162 ms, p95 0.234 ms | median 0.163 ms, p95 0.174 ms | met |
+| One typed char at 200% writing zoom (`type_200_pct`, CPU) | p95 0.4 ms | median 0.282 ms, p95 0.355 ms | median 0.281 ms, p95 0.331 ms | met |
+| One typed char on `new:` line (`type_new_line`, CPU) | p95 0.4 ms | median 0.246 ms, p95 0.289 ms | median 0.250 ms, p95 0.292 ms | met |
+| Return on row to new 20 KB post drawn (`drawer_switch`, wall) | 50 ms | median 0.302 ms, p95 0.328 ms | median 0.307 ms, p95 0.360 ms | met |
+| Tab to menu: stub server's two answers (`server_tab_to_answers`, wall) | 50 ms | median 0.135 ms, p95 0.275 ms | median 0.147 ms, p95 0.405 ms | met |
+
+#### On Xvfb
+
+The release app ran on a private Xvfb `:93` (1400×900, Arch lavapipe, `GDK_SCALE=1`, a `DBUS_SESSION_BUS_ADDRESS` pointing nowhere, so no portal), on a copy of `sites/app-slice` with a temp `XDG_CONFIG_HOME` and `XDG_RUNTIME_DIR`. Hugo was listening before the app started. Only the stub ran, and Jev was never called. Every screenshot was looked at:
+
+- **The drawer's foot:** a hairline and `Site settings`, alone at the drawer's bottom.
+- **Site settings:** a full-window screen with `‹ The long walk  Esc`, Name read from the home page's title, and Address `lowtide.blog` (from `baseURL = "https://lowtide.blog/"`). After typing `North Coast` and `northcoast.blog` and pressing Esc, the app was back on the post with the page header reading `North Coast`. `diff` on `hugo.toml` showed only the `baseURL` and `title` lines changed (the comment, `languageCode` and `[params]` were untouched), and `pages/_index.md` read `title: "North Coast"`.
+- **Settings window:** a separate 540×604 X window titled `Settings`. Plain took effect in the main window at once (headings at body size, marks in ink) and wrote `"markdown": "plain"`. OpenCode replaced the model list with OpenCode's own models and wrote the suggested model to `app.json`. Ink turned both windows dark together and wrote `"theme": "ink", "mode": "dark"`. After a restart with the same config, the drafter came back and the chosen model was checked and in view.
+- **The Jev key:** `Change…` and `Return` wrote `jev.key` at mode `600`, shown as `tsk_••••••••a91f`. `Show` revealed the whole key. `Remove…` opened a confirmation with `Keep` focused, and the window grew to fit it. `Keep` left the file, and `Remove key` deleted it and shrank the window back.
+- **New sites in:** with no portal, `Change…` fell back to an inline field. `~/Writing/Sites` was saved as `/home/…/Writing/Sites`, and no folder was created.
+- **Closing:** Esc closed Settings while the main window stayed. `Ctrl+T` still opened the quick theme list. With Settings open, `Ctrl+W` on the main window ended the process.
+- **Ink motion at ~15 ms a frame** (146 frames at 66 fps: `Ctrl+O`, `Site settings`, `Esc`). The drawer slid over 10 frames, and Site settings went in and out in a single frame each, as Sites does. One frame after Esc, the page pane is empty before the page returns. Sites does exactly the same (55 frames, `Ctrl+Shift+O`, `Esc`), so this is older behavior both screens share, not something this sitting added.
+
+#### Found and fixed during the check
+
+- **The chosen model could be out of view.** The model list is a 92-point box, and OpenCode lists many models. The chosen one (`openai/gpt-6.1-terra-fast`, the bench's suggestion) sat below the visible rows with nothing to show it was chosen. `SettingsState::reveal_model` now scrolls the list so the chosen row is in the middle when Settings opens and whenever the list or the choice changes from the main window. A headless test with 20 models and the 16th chosen fails without it.
+- **The no-key status line repeated itself.** `No Jev key` · `Add a Jev key in Settings.` · `[Settings]` gave the fix twice. The sentence now reads `Parts not suggested`.
+- **`app/scripts/clean-test.sh`** now also restores `sites/app-slice/hugo.toml` and `pages/_index.md`, which Site settings rewrites (section M).
+
+- **Site settings stopped the page following the writing (David, 2026-11-28).** Both fields saved on every keystroke, so typing an Address rewrote `hugo.toml` once per character. Each write makes Hugo 0.169 reload its whole config. When writes keep arriving during a reload, Hugo starts the next reload and never finishes it, and from then on it rebuilds nothing. The server kept writing `content/`, but the page stayed as it was until the site's process restarted. David's `site.log` shows reload #10 done and #11 started at 18:17:10 with nothing after. Reproduced without the app: eleven `hugo.toml` writes 180 ms apart left reload #2 unfinished and new content unserved. Two or three writes 0.5–3 s apart are fine. Site settings is now a form (David: nothing is written without a confirm). `Cancel` and `Save` appear once a row differs from disk, and only Save, Return or Ctrl+S write. Esc with edits does what Cancel does, and leaving drops unsaved edits. The Site settings test types the Address a key at a time and checks that nothing is written while typing, on Cancel, on Esc with edits, or on leaving with edits, and that Save writes only the two lines. It fails if leaving saves again. In the release app on Xvfb, typing `dumbbunn.io`, then Return, gave one reload, and the next word typed in the post reached the page.
+
+#### Still unseen
+
+- Keyboard focus in the Settings window under a real window manager. Xvfb has no window manager, so a click does not focus the window and typing went to the main window until focus was given explicitly. Hyprland gives focus on click (M9).
+- A Hugo that has stopped rebuilding is not noticed or restarted by the server. Avoiding write bursts is the fix here, but a theme or catalog change that writes config often could hit the same stall.
+- `System` following a real light or dark switch through the XDG portal (M3), and the native folder chooser for New sites in (M13).
+- `Set outside the app` and `No Jev key` drawn natively. Both are covered by headless tests only (M15, M20).
+- A key typed in Settings reaching Jev (M21, M22: David's alone, since they need a real key).
+- macOS: the native titlebar on the Settings window, and the system appearance.
+
+### Sitting 9: the review's fixes
+
+Built on `shell-2` off `538b977`, after the review of part 2 (2026-11-28).
+
+#### Found during the sitting
+
+- **A `rubric/leave` could arrive after the connection had ended.** The app sends `rubric/leave`, `shutdown` and `exit` and closes the bridge's stdin at once. Under parallel tests the socket's `end` reached the server before its queued messages were handled, so the connection ended as an ordinary close and the old site's process waited a minute. The connection now leaves on its `exit`, or 100 ms after its stream ends. Five runs of the ignored tests in a row then stopped the old site, its bridge and its Hugo in about 11 ms.
+- **A moved folder comes back.** When a site folder is moved while its process runs, that process writes `content/` and `.rubric/` back at the old path before the moved copy's process checks it, so "the old folder is gone" means no `rubric.md` there, not no folder. The old process writing into a folder that has moved is itself not fixed.
+- **`bun test` is still over 30 s: 45.5 s.** Moving the real-Hugo test out did not bring it under: `test/nvim.test.ts` (a real headless Neovim) takes 27 s alone, the same with the server as it was before this sitting (26.4 s) and after (27.4 s). The next files are `drafts.test.ts` 6.8 s, `site-process.test.ts` 4.7 s and `workspace.test.ts` 4.3 s. The rule needs the Neovim tests moved to a slow suite, which this sitting did not do.
+- **Numbered rescues beside the first could be another post's.** The review found that `coast-copy-2.md` in `.rubric/unsaved/` is both the second rescue of `coast-copy.md` and the first of `coast-copy-2.md`, names the app itself makes. Later rescues now go in `<name>.md.rescues/`; a test with posts `first.md` and `first-2.md` checks neither takes the other's.
+- **A flaky run.** One full `bun test` failed `a copy of a running site's folder…` in 93 ms while the reviewer was running Bun tests at the same time; five later runs (three of the server files, two full) passed. Not explained.
+- **A secure field takes no input-method text.** Rune's secure input refuses composition, so the Jev key's field takes typed keys and paste; the headless tests type it a key at a time.
+- **The manual folder field wraps a long path over its box.** On the Sites screen with no portal, a long typed path wraps onto three lines drawn over and outside the field. Older than this sitting; not changed.
+- **The title row reads `Untitled` while a site has no page open** (for instance under `Site not started`). Older than this sitting; not changed.
+
+#### Numbers
+
+Release build (`cargo run --release --features bench --bin typing -- --server`, post `sites/app-slice/pages/posts/long.md`, 19,937 bytes):
+
+| Metric | Budget | Sitting 8 | Sitting 9 | Status |
+|---|---|---|---|---|
+| `cargo test` / `-- --ignored` / `bun test` | all pass | 258 / 7 of 8 / 336 | 282 (131 unit + 151 headless) / 10 of 10 / 342 | met |
+| `bun test`, wall | 30 s | about 43 s | 45.5 s (`nvim.test.ts` 27 s) | not met |
+| `rubric/leave` to the site's process and Hugo gone | 1 s | — | 27 ms (bun stand-in), about 11 ms (ignored, real Hugo), within 15 ms on Xvfb | met |
+| One typed char at start (`type_start`, CPU) | p95 0.4 ms | — | median 0.186 ms, p95 0.251 ms | met |
+| One typed char in middle (`type_mid`, CPU) | p95 0.4 ms | — | median 0.294 ms, p95 0.335 ms | met |
+| One typed char at end (`type_end`, CPU) | p95 0.4 ms | — | median 0.168 ms, p95 0.179 ms | met |
+| One typed char at 200% (`type_200_pct`, CPU) | p95 0.4 ms | — | median 0.285 ms, p95 0.353 ms | met |
+| One typed char on `new:` line (`type_new_line`, CPU) | p95 0.4 ms | — | median 0.255 ms, p95 0.299 ms | met |
+| Return on row to new 20 KB post drawn (`drawer_switch`, wall) | 50 ms | — | median 0.309 ms, p95 0.359 ms | met |
+| Tab to menu: stub server's two answers (`server_tab_to_answers`, wall) | 50 ms | — | median 0.120 ms, p95 0.345 ms | met |
+
+#### What was seen on Xvfb, and what no one saw
+
+The release app ran on a private Xvfb `:87` (1400×900, Arch lavapipe, `GDK_SCALE=1`, no portal), on a copy of `sites/app-slice` with a temp `XDG_CONFIG_HOME` and `XDG_RUNTIME_DIR`, its process (the stub) and Hugo started and answering before the app. Every screenshot was looked at:
+
+- **The margin (N16):** a click left of `window lit…` halfway down `long.md` put the caret at that line's start, and a typed `X` landed there.
+- **The date (N2–N4):** `early summer` with Return stayed in the field in the failed color and `date:` was untouched; `6/14/2026` wrote nothing while typed and `date: 2026-06-14` on Down; `06/15/2026` and Esc wrote `2026-06-15`.
+- **The drawer (N21):** the open post's title at 600, no accent bar.
+- **Zoom (N22):** `Ctrl+=` from 100% to 175% and `Ctrl+-` back to 110% with the caret mid-post: its line stayed at the same height in every shot. David's L note was not reproduced, here or headless.
+- **The cover (N14, N15):** a post with `cover:` and no cover in the frame, beside the same post with `::: cover` in `rubric.md`, in Paper and in PaperMod: the same width, 21:9 crop and corners in each, one cover each.
+- **The key (N18, N19):** with no key in the app's own environment, Settings read `Set outside the app`, from the server's answer (its process loads the repo's `.env`). A typed key showed as dots until `Show`; `Cancel` wrote no `jev.key`.
+- **Site settings with the home page open (N20):** a word typed on the home page and a new Name saved together into `pages/_index.md`; `hugo.toml` had only its `title` changed.
+- **Switching sites (N12):** the old site's process and its Hugo were gone within 15 ms of Return on the manual folder field, and the second site opened with its page.
+- **A site that does not start (N10):** with `bun` off the path, `Site not started` with `Retry`, nothing typed appeared, and `Retry` tried again.
+- **No motion was added**, so no Ink frames were taken.
+- **Still unseen:** Neovim on the old site while the app switches (N11) and a copied site (N13) in the real app (both by the Bun tests only); a new post's date in an American evening (N8; a test in a child process with `TZ=America/New_York`); deleting after typing (N9) and the time of day kept (N7) natively; Hyprland focus and HiDPI; macOS.

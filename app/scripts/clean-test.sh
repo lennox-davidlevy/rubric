@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Puts the app slice's site back as it was before section C of testing/TESTING.md: the post
-# from git, and no kept parts, drafts or removed parts. Refuses while the app or the site's
-# process runs, since either may write there again.
+# Puts the app slice's site back as it was before section C of testing/TESTING.md: the post,
+# its home page and hugo.toml (Site settings, section M) from git, and no kept parts, drafts or
+# removed parts. Refuses while the app or the site's process runs, since either may write there again.
 #
 # Usage, from anywhere: app/scripts/clean-test.sh
 set -u
@@ -20,7 +20,7 @@ if [ -n "$pid" ]; then
   exit 1
 fi
 
-git -C "$repo" checkout -- sites/app-slice/pages/posts/long.md
+git -C "$repo" checkout -- sites/app-slice/pages/posts/long.md sites/app-slice/pages/_index.md sites/app-slice/hugo.toml
 rm -rf "$site/parts" "$site/.rubric/logs/removed"
 find "$site/.rubric/drafts" -mindepth 1 -delete 2> /dev/null
 git -C "$repo" status --short -- sites/app-slice

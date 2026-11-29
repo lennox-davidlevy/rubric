@@ -35,9 +35,14 @@ pub enum SlideCurve {
 pub struct ViewSlide {
     pub target_x: i32,
     pub target_y: i32,
+    pub target_pane_x: i32,
+    pub target_pane_w: i32,
     pub slide_size: (u32, u32),
     pub final_size: (u32, u32),
+    pub final_zoom: f64,
     pub leaving: bool,
+    pub on_ground: bool,
+    pub offset_x: i32,
     pub curve: SlideCurve,
     pub last_pos: Option<(i32, i32)>,
     /// While covering the writing pane (e.g. Ctrl+1→Ctrl+3 or Ctrl+2→Ctrl+3), keep writing laid
@@ -55,10 +60,27 @@ pub struct ViewSlide {
 
 impl ViewSlide {
     /// Whether clearing this slide at rest needs one instant view rebuild to unmount a held
-    /// writing pane, drawer, or cover column that sat underneath the closing page.
+    /// writing pane, drawer, cover column, or restore a ground sheet's hairline border.
     pub fn holds_under(&self) -> bool {
-        self.under_left.is_some() || self.hold_drawer || self.hold_cover > 0.0
+        self.under_left.is_some() || self.hold_drawer || self.hold_cover > 0.0 || self.on_ground
     }
+}
+
+/// Horizontal margin reserved around a fitted page sheet on `--ground`, in points.
+pub const SHEET_PAD: f32 = 16.0;
+/// Minimum zoom factor for WebKitGTK (below 0.50, WebCore's built-in 9 px minimum logical font
+/// size clamps body text while headings keep shrinking, distorting page proportions).
+pub const FIT_MIN: f32 = 0.50;
+
+/// Web view geometry and zoom factor derived from the page pane rectangle and current zoom/width.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PageSheet {
+    /// Web view rectangle `[x, y, w, h]` in window points.
+    pub rect: [f32; 4],
+    /// Web view zoom scale (`WebView::zoom`).
+    pub zoom: f64,
+    /// Whether the pane shows `--ground` around the web view.
+    pub on_ground: bool,
 }
 /// What the top row shows beside the post's title.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,7 +165,19 @@ pub fn pick_initial(pages: &[PageEntry]) -> Option<&PageEntry> {
 pub struct State {
     /// The Markdown file (or the site folder while `waiting_for_page` is true).
     pub path: PathBuf,
+    /// Front matter kept apart from the body (`Managed`), or `Raw` when front matter cannot be
+    /// parsed or uses a form the app does not write.
+    pub post: crate::post::Post,
+    /// The post's title line above the writing (synced with front matter `title`).
+    pub title_edit: TextEdit,
+    /// The body text (or the whole file when `post` is `Raw`).
     pub edit: TextEdit,
+    /// The quiet details line's rectangle in window points, for hanging the Post panel.
+    pub quiet_rect: [f32; 4],
+    /// Whether the pointer is hovering over the quiet details line.
+    pub quiet_hover: bool,
+    /// Line offset (front-matter lines) at which each in-flight LSP request was sent.
+    pub req_shift: HashMap<i64, u32>,
     /// LSP document version, starts at 1.
     pub version: i32,
     /// The text as last written, to know whether it is dirty.
@@ -153,6 +187,11 @@ pub struct State {
     /// Another program changed `path` on disk since the app last read or wrote it; nothing is
     /// written until reloaded (or the file on disk matches `saved` again).
     pub disk_conflict: bool,
+    /// Path in `.rubric/unsaved/` rescued on an earlier close for the open post, shown in the
+    /// status line until opened or discarded.
+    pub unsaved_kept: Option<PathBuf>,
+    /// Rescued file to remove from `.rubric/unsaved/` once the opened writing saves cleanly.
+    pub unsaved_remove_on_save: Option<PathBuf>,
     /// 0.0 = page only, 1.0 = writing only; starts 0.5.
     pub split: f32,
     /// Right edge of what is open at the left (the View popover, or the drawer in sitting 3),
@@ -211,6 +250,8 @@ pub struct State {
     pub choice: Option<(String, draft::Choice)>,
     /// Each `new:` line's status, from the server's diagnostics: line, status.
     pub drafts: Vec<(u32, draft::Status)>,
+    /// `jev-error` diagnostics from the server: `(body_line, message)`.
+    pub jev_errors: Vec<(u32, String)>,
     /// Something that just happened, said at the bottom of the writing until the time in ms.
     pub flash: Option<(draft::Said, u64)>,
     /// The time the status line counts from, in ms; set by what changes it and by the ticker.
@@ -251,6 +292,8 @@ pub struct State {
     pub drafter: Option<String>,
     /// A panel opened by an answer has a field with the focus: the keys go to it.
     pub focus_field: bool,
+    /// A site's initial post just opened from `rubric/pages`: focus `"editor"` on follow-up.
+    pub focus_editor: bool,
     /// The panel's field has the keys (it was typed on, given Return or pressed); a field row
     /// that only has the focus leaves them with the writing.
     pub field_live: bool,
@@ -266,12 +309,58 @@ pub struct State {
     pub draft_marks: Vec<crate::draft::Mark>,
     /// Each draft line's vertical box relative to `"editor"`'s top, keyed by line number.
     pub draft_boxes: HashMap<u32, DraftBox>,
-    /// `(version, editor_w_tenths, editor_h_tenths, marks_sig)` for which `draft_boxes` were asked.
-    pub draft_boxes_for: (i32, i32, i32, u64),
+    /// `(version, editor_w_tenths, editor_h_tenths, writing_zoom, marks_sig)` for which `draft_boxes` were asked.
+    pub draft_boxes_for: (i32, i32, i32, u16, u64),
+    /// Monotonic batch counter for `sync_draft_boxes` so in-flight `text_line` callbacks drop when superseded.
+    pub draft_boxes_seq: u64,
+    /// Writing zoom in percent (80..=200, default 100); persisted in `app.json`.
+    pub writing_zoom: u16,
+    /// Writing zoom percent last synchronized against `"editor"`'s laid-out rect and draft boxes.
+    pub writing_zoom_synced: u16,
+    /// Screen Y (in window points) to keep the writing caret anchored at across a writing-zoom change.
+    pub writing_zoom_anchor: Option<f32>,
+    /// Last laid-out top Y of `"writing-body"` (used to compute scroll offset when anchoring zoom).
+    pub writing_body_y: f32,
+    /// Page zoom (`Fit` or 25..=150%, default 100%); persisted in `app.json`.
+    pub page_zoom: crate::toolbar::PageZoom,
+    /// Page layout width (`Desktop` or `Phone`, always starts `Desktop`).
+    pub page_width: crate::toolbar::PageWidth,
+    /// Last laid-out rectangle `[x, y, w, h]` of the `"page"` pane in window points.
+    pub page_pane: [f32; 4],
+    /// Last zoom factor sent to the web view.
+    pub page_zoom_sent: std::cell::Cell<f64>,
     /// What to say once the server has answered a request, by its id: a label and a fact.
     pub said_on: HashMap<i64, (String, String)>,
-    /// The theme and mode drawn when the list of themes opened, to go back to.
-    pub theme_before: Option<(String, crate::theme::Mode)>,
+    /// The theme, mode, and follow-system state drawn when the list of themes opened, to go back to.
+    pub theme_before: Option<(String, crate::theme::Mode, bool)>,
+    /// Markdown styling in the writing pane (`Styled` or `Plain`), persisted in `app.json`.
+    pub markdown_mode: crate::markdown::MarkdownMode,
+    /// Last system light/dark flag observed from Rune (`Cx::system_dark()`).
+    pub system_dark: bool,
+    /// Full-window Site settings screen state (sitting 8).
+    pub site_settings: crate::settings::SiteSettings,
+    /// Cached drafting tools `(name, installed)` from `rubric/harnesses` for Settings.
+    pub settings_tools: Vec<(String, bool)>,
+    /// Active/saved drafter preference for Settings and server initialization.
+    pub settings_drafter: crate::settings::SavedDrafter,
+    /// Whether `settings_drafter` was loaded from `app.json` (sent to server on connect).
+    pub has_saved_drafter: bool,
+    /// Cached model list from `rubric/drafter` for Settings.
+    pub settings_models: Vec<String>,
+    /// Cached effort list from `rubric/drafter` for Settings.
+    pub settings_efforts: Vec<String>,
+    /// Error from `rubric/drafter`, if any.
+    pub settings_drafter_error: Option<String>,
+    /// In-flight `rubric/harnesses` request id for Settings.
+    pub settings_harnesses_req: Option<i64>,
+    /// In-flight `rubric/drafter` request id for Settings and whether to auto-apply via `setDrafter`.
+    pub settings_drafter_req: Option<(i64, bool)>,
+    /// In-flight `rubric/setDrafter` request id for Settings.
+    pub settings_set_drafter_req: Option<i64>,
+    /// Hook run when opening Settings (`Ctrl+,`).
+    pub on_open_settings: Option<Box<dyn Fn(&State)>>,
+    /// Hook run when pushing updated state (theme, drafter list) to an open Settings window.
+    pub on_sync_settings: Option<Box<dyn Fn(&State)>>,
     /// The page's process over the run: media off, restarted, stopped.
     pub page_life: crate::page::Life,
     /// Whether the page currently holds keyboard input (after a press inside it, until the next
@@ -281,6 +370,25 @@ pub struct State {
     pub view_btn_rect: [f32; 4],
     /// Which toolbar button the pointer is currently over.
     pub toolbar_hover: Option<crate::toolbar::Hover>,
+    /// Root folder of the currently open site (`None` when started with no known site on the Sites screen).
+    pub current_site: Option<PathBuf>,
+    /// Monotonically incremented whenever the app switches sites so stale server callbacks drop.
+    pub site_gen: u64,
+    /// Full-window Sites screen state (sitting 6).
+    pub sites: crate::sites::Sites,
+    /// Fallback text field in the Post panel's Cover row when no XDG portal FileChooser answers.
+    pub cover_fallback: bool,
+    /// Hook run when switching sites (and on Retry) `(old_site, new_site, site_gen)`: starts the new
+    /// site's server (real app) or records the switch (headless tests).
+    pub on_switch_site: Option<Box<dyn Fn(Option<PathBuf>, PathBuf, u64)>>,
+    /// The site's server did not start: the status line says so and offers Retry.
+    pub site_failed: bool,
+    /// Text typed in the Post panel's Date field and not yet taken: it is read on Return or on
+    /// leaving the field, never a keystroke at a time.
+    pub date_typed: Option<String>,
+    /// Where the server's Jev key comes from (`rubric/jevKey`: `environment`, `file`, `none`).
+    pub jev_key_source: Option<String>,
+    pub jev_key_req: Option<i64>,
 }
 
 /// The line a panel hangs from, taken when it opens: which line, where it starts in the text,
@@ -343,24 +451,32 @@ pub fn wake(s: &State) {
 
 impl State {
     pub fn open(path: PathBuf, text: String) -> State {
-        let mut edit = TextEdit::new(text.clone());
+        let (post, body) = crate::post::split(&text);
+        let title_str = post.details().map(|d| d.title.clone()).unwrap_or_default();
+        let mut title_edit = TextEdit::new(title_str);
+        title_edit.set_caret(title_edit.text.len());
+        let mut edit = TextEdit::new(body);
         edit.focused = true;
         edit.set_caret(0);
         let uri = file_uri(&path);
         let disk = DiskStamp::of(&path);
+        let unsaved_kept = newest_unsaved(&path);
         let look = crate::theme::Look::load(None, None, None);
-        let spans = markdown::spans(&text, &marks(&look.palette), &[]);
-        let title = title_of(&path, &text);
+        let spans = markdown::spans(&edit.text, &marks(&look.palette), &[]);
+        let title = display_title_for(&path, &post, &edit.text);
+        let current_site = site_of(&path);
         let mut s = State {
-            path, edit, version: 1, saved: text, disk, disk_conflict: false, split: 0.5, left_cover: 0.0, last_range: (0, 0), uri, spans,
+            path, post, title_edit, edit, quiet_rect: [0.0; 4], quiet_hover: false, req_shift: HashMap::new(),
+            version: 1, saved: text, disk, disk_conflict: false, unsaved_kept, unsaved_remove_on_save: None, split: 0.5, left_cover: 0.0, last_range: (0, 0), uri, spans,
             save_error: None, save_arm: false, save_due: None, shut_done: false, waiting_for_page: false, pages_req: None, site_pages: None,
             drawer: crate::drawer::Drawer::default(), switched: std::cell::Cell::new(None),
             page: None, width: 0.0,
             bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_url: None, page_path: None, ghost: None, asked: None, height: 0.0,
-            view: None, choice: None, drafts: Vec::new(), flash: None, now_ms: draft::now_ms(),
+            view: None, choice: None, drafts: Vec::new(), jev_errors: Vec::new(), flash: None, now_ms: draft::now_ms(),
             pending: HashMap::new(), looked: std::cell::Cell::new(None), looked_sent: None, looked_server_ms: 0.0, sent_at: HashMap::new(), ticker: None, look, title, pane: [0.0; 4],
-            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, setting: false, insert: None, drafter: None, focus_field: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 0), said_on: HashMap::new(), theme_before: None, page_life: crate::page::Life::default(), page_has_keys: false,
+            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, setting: false, insert: None, drafter: None, focus_field: false, focus_editor: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: vec![("claude".into(), true), ("opencode".into(), true)], settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
             view_btn_rect: [0.0; 4], toolbar_hover: None,
+            current_site, site_gen: 0, sites: crate::sites::Sites::default(), cover_fallback: false, on_switch_site: None, site_failed: false, date_typed: None, jev_key_source: None, jev_key_req: None,
         };
         s.draft_marks = draft::marks(&s);
         s
@@ -369,11 +485,223 @@ impl State {
     /// Started on a site's folder: waits for `rubric/pages` after the server connects, then opens
     /// the site's newest post or its home page.
     pub fn open_folder(site: PathBuf) -> State {
-        let mut s = State::open(site, String::new());
+        let mut s = State::open(site.clone(), String::new());
+        s.current_site = Some(site);
         s.uri.clear();
+        s.unsaved_kept = None;
         s.waiting_for_page = true;
+        // No page yet: nothing to type into, and no front matter of any post.
+        s.post = crate::post::Post::Raw;
+        s.edit.focused = false;
         s
     }
+
+    /// Started with no known valid site: opens straight onto the full-window Sites screen.
+    pub fn open_sites(list: Vec<crate::sites::SiteRecord>, config_dir: Option<PathBuf>) -> State {
+        let mut s = State::open(PathBuf::new(), String::new());
+        s.current_site = None;
+        s.uri.clear();
+        s.unsaved_kept = None;
+        s.waiting_for_page = true;
+        s.post = crate::post::Post::Raw;
+        s.edit.focused = false;
+        s.sites.open = true;
+        s.sites.config_dir = config_dir;
+        s.sites.list = list;
+        crate::sites::refresh_tiles(&mut s);
+        s
+    }
+}
+
+impl State {
+    /// Current writing zoom as a linear factor (e.g. `125` -> `1.25`).
+    pub fn writing_scale(&self) -> f32 {
+        self.writing_zoom as f32 / 100.0
+    }
+}
+
+/// Loads saved writing and page zooms from `<config>/app.json`, rebuilding Markdown spans if
+/// writing zoom differs from 100%. Width always starts at `Desktop`.
+pub fn load_saved_zooms(s: &mut State, config: Option<&std::path::Path>) {
+    let Some(dir) = config else { return };
+    let (w, p) = crate::theme::saved_zooms(dir);
+    if let Some(w) = w {
+        s.writing_zoom = w;
+        s.writing_zoom_synced = w;
+        s.spans = spans(s);
+    }
+    if let Some(p) = p {
+        s.page_zoom = p;
+    }
+    s.page_width = crate::toolbar::PageWidth::Desktop;
+}
+
+/// Loads saved app settings (`markdown`, `newSitesIn`, `drafter`) from `<config>/app.json`.
+pub fn load_saved_settings(s: &mut State, config: Option<&std::path::Path>) {
+    let Some(dir) = config else { return };
+    let cfg = crate::settings::load_app_settings(dir);
+    s.markdown_mode = cfg.markdown;
+    s.sites.default_parent = cfg.new_sites_in;
+    if let Some(d) = cfg.drafter {
+        s.settings_drafter = d;
+        s.has_saved_drafter = true;
+    }
+    s.spans = spans(s);
+}
+
+/// Applies the OS light/dark appearance when `System` app theme is active.
+pub fn apply_system_dark(s: &mut State, dark: bool) {
+    s.system_dark = dark;
+    if s.look.apply_system_dark(dark) {
+        s.spans = spans(s);
+        sync_settings(s);
+    }
+}
+
+/// Applies a theme choice from the Settings window.
+pub fn apply_theme_choice(s: &mut State, choice: crate::settings::ThemeChoice) {
+    match choice {
+        crate::settings::ThemeChoice::System => s.look.set_system(s.system_dark),
+        crate::settings::ThemeChoice::Named(name) => {
+            s.look.set_named(&name);
+        }
+    }
+    s.spans = spans(s);
+}
+
+/// Applies a Markdown display mode (`Styled` or `Plain`) from the Settings window.
+pub fn set_markdown_mode(s: &mut State, mode: crate::markdown::MarkdownMode) {
+    if s.markdown_mode == mode {
+        return;
+    }
+    s.markdown_mode = mode;
+    s.spans = spans(s);
+}
+
+/// Builds a snapshot of main-window state for the Settings window.
+pub fn settings_snapshot(s: &State) -> crate::settings::Snapshot {
+    crate::settings::Snapshot {
+        look: s.look.clone(),
+        markdown: s.markdown_mode,
+        new_sites_in: s.sites.default_parent.clone(),
+        config_dir: s.look.config.clone(),
+        has_server: s.client.is_some(),
+        tools: s.settings_tools.clone(),
+        harness: s.settings_drafter.harness.clone(),
+        model: s.settings_drafter.model.clone(),
+        effort: s.settings_drafter.effort.clone(),
+        models: s.settings_models.clone(),
+        efforts: s.settings_efforts.clone(),
+        drafter_error: s.settings_drafter_error.clone(),
+        key_source: s.jev_key_source.clone(),
+    }
+}
+
+/// Asks the server where its Jev key comes from (Settings opening, a key saved or removed).
+pub fn ask_jev_key_source(s: &mut State) {
+    if s.client.is_some() {
+        s.jev_key_req = request(s, "rubric/jevKey", json!({}));
+    }
+}
+
+/// Pushes current state to an open Settings window, if wired.
+pub fn sync_settings(s: &State) {
+    if let Some(cb) = &s.on_sync_settings {
+        cb(s);
+    }
+}
+
+/// Opens Settings (`Ctrl+,`), querying `rubric/harnesses` and `rubric/drafter` if connected.
+pub fn open_settings(s: &mut State) {
+    if s.client.is_some() {
+        s.settings_harnesses_req = request(s, "rubric/harnesses", json!({}));
+        let mut p = json!({ "harness": s.settings_drafter.harness });
+        if let Some(m) = &s.settings_drafter.model {
+            p["model"] = json!(m);
+        }
+        s.settings_drafter_req = request(s, "rubric/drafter", p).map(|id| (id, false));
+    }
+    ask_jev_key_source(s);
+    if let Some(cb) = &s.on_open_settings {
+        cb(s);
+    }
+}
+
+/// Asks the server for a drafting tool's models and efforts (and optionally applies the tool's
+/// suggested/first model via `rubric/setDrafter` when switching tools).
+pub fn query_settings_drafter(s: &mut State, harness: String, model: Option<String>, auto_apply: bool) {
+    s.settings_drafter.harness = harness.clone();
+    if auto_apply {
+        s.settings_drafter.model = None;
+    } else if let Some(m) = &model {
+        s.settings_drafter.model = Some(m.clone());
+    }
+    s.settings_drafter_error = None;
+    let mut p = json!({ "harness": harness });
+    if let Some(m) = model {
+        p["model"] = json!(m);
+    }
+    s.settings_drafter_req = request(s, "rubric/drafter", p).map(|id| (id, auto_apply));
+}
+
+/// Persists the chosen drafter to `app.json` and sends `rubric/setDrafter` to the server.
+pub fn apply_settings_drafter(s: &mut State, harness: String, model: Option<String>, effort: Option<String>) {
+    s.settings_drafter = crate::settings::SavedDrafter { harness: harness.clone(), model: model.clone(), effort: effort.clone() };
+    s.has_saved_drafter = true;
+    if let Some(cfg) = &s.look.config {
+        let _ = crate::settings::save_drafter(cfg, &s.settings_drafter);
+    }
+    let mut p = json!({ "harness": harness });
+    if let Some(m) = model {
+        p["model"] = json!(m);
+    }
+    if let Some(e) = effort {
+        p["effort"] = json!(e);
+    }
+    s.settings_set_drafter_req = request(s, "rubric/setDrafter", p);
+}
+
+/// The full file text: front matter (if present) joined with the body in `s.edit`.
+pub fn full_text(s: &State) -> String {
+    s.post.join(&s.edit.text)
+}
+
+/// Number of front-matter lines before line 0 of `s.edit`.
+pub fn line_shift(s: &State) -> u32 {
+    s.post.line_offset(&s.edit.text)
+}
+
+/// Sends an LSP notification, shifting any body line numbers to whole-file lines in one place.
+pub fn notify(s: &State, method: &str, params: serde_json::Value) {
+    let Some(c) = &s.client else { return };
+    let shifted = crate::post::outgoing_to_file(method, params, line_shift(s));
+    c.notify(method, shifted);
+}
+
+/// Sends an LSP request, shifting any body line numbers to whole-file lines and remembering the
+/// shift for its response.
+pub fn request(s: &mut State, method: &str, params: serde_json::Value) -> Option<i64> {
+    let shift = line_shift(s);
+    let shifted = crate::post::outgoing_to_file(method, params, shift);
+    let id = s.client.as_ref()?.request(method, shifted);
+    s.req_shift.insert(id, shift);
+    Some(id)
+}
+
+/// Title shown in the top row: front matter's `title` (`Untitled` when empty) for managed posts,
+/// or `title_of` (front matter, then first heading, then file name) for unreadable `Raw` posts.
+pub fn display_title_for(path: &std::path::Path, post: &crate::post::Post, body: &str) -> String {
+    match post.details() {
+        Some(d) => {
+            let t = d.title.trim();
+            if t.is_empty() { "Untitled".into() } else { t.to_string() }
+        }
+        None => title_of(path, body),
+    }
+}
+
+pub fn display_title(s: &State) -> String {
+    display_title_for(&s.path, &s.post, &s.edit.text)
 }
 
 /// Loads `path` and `text` as the open document, resetting every piece of document state as
@@ -382,14 +710,28 @@ impl State {
 /// server when connected.
 pub fn open_document(s: &mut State, path: PathBuf, text: String) {
     crate::look::close_panels(s);
-    let mut edit = TextEdit::new(text.clone());
-    edit.focused = s.split > 0.0 && !s.drawer.open;
+    let (post, body) = crate::post::split(&text);
+    let title_str = post.details().map(|d| d.title.clone()).unwrap_or_default();
+    let mut title_edit = TextEdit::new(title_str);
+    title_edit.set_caret(title_edit.text.len());
+    let mut edit = TextEdit::new(body);
+    edit.focused = s.split > 0.0 && !s.drawer.open && !s.sites.open;
     edit.set_caret(0);
     s.path = path;
+    if let Some(site) = site_of(&s.path) {
+        s.current_site = Some(site);
+    }
     s.uri = file_uri(&s.path);
     s.disk = DiskStamp::of(&s.path);
     s.disk_conflict = false;
+    s.unsaved_kept = newest_unsaved(&s.path);
+    s.unsaved_remove_on_save = None;
+    s.post = post;
+    s.title_edit = title_edit;
     s.edit = edit;
+    s.quiet_rect = [0.0; 4];
+    s.quiet_hover = false;
+    s.req_shift.clear();
     s.version = 1;
     s.saved = text;
     s.last_range = (0, 0);
@@ -400,6 +742,7 @@ pub fn open_document(s: &mut State, path: PathBuf, text: String) {
     s.view = None;
     s.choice = None;
     s.drafts.clear();
+    s.jev_errors.clear();
     s.flash = None;
     s.pending.clear();
     s.looked.set(None);
@@ -421,20 +764,22 @@ pub fn open_document(s: &mut State, path: PathBuf, text: String) {
     s.save_error = None;
     s.save_arm = false;
     s.save_due = None;
+    s.date_typed = None;
     s.waiting_for_page = false;
     s.spans = spans(s);
     s.draft_marks = draft::marks(s);
     s.draft_boxes.clear();
-    s.draft_boxes_for = (0, 0, 0, 0);
-    s.title = title_of(&s.path, &s.edit.text);
+    s.draft_boxes_for = (0, 0, 0, s.writing_zoom, 0);
+    s.title = display_title(s);
     if let Some(t) = &s.ticker {
         t.rest();
     }
-    if let Some(c) = &s.client {
-        c.notify("textDocument/didOpen", json!({
-            "textDocument": { "uri": s.uri, "languageId": "markdown", "version": s.version, "text": s.edit.text },
+    if s.client.is_some() {
+        let full = full_text(s);
+        notify(s, "textDocument/didOpen", json!({
+            "textDocument": { "uri": s.uri, "languageId": "markdown", "version": s.version, "text": full },
         }));
-        c.notify("rubric/cursor", json!({ "uri": s.uri, "line": 0 }));
+        notify(s, "rubric/cursor", json!({ "uri": s.uri, "line": 0 }));
         s.cursor_line = Some(0);
     }
     ask(s);
@@ -449,11 +794,8 @@ pub fn switch_document(s: &mut State, path: PathBuf, tx: &mut Tx) -> bool {
         sync_from_disk(s, Some(tx));
         return true;
     }
-    if !s.waiting_for_page {
-        sync_from_disk(s, Some(tx));
-        if (!clean(s) || s.save_error.is_some() || s.disk_conflict) && !save(s) {
-            return false;
-        }
+    if crate::posts::prepare_leave(s, Some(tx)).is_err() {
+        return false;
     }
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
@@ -472,21 +814,92 @@ pub fn switch_document(s: &mut State, path: PathBuf, tx: &mut Tx) -> bool {
     true
 }
 
+/// Replaces the open post's writing with the rescued file from `.rubric/unsaved/`, marking the
+/// post edited so the kept file is removed once this writing saves cleanly.
+pub fn open_unsaved_kept(s: &mut State, tx: &mut Tx) -> bool {
+    let Some(kept) = s.unsaved_kept.clone() else { return false };
+    let text = match std::fs::read_to_string(&kept) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("open unsaved {}: {e}", kept.display());
+            draft::flash(s, "Post not opened", draft::Tone::Warn, open_error_sentence(&e));
+            s.unsaved_kept = None;
+            return false;
+        }
+    };
+    let (post, body) = crate::post::split(&text);
+    let title_str = post.details().map(|d| d.title.clone()).unwrap_or_default();
+    let mut title_edit = TextEdit::new(title_str);
+    title_edit.set_caret(title_edit.text.len());
+    let mut edit = TextEdit::new(body);
+    edit.focused = s.split > 0.0 && !s.drawer.open;
+    edit.set_caret(0);
+    crate::look::close_panels(s);
+    s.post = post;
+    s.title_edit = title_edit;
+    s.edit = edit;
+    s.unsaved_kept = None;
+    s.unsaved_remove_on_save = Some(kept);
+    s.disk_conflict = false;
+    s.save_error = None;
+    s.version += 1;
+    s.last_range = s.edit.range();
+    s.ghost = None;
+    s.asked = None;
+    s.spans = spans(s);
+    s.draft_marks = draft::marks(s);
+    s.draft_boxes.clear();
+    s.draft_boxes_for = (0, 0, 0, s.writing_zoom, 0);
+    s.title = display_title(s);
+    if clean(s) {
+        if let Some(kept) = s.unsaved_remove_on_save.take() {
+            let _ = std::fs::remove_file(&kept);
+        }
+    } else {
+        s.save_arm = true;
+    }
+    if s.client.is_some() && !s.waiting_for_page {
+        let full = full_text(s);
+        notify(s, "textDocument/didChange", json!({
+            "textDocument": { "uri": s.uri, "version": s.version },
+            "contentChanges": [{ "text": full }],
+        }));
+        notify(s, "rubric/cursor", json!({ "uri": s.uri, "line": 0 }));
+        s.cursor_line = Some(0);
+    }
+    schedule_save(s, tx);
+    ask(s);
+    true
+}
+
+/// Discards the rescued file in `.rubric/unsaved/` for the open post without changing the writing.
+pub fn discard_unsaved_kept(s: &mut State) {
+    if let Some(kept) = s.unsaved_kept.take() {
+        let _ = std::fs::remove_file(&kept);
+    }
+}
+
 /// Replaces the writing with `text` from disk, keeping the caret's line where it can when
 /// `keep_line` is true.
 fn apply_disk_text(s: &mut State, text: String, stamp: Option<DiskStamp>, keep_line: bool) {
+    let (post, body) = crate::post::split(&text);
     let (target_line, caret) = if keep_line {
         let (line, col) = position::line_char(&s.edit.text, s.edit.focus);
-        let max_line = text.bytes().filter(|&b| b == b'\n').count() as u32;
+        let max_line = body.bytes().filter(|&b| b == b'\n').count() as u32;
         let target = line.min(max_line);
-        (target, position::byte_at(&text, target, col))
+        (target, position::byte_at(&body, target, col))
     } else {
         (0, 0)
     };
     crate::look::close_panels(s);
-    let mut edit = TextEdit::new(text.clone());
+    let title_str = post.details().map(|d| d.title.clone()).unwrap_or_default();
+    let mut title_edit = TextEdit::new(title_str);
+    title_edit.set_caret(title_edit.text.len());
+    let mut edit = TextEdit::new(body);
     edit.focused = s.split > 0.0 && !s.drawer.open;
     edit.set_caret(caret);
+    s.post = post;
+    s.title_edit = title_edit;
     s.edit = edit;
     s.saved = text;
     s.disk = stamp.or_else(|| DiskStamp::of(&s.path));
@@ -501,14 +914,15 @@ fn apply_disk_text(s: &mut State, text: String, stamp: Option<DiskStamp>, keep_l
     s.spans = spans(s);
     s.draft_marks = draft::marks(s);
     s.draft_boxes.clear();
-    s.draft_boxes_for = (0, 0, 0, 0);
-    s.title = title_of(&s.path, &s.edit.text);
-    if let Some(c) = &s.client && !s.waiting_for_page {
-        c.notify("textDocument/didChange", json!({
+    s.draft_boxes_for = (0, 0, 0, s.writing_zoom, 0);
+    s.title = display_title(s);
+    if s.client.is_some() && !s.waiting_for_page {
+        let full = full_text(s);
+        notify(s, "textDocument/didChange", json!({
             "textDocument": { "uri": s.uri, "version": s.version },
-            "contentChanges": [{ "text": s.edit.text }],
+            "contentChanges": [{ "text": full }],
         }));
-        c.notify("rubric/cursor", json!({ "uri": s.uri, "line": target_line }));
+        notify(s, "rubric/cursor", json!({ "uri": s.uri, "line": target_line }));
         s.cursor_line = Some(target_line);
     }
     ask(s);
@@ -586,10 +1000,104 @@ pub fn marks(p: &crate::theme::Palette) -> markdown::Theme {
     markdown::Theme { dim: p.ink3, accent: p.accent, warn: p.fail }
 }
 
-/// The Markdown styles for the text as it is, the `new:` lines by their drafts.
+/// The Markdown styles for the text as it is, scaled to `s.writing_zoom`, the `new:` lines by
+/// their drafts, honoring `s.markdown_mode` (`Styled` or `Plain`).
 pub fn spans(s: &State) -> Vec<Span> {
     let tones: Vec<(u32, draft::Tone)> = s.drafts.iter().map(|(l, st)| (*l, st.tone())).collect();
-    markdown::spans(&s.edit.text, &marks(&s.look.palette), &tones)
+    markdown::spans_with_mode(&s.edit.text, &marks(&s.look.palette), &tones, s.writing_scale(), s.markdown_mode)
+}
+
+/// Sets writing zoom to `pct` (must be in `WRITING_STEPS`), updates spans, invalidates cached
+/// panel anchors, persists to `app.json`, and captures the caret's vertical screen position so
+/// `writing_zoom_mounted` keeps the caret anchored in view without jumping.
+pub fn set_writing_zoom(s: &mut State, pct: u16, tx: Option<&mut Tx>) -> bool {
+    if !crate::toolbar::WRITING_STEPS.contains(&pct) || s.writing_zoom == pct {
+        return false;
+    }
+    s.writing_zoom = pct;
+    s.anchor = None;
+    s.spans = spans(s);
+    if let Some(tx) = tx {
+        tx.instant();
+        if s.title_edit.focused {
+            s.writing_zoom_anchor = None;
+            tx.scroll_to_y("writing", 0.0);
+        } else if s.pane[3] > 0.0 {
+            let caret = s.edit.range().1;
+            let pane_top = s.pane[1];
+            let pane_h = s.pane[3];
+            // Reads queued here execute in `run_pick_reads` against the OLD layout right before
+            // `commit_for` lays out the new font size, capturing the caret's screen Y before zoom.
+            tx.text_line("editor", caret, move |s: &mut State, line, _| {
+                let center = pane_top + pane_h * 0.5;
+                let target = if let Some(line) = line {
+                    let screen_y = line.rect[1] + line.rect[3] * 0.5;
+                    if screen_y >= pane_top && screen_y <= pane_top + pane_h {
+                        screen_y
+                    } else {
+                        center
+                    }
+                } else {
+                    center
+                };
+                s.writing_zoom_anchor = Some(target);
+            });
+        }
+    }
+    if let Some(config) = &s.look.config {
+        if let Err(e) = crate::theme::save_zooms(config, s.writing_zoom, s.page_zoom) {
+            eprintln!("zoom not kept: {e}");
+        }
+    }
+    true
+}
+
+/// Steps writing zoom down (`-1`), up (`1`), or resets to 100% (`0`).
+pub fn step_writing_zoom(s: &mut State, delta: i8, tx: &mut Tx) -> bool {
+    let next = crate::toolbar::step_writing_zoom(s.writing_zoom, delta);
+    set_writing_zoom(s, next, Some(tx))
+}
+
+/// Runs inside Rune's same-frame `deliver_mounts` immediately after `"editor"`, `"post-title"`,
+/// and `"post-quiet"` lay out at a new writing zoom: restores the scroll offset so the caret stays
+/// anchored at its pre-zoom screen position, and refreshes `editor_rect`, `quiet_rect`, and draft
+/// boxes before the frame paints (zero frames at the old size).
+pub fn writing_zoom_mounted(s: &mut State, tx: &mut Tx) {
+    s.writing_zoom_synced = s.writing_zoom;
+    s.anchor = None;
+    tx.read_layout("writing-body", |s: &mut State, rect, _| {
+        if let Some(rect) = rect {
+            s.writing_body_y = rect[1];
+        }
+    });
+    tx.read_layout("editor", |s: &mut State, rect, _| {
+        if let Some(rect) = rect {
+            s.editor_rect = rect;
+        }
+    });
+    tx.read_layout("post-quiet", |s: &mut State, rect, _| {
+        if let Some(rect) = rect {
+            s.quiet_rect = rect;
+        }
+    });
+    if let Some(target_y) = s.writing_zoom_anchor.take() {
+        let caret = s.edit.range().1;
+        tx.text_line("editor", caret, move |s: &mut State, line, tx| {
+            if let Some(line) = line {
+                let cur_scroll = (s.pane[1] - s.writing_body_y).max(0.0);
+                let new_y = line.rect[1] + line.rect[3] * 0.5;
+                let next_scroll = (cur_scroll + (new_y - target_y)).max(0.0);
+                let shift = next_scroll - cur_scroll;
+                if shift.abs() > 0.5 {
+                    tx.scroll_to_y("writing", next_scroll);
+                    s.writing_body_y -= shift;
+                    s.editor_rect[1] -= shift;
+                    s.quiet_rect[1] -= shift;
+                }
+            }
+        });
+    }
+    sync_draft_boxes(s, tx);
 }
 
 /// The app drawn in another look: the writing's colors follow.
@@ -683,9 +1191,9 @@ fn unquote_yaml(v: &str) -> String {
     }
 }
 
-/// Whether the text is as last written.
+/// Whether the full file text (front matter + body) is as last written. Zero allocation.
 pub fn clean(s: &State) -> bool {
-    s.edit.text == s.saved
+    s.post.matches_full(&s.edit.text, &s.saved)
 }
 
 /// The saved state shown in the top row.
@@ -747,12 +1255,37 @@ pub fn rewritten(s: &mut State) {
     ask(s);
 }
 
-fn sent(s: &mut State) {
+/// Typing in the title field changed the post's title: closes open panels, updates front matter,
+/// sends the whole file to the server, and arms autosave.
+pub fn title_changed(s: &mut State, tx: &mut Tx) {
+    crate::look::close_panels(s);
+    s.part_wait = None;
+    let clean = crate::post::sanitize_single_line(&s.title_edit.text);
+    if clean != s.title_edit.text {
+        s.title_edit.text = clean;
+        let end = s.title_edit.text.len();
+        s.title_edit.set_caret(end);
+    }
+    let text = s.title_edit.text.clone();
+    if let Some(fm) = s.post.front_matter_mut() {
+        fm.set_title(&text);
+    }
+    details_changed(s, tx);
+}
+
+/// Front matter changed (from the title field or the Post panel): updates the top row title,
+/// sends the whole file to the server, keeps cursor aligned if front-matter line count changed,
+/// and arms autosave without closing an open Post panel.
+pub fn details_changed(s: &mut State, tx: &mut Tx) {
+    details_changed_quiet(s);
+    schedule_save(s, tx);
+}
+
+/// `details_changed` without a transaction: autosave is armed and the next frame's `poll` times it.
+pub fn details_changed_quiet(s: &mut State) {
     s.version += 1;
     s.ghost = None;
-    s.spans = spans(s);
-    s.draft_marks = draft::marks(s);
-    s.title = title_of(&s.path, &s.edit.text);
+    s.title = display_title(s);
     if !s.waiting_for_page {
         if s.disk_conflict || (clean(s) && s.save_error.is_none()) {
             s.save_arm = false;
@@ -761,10 +1294,49 @@ fn sent(s: &mut State) {
             s.save_arm = true;
         }
     }
-    if let Some(c) = &s.client && !s.waiting_for_page {
-        c.notify("textDocument/didChange", json!({
+    if s.client.is_some() && !s.waiting_for_page {
+        let full = full_text(s);
+        notify(s, "textDocument/didChange", json!({
             "textDocument": { "uri": s.uri, "version": s.version },
-            "contentChanges": [{ "text": s.edit.text }],
+            "contentChanges": [{ "text": full }],
+        }));
+        let line = position::line_char(&s.edit.text, s.edit.focus).0;
+        notify(s, "rubric/cursor", json!({ "uri": s.uri, "line": line }));
+        s.cursor_line = Some(line);
+    }
+}
+
+/// Sends the whole text at the current version to the server (front matter set outside the
+/// fields, such as the site's name on its home page).
+pub fn notify_full_text(s: &State) {
+    if s.client.is_some() && !s.waiting_for_page {
+        let full = full_text(s);
+        notify(s, "textDocument/didChange", json!({
+            "textDocument": { "uri": s.uri, "version": s.version },
+            "contentChanges": [{ "text": full }],
+        }));
+    }
+}
+
+fn sent(s: &mut State) {
+    s.version += 1;
+    s.ghost = None;
+    s.spans = spans(s);
+    s.draft_marks = draft::marks(s);
+    s.title = display_title(s);
+    if !s.waiting_for_page {
+        if s.disk_conflict || (clean(s) && s.save_error.is_none()) {
+            s.save_arm = false;
+            s.save_due = None;
+        } else {
+            s.save_arm = true;
+        }
+    }
+    if s.client.is_some() && !s.waiting_for_page {
+        let full = full_text(s);
+        notify(s, "textDocument/didChange", json!({
+            "textDocument": { "uri": s.uri, "version": s.version },
+            "contentChanges": [{ "text": full }],
         }));
     }
 }
@@ -774,13 +1346,16 @@ fn sent(s: &mut State) {
 pub fn editor_laid_out(s: &mut State, rect: [f32; 4], tx: &mut Tx) {
     s.editor_rect = rect;
     sync_draft_boxes(s, tx);
+    if s.draft_marks.is_empty() && s.panels.is_empty() && !s.anchor_wait {
+        tx.live_only();
+    }
 }
 
-/// Refreshes `s.draft_boxes` via `Tx::text_line` when the text, draft lines, or editor size
-/// changed since the last query. Does nothing while idle or scrolling.
+/// Refreshes `s.draft_boxes` via `Tx::text_line` when the text, draft lines, writing zoom, or
+/// editor size changed since the last query. Does nothing while idle or scrolling.
 pub fn sync_draft_boxes(s: &mut State, tx: &mut Tx) {
     let sig = marks_sig(&s.draft_marks);
-    let stamp = (s.version, (s.editor_rect[2] * 10.0).round() as i32, (s.editor_rect[3] * 10.0).round() as i32, sig);
+    let stamp = (s.version, (s.editor_rect[2] * 10.0).round() as i32, (s.editor_rect[3] * 10.0).round() as i32, s.writing_zoom, sig);
     if s.draft_marks.is_empty() {
         s.draft_boxes.clear();
         s.draft_boxes_for = stamp;
@@ -790,13 +1365,16 @@ pub fn sync_draft_boxes(s: &mut State, tx: &mut Tx) {
         return;
     }
     s.draft_boxes_for = stamp;
+    s.draft_boxes_seq = s.draft_boxes_seq.wrapping_add(1);
+    let seq = s.draft_boxes_seq;
     let keep: Vec<u32> = s.draft_marks.iter().map(|m| m.line).collect();
     s.draft_boxes.retain(|l, _| keep.contains(l));
+    let scale = s.writing_scale();
     for m in s.draft_marks.clone() {
-        let text_w = draft::writing_width(&s.edit.text[m.start..m.end]);
+        let text_w = draft::writing_width(&s.edit.text[m.start..m.end], scale);
         let (line_no, m_start, m_end) = (m.line, m.start, m.end);
         tx.text_line("editor", m_start, move |s: &mut State, box_, _| {
-            if s.draft_boxes_for != stamp {
+            if s.draft_boxes_seq != seq {
                 return;
             }
             if let Some(box_) = box_ {
@@ -830,6 +1408,8 @@ fn marks_sig(marks: &[draft::Mark]) -> u64 {
 pub fn follow_up(s: &mut State, tx: &mut Tx) {
     if std::mem::take(&mut s.focus_field) {
         crate::look::give_field(s, tx);
+    } else if std::mem::take(&mut s.focus_editor) && s.split > 0.0 && !s.drawer.open && !s.sites.open && !s.site_settings.open {
+        tx.focus("editor", false);
     }
     schedule_save(s, tx);
     sync_draft_boxes(s, tx);
@@ -846,10 +1426,8 @@ pub fn moved(s: &mut State) -> bool {
     // The caret went elsewhere: the panels were for where it was.
     crate::look::close_panels(s);
     let line = position::line_char(&s.edit.text, s.edit.focus).0;
-    if s.cursor_line != Some(line)
-        && let Some(c) = &s.client
-    {
-        c.notify("rubric/cursor", json!({ "uri": s.uri, "line": line }));
+    if s.cursor_line != Some(line) && s.client.is_some() {
+        notify(s, "rubric/cursor", json!({ "uri": s.uri, "line": line }));
         s.cursor_line = Some(line);
     }
     // The caret left the pick's line, or the end of it.
@@ -867,13 +1445,17 @@ fn ask(s: &mut State) {
     if s.asked.is_some_and(|(_, v, l)| v == s.version && l == line) {
         return;
     }
-    let Some(c) = &s.client else { return };
+    if s.client.is_none() {
+        return;
+    }
     let (l, character) = position::line_char(&s.edit.text, s.edit.focus);
-    let id = c.request("textDocument/inlineCompletion", json!({
+    let Some(id) = request(s, "textDocument/inlineCompletion", json!({
         "textDocument": { "uri": s.uri },
         "position": { "line": l, "character": character },
         "context": { "triggerKind": 2 },
-    }));
+    })) else {
+        return;
+    };
     s.asked = Some((id, s.version, line));
 }
 
@@ -885,21 +1467,70 @@ pub fn showing(s: &State) -> Option<&ghost::Ghost> {
 /// The server answered initialize: open the document as it is now (or ask `rubric/pages` when
 /// started on a site folder), and say where the caret is.
 pub fn connected(s: &mut State, client: crate::lsp::Client) {
+    s.site_failed = false;
+    s.client = Some(client);
+    if s.has_saved_drafter {
+        let d = s.settings_drafter.clone();
+        let mut p = json!({ "harness": d.harness });
+        if let Some(m) = d.model {
+            p["model"] = json!(m);
+        }
+        if let Some(e) = d.effort {
+            p["effort"] = json!(e);
+        }
+        s.settings_set_drafter_req = request(s, "rubric/setDrafter", p);
+    }
+    sync_settings(s);
     if s.waiting_for_page {
-        let id = client.request("rubric/pages", json!({}));
-        s.pages_req = Some(id);
-        s.client = Some(client);
+        s.pages_req = request(s, "rubric/pages", json!({}));
         return;
     }
-    client.notify("textDocument/didOpen", json!({
-        "textDocument": { "uri": s.uri, "languageId": "markdown", "version": s.version, "text": s.edit.text },
+    let full = full_text(s);
+    notify(s, "textDocument/didOpen", json!({
+        "textDocument": { "uri": s.uri, "languageId": "markdown", "version": s.version, "text": full },
     }));
     let line = position::line_char(&s.edit.text, s.edit.focus).0;
-    client.notify("rubric/cursor", json!({ "uri": s.uri, "line": line }));
+    notify(s, "rubric/cursor", json!({ "uri": s.uri, "line": line }));
     s.cursor_line = Some(line);
     s.last_range = s.edit.range();
-    s.client = Some(client);
     ask(s);
+}
+
+/// A started client for `site` (site generation `site_gen`) is ready: it connects when that is
+/// still the site being opened. One that arrives for a site already left (a quick A, B, C switch)
+/// says `rubric/leave` and stops, so that site's process does not stay for nothing; not when the
+/// app is back on that site, whose newer client may already be connected.
+pub fn client_arrived(s: &mut State, client: crate::lsp::Client, site: &std::path::Path, site_gen: u64) {
+    if s.site_gen == site_gen {
+        connected(s, client);
+        return;
+    }
+    if s.current_site.as_deref() != Some(site) {
+        client.notify("rubric/leave", serde_json::Value::Null);
+    }
+    client.stop();
+}
+
+/// The server for site generation `site_gen` did not start: the status line offers Retry.
+/// Returns whether it was still the site being opened.
+pub fn site_not_started(s: &mut State, site_gen: u64) -> bool {
+    if s.site_gen != site_gen || s.client.is_some() {
+        return false;
+    }
+    s.site_failed = true;
+    true
+}
+
+/// Retry on `Site not started`: starts the open site's server again.
+pub fn retry_site(s: &mut State) -> bool {
+    let Some(site) = s.current_site.clone().filter(|_| s.site_failed) else { return false };
+    s.site_failed = false;
+    s.site_gen = s.site_gen.wrapping_add(1);
+    let site_gen = s.site_gen;
+    if let Some(cb) = &s.on_switch_site {
+        cb(None, site, site_gen);
+    }
+    true
 }
 
 /// What the server sent that the slice acts on. Returns whether anything the view reads may
@@ -910,6 +1541,94 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
     match m {
         // Only the answer to the last question, for the version and line it was asked about.
         Incoming::Response { id, result } => {
+            let shift = s.req_shift.remove(&id).unwrap_or_else(|| line_shift(s));
+            if s.jev_key_req == Some(id) {
+                s.jev_key_req = None;
+                s.jev_key_source = result.ok().and_then(|v| v.get("source").and_then(serde_json::Value::as_str).map(str::to_string));
+                sync_settings(s);
+                return false;
+            }
+            if s.settings_harnesses_req == Some(id) {
+                s.settings_harnesses_req = None;
+                if let Ok(v) = result
+                    && let Some(arr) = v.as_array()
+                {
+                    s.settings_tools = arr.iter().filter_map(|item| {
+                        let name = item.get("name")?.as_str()?.to_string();
+                        let installed = item.get("version").is_some_and(|ver| !ver.is_null());
+                        Some((name, installed))
+                    }).collect();
+                    sync_settings(s);
+                }
+                return false;
+            }
+            if let Some((req_id, auto_apply)) = s.settings_drafter_req
+                && req_id == id
+            {
+                s.settings_drafter_req = None;
+                if let Ok(v) = result {
+                    let list = |k: &str| {
+                        v.get(k)
+                            .and_then(serde_json::Value::as_array)
+                            .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect::<Vec<_>>())
+                            .unwrap_or_default()
+                    };
+                    let text = |k: &str| v.get(k).and_then(serde_json::Value::as_str).map(str::to_string);
+                    s.settings_models = list("models");
+                    s.settings_efforts = list("efforts");
+                    s.settings_drafter_error = text("error");
+                    if let Some(short) = text("short") {
+                        s.drafter = Some(short);
+                    }
+                    if auto_apply {
+                        let suggested = text("suggested");
+                        let picked_model = suggested
+                            .filter(|m| s.settings_models.contains(m))
+                            .or_else(|| s.settings_models.first().cloned());
+                        let picked_effort = s.settings_drafter.effort.clone()
+                            .filter(|e| s.settings_efforts.contains(e))
+                            .or_else(|| s.settings_efforts.first().cloned());
+                        s.settings_drafter.model = picked_model.clone();
+                        s.settings_drafter.effort = picked_effort.clone();
+                        let harness = s.settings_drafter.harness.clone();
+                        apply_settings_drafter(s, harness, picked_model, picked_effort);
+                    } else {
+                        if let Some(h) = text("harness") && s.settings_drafter.harness.is_empty() {
+                            s.settings_drafter.harness = h;
+                        }
+                        if s.settings_drafter.model.is_none() {
+                            s.settings_drafter.model = text("model")
+                                .or_else(|| text("suggested"))
+                                .or_else(|| s.settings_models.first().cloned());
+                        }
+                        if s.settings_drafter.effort.is_none()
+                            || (!s.settings_efforts.is_empty()
+                                && !s.settings_drafter.effort.as_ref().is_some_and(|e| s.settings_efforts.contains(e)))
+                        {
+                            s.settings_drafter.effort = text("effort")
+                                .filter(|e| s.settings_efforts.is_empty() || s.settings_efforts.contains(e))
+                                .or_else(|| s.settings_efforts.first().cloned());
+                        }
+                    }
+                    sync_settings(s);
+                }
+                return false;
+            }
+            if s.settings_set_drafter_req == Some(id) {
+                s.settings_set_drafter_req = None;
+                if let Ok(v) = result {
+                    if let Some(short) = v.get("short").and_then(serde_json::Value::as_str) {
+                        s.drafter = Some(short.to_string());
+                    }
+                    if let Some(err) = v.get("error").and_then(serde_json::Value::as_str) {
+                        s.settings_drafter_error = Some(err.to_string());
+                    } else {
+                        s.settings_drafter_error = None;
+                    }
+                    sync_settings(s);
+                }
+                return false;
+            }
             if s.pages_req == Some(id) {
                 s.pages_req = None;
                 match result {
@@ -920,7 +1639,10 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
                             if s.waiting_for_page {
                                 if let Some(path) = initial {
                                     match std::fs::read_to_string(&path) {
-                                        Ok(text) => open_document(s, path, text),
+                                        Ok(text) => {
+                                            open_document(s, path, text);
+                                            s.focus_editor = true;
+                                        }
                                         Err(e) => {
                                             eprintln!("open {}: {e}", path.display());
                                             s.waiting_for_page = false;
@@ -949,7 +1671,8 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
             }
             if let Some(about) = s.pending.remove(&id) {
                 let pair = matches!(about.what, draft::What::Part(_) | draft::What::PartLook(_));
-                draft::answered(s, id, about, result);
+                let shifted = result.map(|v| crate::post::incoming_response_from_file(v, shift));
+                draft::answered(s, id, about, shifted);
                 return !(pair && s.part_wait.is_some() && s.flash.is_none());
             }
             let Some((asked, version, line)) = s.asked else { return false };
@@ -961,7 +1684,9 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
             if version != s.version || ghost::wants(&s.edit.text, s.edit.focus) != Some(line) {
                 return false;
             }
-            s.ghost = result.ok().and_then(|r| ghost::parse(&r, line, version));
+            s.ghost = result.ok()
+                .map(|r| crate::post::incoming_completion_from_file(r, shift))
+                .and_then(|r| ghost::parse(&r, line, version));
             true
         }
         Incoming::Notification { method, params } if method == "rubric/serving" => {
@@ -984,12 +1709,26 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
             false
         }
         Incoming::Notification { method, params } if method == "textDocument/publishDiagnostics" => {
-            draft::diagnostics(s, &params);
-            true
+            let for_me = params.get("uri").and_then(|u| u.as_str()).map(unescaped) == Some(unescaped(&s.uri));
+            if !for_me {
+                return false;
+            }
+            if let Some(shifted) = crate::post::incoming_notification_from_file(&method, params, line_shift(s)) {
+                draft::diagnostics(s, &shifted);
+                return true;
+            }
+            false
         }
         Incoming::Notification { method, params } if method == "rubric/drafted" => {
-            draft::drafted(s, &params);
-            true
+            let for_me = params.get("uri").and_then(|u| u.as_str()).is_none_or(|u| unescaped(u) == unescaped(&s.uri));
+            if !for_me {
+                return false;
+            }
+            if let Some(shifted) = crate::post::incoming_notification_from_file(&method, params, line_shift(s)) {
+                draft::drafted(s, &shifted);
+                return true;
+            }
+            false
         }
         _ => false,
     }
@@ -1056,26 +1795,81 @@ pub fn unsaved_path(path: &std::path::Path) -> PathBuf {
     ensure_md(std::env::temp_dir().join("rubric-unsaved").join(name))
 }
 
+/// Every rescue of the post at `path` in `.rubric/unsaved/`, oldest first: `unsaved_path(path)`,
+/// then `<that name>.rescues/2.md`, `3.md`. The later ones are in a folder of their own: a name
+/// beside the first (`coast-copy-2.md`) could be another post's rescue, which the app's own names
+/// (`x-copy-2`, `untitled-2`) make likely.
+pub fn unsaved_copies(path: &std::path::Path) -> Vec<PathBuf> {
+    let base = unsaved_path(path);
+    let mut found: Vec<(u32, PathBuf)> = Vec::new();
+    if base.is_file() {
+        found.push((1, base.clone()));
+    }
+    if let Ok(entries) = std::fs::read_dir(rescues_dir(&base)) {
+        for e in entries.flatten() {
+            let name = e.file_name();
+            let Some(n) = name.to_str().and_then(|n| n.strip_suffix(".md")) else { continue };
+            if n.is_empty() || n.starts_with('0') || !n.bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            if let Ok(k) = n.parse::<u32>() && k >= 2 && e.path().is_file() {
+                found.push((k, e.path()));
+            }
+        }
+    }
+    found.sort_by_key(|(k, _)| *k);
+    found.into_iter().map(|(_, p)| p).collect()
+}
+
+/// The folder holding the later rescues of the post whose first rescue is `base`.
+fn rescues_dir(base: &std::path::Path) -> PathBuf {
+    let mut name = base.file_name().unwrap_or_default().to_os_string();
+    name.push(".rescues");
+    base.with_file_name(name)
+}
+
+/// The newest rescue of the post at `path`, the one the status line offers.
+pub fn newest_unsaved(path: &std::path::Path) -> Option<PathBuf> {
+    unsaved_copies(path).pop()
+}
+
+/// Where the next rescue of the post at `path` goes: `unsaved_path(path)` when free, else the
+/// first free `<that name>.rescues/N.md`, so an earlier rescue is never written over.
+pub fn next_unsaved_path(path: &std::path::Path) -> PathBuf {
+    let base = unsaved_path(path);
+    if !base.exists() {
+        return base;
+    }
+    let dir = rescues_dir(&base);
+    (2..).map(|k| dir.join(format!("{k}.md"))).find(|p| !p.exists()).expect("a free name")
+}
+
 /// The window is going: unsaved writing saves first. If a disk conflict blocks saving, the app's
-/// writing is rescued to `unsaved_path(&s.path)` without overwriting the post, and its path is
+/// writing is rescued to `next_unsaved_path(&s.path)` (never over an earlier rescue) without overwriting the post, and its path is
 /// printed; other save failures are printed and closing still completes.
 pub fn shut(s: &mut State) {
     if s.shut_done {
         return;
     }
     s.shut_done = true;
+    // A date typed in the Post panel and not yet read is read now, as leaving the field does.
+    crate::post::leave_date(s);
     if !s.waiting_for_page && (!clean(s) || s.save_error.is_some() || s.disk_conflict) {
         if !save(s) && s.disk_conflict && !clean(s) {
-            let dest = unsaved_path(&s.path);
+            let dest = next_unsaved_path(&s.path);
+            let full = full_text(s);
             let res = dest.parent()
                 .map(std::fs::create_dir_all)
                 .transpose()
-                .and_then(|_| markdown::save(&dest, &s.edit.text));
+                .and_then(|_| markdown::save(&dest, &full));
             match res {
                 Ok(()) => eprintln!("unsaved writing saved to {}", dest.display()),
                 Err(e) => eprintln!("could not write {}: {e}", dest.display()),
             }
         }
+    }
+    if !s.waiting_for_page && !s.disk_conflict && clean(s) {
+        crate::posts::rename_open_if_untitled(s);
     }
     if let Some(c) = s.client.take() {
         if !s.waiting_for_page && !s.uri.is_empty() {
@@ -1182,12 +1976,16 @@ fn check_disk_change(path: &std::path::Path, expected: &mut Option<DiskStamp>, s
 }
 
 fn write_to_disk(s: &mut State) -> bool {
-    match markdown::save(&s.path, &s.edit.text) {
+    let full = full_text(s);
+    match markdown::save(&s.path, &full) {
         Ok(()) => {
-            s.saved = s.edit.text.clone();
+            s.saved = full;
             s.disk = DiskStamp::of(&s.path);
             s.disk_conflict = false;
             s.save_error = None;
+            if let Some(kept) = s.unsaved_remove_on_save.take() {
+                let _ = std::fs::remove_file(&kept);
+            }
             true
         }
         Err(e) => {
@@ -1333,6 +2131,121 @@ pub fn page_target_rect(s: &State) -> [f32; 4] {
     [x, crate::TITLE, w, h]
 }
 
+/// Computes the web view's sheet rectangle and zoom scale inside `pane` (`[x, y, w, h]` in window
+/// points) for the current `page_zoom` and `page_width`.
+///
+/// - Desktop at `100%`, `125%`, `150%`: fills the pane width cleanly so text is crisp while writing.
+/// - Desktop at `Fit` and `50%`: renders a real `1200`-point desktop browser canvas scaled down
+///   as a centered sheet on `--ground` with left and right hairlines.
+/// - Phone at any zoom: renders a real `390`-point mobile browser canvas scaled without reflowing,
+///   centered on `--ground` whenever narrower than the pane.
+pub fn page_sheet(s: &State, pane: [f32; 4]) -> PageSheet {
+    use crate::toolbar::{DESKTOP_WIDTH, PHONE_WIDTH, PageWidth, PageZoom};
+    let [px, py, pw, ph] = pane;
+    if pw < 1.0 || ph < 1.0 {
+        return PageSheet { rect: pane, zoom: 1.0, on_ground: false };
+    }
+    let phone = s.page_width == PageWidth::Phone;
+    let avail_w = (pw - 2.0 * SHEET_PAD).max(1.0);
+    match s.page_zoom {
+        PageZoom::Fit => {
+            let base_w = if phone { PHONE_WIDTH } else { DESKTOP_WIDTH };
+            let scale = (avail_w / base_w).clamp(FIT_MIN, 1.0);
+            let w = (base_w * scale).round().clamp(1.0, pw);
+            let x = px + ((pw - w) * 0.5).floor();
+            PageSheet { rect: [x, py, w, ph], zoom: scale as f64, on_ground: true }
+        }
+        PageZoom::Percent(pct) if pct < 100 => {
+            let base_w = if phone { PHONE_WIDTH } else { DESKTOP_WIDTH };
+            let target_scale = pct as f32 / 100.0;
+            let scale = target_scale.min((avail_w / base_w).max(FIT_MIN));
+            let w = (base_w * scale).round().clamp(1.0, pw);
+            let x = px + ((pw - w) * 0.5).floor();
+            PageSheet { rect: [x, py, w, ph], zoom: scale as f64, on_ground: true }
+        }
+        PageZoom::Percent(pct) => {
+            let scale = pct as f32 / 100.0;
+            if phone {
+                let w = (PHONE_WIDTH * scale).round().clamp(1.0, pw);
+                let x = px + ((pw - w) * 0.5).floor();
+                PageSheet { rect: [x, py, w, ph], zoom: scale as f64, on_ground: w < pw }
+            } else {
+                PageSheet { rect: [px, py, pw.round().max(1.0), ph], zoom: scale as f64, on_ground: false }
+            }
+        }
+    }
+}
+
+/// Applies the current `page_zoom` and `page_width` to the web view's bounds and zoom level.
+pub fn apply_page_view(s: &mut State, scale: f32) -> Vec<crate::page::PageCmd> {
+    use crate::page::PageCmd;
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+    let pane = if s.page_pane[2] > 0.0 && s.page_pane[3] > 0.0 { s.page_pane } else { page_target_rect(s) };
+    let mut cmds = Vec::new();
+    if s.sites.open || s.split >= 1.0 || pane[2] < 1.0 || pane[3] < 1.0 {
+        return cmds;
+    }
+    let sheet = page_sheet(s, pane);
+    if s.view_slide.get().is_none() {
+        let px = |v: f32| (v * scale).round();
+        let b = (px(sheet.rect[0]) as i32, px(sheet.rect[1]) as i32, px(sheet.rect[2]) as u32, px(sheet.rect[3]) as u32);
+        let prev = s.bounds.get();
+        if prev != Some(b) {
+            s.bounds.set(Some(b));
+            let cmd = match prev {
+                Some((_, _, old_w, old_h)) if old_w == b.2 && old_h == b.3 => PageCmd::Move { x: b.0, y: b.1 },
+                _ => PageCmd::Bounds { x: b.0, y: b.1, w: b.2, h: b.3 },
+            };
+            cmds.push(cmd);
+        }
+    }
+    if (s.page_zoom_sent.get() - sheet.zoom).abs() > 1e-4 {
+        s.page_zoom_sent.set(sheet.zoom);
+        cmds.push(PageCmd::Zoom(sheet.zoom));
+    }
+    send_page(s, cmds)
+}
+
+/// Sets page zoom, persists it in `app.json`, and updates the web view.
+pub fn set_page_zoom(s: &mut State, zoom: crate::toolbar::PageZoom, scale: f32) -> Vec<crate::page::PageCmd> {
+    if !crate::toolbar::PAGE_STEPS.contains(&zoom) || s.page_zoom == zoom {
+        return Vec::new();
+    }
+    s.page_zoom = zoom;
+    if let Some(config) = &s.look.config {
+        if let Err(e) = crate::theme::save_zooms(config, s.writing_zoom, s.page_zoom) {
+            eprintln!("zoom not kept: {e}");
+        }
+    }
+    apply_page_view(s, scale)
+}
+
+/// Steps page zoom down (`-1`), up (`1`), or resets to 100% (`0`).
+pub fn step_page_zoom(s: &mut State, delta: i8, scale: f32) -> Vec<crate::page::PageCmd> {
+    let next = s.page_zoom.step(delta);
+    set_page_zoom(s, next, scale)
+}
+
+/// Sets page layout width (`Desktop` or `Phone`, never persisted across starts) and updates the web view.
+pub fn set_page_width(s: &mut State, width: crate::toolbar::PageWidth, scale: f32) -> Vec<crate::page::PageCmd> {
+    if s.page_width == width {
+        return Vec::new();
+    }
+    s.page_width = width;
+    apply_page_view(s, scale)
+}
+
+/// The web view finished loading a page: reapplies the active zoom level.
+pub fn page_loaded(s: &mut State) -> Vec<crate::page::PageCmd> {
+    use crate::page::PageCmd;
+    let mut cmds = Vec::new();
+    let z = s.page_zoom_sent.get();
+    if (z - 1.0).abs() > 1e-4 {
+        cmds.push(PageCmd::Zoom(z));
+    }
+    send_page(s, cmds)
+}
+
 /// Starts a view-switch slide synchronously when `s.split` changes from `old_split` to `s.split`:
 /// the web view slides at the larger of its old and new sizes (resized once at the start when
 /// growing or entering from off-window, or resized once at rest when shrinking; zero resizes when
@@ -1343,19 +2256,26 @@ pub fn begin_view_slide(s: &mut State, old_split: f32, scale: f32) -> Option<cra
     let room = (s.width - crate::DIVIDER).max(0.0);
     let old_left = (room * old_split).round();
     let new_left = (room * s.split).round();
-    let rect = page_target_rect(s);
+    let pane = page_target_rect(s);
     let px = |v: f32| (v * scale).round();
-    let target_y = px(rect[1]) as i32;
     let prev = s.bounds.get();
-    if s.split >= 1.0 || rect[2] < 1.0 || rect[3] < 1.0 {
+    if s.split >= 1.0 || pane[2] < 1.0 || pane[3] < 1.0 {
         let (w, h) = prev.map_or((1, 1), |(_, _, w, h)| (w.max(1), h.max(1)));
-        let target_x = px(s.width.max(rect[0])) as i32;
+        let old_pane_x = if s.page_pane[2] > 0.0 { s.page_pane[0] } else { old_left + crate::DIVIDER };
+        let offset_x = prev.map_or(0, |(old_x, _, _, _)| (old_x - px(old_pane_x) as i32).max(0));
+        let target_x = px(s.width.max(pane[0])) as i32 + offset_x;
+        let target_y = prev.map_or(px(pane[1]) as i32, |(_, old_y, _, _)| old_y);
         s.view_slide.set(Some(ViewSlide {
             target_x,
             target_y,
+            target_pane_x: px(s.width.max(pane[0])) as i32,
+            target_pane_w: 0,
             slide_size: (w, h),
             final_size: (w, h),
+            final_zoom: s.page_zoom_sent.get(),
             leaving: true,
+            on_ground: offset_x > 0 || s.page_width == crate::toolbar::PageWidth::Phone || s.page_zoom != crate::toolbar::PageZoom::Percent(100),
+            offset_x,
             curve: SlideCurve::Spring,
             last_pos: prev.map(|(x, y, _, _)| (x, y)),
             under_left: None,
@@ -1365,12 +2285,17 @@ pub fn begin_view_slide(s: &mut State, old_split: f32, scale: f32) -> Option<cra
         }));
         return None;
     }
-    let new_w = px(rect[2]) as u32;
-    let new_h = px(rect[3]) as u32;
-    let target_x = px(rect[0]) as i32;
+    let sheet = page_sheet(s, pane);
+    let new_w = px(sheet.rect[2]) as u32;
+    let new_h = px(sheet.rect[3]) as u32;
+    let target_x = px(sheet.rect[0]) as i32;
+    let target_y = px(sheet.rect[1]) as i32;
+    let target_pane_x = px(pane[0]) as i32;
+    let target_pane_w = px(pane[2]) as i32;
+    let offset_x = target_x - target_pane_x;
     let win_w = px(s.width) as i32;
     let was_hidden = prev.is_none_or(|(old_x, _, _, _)| old_x >= win_w);
-    let start_x = if was_hidden { win_w } else { prev.unwrap().0 };
+    let start_x = if was_hidden { win_w + offset_x } else { prev.unwrap().0 };
     let (slide_w, slide_h) = if was_hidden {
         (new_w, new_h)
     } else {
@@ -1393,9 +2318,14 @@ pub fn begin_view_slide(s: &mut State, old_split: f32, scale: f32) -> Option<cra
     s.view_slide.set(Some(ViewSlide {
         target_x,
         target_y,
+        target_pane_x,
+        target_pane_w,
         slide_size: (slide_w, slide_h),
         final_size: (new_w, new_h),
+        final_zoom: sheet.zoom,
         leaving: false,
+        on_ground: sheet.on_ground,
+        offset_x,
         curve: SlideCurve::Spring,
         last_pos: Some((start_x, target_y)),
         under_left,
@@ -1403,6 +2333,15 @@ pub fn begin_view_slide(s: &mut State, old_split: f32, scale: f32) -> Option<cra
         hold_drawer: false,
         hold_cover: 0.0,
     }));
+    // Apply target zoom now only when the web view is already at its final size (growing or entering);
+    // when shrinking, hold the previous zoom during the slide and apply `final_zoom` together with
+    // the one-time shrinking `Bounds` at rest so the sheet never reflows at the wrong width mid-slide.
+    if (slide_w, slide_h) == (new_w, new_h) && (s.page_zoom_sent.get() - sheet.zoom).abs() > 1e-4 {
+        s.page_zoom_sent.set(sheet.zoom);
+        if let Some(page) = &s.page {
+            page.send(PageCmd::Zoom(sheet.zoom));
+        }
+    }
     if let Some(cmd) = &cmd && let Some(page) = &s.page {
         page.send(cmd.clone());
     }
@@ -1415,18 +2354,21 @@ pub fn begin_view_slide(s: &mut State, old_split: f32, scale: f32) -> Option<cra
 pub fn begin_cover_slide(s: &mut State, scale: f32, had_drawer: bool, prev_cover: f32) -> Option<crate::page::PageCmd> {
     use crate::page::PageCmd;
     let scale = if scale > 0.0 { scale } else { 1.0 };
-    let rect = page_target_rect(s);
-    if s.split >= 1.0 || rect[2] < 1.0 || rect[3] < 1.0 {
+    let pane = page_target_rect(s);
+    if s.split >= 1.0 || pane[2] < 1.0 || pane[3] < 1.0 {
         return None;
     }
     let Some((old_x, old_y, old_w, old_h)) = s.bounds.get() else {
         return None;
     };
+    let sheet = page_sheet(s, pane);
     let px = |v: f32| (v * scale).round();
-    let target_x = px(rect[0]) as i32;
-    let target_y = px(rect[1]) as i32;
-    let new_w = px(rect[2]) as u32;
-    let new_h = px(rect[3]) as u32;
+    let target_x = px(sheet.rect[0]) as i32;
+    let target_y = px(sheet.rect[1]) as i32;
+    let target_pane_x = px(pane[0]) as i32;
+    let target_pane_w = px(pane[2]) as i32;
+    let new_w = px(sheet.rect[2]) as u32;
+    let new_h = px(sheet.rect[3]) as u32;
     if old_x == target_x && old_y == target_y && old_w == new_w && old_h == new_h {
         return None;
     }
@@ -1444,9 +2386,14 @@ pub fn begin_cover_slide(s: &mut State, scale: f32, had_drawer: bool, prev_cover
     s.view_slide.set(Some(ViewSlide {
         target_x,
         target_y,
+        target_pane_x,
+        target_pane_w,
         slide_size: (slide_w, slide_h),
         final_size: (new_w, new_h),
+        final_zoom: sheet.zoom,
         leaving: false,
+        on_ground: sheet.on_ground,
+        offset_x: target_x - target_pane_x,
         curve: if opening { SlideCurve::DrawerOpen } else { SlideCurve::DrawerClose },
         last_pos: Some((old_x, target_y)),
         under_left: None,
@@ -1454,62 +2401,108 @@ pub fn begin_cover_slide(s: &mut State, scale: f32, had_drawer: bool, prev_cover
         hold_drawer: !opening && had_drawer && s.split <= 0.0,
         hold_cover: if !opening && prev_cover > 0.0 { prev_cover } else { 0.0 },
     }));
+    if (slide_w, slide_h) == (new_w, new_h) && (s.page_zoom_sent.get() - sheet.zoom).abs() > 1e-4 {
+        s.page_zoom_sent.set(sheet.zoom);
+        if let Some(page) = &s.page {
+            page.send(PageCmd::Zoom(sheet.zoom));
+        }
+    }
     if let Some(cmd) = &cmd && let Some(page) = &s.page {
         page.send(cmd.clone());
     }
     cmd
 }
 
+/// Immediately parks the native web view off-window (used when entering the Sites screen, which
+/// unmounts `"page"` so `page_laid_out` does not run).
+pub fn park_page_now(s: &State, scale: f32) {
+    use crate::page::PageCmd;
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+    let px = |v: f32| (v * scale).round();
+    let (w, h) = s.bounds.get().map_or((1, 1), |(_, _, w, h)| (w.max(1), h.max(1)));
+    let off_x = px(s.width.max(1400.0)) as i32 + 64;
+    let off_y = px(s.height.max(900.0)) as i32 + 64;
+    let b = (off_x, off_y, w, h);
+    if s.bounds.get() == Some(b) {
+        return;
+    }
+    s.bounds.set(Some(b));
+    if let Some(page) = &s.page {
+        page.send(PageCmd::Move { x: off_x, y: off_y });
+    }
+}
+
 /// The page pane moved or resized: `rect` in points, `scale` pixels per point.
 ///
 /// While a slide is active (`s.view_slide` is `Some`), `begin_view_slide` / `begin_cover_slide`
-/// and `page_presented` own the web view's bounds so `on_layout` does nothing. Outside a slide
-/// (divider drag, window resize, first layout), it updates bounds in one step. Returns any
-/// command sent to the page (for tests).
+/// and `page_presented` own the web view's bounds so `on_layout` only records `page_pane`.
+/// Outside a slide (divider drag, window resize, first layout), it updates bounds and zoom.
 pub fn page_laid_out(s: &mut State, rect: [f32; 4], scale: f32) -> Option<crate::page::PageCmd> {
     use crate::page::PageCmd;
+    s.page_pane = rect;
     if s.view_slide.get().is_some() {
         return None;
     }
     let px = |v: f32| (v * scale).round();
+    let hidden = s.sites.open || s.site_settings.open || s.split >= 1.0 || rect[2] < 1.0 || rect[3] < 1.0;
 
-    let b = if s.split >= 1.0 || rect[2] < 1.0 || rect[3] < 1.0 {
+    let (b, zoom) = if hidden {
         let (w, h) = s.bounds.get().map_or((1, 1), |(_, _, w, h)| (w.max(1), h.max(1)));
         let off_x = px(s.width.max(rect[0])) as i32 + 64;
         let off_y = px(s.height.max(rect[1] + rect[3])) as i32 + 64;
-        (off_x, off_y, w, h)
+        ((off_x, off_y, w, h), None)
     } else {
-        (px(rect[0]) as i32, px(rect[1]) as i32, px(rect[2]) as u32, px(rect[3]) as u32)
+        let sheet = page_sheet(s, rect);
+        (
+            (px(sheet.rect[0]) as i32, px(sheet.rect[1]) as i32, px(sheet.rect[2]) as u32, px(sheet.rect[3]) as u32),
+            Some(sheet.zoom),
+        )
     };
     let prev = s.bounds.get();
-    if prev == Some(b) {
-        return None;
+    let mut primary = None;
+    if prev != Some(b) {
+        s.bounds.set(Some(b));
+        let cmd = match prev {
+            Some((_, _, old_w, old_h)) if old_w == b.2 && old_h == b.3 => PageCmd::Move { x: b.0, y: b.1 },
+            _ => PageCmd::Bounds { x: b.0, y: b.1, w: b.2, h: b.3 },
+        };
+        if let Some(page) = &s.page {
+            page.send(cmd.clone());
+        }
+        primary = Some(cmd);
     }
-    s.bounds.set(Some(b));
-    let cmd = match prev {
-        Some((_, _, old_w, old_h)) if old_w == b.2 && old_h == b.3 => PageCmd::Move { x: b.0, y: b.1 },
-        _ => PageCmd::Bounds { x: b.0, y: b.1, w: b.2, h: b.3 },
-    };
-    if let Some(page) = &s.page {
-        page.send(cmd.clone());
+    if let Some(z) = zoom && (s.page_zoom_sent.get() - z).abs() > 1e-4 {
+        s.page_zoom_sent.set(z);
+        if let Some(page) = &s.page {
+            page.send(PageCmd::Zoom(z));
+        }
     }
-    Some(cmd)
+    primary
 }
 
 /// Called from `App::on_frame_drawn` with `rt.presented("page")` on every frame while a slide is
-/// active: sends position-only `PageCmd::Move` updates at `slide_size` until `cur_x` reaches rest,
+/// active: sends position-only `PageCmd::Move` updates at `slide_size` until `"page"` reaches rest,
 /// then sends the one-time `PageCmd::Bounds` if the page shrank (`final_size != slide_size`) and
 /// clears `view_slide`.
 pub fn page_presented(s: &State, rect: [f32; 4], scale: f32) -> Option<crate::page::PageCmd> {
     use crate::page::PageCmd;
     let mut slide = s.view_slide.get()?;
     let px = |v: f32| (v * scale).round();
-    let cur_x = px(rect[0]) as i32;
-    let cur_y = px(rect[1]) as i32;
-    let settled = if slide.leaving {
-        cur_x >= slide.target_x && cur_y == slide.target_y
+    let pane_x = px(rect[0]) as i32;
+    let pane_w = px(rect[2]) as i32;
+    let (cur_x, cur_y, settled) = if slide.leaving {
+        let cx = pane_x + slide.offset_x;
+        let cy = slide.target_y;
+        (cx, cy, pane_x >= slide.target_pane_x)
+    } else if slide.on_ground {
+        let cx = pane_x + ((pane_w - slide.slide_size.0 as i32) / 2).max(0);
+        let cy = slide.target_y;
+        let done = pane_x == slide.target_pane_x && pane_w == slide.target_pane_w;
+        (cx, cy, done)
     } else {
-        cur_x == slide.target_x && cur_y == slide.target_y
+        let cx = pane_x;
+        let cy = px(rect[1]) as i32;
+        (cx, cy, cx == slide.target_x && cy == slide.target_y)
     };
     if settled {
         let (final_x, final_y) = if slide.leaving {
@@ -1533,6 +2526,12 @@ pub fn page_presented(s: &State, rect: [f32; 4], scale: f32) -> Option<crate::pa
         if let Some(cmd) = &cmd && let Some(page) = &s.page {
             page.send(cmd.clone());
         }
+        if !slide.leaving && (s.page_zoom_sent.get() - slide.final_zoom).abs() > 1e-4 {
+            s.page_zoom_sent.set(slide.final_zoom);
+            if let Some(page) = &s.page {
+                page.send(PageCmd::Zoom(slide.final_zoom));
+            }
+        }
         return cmd;
     }
     if slide.last_pos == Some((cur_x, cur_y)) {
@@ -1548,11 +2547,23 @@ pub fn page_presented(s: &State, rect: [f32; 4], scale: f32) -> Option<crate::pa
     Some(cmd)
 }
 
-/// The web view exists: it takes the last bounds the pane had, and the page's address if the
-/// server gave it first.
+/// The web view exists: it takes the last bounds the pane had (or parks immediately off-window
+/// when the Sites screen is open or writing-only is active), applies any saved page zoom, and
+/// loads the page's address if the server gave it first.
 pub fn page_attached(s: &mut State, page: crate::page::Page) {
-    if let Some(b) = s.bounds.get() {
+    if s.sites.open || s.site_settings.open || s.split >= 1.0 {
+        let off_x = s.width.max(1400.0).round() as i32 + 64;
+        let off_y = s.height.max(900.0).round() as i32 + 64;
+        let (w, h) = s.bounds.get().map_or((1, 1), |(_, _, w, h)| (w.max(1), h.max(1)));
+        let b = (off_x, off_y, w, h);
+        s.bounds.set(Some(b));
         page.send(crate::page::PageCmd::Bounds { x: b.0, y: b.1, w: b.2, h: b.3 });
+    } else if let Some(b) = s.bounds.get() {
+        page.send(crate::page::PageCmd::Bounds { x: b.0, y: b.1, w: b.2, h: b.3 });
+    }
+    let z = s.page_zoom_sent.get();
+    if (z - 1.0).abs() > 1e-4 {
+        page.send(crate::page::PageCmd::Zoom(z));
     }
     if let Some(url) = &s.page_url {
         page.send(crate::page::PageCmd::Load(url.clone()));
@@ -1567,8 +2578,13 @@ pub fn page_pressed(s: &mut State) {
     if s.drawer.open {
         s.drawer.open = false;
         s.drawer.hovered = None;
+        s.drawer.more_hover = None;
+        s.drawer.new_hover = false;
+        s.drawer.site_hover = false;
+        s.drawer.renaming_uri = None;
+        s.drawer.menu = None;
     }
-    if crate::toolbar::view_open(s) {
+    if crate::toolbar::view_open(s) || crate::post::open(s) || crate::drawer::menu_open(s) {
         crate::look::close_panels(s);
     }
     crate::toolbar::sync_cover(s);

@@ -99,9 +99,15 @@ pub fn field_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
 }
 
-/// Window-wide key handler (`AppSpec::on_key`): handles the open drawer, open panels, and window
+/// Window-wide key handler (`AppSpec::on_key`): handles Sites, the open drawer, open panels, and window
 /// shortcuts even when the writing pane is hidden (page-only view) and no field has focus.
 pub fn window_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if crate::settings::site_settings_key(s, ev, tx) {
+        return true;
+    }
+    if crate::sites::key(s, ev, tx) {
+        return true;
+    }
     if crate::drawer::key(s, ev, tx) {
         return true;
     }
@@ -119,10 +125,61 @@ pub fn window_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
+/// The title field's key handler: runs drawer, open panels, and window shortcuts first; Return
+/// or Down at the title's end moves the caret to the writing's start; never inserts a line break.
+pub fn title_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    crate::trace::say(|| format!("key    title  {:?} {:?}", ev.key, ev.mods));
+    if crate::settings::site_settings_key(s, ev, tx) {
+        return true;
+    }
+    if crate::sites::key(s, ev, tx) {
+        return true;
+    }
+    if crate::drawer::key(s, ev, tx) {
+        return true;
+    }
+    if crate::look::key(s, ev, tx) != crate::panel::Taken::Passed {
+        crate::state::schedule_save(s, tx);
+        crate::state::sync_draft_boxes(s, tx);
+        return true;
+    }
+    if crate::toolbar::key(s, ev, tx) {
+        return true;
+    }
+    if crate::draft::status_key(s, ev) {
+        return true;
+    }
+    if ev.key == Key::Tab {
+        return true;
+    }
+    if !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt {
+        if ev.key == Key::Enter {
+            s.edit.set_caret(0);
+            tx.focus("editor", false);
+            crate::state::moved(s);
+            return true;
+        }
+        let end = s.title_edit.text.len();
+        if ev.key == Key::Down && !ev.mods.shift && s.title_edit.range() == (end, end) {
+            s.edit.set_caret(0);
+            tx.focus("editor", false);
+            crate::state::moved(s);
+            return true;
+        }
+    }
+    false
+}
+
 /// The field's key handler, before focus navigation and the field's own editing. Tab is
 /// always consumed, so focus never leaves the writing.
 pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     crate::trace::say(|| format!("key    editor {:?} {:?}", ev.key, ev.mods));
+    if crate::settings::site_settings_key(s, ev, tx) {
+        return true;
+    }
+    if crate::sites::key(s, ev, tx) {
+        return true;
+    }
     if crate::drawer::key(s, ev, tx) {
         return true;
     }
@@ -137,6 +194,20 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     // The status line's action has its key (for a `new:` line).
     if crate::draft::status_key(s, ev) {
+        return true;
+    }
+    // Up or Backspace at the writing's start goes to the end of the title line.
+    if s.post.is_managed()
+        && !ev.mods.shift
+        && !ev.mods.cmd
+        && !ev.mods.ctrl
+        && !ev.mods.alt
+        && s.edit.range() == (0, 0)
+        && matches!(ev.key, Key::Up | Key::Backspace)
+    {
+        let end = s.title_edit.text.len();
+        s.title_edit.set_caret(end);
+        tx.focus("post-title", false);
         return true;
     }
     if ev.key == Key::Tab {

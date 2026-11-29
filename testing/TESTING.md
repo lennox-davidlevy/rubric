@@ -4,7 +4,7 @@ What changed in the plan's "Before the app" list (docs/plan.md, under step 8), i
 
 Write what you find in **Notes** at the bottom, by test number.
 
-Last updated: 2026-11-27 (section F updates and section H, shell sitting 3).
+Last updated: 2026-11-27 (section J, shell sitting 5).
 
 ## Set up
 
@@ -352,6 +352,184 @@ Before starting, add two extra posts to `sites/app-slice/pages/posts/` (or test 
 
 **After section H, put the site back:** run `chmod 755 sites/app-slice/pages/posts`, remove any extra test posts you added and `sites/app-slice/.rubric/unsaved`, close the app, and run `app/scripts/clean-test.sh`.
 
+## I. The shell, sitting 4: a post's details (branch `shell-2`)
+
+Before starting, copy `sites/app-slice` to a temp folder (or test in `sites/app-slice` and restore with `app/scripts/clean-test.sh` afterwards) and add a post `pages/posts/coast.md` with YAML front matter holding a `# comment`, `title: "Three days on the coast path"`, `date: 2026-06-12`, `tags: [coast, walking]`, `hide: [comments, pager]`, `cover: /images/estuary.jpg`, and a `::: a quote` block in its body, plus a post `pages/posts/unreadable.md` whose `tags:` is a multi-line YAML list (`tags:\n  - coast\n  - walking`). Start the release build natively: `cargo build --release --manifest-path app/Cargo.toml`, then `app/target/release/rubric-app <site>/pages/posts/coast.md`.
+
+| # | Do | Expect |
+|---|---|---|
+| I1 | Open `coast.md` as above | No raw `---` front matter in the writing. Above the writing: `Three days on the coast path` in 30-point Literata bold, `12 June · coast, walking · estuary.jpg` in 12.5-point sans 6 points below it, then a 22-point gap and the body. The live page draws on the right. |
+| I2 | Press `Up` with the caret at the start of the writing | Caret jumps to the end of the title line. |
+| I3 | Type ` in June` in the title line and wait just over a second | The top row and the live page update to `Three days on the coast path in June`; after autosave, `cat` shows only the `title:` line changed while `# comment`, `hide: [comments, pager]`, and `cover:` stayed byte-for-byte identical. |
+| I4 | Press `Return` in the title line | Caret jumps to the start of the writing; no line break is inserted into the title. |
+| I5 | Press `Backspace` at the start of the writing | Caret jumps to the end of the title line. |
+| I6 | Press `Down` at the end of the title line | Caret jumps to the start of the writing. |
+| I7 | Paste multi-line text into the title line | Line breaks are flattened to spaces; the title stays on one logical line. |
+| I8 | Type a word in the writing, then press `Ctrl+Z` twice | Only the writing edit is undone; undo never crosses into the title or front matter. |
+| I9 | Hover over the quiet line under the title | The quiet line fills with the hover color and shows a pointer cursor. |
+| I10 | Click the quiet line | The Post panel opens hung under the quiet line (`Post` + `Ctrl+Shift+I`, `Title`, `Date` showing `12 June 2026`, `Draft`, `Tags` showing `coast, walking`; no `Cover` row yet). |
+| I11 | Press `Esc`, then press `Ctrl+Shift+I` | `Esc` closes the panel and returns keys to the writing; `Ctrl+Shift+I` opens the Post panel again. |
+| I12 | In the Post panel, edit `Date` to `15 July 2026` and press `Return` | Quiet line updates to `15 July`, the live page updates to `July 15, 2026`, and front matter writes `date: 2026-07-15`. |
+| I13 | Edit `Date` to `early summer` and press `Return` | Kept as written (`date: early summer` in front matter and `early summer` in the quiet line). Then change `Date` back to `15 July 2026`. |
+| I14 | Toggle `Draft` on, wait for save, then toggle `Draft` off and wait for save | Ticking `Draft` adds `draft: true` and shows `Draft` in the quiet line; unticking removes the `draft:` line from the file and clears `Draft` from the quiet line. |
+| I15 | Edit `Tags` to `coast, cliffs`, press `Return`, then press `Esc` | Front matter writes `tags: [coast, cliffs]`, quiet line shows `coast, cliffs`, live page tags update, and `Esc` returns keys to the writing. |
+| I16 | Put the caret at the end of `::: a quote` in the body and press `Tab` once the pick shows | The dimmed pick appears on that exact body line (shifted past front matter) and `Tab` turns it into `::: quote` drawn on the live page. |
+| I17 | Open `sites/app-slice/pages/posts/long.md` and scroll down through the post | The title line and quiet line (`16 November`) scroll away together with the writing. |
+| I18 | Open `unreadable.md` (multi-line YAML `tags:`) | Front matter is shown raw in the writing with no title line and no quiet line; `Ctrl+Shift+I` does nothing. |
+| I19 | Open a `.md` file with no front matter (outside the site or added briefly) | Opens with a dimmed `Title` placeholder, `Untitled` in the top row, and `Post details` under it; pressing `Up` and typing a title creates `---` front matter and saves cleanly. |
+| I20 | Switch to the Ink theme (`Ctrl+T`) and open the Post panel (`Ctrl+Shift+I`) | Title, quiet line, and Post panel render cleanly in Ink with no visual artifacts or blank page frames. |
+
+**After section I, put the site back:** remove `coast.md`, `unreadable.md`, and any temp file you created, close the app, and run `app/scripts/clean-test.sh`.
+
+## J. The shell, sitting 5: making and changing posts (branch `shell-2`)
+
+Start the release build natively on `sites/app-slice` (stub, no Jev key needed): `cargo build --release --manifest-path app/Cargo.toml`, then `app/target/release/rubric-app sites/app-slice`. (For J16–J17 you can test `Unsaved writing kept` at the end by creating one file under `sites/app-slice/.rubric/unsaved/`.)
+
+| # | Do | Expect |
+|---|---|---|
+| J1 | Press `Ctrl+O` to open the drawer | `+ New post` with `Ctrl+N` sits right under `App Slice`, above `Pages` and `Posts`. |
+| J2 | Click `+ New post` (or press `Ctrl+N` with the drawer closed) | Drawer closes, `sites/app-slice/pages/posts/untitled.md` is created (`title: ""`, today's date, `draft: true`), top row reads `Untitled`, dimmed `Title` placeholder shows with the caret inside it, and the quiet line reads `<today> · Draft`. |
+| J3 | Type `Morning on the headland` in the title line and wait just over a second | Top row updates to `Morning on the headland` and saves to `untitled.md`. |
+| J4 | Press `Ctrl+O`, select `The long walk`, and press `Return` | `untitled.md` is renamed once to `morning-on-the-headland.md` on disk (`ls sites/app-slice/pages/posts`), `The long walk` opens, and its page draws on the right. |
+| J5 | Press `Ctrl+O`, open `Morning on the headland`, change its title to `Evening on the headland`, wait for save, and switch back to `The long walk` | The file stays `morning-on-the-headland.md` (never renamed a second time). |
+| J6 | Press `Ctrl+O` and hover over `Home` under `Pages`, then right-click `Home` | No `···` button appears on `Home` and right-clicking opens no menu. |
+| J7 | Hover over `Evening on the headland` under `Posts` | The row fills with the hover color and a `···` button appears at its right end. |
+| J8 | Click `···` on `Evening on the headland` (or right-click the row) | A post menu opens strictly inside the drawer under the row: `Rename`, `Duplicate` (`Ctrl+D`), hairline, `Delete…` (`Ctrl+Delete`) in red. |
+| J9 | Click `Rename` in the menu, type `Discarded name`, and press `Esc` | An accent-bordered field replaces the title in the row while keeping the date/draft line below; pressing `Esc` cancels without changing the file on disk. |
+| J10 | Open the post menu again, click `Rename`, type `Harbor mist`, and press `Return` | The row updates to `Harbor mist`, only the `title:` line in `morning-on-the-headland.md` changes, and the filename stays `morning-on-the-headland.md`. |
+| J11 | With `Harbor mist` selected in the drawer, press `Ctrl+D` (or click `Duplicate` in its menu) | `morning-on-the-headland-copy.md` is created beside it with `title: "Harbor mist copy"` and `draft: true`, opens immediately, and the drawer closes. |
+| J12 | Press `Ctrl+O`, select `Harbor mist copy`, and press `Ctrl+Delete` (or choose `Delete…` in its menu) | A second step opens inside the drawer titled `Draft, never published`, with `Keep` (`Esc`) highlighted first and `Delete` in red. |
+| J13 | Press `Return` on `Keep` (or press `Esc`) | The menu closes, the drawer stays open, and `morning-on-the-headland-copy.md` is untouched on disk. |
+| J14 | Press `Ctrl+Delete`, press `Down` to `Delete`, and press `Return` | `morning-on-the-headland-copy.md` moves to `sites/app-slice/.rubric/trash/` (exact bytes, gone from `pages/posts/`), the newest other post opens automatically behind the drawer, and the drawer list refreshes without it. |
+| J15 | Repeat Delete on a non-draft post (such as a copy with `Draft` unticked) | The Delete step is titled `Published` (no extra sentence), with `Keep` (`Esc`) first and `Delete` in red. |
+| J16 | With enough posts to reach the bottom of the drawer (or a shorter window), right-click a post row near the bottom of the drawer (also check in Ink via `Ctrl+T`) | The post menu flips upward **above** that row and stays completely inside the 300-point drawer with no bleed onto the page. |
+| J17 | Close the app, run `mkdir -p sites/app-slice/.rubric/unsaved/posts && cp sites/app-slice/pages/posts/long.md sites/app-slice/.rubric/unsaved/posts/long.md && echo "Rescued line." >> sites/app-slice/.rubric/unsaved/posts/long.md`, then start the app on `long.md` and click `Open` in the status line | Status line shows `Unsaved writing kept` with `Open` and `Discard`. Clicking `Open` loads the rescued text into the writing, marks it `Edited`, and removes `.rubric/unsaved/posts/long.md` once autosave (or `Ctrl+S`) succeeds. |
+| J18 | Repeat J17's setup, start the app on `long.md`, and click `Discard` | `.rubric/unsaved/posts/long.md` is deleted immediately, the status line clears, and the open post's writing is untouched. |
+
+**After section J, put the site back:** close the app, remove any posts you added under `sites/app-slice/pages/posts/` (keep `long.md`), remove `sites/app-slice/.rubric/trash` and `sites/app-slice/.rubric/unsaved`, and run `app/scripts/clean-test.sh`.
+
+## K. The shell, sitting 6: Sites and cover (branch `shell-2`)
+
+Before starting, build the release binary: `cargo build --release --manifest-path app/Cargo.toml`. To keep your own config clean while testing, you can run with a temporary `XDG_CONFIG_HOME` (e.g. `TMP_CFG=$(mktemp -d)` and `XDG_CONFIG_HOME="$TMP_CFG" app/target/release/rubric-app ...`), and make a throwaway folder for new sites (e.g. `mkdir -p /tmp/rubric-k-test /tmp/rubric-k-empty`).
+
+| # | Do | Expect |
+|---|---|---|
+| K1 | Run `XDG_CONFIG_HOME="$TMP_CFG" app/target/release/rubric-app` with no arguments (empty config) | App opens straight onto the full-window Sites screen: `Sites` centered in the top bar, no back button on the left, and centered `New site` button + `Open folder…` link with no black web-view box. |
+| K2 | Click `Open folder…` and pick `/tmp/rubric-k-empty` (an empty non-site folder) in the native folder chooser | Native folder picker opens cleanly on Hyprland; choosing `/tmp/rubric-k-empty` opens the `Not a Rubric site` sheet showing the path and `Make a site here`. |
+| K3 | Click `Make a site here` | A new Rubric site is created in `/tmp/rubric-k-empty`, its first post opens in the editor with its live page on the right, and it is saved to `$TMP_CFG/rubric/sites.json`. |
+| K4 | Close the app (`Ctrl+W`), then run `XDG_CONFIG_HOME="$TMP_CFG" app/target/release/rubric-app` again with no arguments | Opens straight back into the last site (`/tmp/rubric-k-empty`) and its newest post, skipping the Sites screen. |
+| K5 | Press `Ctrl+O` to open the drawer | The site header at the top of the drawer shows the site's name on the left and `Sites` with `Ctrl+Shift+O` on the right. |
+| K6 | Click the site header (`Sites`) in the drawer | Drawer closes, the native page hides cleanly, and the Sites screen opens with `‹ <site name> [Esc]` on the top left, `Open folder…` top right, a dashed `+ New site` tile, and the site's tile colored in its theme with its newest post title and `Updated today`. |
+| K7 | Press `Esc` (or click `‹ <site name>`), then press `Ctrl+Shift+O` | `Esc` returns cleanly to the open post and live page (no overlap, no blank page); `Ctrl+Shift+O` opens Sites again. |
+| K8 | Click `+ New site`, type `Harbor Log` in `Name`, click `Change…` to pick `/tmp/rubric-k-test`, and click `Create` | Native folder picker opens for `Change…`; `Kept in` updates to `/tmp/rubric-k-test/harbor-log`; clicking `Create` makes `Harbor Log`, stops the previous site's server process within 1 second (`pgrep -f rubric-k-empty` finds nothing), and opens `Harbor Log` with its live page. |
+| K9 | Press `Ctrl+Shift+O`, click `+ New site`, type `Harbor Log`, and point `Kept in` to `/tmp/rubric-k-test/harbor-log` | The sheet switches to `Already a site` (`This folder holds Harbor Log.`) with `Open Harbor Log` instead of `Create`. Press `Esc` to close the sheet. |
+| K10 | Click `Open folder…` and pick `sites/app-slice` | Switches to `App Slice`, stops `Harbor Log`'s process within 1 second, opens `The long walk`, and draws its live page on the right. |
+| K11 | Press `Ctrl+Shift+O`, use `Left` / `Right` arrow keys to move across tiles, then press `Return` on `Harbor Log` | Focus outline moves across tiles; `Return` saves the open post, stops `App Slice`'s server process, and switches cleanly to `Harbor Log`. |
+| K12 | Press `Ctrl+Shift+O`, hover over `Harbor Log`'s tile, and click `···` | `···` appears on hover and opens the tile menu: `Rename`, `Show folder`, hairline, `Remove from list`. |
+| K13 | Click `Rename`, type `North Harbor`, and press `Return` | Tile name edits in place and updates to `North Harbor`; both `pages/_index.md` (`title:`) and `hugo.toml` (`title =`) update while the folder name stays `harbor-log` and every other line stays untouched. |
+| K14 | Open `···` on `North Harbor` and click `Show folder` | The folder opens in your desktop file manager. |
+| K15 | Open `···` on `App Slice` and click `Remove from list` | `App Slice` disappears from the Sites grid and `$TMP_CFG/rubric/sites.json`, and every file inside `sites/app-slice` is untouched. |
+| K16 | In a terminal, move `/tmp/rubric-k-empty` to `/tmp/rubric-k-moved`, then press `Esc` and `Ctrl+Shift+O` to refresh Sites | The moved site's tile turns muted/dashed with red `Folder missing` and `···`. |
+| K17 | Click the `Folder missing` tile, click `Find folder…`, and pick `/tmp/rubric-k-moved` | The `Folder missing` menu shows the missing path, `Find folder…`, and `Remove from list`; picking `/tmp/rubric-k-moved` restores the site in the list and opens it. |
+| K18 | Press `Ctrl+Shift+I` to open the Post panel on any managed post | `Cover` appears as the last row showing `None` (or the current cover filename) and a `Change…` chip. |
+| K19 | Click `Change…` on `Cover` and pick an image file in the native file picker | Native image chooser opens; choosing an image outside `<site>/static/` copies it into `<site>/static/images/`, writes `cover: /images/<name>` into front matter, and updates both the `Cover` row and the quiet line under the title. |
+| K20 | Switch to the Ink dark theme (`Ctrl+T`), press `Ctrl+Shift+O` to open Sites, and press `Esc` to return | Sites grid renders cleanly in Ink with each site tile keeping its own theme palette, and switching between post and Sites has no crossfade overlap or blank page. |
+
+**After section K:** close the app, stop any temp site process (`bun src/cli.ts stop /tmp/rubric-k-moved` / `harbor-log`), remove `$TMP_CFG`, `/tmp/rubric-k-test`, and `/tmp/rubric-k-moved`, and run `app/scripts/clean-test.sh` if `sites/app-slice` was touched.
+
+## L. The shell, sitting 7: zoom and the page's widths (branch `shell-2`)
+
+Start the release build natively on `sites/app-slice` (stub, no Jev key needed): `cargo build --release --manifest-path app/Cargo.toml`, then `app/target/release/rubric-app sites/app-slice/pages/posts/long.md` (use a temporary `XDG_CONFIG_HOME` if you want to keep your own saved zoom untouched).
+
+| # | Do | Expect |
+|---|---|---|
+| L1 | Click the View button | View popover shows `Both panes`, `Writing only`, `Page only`, hairline, `Writing` stepper (`−` `100%` `+` `Ctrl+0`), `Page` stepper (`−` `100%` `+` `Ctrl+Alt+0`), hairline, `Desktop width` (ticked), and `Phone width` (`Ctrl+Shift+M`). |
+| L2 | Click `+` twice on `Writing` inside the View popover | Popover stays open; `Writing` reads **125%** in bold, the View button stays filled, and the title, quiet line, headings, body, and caret scale together while the page stays at 100%. |
+| L3 | Keep clicking `+` on `Writing` until `200%`, then click the dimmed `+` one more time | Stops at `200%` and dims `+`; clicking the dimmed `+` does nothing and keeps the View popover open. |
+| L4 | Press `Ctrl+0` (or click `Ctrl+0` on the `Writing` row) | Writing returns to `100%` (unbolded). |
+| L5 | Press `Ctrl+-` repeatedly | Writing steps `90%` -> `80%`, dims `−` at `80%`, and clicking the dimmed `−` leaves View open. |
+| L6 | Scroll midway down `long.md`, click inside a paragraph, and press `Ctrl+=` twice then `Ctrl+-` twice | The writing column widens/narrows cleanly while keeping the caret anchored at the same vertical spot in view instead of losing your place. |
+| L7 | At `125%` writing zoom, type a few words on a `::: new: a brass clock` line and press `Ctrl+=` to `150%` | The draft edge bar on the left, `Not started` label on the right, caret, and pick ghost text stay aligned to the line with no frame at the old size. |
+| L8 | Click `−` once on `Page` in the View popover (or press `Ctrl+Alt+-`) | Popover stays open; `Page` reads **Fit** in bold; the right pane shows the real `1200`-point desktop layout scaled cleanly to fit inside the split pane on the darker ground with left and right hairlines. |
+| L9 | Click `−` on `Page` one more time (`50%`), then click the dimmed `−` again | `Page` reads **50%** in bold (`600`-point wide sheet of the `1200`-point desktop layout) with `−` dimmed; clicking the dimmed `−` leaves View open. |
+| L10 | Step `Page` up to `Fit` and press `Ctrl+3` (Page only), then `Ctrl+1` (Both panes) | In Page only, `Fit` expands smoothly to the full `1200`-point desktop sheet at 100% centered on ground; `Ctrl+1` glides smoothly back to the fitted split-pane sheet with no blank frame. |
+| L11 | Press `Ctrl+Alt+0` | Page returns to `100%` filling the pane cleanly with no ground border. |
+| L12 | Press `Ctrl+Alt+=` repeatedly up to `150%` | Page steps `125%` -> `150%`, filling the pane at every step above `100%` and dimming `+` at `150%`. |
+| L13 | Press `Ctrl+Alt+0`, then press `Ctrl+Shift+M` (or click `Phone width` in View) | Page narrows to a 390-point sheet centered on the ground with left and right hairlines; View button stays filled and `Phone width` is ticked in the View popover. |
+| L14 | In Phone width, press `Ctrl+Alt+-` twice (`50%`), then `Ctrl+Alt+0`, then `Ctrl+Alt+=` (`125%`) | At `50%` the mobile sheet is 195 points wide (`390 × 0.5`) centered on the ground; at `125%` it scales cleanly to 488 points wide without reflowing. |
+| L15 | Press `Ctrl+Alt+0`, click inside the live page, and press `Ctrl+Alt+=`, `Ctrl+Alt+-`, `Ctrl+=`, and `Ctrl+Shift+M` | Every shortcut reaches the app (changing Page zoom, Writing zoom, and Desktop/Phone width) instead of zooming WebKitGTK on its own. |
+| L16 | Switch to the Ink theme (`Ctrl+T`), turn on `Phone width` (`Ctrl+Shift+M`), then press `Ctrl+3`, `Ctrl+O`, `Esc`, `Ctrl+1`, and `Ctrl+2` | Every view switch and drawer slide glides cleanly over `#0c0c0b` ground with no blank page frame, no stray floating hairlines, and no overlap onto the drawer. |
+| L17 | Repeat `Ctrl+3` -> `Ctrl+1` in Ink with Desktop width and Page on `Fit` | The sheet glides smoothly between the full `1200`-point page-only desktop view and the fitted split-pane desktop sheet on `#0c0c0b` ground with no blank frame or stray hairline. |
+| L18 | Set Writing to `125%`, Page to `Fit`, and `Phone width`, then close the app (`Ctrl+W`) and start it again | Writing opens at `125%` and Page opens on `Fit` (read from `$XDG_CONFIG_HOME/rubric/app.json`), while width resets to `Desktop width`. |
+
+**After section L, put the site back:** close the app, press `Ctrl+0` / `Ctrl+Alt+0` (or remove the temporary `XDG_CONFIG_HOME`), and run `app/scripts/clean-test.sh`.
+
+## M. The shell, sitting 8: Settings, a site's settings and the drawer's foot (branch `shell-2`)
+
+Build the release app (`cargo build --release --manifest-path app/Cargo.toml`), make a fresh config (`TMP_CFG=$(mktemp -d)`), and start `XDG_CONFIG_HOME="$TMP_CFG" app/target/release/rubric-app sites/app-slice/pages/posts/long.md` (the stub; no key needed) unless a row says otherwise. **M20–M22** need `--live` and start from a stopped site: `bun src/cli.ts stop sites/app-slice` first. **M21 and M22 use your real Jev key and are yours alone.**
+
+| # | Do | Expect |
+|---|---|---|
+| M1 | Press `Ctrl+,` | A separate Settings window opens: App theme (System, Paper, Ink, Sepia, Fjord), Markdown, Drafting tool, Model, Effort, Jev key `Not set`, New sites in `~/Sites`. |
+| M2 | Click `Ink` | Both windows turn Ink at once. |
+| M3 | Click `System`, then switch Omarchy between a light and a dark theme | The app follows the system: light gives Paper, dark gives Ink. |
+| M4 | Click `Plain` under Markdown | Headings drop to the writing's size and weight, with their marks in ink. `Styled` brings the sizes back. |
+| M5 | Click `OpenCode` | The model list changes to OpenCode's models, with one checked and scrolled into view. |
+| M6 | Pick another model and `Medium`, close Settings, then press Tab on a `::: new: a brass clock` line | The draft entry's chip names that model and `medium`. Press Esc without drafting. |
+| M7 | Press `Esc` in Settings | Settings closes and the main window keeps working. |
+| M8 | Press `Ctrl+T` | The quick theme list still opens. |
+| M9 | In Settings, click Jev key `Change…`, type `test_1234567890_abcd`, press `Return` | The row shows `test••••••••abcd` with `Show`, `Change…`, `Remove…`. `stat -c %a "$TMP_CFG/rubric/jev.key"` prints `600`. |
+| M10 | Click `Show`, then `Hide` | The whole key shows, then masks again. |
+| M11 | Click `Remove…`, then `Keep` | A confirmation opens with `Keep` focused. After `Keep`, the key stays. |
+| M12 | Click `Remove…`, then `Remove key` | The row reads `Not set` and `$TMP_CFG/rubric/jev.key` is gone. |
+| M13 | Click New sites in `Change…` and pick a folder | The native folder chooser opens and the row shows the folder. `+ New site` on Sites (`Ctrl+Shift+O`) starts there. |
+| M14 | Close the app (`Ctrl+W`) and start it again with the same `TMP_CFG` | Theme, Markdown, drafter and New sites in come back as set. |
+| M15 | Close the app and start it with `TYPESAFE_API_KEY=anything` before the command, then open Settings | Jev key reads `Set outside the app`, with `Change…` only. |
+| M16 | Press `Ctrl+O` | The drawer's foot is a hairline and one row, `Site settings`. |
+| M17 | Click `Site settings` | A full-window screen with Name and Address (`baseURL` without `https://`), and `‹ The long walk` with `Esc` at the top left. No buttons until something changes. |
+| M18 | Type in Address | `Cancel` and `Save` appear. `git diff sites/app-slice` shows nothing yet. |
+| M18a | Click `Cancel` | Address goes back and the buttons go. Nothing is written. |
+| M18b | Type in Address again, then press `Esc` | Address goes back and the screen stays. A second `Esc` returns to the post. Nothing is written. |
+| M18c | Change Name and Address, then click `Save` (or press `Return`) | The buttons go. `git diff sites/app-slice` shows only `title` and `baseURL` changed in `hugo.toml`, plus the home page's `title:`. |
+| M18d | Press `Esc`, then type a word in the post | The page header shows the new name, and the word appears on the page within a second. |
+| M19 | Open Settings, then press `Ctrl+W` in the main window | Both windows close and the app exits. |
+| M20 | With no `jev.key`, start `TYPESAFE_API_KEY= XDG_CONFIG_HOME="$TMP_CFG" app/target/release/rubric-app --live sites/app-slice/pages/posts/long.md`, then type `::: a quote from the walk` | The status line reads `No Jev key` with `Settings`. Clicking it opens Settings. No call to Jev is made. |
+| M21 | **David only, real key:** in that same run, Jev key `Change…`, paste your key, `Return` | The row shows its first and last four characters. |
+| M22 | **David only, real key:** type a new line `::: a pull quote about the rain` | Jev's pick appears as ghost text without a restart: the server read the key from `jev.key`. |
+
+**After section M:** close the app, `bun src/cli.ts stop sites/app-slice`, remove `$TMP_CFG` (it holds your key after M21), and run `app/scripts/clean-test.sh`.
+
+## N. The shell, sitting 9: the review's fixes (branch `shell-2`)
+
+Build the release app (`cargo build --release --manifest-path app/Cargo.toml`), make a fresh config (`TMP_CFG=$(mktemp -d)`), and start `XDG_CONFIG_HOME="$TMP_CFG" app/target/release/rubric-app sites/app-slice/pages/posts/long.md` (the stub) unless a row says otherwise. N1–N6 are in the Post panel (`Ctrl+Shift+I`), on the Date row; watch `git diff sites/app-slice/pages/posts/long.md`.
+
+| # | Do | Expect |
+|---|---|---|
+| N1 | Type `12 June 2026` in Date, press `Return` | `date: 2026-06-12`. |
+| N2 | Type `6/14/2026`, press `Down` | `date: 2026-06-14`, written as Date is left, not while typing. |
+| N3 | Type `06/15/2026`, press `Esc` | `date: 2026-06-15`. |
+| N4 | Type `early summer`, press `Return` | The text stays in Date in the failed color; `date:` keeps its last value. |
+| N5 | Type `13/40/2026`, press `Return` | As N4. |
+| N6 | Type `6/1` and stop | Nothing is written while typing. |
+| N7 | Put `date: 2026-06-15T08:30:00+01:00` in the file, reopen it, press `Return` in Date without changing it | The line keeps its time. |
+| N8 | After 19:00 your time, `Ctrl+N` | The new post's `date:` is today, not tomorrow. |
+|  N9 | Type a sentence in a post, then delete that post from the drawer at once | `.rubric/trash/<name>.md` holds the sentence. |
+| N10 | Start with bun off the path: `PATH=/usr/bin:/bin XDG_CONFIG_HOME="$TMP_CFG" app/target/release/rubric-app sites/app-slice`, then type | The status line says `Site not started` with `Retry`; nothing typed appears. `Retry` tries again. |
+| N11 | Open `sites/app-slice/pages/posts/long.md` in Neovim, then switch the app to another site (`Ctrl+Shift+O`) | Neovim keeps its notes and picks; `pgrep -af 'cli.ts.*app-slice'` still lists the site's process. |
+| N12 | Quit Neovim, open app-slice in the app, switch to another site | Within a second, `pgrep -af 'cli.ts.*app-slice'` and its Hugo are gone. |
+| N13 | While the app runs on app-slice, `cp -r sites/app-slice /tmp/slice-copy` and open the copy from Sites (`Open folder…`) | The copy opens. Back on app-slice, its page still follows the writing. Remove `/tmp/slice-copy` after. |
+| N14 | Copy a picture to `sites/app-slice/static/images/coast.jpg` and add `cover: /images/coast.jpg` to `long.md` (Paper) | The cover spans the wide column, cropped 21 by 9, as a `::: cover` line in `rubric.md` draws it. |
+| N15 | Change `rubric.md` to `::: theme papermod` | Same crop and width as PaperMod's framed cover. Put `rubric.md` back after. |
+| N16 | In `long.md`, click in the left margin beside a line halfway down | The caret goes to that line, not to the end. |
+| N17 | Click below the last line | The caret goes to the end. |
+| N18 | Start with `TYPESAFE_API_KEY=anything` and a saved `jev.key`, open Settings | Jev key reads `Set outside the app`. |
+| N19 | In Jev key `Change…`, type a key | Dots, until `Show`. |
+| N20 | Open the home page, type a word in it, then Site settings, change Name, `Save` | `pages/_index.md` holds the word and the new title. |
+| N21 | `Ctrl+O` | The open post's title is bold; no accent bar. |
+| N22 | In `long.md`, put the caret mid-post, press `Ctrl+=` three times, then `Ctrl+-` three times | The caret's line stays where it was on screen at every step. |
+
+**After section N:** close the app, `bun src/cli.ts stop sites/app-slice`, remove `$TMP_CFG` and `sites/app-slice/static/images/coast.jpg`, and run `app/scripts/clean-test.sh`.
+
 ## Notes
 App starts well
 A2 - so there is a bit of a delay in the typing, and if we can get it instant or as close to that woudl be a priority.
@@ -499,3 +677,57 @@ D9 - right click does not show menu.
 
 ## E Notes
 E15 i wrote text on the line of the new failed bell but the failed bar is now misplaced. please seee `reference/screenshots/failed-bar-misplaced.png`
+
+## I notes
+
+I13 I changed the date to early summer and it sticks in the front matter, but the app doesnt render and i get the following error in the page:
+
+```sh
+the "date" front matter field is not a parsable date: see /home/david/Projects/github/rubric/sites/app-slice/content/posts/coast.md
+ logged 1 error(s)
+hugo v0.169.0-1da10fc44701c566b1669cdb2d12638f155138bd linux/amd64 BuildDate=2026-10-27T14:52:20Z VendorInfo=gohugoio
+
+Reload Page
+```
+
+
+TBH, the date function is a bit odd, i feel like it should either be a picker so i dont have to knwo the format, or it should be able to accep any type of format and just work. Right now i tried 06/12/2026 and it didnt work either... but i am not sure how to deal with this. early summer should work, but i am guessing we will have other ways of having time sorting. We will need to discuss
+
+Draft is interesting. I think i understand the purpose, ie sorting drafts, finished published posts etc.  There should be some signifier on the rendered page that it is in draft, more than just the quiet line underneath the writing page. lets discuss.
+
+
+## J notes
+Working well, just noticed the hairline vertical line next to i believe an opened post in the drawer. I hate those things, lets get rid of it. There must be a better way to show selected than that kind of decoration. I really dont know design, so ill let you think of it for now.
+
+## K notes
+K13 - renamed from harbor log to north harbor, but folder named stayed `harbor log`. 
+
+K16 - after moving the folder, and finding it in the sites, the writing panel opens but nothing is rendered and ctrl-o doesnt show the actual files, nor title of the site. Solved by pressing ctrl-shift-o and seleting the folder north harbor site again, then it renders. So just on that first find folder option into the editor is it missing and not rendering.
+
+K19 - seleted a png as cover, shows as selected, cover not rendered, no image on page.
+
+Random - on a blank page, if i click low down in the page the cursor dissapears, and typing doesnt bring it back. i have to find the line below the title where the cursor changes to an inster text cursor and click and then i am able to type. If the user clicks onto a blank page, the cursor should appear at the place where it can right, not necessarly where the cursor clicked. Like i would expect the cursor to be where the line that is available to write is.
+
+## L notes
+
+L3 - kept clicking until 200, but once the plus disappears, clicking again makes the view panel dissapear, which it shouldnt.
+
+Zooming with keys ie ctrl-+, i am not sure what direction it is zooming in, but i zooms somewhere and is not focused on the cursor, so i lose my spot when i zoom in or out. the zoom should keep the view cenetered, right? either on the cursor or whatever.
+
+
+L9 - i am not sure what "whole" means, but the view on page is not representative of the page. It doesnt show the whole page, and I wonder if it would make sense for the zoom in out to look more like mural or figma ect, so zooming out isnt reducing or increasing the font size once we get below 100% but rather zooms out on the page itself... does that make sense?
+
+I am skipping L10 because it is def not representative of what should be shown, so seeing paragraphs wont help
+
+I think view / zoom for the page needs to be reworked. 
+
+## L Notes fix
+
+I think we have to still work on view of the page, there are issues with it, the way it looks, the differences between in the app and in the borwser itself, the way zoom out feels etc. I think this will have to be done later, in its own slice. For now i will commit.
+
+
+## M notes fix
+
+Settings only accessible via ctrl-, is not correct. the drawer having a footer that says "site settings", also not great, especially when it has very little functionality, even in the future. I feel like there must be a better way to do all of this. I had to update the site settings behavior because ever keystroke was written to hugo.toml which restarted hugo config each time, which is not great. 
+
+There are many stylistic choices that will be decided once we have this done, about where things live, how they feel etc. but these are my notes for M

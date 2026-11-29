@@ -1,6 +1,7 @@
 ---
 title: "The long walk"
-date: 2026-11-16
+date: 2026-06-15T08:30:00+01:00
+cover: /images/path-trees.jpg
 ---
 
 # The long walk

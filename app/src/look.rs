@@ -13,12 +13,9 @@ pub const THEMES: &str = "themes";
 pub const MODE: &str = "mode";
 const WIDTH: f32 = 250.0;
 
-/// The key that opens and closes the list of themes: Cmd+T or Cmd+, (Ctrl off the Mac).
+/// The key that opens and closes the list of themes: Cmd+T (Ctrl+T off the Mac).
 pub fn themes_key(ev: &KeyEvent) -> bool {
-    matches!(
-        crate::toolbar::shortcut(ev),
-        Some(crate::toolbar::Shortcut::Themes | crate::toolbar::Shortcut::ThemesComma)
-    )
+    matches!(crate::toolbar::shortcut(ev), Some(crate::toolbar::Shortcut::Themes))
 }
 
 /// Opens the list with the theme drawn now under the focus.
@@ -45,7 +42,7 @@ pub fn show_themes(s: &mut State) {
     let mut p = Panel::new(THEMES, "Themes", WIDTH, rows.collect()).as_list();
     p.wraps = true;
     p.focus(&s.look.name);
-    s.theme_before = Some((s.look.name.clone(), s.look.mode));
+    s.theme_before = Some((s.look.name.clone(), s.look.mode, s.look.follow_system));
     s.panels = vec![p];
 }
 
@@ -73,6 +70,27 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> Taken {
     if top == THEMES && themes_key(ev) {
         close_panels(s);
         return Taken::Closed;
+    }
+    // The key that opens the Post panel closes it.
+    if top == crate::post::PANEL && crate::toolbar::shortcut(ev) == Some(crate::toolbar::Shortcut::PostDetails) {
+        crate::post::close(s, tx);
+        return Taken::Closed;
+    }
+    // Zoom shortcuts while the View popover is open update it in place without closing it.
+    if top == crate::toolbar::VIEW
+        && let Some(sc) = crate::toolbar::shortcut(ev)
+        && matches!(
+            sc,
+            crate::toolbar::Shortcut::WritingZoomOut
+                | crate::toolbar::Shortcut::WritingZoomIn
+                | crate::toolbar::Shortcut::WritingZoomReset
+                | crate::toolbar::Shortcut::PageZoomOut
+                | crate::toolbar::Shortcut::PageZoomIn
+                | crate::toolbar::Shortcut::PageZoomReset
+        )
+    {
+        crate::toolbar::key(s, ev, tx);
+        return Taken::Moved;
     }
     // Return on the mode keeps the theme drawn, as on its row.
     if top == THEMES && ev.key == rune::Key::Enter && !ev.mods.cmd && !ev.mods.shift && !ev.mods.alt && s.panels.last().and_then(Panel::active_id) == Some(MODE) {
@@ -120,6 +138,9 @@ pub fn sync_field(s: &mut State) {
         Some(Row::Field { id, value, .. }) => Some(((p.id.clone(), id.clone()), value.clone())),
         _ => None,
     });
+    if s.date_typed.is_some() && at.as_ref().map(|(k, _)| k) != s.field_of.as_ref() {
+        crate::post::leave_date(s);
+    }
     match at {
         Some((key, value)) if s.field_of.as_ref() != Some(&key) => {
             s.field = rune::TextEdit::new(value);
@@ -172,6 +193,7 @@ fn wake_field(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> Option<Taken> {
             s.field.insert(t);
             give_field(s, tx);
             crate::insert::typed(s, tx);
+            crate::post::typed(s, tx);
             Some(Taken::Typing)
         }
         Key::Backspace => {
@@ -182,6 +204,7 @@ fn wake_field(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> Option<Taken> {
             }
             give_field(s, tx);
             crate::insert::typed(s, tx);
+            crate::post::typed(s, tx);
             Some(Taken::Typing)
         }
         Key::Enter if !ev.mods.shift => {
@@ -213,6 +236,7 @@ pub fn typed_on_field(s: &mut State, tx: &mut Tx) -> bool {
     s.field.insert(&typed);
     give_field(s, tx);
     crate::insert::typed(s, tx);
+    crate::post::typed(s, tx);
     true
 }
 
@@ -221,7 +245,9 @@ pub fn typed_on_field(s: &mut State, tx: &mut Tx) -> bool {
 fn follow(s: &mut State, was_field: bool, tx: &mut Tx) {
     if was_field && !(s.field_live && on_field(s)) {
         s.field_live = false;
-        tx.focus("editor", false);
+        if !s.drawer.open && !s.sites.open && !s.site_settings.open {
+            tx.focus("editor", false);
+        }
     }
 }
 
@@ -236,6 +262,12 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
         themes(s, taken);
     } else if id == crate::toolbar::VIEW {
         crate::toolbar::act(s, taken, tx);
+    } else if id == crate::post::PANEL {
+        crate::post::act(s, taken, tx);
+    } else if crate::drawer::owns_panel(id) {
+        crate::drawer::act(s, id, taken, tx);
+    } else if id == crate::sites::TILE_MENU {
+        crate::sites::act(s, taken, tx);
     } else {
         crate::draft::act(s, id, taken, tx);
     }
@@ -265,6 +297,7 @@ fn themes(s: &mut State, taken: Taken) {
             mark_modes(s);
         }
         Taken::Chose(name) => {
+            s.look.follow_system = false;
             state::show_theme(s, &name);
             // Kept with the mode it is drawn in.
             if let Some(m) = s.look.themes.iter().find(|e| e.name == name).and_then(|e| e.only()) {
@@ -275,6 +308,7 @@ fn themes(s: &mut State, taken: Taken) {
             }
             s.theme_before = None;
             s.panels.clear();
+            state::sync_settings(s);
         }
         Taken::Closed | Taken::Passed => restore(s),
         _ => {}
@@ -298,7 +332,8 @@ fn mark_modes(s: &mut State) {
 
 /// The theme list closed without a choice: the theme before it comes back.
 fn restore(s: &mut State) {
-    if let Some((name, mode)) = s.theme_before.take() {
+    if let Some((name, mode, follow_system)) = s.theme_before.take() {
+        s.look.follow_system = follow_system;
         s.look.mode = mode;
         state::show_theme(s, &name);
     }
@@ -306,6 +341,8 @@ fn restore(s: &mut State) {
 
 /// Closes every panel as Esc would, its owner told.
 pub fn close_panels(s: &mut State) {
+    // Text typed in the Date field is read as the panel goes.
+    crate::post::leave_date(s);
     // The next panel to open hangs from its own line.
     s.anchor = None;
     s.anchor_wait = false;
@@ -324,6 +361,12 @@ pub fn close_panels(s: &mut State) {
         restore(s);
     } else if id == crate::toolbar::VIEW {
         // View popover holds no server state.
+    } else if id == crate::post::PANEL {
+        s.cover_fallback = false;
+    } else if crate::drawer::owns_panel(&id) {
+        s.drawer.menu = None;
+    } else if id == crate::sites::TILE_MENU {
+        s.sites.menu_tile = None;
     } else if crate::insert::owns(&id) {
         crate::insert::closed(s, looking);
         crate::draft::closed(s, false);
@@ -388,9 +431,26 @@ pub fn pressed(s: &mut State, depth: usize, i: usize, segment: Option<usize>, tx
 /// After a press in a panel the keys go where they would after a key: the field that has them,
 /// or the writing.
 fn keys_home(s: &State, tx: &mut Tx) {
-    if !s.field_live && s.split > 0.0 {
+    if !s.field_live && !s.drawer.open && !s.sites.open && !s.site_settings.open && s.split > 0.0 {
         tx.focus("editor", false);
     }
+}
+
+/// A press on a stepper's `-` (`-1`), `+` (`1`), or reset (`0`) control.
+pub fn step_pressed(s: &mut State, depth: usize, i: usize, delta: i8, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    while s.panels.len() > depth + 1 {
+        back(s, tx);
+    }
+    let Some(p) = s.panels.get_mut(depth) else { return };
+    let Some(Row::Step { id, can_dec, can_inc, .. }) = p.rows.get(i) else { return };
+    if (delta < 0 && !*can_dec) || (delta > 0 && !*can_inc) {
+        return;
+    }
+    let (pid, rid) = (p.id.clone(), id.clone());
+    p.active = i;
+    act(s, &pid, Taken::Step(rid, delta), tx);
+    keys_home(s, tx);
 }
 
 /// A press on an item's chip: the chip's panel.

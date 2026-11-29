@@ -1,21 +1,56 @@
 //! The site's drawer (Ctrl+O or the toolbar button): lists pages and posts from `rubric/pages`
-//! over the left 300 points of the window, sliding in and out in 140 ms, and switches the open
-//! document on Return or click.
+//! over the left 300 points of the window, sliding in and out in 140 ms, with New post (Ctrl+N),
+//! a per-post menu (Rename, Duplicate, Delete… with its confirmation step) inside the drawer,
+//! and in-place Rename.
 
-use rune::{Cursor, Curve, Easing, Edge, El, Key, KeyEvent, ScrollSpec, Spring, TextStyle, Transition, Tx, col, el, row, text};
+use std::collections::HashMap;
+
+use rune::{Cursor, Curve, Easing, Edge, El, Icon, Key, KeyEvent, ScrollSpec, Spring, TextEdit, TextStyle, Transition, Tx, col, el, icon, row, text, text_input};
 use serde_json::json;
 
+use crate::panel::{Chord, Item, Panel, Row, Taken};
 use crate::state::{self, PageEntry, State};
 use crate::{TITLE, fonts};
 
 /// The drawer's width in window points (matches `toolbar::LEFT_COVER`).
 pub const WIDTH: f32 = 300.0;
 
+/// Width of a post's menu inside the drawer (`WIDTH - 16`, 8-point inset on each side).
+pub const MENU_WIDTH: f32 = WIDTH - 16.0;
+
 /// Slide duration in seconds (140 ms in and 140 ms out).
 pub const SLIDE_SECS: f32 = 0.14;
 
+/// Height reserved by the drawer's foot (1-pt hairline + 6-pt top padding + 30-pt `Site settings` row).
+pub const FOOT_HEIGHT: f32 = 37.0;
+
+/// Panel IDs for a post's menu and its Delete confirmation step inside the drawer.
+pub const POST_MENU: &str = "drawer-post-menu";
+pub const POST_DELETE: &str = "drawer-post-delete";
+
+pub static PLUS_ICON: Icon = Icon {
+    name: "rubric-plus",
+    view: 16.0,
+    body: r#"<path d="M8 3.2v9.6M3.2 8h9.6" fill="none" stroke="currentColor" stroke-width="1.3"/>"#,
+};
+
+pub static MORE_ICON: Icon = Icon {
+    name: "rubric-more",
+    view: 16.0,
+    body: r#"<circle cx="3.5" cy="8" r="1.2" fill="currentColor"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/><circle cx="12.5" cy="8" r="1.2" fill="currentColor"/>"#,
+};
+
+/// Which post row's menu (or Delete confirmation step) is currently open inside the drawer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PostMenu {
+    pub uri: String,
+    pub title: String,
+    pub draft: bool,
+    pub row_rect: [f32; 4],
+}
+
 /// State owned by the drawer across frames.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Drawer {
     pub open: bool,
     /// Index of the row with keyboard focus in `rows(s)`.
@@ -24,8 +59,54 @@ pub struct Drawer {
     pub selected_uri: Option<String>,
     /// Index of the row under the pointer, if any.
     pub hovered: Option<usize>,
+    /// Index of the row whose `···` button is hovered, if any.
+    pub more_hover: Option<usize>,
+    /// Whether the pointer is hovering over `+ New post`.
+    pub new_hover: bool,
+    /// Whether the pointer is hovering over the site header (`Sites` button).
+    pub site_hover: bool,
+    /// Whether the pointer is hovering over `Site settings` in the drawer's foot.
+    pub foot_hover: bool,
     /// Whether the user has moved the keyboard focus since the drawer opened.
     pub moved: bool,
+    /// Laid-out window rectangles of drawer rows, keyed by URI, for anchoring a post's menu.
+    pub row_rects: HashMap<String, [f32; 4]>,
+    /// The post whose menu or Delete step is open inside the drawer, if any.
+    pub menu: Option<PostMenu>,
+    /// URI of the post currently being renamed in place, if any.
+    pub renaming_uri: Option<String>,
+    /// Single-line editor for in-place Rename (always present so `on_edit` never panics).
+    pub rename_edit: TextEdit,
+}
+
+impl Default for Drawer {
+    fn default() -> Self {
+        Drawer {
+            open: false,
+            selected: 0,
+            selected_uri: None,
+            hovered: None,
+            more_hover: None,
+            new_hover: false,
+            site_hover: false,
+            foot_hover: false,
+            moved: false,
+            row_rects: HashMap::new(),
+            menu: None,
+            renaming_uri: None,
+            rename_edit: TextEdit::new(""),
+        }
+    }
+}
+
+/// Whether `id` is a panel owned by the drawer (post menu or Delete confirmation step).
+pub fn owns_panel(id: &str) -> bool {
+    id == POST_MENU || id == POST_DELETE
+}
+
+/// Whether a post menu or its Delete confirmation step is currently open inside the drawer.
+pub fn menu_open(s: &State) -> bool {
+    s.drawer.open && s.panels.first().is_some_and(|p| owns_panel(&p.id))
 }
 
 /// The key of the element that draws selectable row `i`.
@@ -58,6 +139,7 @@ pub fn sync_selection(s: &mut State) {
         s.drawer.selected = 0;
         s.drawer.selected_uri = None;
         s.drawer.hovered = None;
+        s.drawer.more_hover = None;
         return;
     }
     if !s.drawer.moved {
@@ -79,6 +161,9 @@ pub fn sync_selection(s: &mut State) {
     if s.drawer.hovered.is_some_and(|h| h >= uris.len()) {
         s.drawer.hovered = None;
     }
+    if s.drawer.more_hover.is_some_and(|h| h >= uris.len()) {
+        s.drawer.more_hover = None;
+    }
 }
 
 /// Opens the drawer: closes panels, asks `rubric/pages`, places keyboard focus on the open row,
@@ -91,6 +176,12 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     crate::look::close_panels(s);
     s.drawer.open = true;
     s.drawer.hovered = None;
+    s.drawer.more_hover = None;
+    s.drawer.new_hover = false;
+    s.drawer.site_hover = false;
+    s.drawer.foot_hover = false;
+    s.drawer.menu = None;
+    s.drawer.renaming_uri = None;
     s.drawer.moved = false;
     state::sync_from_disk(s, Some(tx));
     sync_selection(s);
@@ -106,18 +197,36 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     }
 }
 
-/// Closes the drawer and returns keys to the writing when the writing pane is shown.
-pub fn close(s: &mut State, tx: &mut Tx) {
+/// Closes the drawer without forcing focus onto `"editor"` (used when New post focuses
+/// `"post-title"` or Duplicate sets its own focus).
+pub fn close_no_focus(s: &mut State, tx: &mut Tx) {
     if !s.drawer.open {
         return;
     }
     tx.color_motion(Spring::NONE);
     let prev_cover = s.left_cover;
     s.view_slide.set(None);
+    if menu_open(s) {
+        crate::look::close_panels(s);
+    }
     s.drawer.open = false;
     s.drawer.hovered = None;
+    s.drawer.more_hover = None;
+    s.drawer.new_hover = false;
+    s.drawer.site_hover = false;
+    s.drawer.foot_hover = false;
+    s.drawer.menu = None;
+    s.drawer.renaming_uri = None;
     crate::toolbar::sync_cover(s);
     state::begin_cover_slide(s, tx.scale(), true, prev_cover);
+}
+
+/// Closes the drawer and returns keys to the writing when the writing pane is shown.
+pub fn close(s: &mut State, tx: &mut Tx) {
+    if !s.drawer.open {
+        return;
+    }
+    close_no_focus(s, tx);
     if s.split > 0.0 {
         tx.focus("editor", false);
     }
@@ -134,6 +243,10 @@ pub fn toggle(s: &mut State, tx: &mut Tx) {
 
 /// Opens the row at `index` in `rows(s)` and closes the drawer.
 pub fn open_row(s: &mut State, index: usize, tx: &mut Tx) {
+    s.drawer.renaming_uri = None;
+    if menu_open(s) {
+        crate::look::close_panels(s);
+    }
     let uri = rows(s).get(index).map(|e| e.uri.clone());
     let Some(uri) = uri else {
         close(s, tx);
@@ -151,14 +264,269 @@ pub fn open_row(s: &mut State, index: usize, tx: &mut Tx) {
     close(s, tx);
 }
 
-/// Handles every key while the drawer is open: Ctrl+O and Esc close it, Up and Down move, Return
-/// opens the selected row, window shortcuts still work, and all other keys are consumed so typing
-/// does nothing while the drawer is open.
+/// The platform delete key matching `part.rs`: `Backspace` (⌘⌫) on macOS, `Delete` (Ctrl+Delete) elsewhere.
+fn delete_key() -> Key {
+    if cfg!(target_os = "macos") { Key::Backspace } else { Key::Delete }
+}
+
+/// Whether `ev` is `Ctrl+Delete` (or `Ctrl+Backspace` on macOS/Linux).
+fn is_delete_chord(ev: &KeyEvent) -> bool {
+    ev.mods.cmd && !ev.mods.alt && !ev.mods.shift && matches!(ev.key, Key::Delete | Key::Backspace)
+}
+
+/// Whether `ev` is `Ctrl+D`.
+fn is_duplicate_chord(ev: &KeyEvent) -> bool {
+    Chord::cmd(Key::Command('d')).matches(ev)
+}
+
+/// Builds a post's menu panel (Rename, Duplicate, Delete…); a post that opens raw has no Duplicate.
+pub fn post_menu_panel(raw: bool) -> Panel {
+    let mut rows = vec![Row::Item(Item::new("rename", "Rename"))];
+    if !raw {
+        rows.push(Row::Item(Item::new("duplicate", "Duplicate").key(Key::Command('d'))));
+    }
+    rows.push(Row::Sep);
+    rows.push(Row::Item(Item::new("delete", "Delete…").key(delete_key()).danger()));
+    Panel::new(POST_MENU, "Post", MENU_WIDTH, rows)
+}
+
+/// Builds the Delete confirmation step panel (Keep first with Esc, Delete in the failed color).
+pub fn delete_confirm_panel(draft: bool) -> Panel {
+    let title = if draft { "Draft, never published" } else { "Published" };
+    let mut p = Panel::new(POST_DELETE, "Delete", MENU_WIDTH, vec![
+        Row::Title(title.into()),
+        Row::Item(Item::new("keep", "Keep").key_chord(Chord::bare(Key::Escape))),
+        Row::Sep,
+        Row::Item(Item::new("confirm-delete", "Delete").danger()),
+    ]);
+    p.focus("keep");
+    p
+}
+
+/// Places a post's menu (width `MENU_WIDTH`, inset 8 points from the drawer's edges) inside the
+/// drawer directly under `row_rect`, or flipping upward above `row_rect` when placing it below
+/// would cross the drawer's bottom. Guarantees the rectangle stays inside `[0, WIDTH]` ×
+/// `[TITLE, TITLE + drawer_h]`.
+pub fn menu_rect(row_rect: [f32; 4], drawer_h: f32, menu_h: f32) -> [f32; 4] {
+    let x = 8.0;
+    let w = MENU_WIDTH;
+    let top = TITLE + 4.0;
+    let bottom = (TITLE + drawer_h - FOOT_HEIGHT - 12.0).max(top);
+    let h = menu_h.min((bottom - top).max(0.0));
+    let below = row_rect[1] + row_rect[3] + 2.0;
+    let y = if below + h <= bottom {
+        below.max(top)
+    } else {
+        let above = row_rect[1] - 2.0 - h;
+        above.clamp(top, (bottom - h).max(top))
+    };
+    [x, y, w, h]
+}
+
+/// The currently open post menu's rectangle inside the drawer.
+pub fn current_menu_rect(s: &State) -> [f32; 4] {
+    let drawer_h = (s.height - TITLE).max(0.0);
+    let menu_h = s.panels.first().map_or(0.0, Panel::height);
+    let row_rect = s.drawer.menu.as_ref().map_or([8.0, TITLE + 120.0, MENU_WIDTH, 46.0], |m| {
+        s.drawer.row_rects.get(&m.uri).copied().unwrap_or(m.row_rect)
+    });
+    menu_rect(row_rect, drawer_h, menu_h)
+}
+
+/// Opens the post menu for `rows(s)[idx]` (posts only; pages have no menu).
+pub fn open_post_menu(s: &mut State, idx: usize, tx: &mut Tx) {
+    let Some(entry) = rows(s).get(idx).map(|e| (*e).clone()) else { return };
+    if entry.kind != "post" {
+        return;
+    }
+    tx.color_motion(Spring::NONE);
+    s.drawer.renaming_uri = None;
+    s.drawer.selected = idx;
+    s.drawer.selected_uri = Some(entry.uri.clone());
+    s.drawer.moved = true;
+    let fallback_y = TITLE + 92.0 + (idx as f32) * 46.0;
+    let row_rect = s.drawer.row_rects.get(&entry.uri).copied().unwrap_or([8.0, fallback_y, MENU_WIDTH, 46.0]);
+    s.drawer.menu = Some(PostMenu {
+        uri: entry.uri.clone(),
+        title: entry.title.clone(),
+        draft: entry.draft,
+        row_rect,
+    });
+    let is_open = !s.waiting_for_page && state::unescaped(&entry.uri) == state::unescaped(&s.uri);
+    let raw = if is_open { !s.post.is_managed() } else { state::uri_path(&entry.uri).is_some_and(|p| crate::posts::opens_raw(&p)) };
+    s.panels = vec![post_menu_panel(raw)];
+    tx.blur();
+}
+
+/// Opens the Delete confirmation step directly for `rows(s)[idx]` (e.g. from `Ctrl+Delete` while
+/// navigating the drawer).
+pub fn open_delete_for_row(s: &mut State, idx: usize, tx: &mut Tx) {
+    let Some(entry) = rows(s).get(idx).map(|e| (*e).clone()) else { return };
+    if entry.kind != "post" {
+        return;
+    }
+    tx.color_motion(Spring::NONE);
+    s.drawer.renaming_uri = None;
+    let fallback_y = TITLE + 92.0 + (idx as f32) * 46.0;
+    let row_rect = s.drawer.row_rects.get(&entry.uri).copied().unwrap_or([8.0, fallback_y, MENU_WIDTH, 46.0]);
+    let draft = entry.draft;
+    s.drawer.menu = Some(PostMenu {
+        uri: entry.uri.clone(),
+        title: entry.title.clone(),
+        draft,
+        row_rect,
+    });
+    s.panels = vec![delete_confirm_panel(draft)];
+    tx.blur();
+}
+
+/// Closes an open post menu or Delete step while leaving the drawer open.
+pub fn close_menu(s: &mut State, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    if menu_open(s) {
+        s.panels.clear();
+    }
+    s.drawer.menu = None;
+    s.drawer.more_hover = None;
+}
+
+/// Begins in-place Rename for `uri` in the drawer.
+pub fn start_rename(s: &mut State, uri: String, tx: &mut Tx) {
+    close_menu(s, tx);
+    let initial = if !s.waiting_for_page && !s.uri.is_empty() && state::unescaped(&uri) == state::unescaped(&s.uri) {
+        s.post.details().map(|d| d.title.clone()).unwrap_or_default()
+    } else if let Some(path) = state::uri_path(&uri)
+        && let Ok(raw) = std::fs::read_to_string(&path)
+    {
+        let (post, _) = crate::post::split(&raw);
+        post.details().map(|d| d.title.clone()).unwrap_or_default()
+    } else {
+        rows(s).iter()
+            .find(|e| state::unescaped(&e.uri) == state::unescaped(&uri))
+            .map(|e| if e.title == "Untitled" { String::new() } else { e.title.clone() })
+            .unwrap_or_default()
+    };
+    let mut edit = TextEdit::new(initial);
+    let len = edit.text.len();
+    edit.set_selection(0, len);
+    s.drawer.rename_edit = edit;
+    s.drawer.renaming_uri = Some(uri);
+    tx.focus("drawer-rename", false);
+}
+
+/// Commits the in-place Rename edit, rewriting only the post's `title` line.
+pub fn commit_rename(s: &mut State, tx: &mut Tx) {
+    let Some(uri) = s.drawer.renaming_uri.take() else { return };
+    let new_title = crate::post::sanitize_single_line(&s.drawer.rename_edit.text);
+    tx.blur();
+    if let Some(path) = state::uri_path(&uri) {
+        crate::posts::rename_post(s, path, &new_title, tx);
+    }
+}
+
+/// Cancels an active in-place Rename without changing the post.
+pub fn cancel_rename(s: &mut State, tx: &mut Tx) {
+    if s.drawer.renaming_uri.take().is_some() {
+        tx.blur();
+    }
+}
+
+/// Key handler for the in-place Rename text input inside the drawer.
+pub fn rename_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if let Some(sc) = crate::toolbar::shortcut(ev) {
+        use crate::toolbar::Shortcut;
+        return match sc {
+            Shortcut::Drawer => {
+                cancel_rename(s, tx);
+                close(s, tx);
+                true
+            }
+            Shortcut::CloseWindow => crate::toolbar::key(s, ev, tx),
+            _ => true,
+        };
+    }
+    if ev.key == Key::Tab {
+        return true;
+    }
+    if !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt {
+        match ev.key {
+            Key::Enter => {
+                commit_rename(s, tx);
+                return true;
+            }
+            Key::Escape => {
+                cancel_rename(s, tx);
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Handles actions from `POST_MENU` and `POST_DELETE` panels.
+pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
+    let Some(menu) = s.drawer.menu.clone() else {
+        close_menu(s, tx);
+        return;
+    };
+    match (id, taken) {
+        (POST_MENU, Taken::Chose(row)) => match row.as_str() {
+            "rename" => {
+                start_rename(s, menu.uri, tx);
+            }
+            "duplicate" => {
+                close_menu(s, tx);
+                if let Some(path) = state::uri_path(&menu.uri) {
+                    crate::posts::duplicate_post(s, path, tx);
+                }
+            }
+            "delete" => {
+                s.panels = vec![delete_confirm_panel(menu.draft)];
+            }
+            _ => close_menu(s, tx),
+        },
+        (POST_DELETE, Taken::Chose(row)) => match row.as_str() {
+            "confirm-delete" => {
+                close_menu(s, tx);
+                if let Some(path) = state::uri_path(&menu.uri) {
+                    crate::posts::delete_post(s, path, tx);
+                }
+            }
+            _ => close_menu(s, tx),
+        },
+        (_, Taken::Closed | Taken::Passed) => close_menu(s, tx),
+        _ => {}
+    }
+}
+
+/// Handles every key while the drawer is open: Ctrl+O and Esc close it (or close an open post
+/// menu first), Up and Down move, Return opens the selected row, Ctrl+N makes a new post, Ctrl+D
+/// duplicates the selected post, Ctrl+Delete opens Delete… for it, window shortcuts still work,
+/// and all other keys are consumed so typing does nothing while the drawer is open.
 pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if !s.drawer.open {
         return false;
     }
     tx.color_motion(Spring::NONE);
+    if s.drawer.renaming_uri.is_some() {
+        return rename_key(s, ev, tx);
+    }
+    if menu_open(s) {
+        if ev.key == Key::Escape && !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt {
+            close_menu(s, tx);
+            return true;
+        }
+        if s.panels.first().is_some_and(|p| p.id == POST_MENU) && is_delete_chord(ev) {
+            act(s, POST_MENU, Taken::Chose("delete".into()), tx);
+            return true;
+        }
+        let _ = crate::look::key(s, ev, tx);
+        if s.panels.is_empty() {
+            s.drawer.menu = None;
+        }
+        return true;
+    }
     if let Some(sc) = crate::toolbar::shortcut(ev) {
         use crate::toolbar::Shortcut;
         return match sc {
@@ -166,15 +534,45 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 close(s, tx);
                 true
             }
+            Shortcut::NewPost => {
+                crate::posts::new_post(s, tx);
+                true
+            }
+            Shortcut::Sites => {
+                crate::sites::open(s, tx);
+                true
+            }
             Shortcut::CloseWindow
             | Shortcut::BothPanes
             | Shortcut::WritingOnly
             | Shortcut::PageOnly
+            | Shortcut::WritingZoomOut
+            | Shortcut::WritingZoomIn
+            | Shortcut::WritingZoomReset
+            | Shortcut::PageZoomOut
+            | Shortcut::PageZoomIn
+            | Shortcut::PageZoomReset
+            | Shortcut::TogglePageWidth
             | Shortcut::OpenInBrowser
-            | Shortcut::Save => crate::toolbar::key(s, ev, tx),
+            | Shortcut::Save
+            | Shortcut::Settings => crate::toolbar::key(s, ev, tx),
             Shortcut::ReloadPage if s.page_life.stopped => crate::toolbar::key(s, ev, tx),
-            Shortcut::Themes | Shortcut::ThemesComma | Shortcut::ReloadPage => true,
+            Shortcut::Themes | Shortcut::ReloadPage | Shortcut::PostDetails => true,
         };
+    }
+    if is_duplicate_chord(ev) {
+        if let Some(entry) = rows(s).get(s.drawer.selected).map(|e| (*e).clone())
+            && entry.kind == "post"
+            && let Some(path) = state::uri_path(&entry.uri)
+        {
+            crate::posts::duplicate_post(s, path, tx);
+        }
+        return true;
+    }
+    if is_delete_chord(ev) {
+        let idx = s.drawer.selected;
+        open_delete_for_row(s, idx, tx);
+        return true;
     }
     if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
         return true;
@@ -224,15 +622,7 @@ pub fn current_year() -> i32 {
 
 /// Howard Hinnant's exact civil-from-days year calculation.
 pub fn year_from_unix_days(days: i64) -> i32 {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (y + i64::from(m <= 2)) as i32
+    crate::posts::date_from_unix_days(days).0
 }
 
 const MONTHS: [&str; 12] = [
@@ -292,8 +682,49 @@ pub fn view(s: &State) -> Vec<El> {
     let open_uri = (!s.uri.is_empty()).then(|| state::unescaped(&s.uri));
 
     let site_name = s.site_pages.as_ref().map(|sp| sp.site.as_str()).unwrap_or("");
-    let header = row().key("drawer-site").w_full().py(6.0).px(10.0)
-        .child(text(site_name.to_string()).font(TextStyle::new(14.0, 600.0)).color(p.ink).truncate().shrink());
+    let sites_key = crate::toolbar::chord(crate::toolbar::Shortcut::Sites).label();
+    let header = row().key("drawer-site").w_full().py(6.0).px(10.0).gap(6.0).center_y().radius(6.0)
+        .fill(if s.drawer.site_hover { p.hover } else { p.pop.alpha(0.0) })
+        .cursor(Cursor::Pointer)
+        .preserve_focus_on_press(true)
+        .on_hover_change(|s: &mut State, on, tx| {
+            tx.color_motion(Spring::NONE);
+            s.drawer.site_hover = on;
+        })
+        .on_press_tx(|s: &mut State, tx| crate::sites::open(s, tx))
+        .child(text(site_name.to_string()).font(TextStyle::new(14.0, 600.0)).color(p.ink).truncate().shrink())
+        .child(el().grow(1.0))
+        .child(text("Sites").font(fonts::caption(400.0)).color(p.ink2))
+        .child(
+            row().px(5.0).py(2.0).radius(4.0).border(1.0, p.line)
+                .child(text(sites_key).font(fonts::key()).color(p.ink2)),
+        );
+
+    let new_key = crate::toolbar::chord(crate::toolbar::Shortcut::NewPost).label();
+    let new_post_row = row().key("drawer-new-post")
+        .w_full()
+        .h(32.0)
+        .px(10.0)
+        .gap(8.0)
+        .center_y()
+        .radius(6.0)
+        .fill(if s.drawer.new_hover { p.hover } else { p.pop.alpha(0.0) })
+        .cursor(Cursor::Pointer)
+        .preserve_focus_on_press(true)
+        .on_hover_change(|s: &mut State, on, tx| {
+            tx.color_motion(Spring::NONE);
+            s.drawer.new_hover = on;
+        })
+        .on_press_tx(|s: &mut State, tx| {
+            crate::posts::new_post(s, tx);
+        })
+        .child(icon(&PLUS_ICON, 14.0).color(p.ink2))
+        .child(text("New post").font(fonts::ui(400.0)).color(p.ink))
+        .child(el().grow(1.0))
+        .child(
+            row().px(5.0).py(2.0).radius(4.0).border(1.0, p.line)
+                .child(text(new_key).font(fonts::key()).color(p.ink2)),
+        );
 
     let mut list = col().w_full();
     if let Some(site) = &s.site_pages {
@@ -326,6 +757,29 @@ pub fn view(s: &State) -> Vec<El> {
     let viewport = col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).instant_changes().child(list);
     let scrolled = rune_kit::scroll_bar(&kit, "drawer-list", "drawer-scroll", viewport).w_full().grow(1.0).min_h(0.0);
 
+    // Drawer foot (picture 65): hairline and one row, `Site settings`.
+    let foot = col().key("drawer-foot").w_full().pt(6.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.line)
+        .child(
+            row().key("drawer-site-settings")
+                .w_full()
+                .h(30.0)
+                .px(10.0)
+                .center_y()
+                .radius(6.0)
+                .fill(if s.drawer.foot_hover { p.hover } else { p.pop.alpha(0.0) })
+                .cursor(Cursor::Pointer)
+                .preserve_focus_on_press(true)
+                .on_hover_change(|s: &mut State, on, tx| {
+                    tx.color_motion(Spring::NONE);
+                    s.drawer.foot_hover = on;
+                })
+                .on_press_tx(|s: &mut State, tx| {
+                    crate::settings::open_site_settings(s, tx);
+                })
+                .child(text("Site settings").font(fonts::ui(400.0)).color(p.ink)),
+        );
+
     let mut drawer = col().key("drawer")
         .absolute(0.0, TITLE)
         .w(WIDTH)
@@ -336,7 +790,9 @@ pub fn view(s: &State) -> Vec<El> {
         .px(8.0)
         .pb(8.0)
         .child(header)
-        .child(scrolled);
+        .child(new_post_row)
+        .child(scrolled)
+        .child(foot);
 
     if under_page {
         drawer = drawer.transition(Transition::none()).instant_changes();
@@ -375,35 +831,76 @@ fn row_el(
     sub: Option<String>,
     p: &crate::theme::Palette,
 ) -> El {
-    let is_open = open_uri.is_some_and(|u| state::unescaped(&entry.uri) == u);
+    let entry_bytes = state::unescaped(&entry.uri);
+    let is_open = open_uri.is_some_and(|u| entry_bytes == u);
+    let is_post = entry.kind == "post";
     let is_selected = s.drawer.selected == idx;
-    let is_hovered = s.drawer.hovered == Some(idx);
+    let has_menu = s.drawer.menu.as_ref().is_some_and(|m| state::unescaped(&m.uri) == entry_bytes);
+    let is_renaming = s.drawer.renaming_uri.as_ref().is_some_and(|u| state::unescaped(u) == entry_bytes);
+    let is_hovered = !is_renaming && s.drawer.hovered == Some(idx);
 
-    let bar = el().key(format!("drawer-open-{idx}")).w(2.0).radius(1.0)
-        .fill(if is_open { p.accent } else { p.pop.alpha(0.0) });
-
-    let mut content = col().grow(1.0).min_w(0.0).gap(1.0)
-        .child(
+    let mut content = col().grow(1.0).min_w(0.0).gap(1.0);
+    if is_renaming {
+        let input = text_input(&s.drawer.rename_edit, fonts::ui(if is_open { 600.0 } else { 400.0 }))
+            .key("drawer-rename")
+            .label("Rename post")
+            .w_full()
+            .color(p.ink)
+            .caret(p.accent, p.accent.alpha(0.25))
+            .placeholder("Title", p.ink3)
+            .on_edit(|s: &mut State| &mut s.drawer.rename_edit)
+            .on_submit(|s: &mut State, tx| commit_rename(s, tx))
+            .on_input_paste(|s: &mut State, paste, _| {
+                let raw = paste.text();
+                if raw.contains(['\n', '\r']) {
+                    let clean = crate::post::sanitize_single_line(raw);
+                    s.drawer.rename_edit.insert(&clean);
+                    true
+                } else {
+                    false
+                }
+            })
+            .on_input_key(rename_key);
+        let framed = row().w_full().px(6.0).py(2.0).radius(6.0).fill(p.pane).border(1.5, p.accent).child(input);
+        content = content.child(framed);
+    } else {
+        content = content.child(
             text(row_label(entry).to_string())
+                .key(format!("drawer-title-{idx}"))
                 .font(fonts::ui(if is_open { 600.0 } else { 400.0 }))
                 .color(p.ink)
                 .truncate()
                 .shrink(),
         );
+    }
     if let Some(sub) = sub {
         content = content.child(text(sub).font(fonts::caption(400.0)).color(p.ink2).truncate().shrink());
     }
 
+    // The open post is its title at weight 600, nothing else; the text keeps the inset the
+    // old 2-point bar and its gap gave it.
+    let mut left = row().grow(1.0).min_w(0.0).pl(10.0).items_stretch()
+        .child(content);
+    if !is_renaming {
+        left = left
+            .cursor(Cursor::Pointer)
+            .preserve_focus_on_press(true)
+            .on_press_tx(move |s: &mut State, tx| open_row(s, idx, tx));
+    }
+
+    let uri_for_layout = entry.uri.clone();
     let mut r = row().key(row_key(idx))
         .w_full()
         .py(7.0)
-        .pr(10.0)
-        .gap(8.0)
+        .pr(if is_post { 6.0 } else { 10.0 })
+        .gap(4.0)
         .radius(6.0)
-        .items_stretch()
-        .fill(if is_hovered { p.hover } else { p.pop.alpha(0.0) })
-        .cursor(Cursor::Pointer)
-        .preserve_focus_on_press(true)
+        .items_center()
+        .fill(if is_hovered || has_menu { p.hover } else { p.pop.alpha(0.0) })
+        .on_layout_tx(move |s: &mut State, rect, tx| {
+            s.drawer.row_rects.insert(uri_for_layout.clone(), rect);
+            tx.live_only();
+        })
         .on_hover_change(move |s: &mut State, on, tx| {
             tx.color_motion(Spring::NONE);
             if on {
@@ -412,11 +909,35 @@ fn row_el(
                 s.drawer.hovered = None;
             }
         })
-        .on_press_tx(move |s: &mut State, tx| open_row(s, idx, tx))
-        .child(bar)
-        .child(content);
+        .child(left);
 
-    if is_selected {
+    if is_post && !is_renaming {
+        r = r.on_secondary_press(move |s: &mut State, _, tx| open_post_menu(s, idx, tx));
+        if is_hovered || has_menu {
+            let more_bg = if has_menu || s.drawer.more_hover == Some(idx) { p.line } else { p.pop.alpha(0.0) };
+            let more = row().key(format!("drawer-more-{idx}"))
+                .w(24.0)
+                .h(24.0)
+                .radius(5.0)
+                .center()
+                .fill(more_bg)
+                .cursor(Cursor::Pointer)
+                .preserve_focus_on_press(true)
+                .on_hover_change(move |s: &mut State, on, tx| {
+                    tx.color_motion(Spring::NONE);
+                    if on {
+                        s.drawer.more_hover = Some(idx);
+                    } else if s.drawer.more_hover == Some(idx) {
+                        s.drawer.more_hover = None;
+                    }
+                })
+                .on_press_tx(move |s: &mut State, tx| open_post_menu(s, idx, tx))
+                .child(icon(&MORE_ICON, 15.0).color(p.ink2));
+            r = r.child(more);
+        }
+    }
+
+    if is_selected && !is_renaming {
         r = r.outline(1.5, -1.5, p.accent);
     }
     r
@@ -452,11 +973,39 @@ mod tests {
 
     #[test]
     fn unix_days_to_year_handles_epoch_and_leap_boundaries() {
-        // 1970-01-01 = day 0, 2000-02-29 = day 11016, 2026-11-27 = day 20784.
         assert_eq!(year_from_unix_days(0), 1970);
         assert_eq!(year_from_unix_days(11_016), 2000);
-        assert_eq!(year_from_unix_days(20_453), 2025); // 2025-12-31
-        assert_eq!(year_from_unix_days(20_454), 2026); // 2026-01-01
+        assert_eq!(year_from_unix_days(20_453), 2025);
+        assert_eq!(year_from_unix_days(20_454), 2026);
         assert_eq!(year_from_unix_days(20_784), 2026);
+    }
+
+    #[test]
+    fn post_menu_rect_stays_inside_drawer_and_flips_upward_near_bottom() {
+        let h = post_menu_panel(false).height();
+        let drawer_h = 660.0; // window 700 - TITLE 40
+
+        // First post row near the top opens below the row.
+        let top_row = [8.0, TITLE + 140.0, MENU_WIDTH, 46.0];
+        let r_top = menu_rect(top_row, drawer_h, h);
+        assert!(r_top[0] >= 0.0 && r_top[0] + r_top[2] <= WIDTH);
+        assert!(r_top[1] >= top_row[1] + top_row[3], "top row menu opens below");
+        assert!(r_top[1] + r_top[3] <= TITLE + drawer_h);
+
+        // Last post row near the bottom flips above the row and stays inside the drawer.
+        let bot_row = [8.0, TITLE + drawer_h - 50.0, MENU_WIDTH, 46.0];
+        let r_bot = menu_rect(bot_row, drawer_h, h);
+        assert!(r_bot[0] >= 0.0 && r_bot[0] + r_bot[2] <= WIDTH);
+        assert!(r_bot[1] + r_bot[3] <= bot_row[1], "bottom row menu flips above");
+        assert!(r_bot[1] >= TITLE);
+        assert!(r_bot[1] + r_bot[3] <= TITLE + drawer_h);
+    }
+
+    #[test]
+    fn drawer_icons_rasterize_non_empty_pixels() {
+        for ic in [&PLUS_ICON, &MORE_ICON] {
+            let px = rune::text::icon::icon_coverage(ic, 32);
+            assert!(px.iter().any(|&a| a > 0), "{} produced empty coverage", ic.name);
+        }
     }
 }

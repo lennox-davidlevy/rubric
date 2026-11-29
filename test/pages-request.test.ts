@@ -112,4 +112,11 @@ test("rubric/pages reads an open document's unsaved editor text and falls back t
   const fallback = await ws.pages();
   expect(fallback.site).toBe(basename(dir));
   await ws.close(home);
+
+  // Explicit empty front-matter title: "" lists as "Untitled" (as a new post does).
+  const untitled = join(dir, "pages/posts/untitled.md");
+  writeFileSync(untitled, '---\ntitle: ""\ndate: 2026-11-27\ndraft: true\n---\n\n');
+  const withUntitled = await ws.pages();
+  expect(withUntitled.pages.find((p) => p.uri === pathToFileURL(untitled).href)?.title).toBe("Untitled");
+  rmSync(untitled);
 });

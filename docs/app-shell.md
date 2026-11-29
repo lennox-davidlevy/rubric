@@ -186,6 +186,303 @@ One line each: what was chosen, and why the plan did not settle it.
 - Clean external disk changes reload silently (keeping the caret's line where possible) via Rune's `El::on_window_focus` on `rune_kit::root` (calling `Tx::live_only()` when one `stat(2)` matches `DiskStamp`, so unchanged focus gain skips file reads and view rebuilds), on `drawer::open`, and before `state::switch_document`.
 - The drawer renders plain rows inside `rune_kit::scroll_bar` rather than `virtual_rows` after measuring 500 posts at `3.86 ms` open and `1.48 ms` per arrow key in release, with `.instant_changes()` on its scroll viewport so only the drawer's 140 ms slide moves.
 
-## Part 2, once the designer's round is back
+## Part 2: the plan
 
-New post and what it asks; a post's menu (Rename, Duplicate, Delete); the place for a post's title, date and draft; Sites, with where the list of sites is kept (`$XDG_CONFIG_HOME/rubric/`), `rubric new` for a new one, the folder picker (Rune's `native-file-dialog` feature, off in `app/Cargo.toml` today) and Show folder (Rune has no call for it); the drawer's foot. Settings and a site's settings follow the design once drawn, with step 5.
+Written 2026-11-27. Part 1 is on `main` (PRs #15 and #16) with the check for a post changed on disk, and Rune is back on `anomalyco/rune` at `9396dcb` (PR #17). The design holds for all of it (the round's third pull; pictures in `reference/rubric-design/shots/`, the Shell group 51 to 112).
+
+Five sittings, built in one run with a stop after each (David, 2026-11-27: the builder goes through all of it while the planner is away, and the planner reviews the commits afterwards): a post's details in place of raw front matter; making, renaming, duplicating and deleting posts; Sites; zoom and the page's widths; Settings, a site's settings and the drawer's foot. Not in part 2: the site's theme picker, Parts, and Publish with where a site publishes. Their rows in the drawer's foot are not drawn until they do something.
+
+**The stops.** At the end of each sitting the builder stops, reports, and waits. David runs that sitting's rows natively, writes notes at the bottom of `testing/TESTING.md`, commits the sitting as one commit, and says to go on. Notes that name a fault are fixed before the next sitting starts, in a commit of their own. So the review afterwards has one commit a sitting to read, and the findings say what no one saw.
+
+"Who builds it" and "Rules for every sitting" are part 1's, with these changes: the branch is `shell-2` off `main`; the pictures to build from are named in each sitting; and before reporting, the builder runs the real app on Xvfb against a temp copy of the site, with Hugo listening first, checks the sitting's rows there and looks at every screenshot. A motion is checked with a frame about every 15 ms through it, in Ink: no column of the ground, no blank page.
+
+### What is known, checked 2026-11-27
+
+- **Posts on disk.** Every `.md` under `pages/` is a page; a post is one under `pages/posts/`. Its address is its file's name unless the front matter has `url` or `slug` (`pageUrl`, `src/server/workspace.ts`). Front matter is YAML between `---` lines: `title`, `date`, `draft`, `tags`, `cover`, and others the app must not lose (`hide`, `slug`, whatever the writer added). Hugo stops on a post with none (the findings, slice 1).
+- **The app today** holds the whole file in the writing field (`State.edit`), sends the whole text to the server (`state::sent`), and speaks to the server in lines of that text: `rubric/cursor`, the pick asked for a line, `rubric/part`, `rubric/draft`, the diagnostics and `rubric/drafted` coming back (`state.rs`, `ghost.rs`, `draft.rs`, `part.rs`, `insert.rs`, about 60 places that read or write a line number).
+- **The server** needs no change for sitting 4: it goes on getting the whole file's text. `rubric/pages` gives each page's title, date and draft from the editor's text when open.
+- **The design, a post's details** (pictures 70 and 71): the writing's first line is the title, 30 points at weight 600 in the writing's font, with `Title` in `ink3` when empty; 6 points under it one quiet line, 12.5 points in the interface's font and `ink2`, the facts joined by ` · ` (`12 June · Draft · coast, walking · estuary.jpg`), which fills with `hover` under the pointer; 22 points under that the writing. The quiet line, or Ctrl+Shift+I, opens the Post panel hung under it, 320 points wide: Title, Date, Draft (a tick), Tags, Cover with `Change…`.
+- **The design, the drawer** (pictures 65, 70, 72 to 76): `New post` under the site's name with Ctrl+N; a row's `···` when hovered, or a right-click, opens its menu inside the drawer under the row (above it when it would cover the drawer's bottom): Rename, Duplicate (Ctrl+D), Delete… (Ctrl+Delete); Delete… is a second step in the same place, titled `Published` with one sentence or `Draft, never published`, with Keep (Esc) first and Delete in the failed color; Rename edits the title in the row, Return keeps it, Esc undoes it.
+- **The design, Sites** (pictures 78 to 88): tiles four across (a `New site` tile first, the open site ringed in the accent), each with its name and `Updated …`; `···` on a hovered tile opens Rename (in place), Show folder, Remove from list; `Open folder…` at the top right; New site is a sheet with Name and Kept in (`Change…`) and Create; a folder that is a site already offers to open it; a folder that is none offers `Make a site here`; a site whose folder is gone is dimmed, with Find folder… and Remove from list; no sites at all is `New site` and `Open folder…` alone. The top row has `‹` and the open site's name at its left (Esc), and no drawer or View.
+- **Rune**: a folder chooser is behind the feature `native-file-dialog` (off in `app/Cargo.toml`; `Tx::open_folder`, the XDG portal on Linux). There is no call to show a folder; `xdg-open <folder>` does it. `rubric new <folder>` makes a site (`src/new-site.ts`).
+- **The app's own settings** are in `$XDG_CONFIG_HOME/rubric/` (`theme::config_dir`; `app.json` holds the look).
+- **Not known:** whether the server's watcher takes a page away when its file is deleted or moved while the server runs; whether a Rune text input can be styled and placed as the title line with the caret passing between it and the writing; what the XDG portal does on Hyprland with no portal for files installed.
+
+### Decisions, made here (David may overrule any)
+
+| Decision | Choice | Why |
+|---|---|---|
+| What the writing field holds | The post's body only. The front matter is kept apart, as text, and the file written is the front matter, a blank line and the body | The design. A writer never sees YAML |
+| What the server is told | The whole file's text, as now. Every line the app sends is the body's line plus the front matter's lines, and every line that comes back has them taken off, in one place | The server does not change, and nothing else in the app learns about front matter |
+| Changing front matter | Only the keys the Post panel shows are ever rewritten, each on its own line; every other line of the front matter is kept byte for byte, comments and order included | Nothing a writer added by hand is lost |
+| Front matter the app cannot read | (It does not parse, or a key the panel shows is written in a form the app does not write, such as a list over several lines.) The post opens as it does today, front matter in the writing, with no title line and no quiet line | Never guess at a file |
+| A post with no front matter | Opens with an empty title line. The first change to its details writes front matter | Hugo needs it |
+| The title line | A field of its own above the writing. Return or Down at its end goes to the writing's start; Up or Backspace at the writing's start goes to its end. It never holds a line break | The design |
+| The top row's title and the drawer's | The front matter's title; `Untitled` while it is empty | The design |
+| The date | Shown as `12 June`, with the year when it is not this one; typed in the panel as `2026-06-12` or `12 June 2026`, and kept as written if it cannot be read | No date picker in the design |
+| Tags | Typed with commas; written as `tags: [a, b]` | The form the sample posts use |
+| Cover | `Change…` opens the system's file chooser on the site's `static/` folder; the address written is the file's place under it. The row needs sitting 6's chooser, so it is drawn in sitting 6, not before | No row before it works |
+| New post | `pages/posts/untitled.md` (`untitled-2.md` and so on), with `title: ""`, today's date and `draft: true`. It opens with the caret in the title | The design: it asks nothing |
+| A new post's file name | Renamed once to the title's words (lowercase, hyphens, ASCII; `-2` if taken) when the post is first left with a title, by switching or closing, and only while it is still `untitled*` and a draft. Never renamed after | The file's name is the post's address; it must not move once it may have been published |
+| Rename | Changes the title only | The address stays |
+| Duplicate | A copy beside it as a draft, named `<name>-copy.md`, its title the same with ` copy`, opened at once | The design: a copy below it, as a draft |
+| Delete | The file moves to `<site>/.rubric/trash/`, never unlinked. The second step's title is `Draft, never published` when `draft: true` and `Published` with no sentence otherwise, until Publish exists to say more | A delete that can be undone by hand. The app does not know yet what is published |
+| Deleting the open post | The newest other post opens; with none, the home page | |
+| Pages | Home and the other pages have no menu and cannot be deleted or renamed here | The design shows the menu on posts |
+| The list of sites | `$XDG_CONFIG_HOME/rubric/sites.json`: each site's folder, its name as last read and when it was last opened. A site joins it when it is opened or made | Beside the app's other settings |
+| Starting the app | With a file or a folder, as now, and the site joins the list. With nothing: the site last opened; with none, Sites | |
+| Changing sites | The open post is saved, its server stopped, the other site's started. One site at a time, one window | The smallest thing that works |
+| A tile's picture | Drawn by the app from the site's theme: its ground, ink and accent, the site's name, and its newest post's title in the theme's heading font if the app has it, else the interface's. Not a picture of the page | The page is a web view; a tile is not |
+| `Updated …` | `today`, `yesterday`, then the date. From the newest change under `pages/` | No count of days to work out |
+| Rename a site | Writes the home page's title and `hugo.toml`'s. The folder keeps its name | |
+| Remove from list | Takes the site off the list. No file is touched | The design |
+| New site | Name, and Kept in: `~/Sites/<name as a folder>` unless changed. Create runs `rubric new` on it and opens it | The design |
+| Unsaved writing kept at closing | When `.rubric/unsaved/` holds a file for the post that opens, the status line says `Unsaved writing kept`, one sentence, with `Open` (it replaces the writing, and the kept file is removed once that is saved) and `Discard` | Found in review: nothing told the writer the file was there |
+
+### Sitting 4: a post's details
+
+**Pictures.** 70, 71, and 51 for the writing's first lines.
+
+**Files.** A new `app/src/post.rs` (the front matter and the body, apart and together; the line shift), `app/src/state.rs`, `app/src/lib.rs`, `app/src/editor.rs`, `app/src/draft.rs`, `app/src/part.rs`, `app/src/insert.rs`, `app/src/ghost.rs`, `app/src/toolbar.rs`.
+
+1. **Find out first** the three things under "Not known" that this sitting stands on: a title field above the writing that scrolls with it and trades the caret with it (if Rune cannot, the title is edited in the Post panel only and drawn as text; say so and go on), and write each answer in the findings.
+2. **`post.rs`.** Splitting a file's text into front matter and body and joining them again gives back the same bytes for every post in `testing/pages/` and `sites/app-slice/pages/`. Reading the five keys; rewriting one key's line, adding a key that is not there, removing `draft` when it is unticked. What cannot be read (Decisions) is said plainly by the function, not guessed.
+3. **The line shift, in one place.** Every message to the server and every answer goes through two functions (the body's line to the file's, and back). No other module adds or takes off the front matter's lines. A diagnostic or a draft on a line of the front matter is dropped.
+4. **The writing** holds the body. Undo never crosses into the front matter. Saving, the check for a post changed on disk, Reload and Overwrite work on the whole file as now.
+5. **The title line and the quiet line**, as the design draws them, above the writing in the same column and scrolling with it. Typing in the title rewrites `title` and the top row follows. The quiet line shows only what the post has.
+6. **The Post panel** from the quiet line or Ctrl+Shift+I: the app's own panel rows, hung under the quiet line, with Title, Date, Draft and Tags (Cover waits for sitting 6). A change is written into the front matter at once and saved as any change is. Esc closes it and gives the keys back to the writing.
+7. **Posts the app cannot read** open as today (Decisions), and a test holds one of each kind.
+8. The typing measure, with the title line and the shift in: p95 under 0.4 ms a letter. A new measure: opening the 20 KB post split and joined.
+9. Rows for David in a new section I of `testing/TESTING.md`; the findings gain "The shell, part 2"; `CLAUDE.md`'s State.
+
+**Tests.** `post.rs` directly: every sample post splits and joins to the same bytes; each key read; each key rewritten leaves every other byte; a key added; `draft` removed; the unreadable kinds refused. Headless with the recording client: a pick asked on the body's third line is asked of the server at that line plus the front matter's; a diagnostic for a file line comes back on the right body line and one inside the front matter is dropped; typing in the title changes the `title` line of what is sent and saved, and nothing else in the front matter; Return in the title puts the caret at the writing's start; the Draft tick adds and removes the line; a date that cannot be read is kept as typed; a post with front matter that does not parse shows it in the writing and has no title field. One ignored test with the real stub server: a pick on a line of a post with six lines of front matter places its part on that line of the page.
+
+### Sitting 5: making and changing posts
+
+**Pictures.** 65, 70, 72 to 76.
+
+**Files.** `app/src/drawer.rs`, `app/src/state.rs`, `app/src/post.rs`, a new `app/src/posts.rs` (the files: make, copy, move to the trash, rename), `app/src/toolbar.rs`, and the server only if step 1 says so.
+
+1. **Find out first** what the server and Hugo do when a page's file appears, is renamed or goes while they run: the list (`rubric/pages`), `content/`, and the page in the web view. If a page that is gone stays drawn or listed, the server takes it away when its file goes; that is this sitting's one server change, with its test.
+2. **New post** (the row, Ctrl+N): Decisions. The drawer closes and the caret is in the title.
+3. **The file's name follows the first title** (Decisions), with the open document closed and opened again under its new name so the server and the page follow.
+4. **A post's menu**, inside the drawer: `···` on the hovered row and a right-click; under the row, or above it when it would pass the drawer's bottom. Up, Down, Return and Esc work in it; Ctrl+D and Ctrl+Delete act on the row the keys are on while the drawer is open.
+5. **Rename** in the row; **Duplicate**; **Delete…** with its second step (Decisions). After each the list is asked for again.
+6. **Unsaved writing kept** (Decisions).
+7. Rows for David in section J; the findings; `CLAUDE.md`.
+
+**Tests.** `posts.rs` directly, in a temp site: the names `untitled`, `untitled-2`; the name from a title with accents, marks and a clash; a copy's name and front matter; a deleted post is in `.rubric/trash/` with its bytes and gone from `pages/`. Headless: Ctrl+N makes the file, opens it and sends `didOpen` for it; leaving a titled new post renames it once and a second leaving does not; Rename changes only the `title` line; Delete… on the open post opens the newest other; Keep and Esc change nothing on disk; the menu's rectangle stays inside the drawer's for the first and the last row. One ignored test with the real stub server: a new post is in `rubric/pages`, and after Delete it is not.
+
+### Sitting 6: Sites
+
+**Pictures.** 78 to 88.
+
+**Files.** A new `app/src/sites.rs`, `app/src/main.rs`, `app/src/state.rs`, `app/src/lib.rs`, `app/src/toolbar.rs`, `app/src/drawer.rs`, `app/src/post.rs` (Cover), `app/Cargo.toml` (the one feature).
+
+1. **Find out first:** the folder chooser on this machine (what `Tx::open_folder` does on Hyprland, and what the writer sees when no portal answers: then a field to type the folder in, never a dead button); and where a site's theme colors can be read without starting its server (the generated palette files of its catalog), for the tiles.
+2. **The list** (Decisions) and **starting the app** with nothing named.
+3. **The screen**: from the site's name at the drawer's top and Ctrl+Shift+O. The page is put away as in writing only, the top row is the design's, Esc or `‹` goes back. Arrows move between tiles and Return opens one.
+4. **Changing sites** (Decisions): no process of the site left is still running a second later, and the test says so.
+5. **A site's menu**, **Rename**, **Show folder**, **Remove from list**; **a folder that is gone**.
+6. **New site** and **Open folder…**, with a folder that is a site already and one that is none.
+7. **Cover** in the Post panel, now that a file can be chosen.
+8. Rows for David in section K; the findings; `CLAUDE.md`.
+
+**Tests.** `sites.rs` directly: the list read, written and kept when it does not parse (it is moved aside, never deleted); a site added twice is there once; the newest change found; a folder that is gone marked. Headless: starting with nothing opens the last site, and Sites when there is none; choosing a tile saves the open post, stops its client and starts the other's; Remove from list touches no file in the site; Rename writes the two titles and nothing else. One ignored test: a site made by New site is opened, listed, and its first post drawn.
+
+### Sitting 7: zoom and the page's widths
+
+**Pictures.** 89 to 93 and 96.
+
+**What is known.** The writing's size is two constants (`fonts::BODY` 17, `fonts::LINE` 29). Rune's own `Cx::zoom` scales the whole window and is not this. The page has no zoom command yet; wry 0.57.2 has `WebView::zoom(scale)`. The design's `--ground` is `#e4e3de` in Paper, `#0c0c0b` in Ink, `#e3d9c6` in Sepia and `#161a20` in Fjord.
+
+**Decisions.**
+
+| Decision | Choice | Why |
+|---|---|---|
+| The writing's steps | 80, 90, 100, 110, 125, 150, 175 and 200 percent. The size and the line's height scale together; the column's widest scales with them, so a line holds the same words | Text that reflows, as the design says |
+| The page's steps | Whole, 50, 67, 75, 90, 100, 110, 125 and 150 percent | The design: the last step down is Whole |
+| The page under 100 percent | The page is laid out at the pane's width and drawn smaller: the web view is the pane's width times the step, centered, on the ground color with a hairline at its edges | The design: a sheet on a ground, not a wider layout |
+| Whole | The step at which the page's full height fits the pane; never over 100 percent | |
+| Phone width | The web view is 390 points wide, centered on the ground, at any pane width and with the page's zoom on top. Ctrl+Shift+M goes between it and Desktop width | The design. No tablet |
+| What is kept | Both zooms in `app.json`. The width is Desktop at each start | A writer's size is theirs; a phone check is a moment |
+| Keys | Ctrl+- Ctrl+= Ctrl+0 for the writing, Ctrl+Alt+- Ctrl+Alt+= Ctrl+Alt+0 for the page, Ctrl+Shift+M for the width. They join the one list of window shortcuts, so they work with the pointer over the page | The design |
+
+**Files.** `app/src/fonts.rs`, `app/src/lib.rs`, `app/src/state.rs`, `app/src/toolbar.rs`, `app/src/panel.rs` (a stepper row), `app/src/page.rs`, `app/src/theme.rs` (the ground).
+
+1. **Find out first:** that every place a size of the writing is assumed (the panels' place, the draft lines' boxes, the pick after the caret, the title line) follows a change of size without a frame at the old one; and how the page's full height is read for Whole (a script's answer from the web view, or the relay), and what it costs.
+2. **The View popover** gains its two stepper rows and the two width rows, as picture 89. A step that cannot go further is dimmed.
+3. **The writing's zoom**; **the page's zoom**, **Whole**, and **Phone width**, with the ground drawn by the app around the web view. The slides between views and for the drawer still hold: no frame with a page at a wrong width, no blank frame.
+4. The typing measure at 200 percent: p95 under 0.4 ms a letter.
+5. Rows for David in section L; the findings; `CLAUDE.md`.
+
+**Tests.** Each step up and down and the reset, for both, with the ends dimmed. At 125 percent the writing's column holds the same words a line as at 100. The page's bounds at 50 percent are half the pane's width, centered; at Phone width 390 points at any pane width; both together. Whole is asked again when the pane's height or the page's changes. The zooms are in `app.json` and read back at the next start. With the pointer over the page, Ctrl+Alt+= reaches the app.
+
+### Sitting 8: Settings, a site's settings and the drawer's foot
+
+**Pictures.** 103 to 110, and 65 for the foot.
+
+**What is known.** The app's look is kept in `app.json` and changed today from a panel on Ctrl+, and Ctrl+T (`look.rs`). The server knows the drafting tools and the writer's choice (`rubric/harnesses`, `rubric/drafter`, `rubric/setDrafter`). The Jev key reaches the server today only as `TYPESAFE_API_KEY` in its environment, which Bun loads from the repo's `.env`; no session reads, prints or commits that file. `hugo.toml` holds a site's `title` and `baseURL`.
+
+**Decisions.**
+
+| Decision | Choice | Why |
+|---|---|---|
+| Where Settings is drawn | A window of its own if Rune opens a second one that takes keys and closes alone; otherwise a screen in the app's window with the page put away, as Sites is | The design asks for a window; nothing is promised before Rune is read |
+| Ctrl+, and Ctrl+T | Ctrl+, opens Settings. Ctrl+T keeps the quick list of app themes | The design gives Ctrl+, to Settings |
+| App theme | System (follows the system's light or dark), Paper, Ink, Sepia, Fjord: the looks the app has, applied as the row is chosen | The design |
+| Markdown | Styled, as now, or Plain: every line at the writing's size and weight with its marks in ink | The design's Plain |
+| Drafting tool, model, effort | The server's lists and the writer's default, read and set through the requests it has. The model is a list that follows the tool and fits any name | The design's last round |
+| Where the Jev key is kept | `$XDG_CONFIG_HOME/rubric/jev.key`, readable by its owner only (mode 600), written by the app alone. The server uses `TYPESAFE_API_KEY` from its environment when it is set, as now, and this file otherwise, read again when it changes | The app needs a key of its own once it is not run from the repo |
+| What Settings shows of the key | From the app's file: its first four and last four characters, with Show, Change… and Remove… (Keep first; the file is deleted). When the key comes from the environment: `Set outside the app`, and Change… alone, which writes the app's file. The app never opens `.env` | The design; the rule on `.env` |
+| A key's check | None in the app. A key that fails shows as the existing `No Jev key` or the server's own error when a line is next asked | No call to Jev that the writer did not ask for |
+| New sites in | The folder New site starts from, kept in `app.json`, `~/Sites` at first | The design |
+| A site's settings | A screen like Sites, from the drawer's foot: Name (the home page's title and `hugo.toml`'s, as Rename a site) and Address (`hugo.toml`'s `baseURL`, typed without `https://` and written with it and a closing `/`). Only those two lines of `hugo.toml` are rewritten | The design |
+| Publishes to | Not drawn | It leads nowhere until where a site publishes is decided |
+| The drawer's foot | A hairline and one row, `Site settings`. Theme, Parts and Publish are not drawn | No row before it does something |
+
+**Files.** A new `app/src/settings.rs`, `app/src/look.rs`, `app/src/markdown.rs`, `app/src/drawer.rs`, `app/src/sites.rs`, `app/src/main.rs`, `app/src/lsp.rs`; `src/jev.ts` and its test.
+
+1. **Find out first:** whether Rune opens a second window (Decisions), and what the server sends when the key is missing or refused, so nothing new is invented for it.
+2. **Settings**, each row working as it is drawn: App theme, Markdown, the drafter's three, the Jev key, New sites in.
+3. **The key's file** and the server reading it (Decisions). No test and no check on Xvfb calls Jev: the stub only. A test proves the file's mode, that Remove deletes it, and that the server prefers its environment.
+4. **A site's settings** and **the drawer's foot**.
+5. Rows for David in section M, with the two that need a real key marked as his alone (a key typed in Settings, then a line asked); the findings; `CLAUDE.md`.
+
+**Tests.** Each setting changed is in `app.json` and read back at the next start. Plain draws no heading sizes and Styled does. The drafter chosen is sent with `rubric/setDrafter` and a model list follows the tool. The key's file: written at mode 600, shown as eight characters, deleted by Remove, never created by Show. Bun: `src/jev.ts` takes the environment's key over the file's, the file's when there is none, and neither gives the existing no-key answer. A site's Name and Address rewrite their two lines of `hugo.toml` and leave every other byte. The foot's row opens the screen and Esc returns to the post.
+
+### Decisions the build made (part 2)
+
+One line each: what was chosen, and why the plan did not settle it.
+
+- When a managed post has none of date, draft, tags, or cover (such as a page with only `title:` or a file with no front matter yet), the quiet line shows `Post details` in `ink3` so the writer still has a visible click target to open the Post panel; the moment any fact is present, only those facts are shown in `ink2`.
+- All LSP line shifting is centralized at `state::notify`/`state::request` and `state::incoming` through `post::to_file_line` and `post::to_body_line`, recording each in-flight request's front-matter line offset in `State::req_shift` so adding or removing a front-matter line (such as `draft: true`) mid-flight still maps the response to the right body line; `state::clean` checks equality via zero-allocation `post::Post::matches_full`.
+- `post::split` also classifies Hugo TOML front matter (`+++`) and duplicate managed keys as `Post::Raw` (alongside unclosed `---`, malformed YAML, block scalars, and multi-line lists for managed keys) so the app never prepends YAML front matter over an existing TOML header or guesses which duplicate key to edit.
+- Rewriting `title:` preserves double quotes when the existing `title:` line was double-quoted or when YAML syntax requires quoting (including empty `title: ""`), and writes plain scalars otherwise; `Date` accepts `YYYY-MM-DD`, `12 June 2026`, `12 Jun 2026`, and `June 12, 2026` into canonical `YYYY-MM-DD`, removes `date:`/`tags:` when cleared, and keeps unparseable dates as written.
+- `state::editor_laid_out` and `"post-quiet"`'s `on_layout_tx` call `Tx::live_only()` when no draft marks or panels depend on their rects, avoiding redundant view rebuilds on edits, scrolling, and focus gain.
+- On the server, `Workspace::close` removes `content/<rel>` (and both `close` and `fromDisk` clear `#written.delete(target)`) when a deleted or renamed page is no longer on disk, so deleting/renaming an open post never leaves stale content in `content/` or skips recreating a later file with the same name (`untitled.md`); `parsePageMeta` returns `"Untitled"` (with `fromContent: false`) when parsed YAML front matter has an explicit empty `title: ""`; and `runSite` (`src/server/site-process.ts`) passes `--buildDrafts` to `hugo server` so new posts, duplicates, and `draft: true` posts render live in the preview while `rubric build` continues to exclude drafts from `public/`.
+- A post's menu and its Delete confirmation step reuse `State::panels` (`drawer::POST_MENU`, `drawer::POST_DELETE`, width `284` pt inset `8` pt inside the 300-point drawer), anchored from each row's laid-out rectangle (flipped upward when opening below would cross the drawer's bottom), with `Chord::bare(Key::Escape)` rendering the `Esc` keycap on `Keep`; `look::keys_home` and `look::follow` leave focus out of `"editor"` while `s.drawer.open` is true.
+- In-place Rename stores its `TextEdit` directly on `Drawer::rename_edit` alongside `renaming_uri: Option<String>` so `on_edit` never panics on stale input events; `+ New post` (`Ctrl+N`) switches from page-only view to both panes if `s.split <= 0.0` so the focused title field is visible; deleting the open post keeps the drawer open while opening the newest other post (or Home) and requesting fresh `rubric/pages`.
+- `Unsaved writing kept` sits right below `Post changed on disk` in `draft::line` (also claiming the 34-point foot strip in page-only view) with click-only `Open` and `Discard` actions; `Open` records `State::unsaved_remove_on_save` and removes the rescued file from `.rubric/unsaved/` only after `write_to_disk` succeeds.
+- On Linux, `Tx::open_folder` / `Tx::open_file` (Rune `native-file-dialog` feature) talk to `org.freedesktop.portal.FileChooser`; whenever no portal answers (`Err(_)`), every chooser button (`Open folder…`, `Find folder…`, New site's `Change…`, and Post panel's `Cover` `Change…`) falls back to an inline text field so no button is ever dead.
+- Sites tiles read each site's active theme from `rubric.md` (`::: theme <name>`) or `hugo.toml` (`[params.rubric] theme`), resolve its `palette` and `pairing` in `<catalog>/themes.yaml`, and parse `--paper`, `--ink`, and `--accent` from `<catalog>/assets/css/palettes/<palette>.css` directly on disk without starting a server; tile updates use the newest `.md` mtime under `pages/`.
+- Switching sites bumps `State::site_gen` (dropping late callbacks from the previous server), resets `page_url`/`page_path` and sends `PageCmd::Load("about:blank")`, stops the previous site's server + Hugo process via `bun src/cli.ts stop <old_site>` on a worker thread before starting the new `Client`, and `page.rs` retries loopback `http://127.0.0.1:` loads for up to ~3.2 s on `load-failed` so switching to a freshly started Hugo never stalls on `Connection refused`.
+- Entering or leaving the Sites screen calls `Tx::instant()` with a distinct `"sites-window"` root (`Transition::none()`) and parks the native web view off-window immediately in both `sites::open` and `state::page_attached` (preventing crossfade overlap and any stray child web view rectangle when launching onto an empty Sites screen).
+- Choosing a `Cover` image inside `<site>/static/` strips `<site>/static` to a site-relative `/...` URL; choosing an image outside `<site>/static/` copies it into `<site>/static/images/<unique-name>` and writes `/images/<unique-name>` into `cover:`.
+- `catalogs/universal/layouts/page.html` automatically draws `parts/cover.html` right after `before-title` whenever `cover` is neither already placed in `rubric.md` nor listed in `hide:` (matching `post-meta` and `tags`), and `runSite` (`src/server/site-process.ts`) ensures `<site>/static/` exists before starting `hugo server` so Hugo always watches `static/` for newly added cover images; `running(root)` also requires `s.socket === socketPath(root)` and `runSite` stops any still-running server from an earlier path after a site folder is moved.
+- Clicking anywhere in the empty writing area below the text (`"writing-body"` in `app/src/lib.rs`, inset by `toolbar::EDGE` to keep the 4-pt left window-resize strip working) places the caret at the end of `s.edit` and focuses `"editor"`.
+- Widened the View popover from `240` to `252` pt (`toolbar::VIEW_WIDTH`) so `Ctrl+Alt+0` fits cleanly beside the Page stepper while `44 + 252 = 296 <= 300` keeps the page-only yielded column (`LEFT_COVER = 300.0`) unchanged.
+- `Row::Step` handles `−`/`+`/reset clicks and `Left`/`Right`/`Return` inside View without closing it, and the View popover container and disabled `−`/`+` buttons swallow presses (`preserve_focus_on_press(true)`) so clicking a dimmed end never falls through to `panel-scrim`; `Key::Plus` is accepted alongside `Key::Equals` for zoom-in shortcuts.
+- Writing zoom synchronizes `s.editor_rect`, `s.quiet_rect`, and `s.draft_boxes` in the same frame via a keyed 0×0 `El::on_mount` hook (`writing-zoom-{pct}`) inside Rune's `deliver_mounts` pass (after layout, before paint), and captures the caret's pre-zoom screen Y so `tx.scroll_to_y("writing", ...)` keeps the caret anchored at the same spot on screen across zoom changes (or centered if it was off-screen).
+- Reworked Page zoom (after David's Section L feedback on `long.md`): dropped vertical `Whole` (which collapsed long posts to an unreadable sliver) in favor of a real `1200`-point Desktop canvas (`toolbar::DESKTOP_WIDTH`, above every skin breakpoint including `72rem` sidenotes) with steps `50%`, `Fit`, `100%`, `125%`, `150%` (`50%` is WebKitGTK's undistorted floor above WebCore's compiled-in 9 px `minimumLogicalFontSize`). At `100%`/`125%`/`150%`, Desktop fills the pane crisply while writing; `Fit` scales the full `1200`-point desktop layout to fit the pane (`SHEET_PAD = 16.0` pt) on `--ground` (`~55%` in a split pane, `100%` in Page-only); `50%` pulls back to a `600`-point desktop sheet; Phone width (`390` pt) scales as a centered sheet across all steps without reflowing. `ViewSlide` holds `final_zoom` so shrinking slides (`Fit` from Page-only to Both panes) defer `PageCmd::Zoom` until rest alongside the single shrinking `PageCmd::Bounds`.
+- Added `"ground"` to all four bundled themes (`#e4e3de` Paper, `#0c0c0b` Ink, `#e3d9c6` Sepia, `#161a20` Fjord) with an automatic `bg`/`ink` blend fallback for any custom theme file that omits `"ground"`, and gave `"page-frame"` `Transition::none()` so its 1-pt hairlines disappear cleanly on frame 0 of any view or drawer slide instead of fading out across the ground.
+- Settings is a second Rune window (`App::window`, 540×604 points, made `.windowless()` so nothing is created until the first `Ctrl+,`). Esc, `Ctrl+W` or its close button hide it alone, closing the main window ends both, and the window grows to fit an open confirmation or field and shrinks back after.
+- The main window pushes a `settings::Snapshot` to Settings when it opens and on every change while it is visible. Settings sends choices back through callbacks on the same event loop, so `rubric/setDrafter` is sent from one place (`state.rs`) whichever window made the change. `app.json` has one writer, `theme::edit_app_json`, which the theme, the zooms, Markdown, the drafter and New sites in all go through (sitting 9; before it, three functions each read and rewrote the file).
+- `System` is a fifth theme row saved as `"theme": "system"`, following `Cx::system_dark()` (the XDG portal's `color-scheme` on Linux). The quick list on `Ctrl+T` keeps its Light/Dark mode and named themes as before.
+- Choosing a drafting tool asks the server for that tool's models (`rubric/drafter` with `harness`). It applies the server's `suggested` model, or the first listed, through `rubric/setDrafter`, so a tool is never chosen with no model. The list scrolls to the chosen model whenever it or the list changes.
+- `jev.key` is written whole through a mode-600 temp file and a rename, with a trailing newline, and is read trimmed. Settings shows `Set outside the app` only when the app's own environment has `TYPESAFE_API_KEY`. The server reads the file again for every request, so a key typed in Settings works at the next line asked, with no restart.
+- A `jev-error` diagnostic on the caret's line takes the status line ahead of draft states: `No Jev key` · `Parts not suggested` with `Settings` (`Ctrl+,`) when the server says no key is set, otherwise `Could not reach Jev` with the server's own detail and no action.
+- Address is written as `https://<host>/`: a typed `http://` or `https://` is dropped and any trailing `/` added, and an empty Address writes `/`. Name rewrites `hugo.toml`'s `title` and the home page's `title:` (the open document too, when the home page is open). Nothing is written until Save (David, 2026-11-28). `Cancel` and `Save` appear under the rows once either differs from disk. Save or Return writes both lines at once, and Cancel puts the rows back. Esc with edits does what Cancel does, then leaves on a second press. `‹`, switching screens or closing the app drop unsaved edits without asking.
+- New sites in falls back to an inline path field when no folder portal answers, as the other choosers do. A typed `~` is expanded, and the folder is not created until a site is made in it.
+- Sitting 9: `rubric/leave` stops at once only a process an editor started (`--background`, which has an idle wait); one started with `rubric` in a terminal stays until stopped.
+- Sitting 9: a connection whose stream ends before its messages are handled leaves on its `exit` or after 100 ms, so a `rubric/leave` sent just before the app closes the bridge is seen. Under parallel tests the socket's `end` came first and the old site's process stayed.
+- Sitting 9: a folder named in `serve.json` is gone when no `rubric.md` is there: a moved folder's old process had already written `content/` and `.rubric/` back at the old path.
+- Sitting 9: a client arriving for a site already left says `rubric/leave` only when the app is not back on that site (`state::client_arrived`), whose newer client may be connected.
+- Sitting 9: a post's first rescue is `.rubric/unsaved/<path>.md` and later ones `<path>.md.rescues/2.md`, `3.md` (not the plan's `coast-2.md`, which can be another post's rescue: the app names posts `x-copy-2` and `untitled-2`); the highest is offered, Discard removes that one, and deleting the post moves them all to the trash as `<name>-unsaved.md`. Closing the window reads a date still held in the Date field.
+- Sitting 9: deleting the open post saves it first only when it has unsaved writing, a failed save or a change on disk, so a clean post's file is moved as it is.
+- Sitting 9: the Date field holds what is typed in `State::date_typed`; Return reads it, and leaving reads it from `look::sync_field` (another row) and `look::close_panels` (Esc, a click elsewhere). A date read on leaving stays in the field as typed; only Return rewrites the field as `12 June 2026`.
+- Sitting 9: while no page is open, the writing and the title are `.disabled(true)` (Rune: no focus, no keys) and `s.post` is `Post::Raw`, so no title field draws. `Retry` on `Site not started` starts the server through the same hook a switch uses, with a new `site_gen`.
+- Sitting 9: Site settings works out `hugo.toml` first and writes nothing when it refuses. With the home page open, the name is set in memory and the whole text saved and sent; a home page not open is rewritten on disk as before (`sites::rename_home_on_disk`). The Sites screen's tile Rename still rewrites the home page on disk.
+- Sitting 9: `rewrite_hugo_top_string` keeps a trailing `# comment` and refuses a quoted key, a `"""` or `'''` value, or a quote that does not close on its line; the reason is the sentence under `Site settings not saved`.
+- Sitting 9: Duplicate drops `slug`, `url` and `aliases` with their indented or `- ` lines. Whether a post opens raw is read from its file (or `s.post` when open) as its menu opens; `posts::duplicate` refuses one, so `Ctrl+D` does too.
+- Sitting 9: `libc = "0.2"` is in `app/Cargo.toml` for `localtime_r`; it was already in the lock through Rune, so no crate was added.
+- Sitting 9: every typed folder goes through `sites::typed_folder` (New site's path, the manual folder field, Settings' New sites in); a refused one stays in its field with `Start the folder with / or ~/.` under it, and a `newSitesIn` in `app.json` that is not absolute is ignored.
+- Sitting 9: `sites::save_list` reads the file first and refuses when it cannot read it or it does not parse (one that could not be moved aside).
+- Sitting 9: `Remove from list` on the open site is remembered in `Sites::removed_open` until a site is chosen again.
+- Sitting 9: `sites::grid_cols(width)` gives the grid's columns to both the layout and Up/Down; Up and Down stop at the grid's edges.
+- Sitting 9: `rubric/jevKey` is asked when Settings opens and after `Save key` or `Remove key` (`SettingsState::on_key_changed`); with no answer (no server), Settings goes by the app's own environment. Answers Settings waits on are dropped when the site changes.
+- Sitting 9: the key's field is `.secure().revealed(key_revealed)` with `Show`/`Hide` in its row. A secure field takes keys and paste but no input-method composition (Rune).
+- Sitting 9: `app.json` that does not parse is moved aside as `app.json.corrupt` (then `-2`, `-3`); one that cannot be read is not written.
+- Sitting 9: the drawer's open-post bar is gone; the row's text keeps the 10-point inset the bar and its gap gave it.
+- Sitting 9: a click in the writing's margin is a background press: `Tx::press_point`, then `tx.text_line` of the last byte decides "below the last line" and `tx.text_offset_at` places the caret, both read after the handler in the same frame.
+- Sitting 9: `baseof.html` adds `cover` to `$framed` for a page (`.Kind == "page"`) with `cover:` set, no cover in the frame and none hidden; `page.html` draws the fallback on the same condition.
+- Sitting 9: the real-Hugo cover test is `a_cover_image_added_while_hugo_runs_is_served_and_drawn_on_the_page` in `app/tests/server.rs` (ignored); `bun test` keeps a stand-in check that `static/` exists before Hugo starts.
+
+## Part 2: the review (2026-11-28) and sitting 9
+
+The planning session read `main..shell-2` (`9b72117` to `39a16d6`) against the plan above, with three independent readers, and reran everything. `cargo test` 258 pass; `bun test` 336 pass in about 43 s (over the 30 s rule); the typecheck is clean; every typing p95 is under 0.4 ms. `cargo test -- --ignored` has one failure, and the Sites ignored test leaves its second site's process running. The build follows the plan; what follows is what must change before `shell-2` is merged. One sitting, built by an Opus session on `shell-2`, under "Rules for every sitting" and Part 2's changes to them. It may change, beside `app/`: `src/server/site-process.ts`, `src/server/main.ts` or wherever a request is answered, `src/jev.ts`, `src/cli.ts`, `catalogs/universal/layouts/baseof.html` and `page.html`, and their tests.
+
+Every step has a test that fails without it. Line numbers are HEAD's (`39a16d6`).
+
+### Decisions, made here (David may overrule any)
+
+| Decision | Choice | Why |
+|---|---|---|
+| The date | The Date field writes `date:` only when what is typed can be read, and only on Return or on leaving the field, never a keystroke at a time. Text that cannot be read stays in the field, drawn in the failed color, and the front matter keeps the date it had. It reads what it read before and also `6/12/2026` and `06/12/2026` as month, day, year. This replaces "kept as written if it cannot be read" | Hugo refuses a page whose date it cannot read (David's I13). A date picker is a question for the designer, not this sitting |
+| A date's time of day | When what is typed is the same day as the date already there, the line is not rewritten | `2026-06-12T08:30:00+01:00` lost its time when Return was pressed on the unchanged field |
+| A new post's date | The writer's own day, not UTC's | In an American evening a new post was dated tomorrow |
+| Changing sites when another editor uses the old one | The app tells the server it is leaving (`rubric/leave`, a notification). When the last editor of a site has left this way, the site's process stops at once; when another editor is still connected, it goes on. The app no longer runs `rubric stop` on a site it leaves | One process a site is shared with Neovim. `rubric stop` took its language server away |
+| A site folder that was copied | `runSite` stops the process named in the folder's `serve.json` only when that process's own folder (`root` in `serve.json`) is gone | A copy of a running site killed the original's server |
+| A site that does not start | The status line says `Site not started` with `Retry`. Until a site's first page is open the writing takes no keys | Writing typed while a site starts was never saved |
+| Which Jev key is in use | The server says where its key comes from (`rubric/jevKey` answers `{ "source": "environment" \| "file" \| "none" }`, never the key). Settings shows `Set outside the app` whenever the answer is `environment`, whatever its own file holds. The order stays: the environment (which for a server run from the repo includes `.env`) before the file | The app cannot see the server's environment, and a key typed in Settings was shown as in use when it was not |
+| A file the app cannot edit safely | `hugo.toml` that cannot be read, a quoted key (`"title" =`), or a value over several lines: nothing is written and the screen says `Site settings not saved` with one sentence. A post that starts with a byte order mark opens raw | Never guess at a file |
+| Duplicate | The copy drops `slug`, `url` and `aliases`. A post that opened raw has no Duplicate row | Two pages had one address; a raw copy was not a draft |
+| The open post in the drawer | Its title at weight 600 and nothing else: the 2-point accent bar is gone | David's J note |
+| A click in the writing's margins | Places the caret where a click on that line's text would (`Tx::text_offset_at`), and at the end only below the last line | It sent the caret to the end of a long post |
+
+### Sitting 9: the review's fixes
+
+**Files.** `app/src/posts.rs`, `post.rs`, `state.rs`, `main.rs`, `sites.rs`, `settings.rs`, `drawer.rs`, `lib.rs`, `panel.rs`, `app/tests/headless.rs`, `app/tests/server.rs`; the server files named above; `test/site-process.test.ts`, `test/jev.test.ts`; `testing/TESTING.md`; `docs/app-slice-findings.md`; this file; `CLAUDE.md`.
+
+1. **The fixture, first.** `443a66f` committed a hand test's leftovers. Put back from `main`: `sites/app-slice/hugo.toml` and `sites/app-slice/pages/posts/long.md` (`git checkout main -- <both>`), and take `sites/app-slice/parts/` out of git and off disk (`git rm -r`). `cargo test -- --ignored` then passes 8 of 8; if it does not, stop and say so. In `app/tests/server.rs`, `a_new_site_opens_its_first_post_joins_sites_list_and_switching_stops_old_site_process` ends with the second site's process stopped and checked gone.
+2. **Writing that could be lost.**
+   - `posts::delete_post` (`posts.rs:447`): when the post is the open one, `state::save` first; a save that fails or meets a change on disk deletes nothing and flashes `Post not deleted`. Its file in `.rubric/unsaved/` goes to the trash with it.
+   - `state::save` (`state.rs:1873`) returns true without writing while `waiting_for_page`. Keep that, and make the state unreachable with text: while `waiting_for_page` the writing and the title take no keys and no click focuses them, and `s.post` is reset when a site is left. `main.rs:107` (`Err(e) => eprintln!`) sets the `Site not started` status with `Retry`, which starts the server again.
+   - `settings::save_site_settings` (`settings.rs:357` to `404`): with the home page open, `state::save` first (refusing as above), then the name is set in memory and the whole in-memory text saved; never the file rewritten from disk under an open document. `hugo.toml` is read once, both lines changed in one string, and written once, and not at all when neither differs.
+   - `hugo.toml` read with `unwrap_or_default()` (`sites.rs:494`, `settings.rs:259`): only a missing file is empty; any other error is returned and nothing is written. `sites::rewrite_hugo_top_string` (`sites.rs:411`) keeps a line's trailing `# comment` and refuses a quoted key or a value over several lines (Decisions).
+   - `state::shut` (`state.rs:1725`) writes rescued writing over an earlier rescue of the same post: the second gets a name of its own (`coast-2.md`), and the status line offers the newest.
+   - `post::split` (`post.rs:361`): text starting with U+FEFF is `Post::Raw`. Direct tests of split and join for CRLF, no final newline, front matter only, an empty body, and `---` inside the body.
+3. **The date** (Decisions): `post::set_date` (`post.rs:263`), `post::parse_date` (`post.rs:808`), the field's `on_input_change` (`lib.rs:511`), `posts::today_iso` (`posts.rs:31`; the local day through `libc::localtime_r`, no new crate). The test at `headless.rs:3552` asserts the broken date is written: it now asserts the front matter is unchanged and the field keeps the text.
+4. **Sites.**
+   - `rubric/leave` and the copied folder (Decisions): `src/server/site-process.ts` (`server.clients()` at line 262 is the count; the kill at lines 182 to 190), `sites::stop_site_process` (`sites.rs:800`) removed with its callers in `main.rs:86` and `sites.rs`. A quick A, B, C switch leaves no process of B: the client that arrives for a site already left sends `rubric/leave` before it is stopped.
+   - `test/site-process.test.ts:326` runs real Hugo and may download it. It becomes a test with the stand-in (`static/` exists before Hugo is started), and the real-Hugo part moves to `app/tests/server.rs` as an ignored test. `bun test` is back under 30 s; say the time.
+   - `app/tests/server.rs:665`: the clock starts at the switch, and Hugo's pid is checked gone as well as the site's.
+   - A typed folder that is not absolute after `~` is refused in the field (`sites.rs:163`, `810`, `1124`). `sites::load_list` (`sites.rs:209`): a file that cannot be read or moved aside is never written over. `Remove from list` on the open site stays removed (`sites.rs:844` puts it back). Up and Down move by the grid's columns (`sites.rs:1394`, `1559`). `sites::show_folder` (`sites.rs:796`) waits for its child on a thread.
+5. **The cover.** `catalogs/universal/layouts/baseof.html:29`: a page that draws the fallback cover loads `css/parts/cover.css` (add `cover` to `$framed` under the same condition `page.html` uses). The fallback reads `cover` only, not `image`, and is not drawn where the frame already places a cover. Check the picture on Xvfb in Paper and one skin beside a framed cover: same crop and width.
+6. **The click in the margins** (Decisions): `"writing-body"` in `lib.rs:736` uses `on_background_press_tx`, so the column is not a button.
+7. **Settings.**
+   - `rubric/jevKey` (Decisions) in the server beside `resolveJevKey` (`src/jev.ts`), asked when Settings opens and after a key is saved or removed; `settings.rs:1332` and `1358` draw from the answer. The key's field is `.secure()` until Show.
+   - `app.json`: a file that does not parse is moved aside as `sites.json` is, not replaced (`settings.rs:105`, `theme::save`, `save_zooms`). The requests Settings is waiting on are dropped when the site changes (`sites.rs:933`).
+   - `format_base_url` (`settings.rs:234`) drops a scheme in any case.
+8. **The drawer** (Decisions): `drawer.rs:839`, the bar and its key removed.
+9. **Zoom.** `writing_zoom_keeps_caret_anchored_in_view_on_a_long_post` (`headless.rs:4368`) is driven with `rt.key` on Ctrl+= and Ctrl+- with the writing focused, and checks the caret's place after one frame. If it fails, that is David's L note found: fix it. If it passes, say so and leave the code. The stepper test (`headless.rs:4267`) covers all four ends.
+10. **Tests that assert wording** assert state instead: `headless.rs:3916`, `4156`, `4788`, `4842`, `5114`, the drawer foot's text checks, and the `format_updated` and `Folder missing` asserts in `sites.rs`. `headless.rs:4805` (Show never creates the file) is made able to fail.
+11. **The record.** In "Decisions the build made (part 2)": the line on `app.json` "written in one place" says what is true; one line each for what this sitting chose. In the findings, Sitting 7's "Found out first" no longer describes Whole's height measure as built, and a "Sitting 9" section has the numbers and what no one saw. `docs/local-decision-model.md` and `.pathlight/` in `.gitignore` are David's and stay.
+12. Rows for David in a new section N of `testing/TESTING.md`: the date (three that are read, two that are not, a partly typed one), a new post's date, delete after typing, a site that does not start, a switch with Neovim on the old site, a copied site, the cover beside a framed one, a click in the margin of a long post, the key's row with a key in the environment, Site settings with the home page open, the drawer's open post, and Ctrl+= with the caret mid-post.
+
+**Not in this sitting.** The page's view and zoom (its own slice, David's L notes); where Settings and a site's settings are reached from, and a draft's mark on the page (questions for the designer, David's I and M notes); `renameat2` for the name checks; the `catalogs/blog` and `catalogs/slice` covers.
+
+**Stop and report** when a step cannot be done as written, when a test passes without the fix it is for, or when `rubric/leave` cannot be made to stop Hugo within a second.
+
+## The third round: the brief, as sent (2026-11-28)
+
+From David's notes on sections I to M of `testing/TESTING.md`, after part 2 was built. Sitting 9 does not wait for it.
+
+Change the screens below in RubricWindow, list new ones in the Overview under the group "Shell", and extend the Menus table with any new keys (Mac and Linux). Keep every token, font, spacing and motion rule. Reuse the panel rows for any menu. Design states, not single frames.
+
+Across the whole app, for this round and every screen already drawn:
+
+- **An icon where an icon says it.** Wherever what a control does can be read from an icon, it is an icon, with no word beside it. Go through every screen and say which words go.
+- **Fewer words everywhere.** Every label, row, title and sentence is cut to the least that is understood. A word that repeats what the screen already shows goes.
+- **Tips carry the keys.** A control's key is in its tip, beside its name, not printed in the row or the bar. Say where a key still has to be seen without hovering (a menu's rows), and why.
+
+1. **The page's view.** Zooming out is pulling back from the page, as Figma or Mural do, not shrinking its type: the page keeps its real layout and the writer sees more of it, on the ground. Design the steps or the continuous zoom, what Fit is and whether it is where the page starts, the phone's width beside the desktop's, and how the pointer and the keys move it. What the writer sees in the app must be what the browser shows at that width. States: at 100, pulled back, a long post, a short one, phone, in both panes and in page only.
+2. **Settings, reached by a button.** A button for Settings somewhere it makes sense, seen without knowing a key; Ctrl+, stays. Say where, in both windows (Mac and Linux), and when the drawer is closed.
+3. **A site's settings.** Not a lone row at the drawer's foot. Draw the whole foot as it will be once Theme, Parts and Publish exist, and where a site's name and address are set from: the foot, the site's name at the drawer's top, or its tile's menu in Sites. Name and address are a form with Save and Cancel; nothing is written while typing.
+4. **A post's date.** The writer must not need to know a format. A picker, or a field that reads what is typed (`12 June`, `6/12/2026`), or both. States: empty, a date, text that cannot be read, a date in another year.
+5. **Draft.** The rendered page says a post is a draft, more than the quiet line under the title does. Draw it on the page in the app (it is never on the published site), and in the drawer's row.
+6. **The drawer's open post.** No bar or hairline beside it. Another way to mark the open one, apart from the keys' row.
+7. **A control at its end.** A stepper's `+` at the last step reads as there and unavailable, not as gone.
+8. **The Draft row.** The row that starts a draft names what drafts it (`Draft (the stub)` in the test build, the model's name otherwise). Say what the row shows, in the fewest words, and where the tool, model and effort are seen when wanted.
+
+Rules: text states the action or the fact, never addresses the writer; a warning is a title, one sentence and one fix that starts with a verb; no number the writer does not act on; very few animations, nothing loops, no glow, only the motion table's movements unless another is argued for; not a code editor; every screen in Paper, and the page's view, the drawer and Settings in Ink too. Not in the round: Parts, the theme picker and builder, and what Publish does once pressed. At the end, the decisions David might overrule and what could not be settled.

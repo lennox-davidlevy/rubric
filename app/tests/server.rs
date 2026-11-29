@@ -356,7 +356,8 @@ fn the_app_started_on_a_site_folder_opens_its_newest_post() {
     assert!(rubric_app::state::incoming(&mut state, answer));
     assert_eq!(state.path, newest);
     assert_eq!(state.title, "Newest coast walk");
-    assert_eq!(state.edit.text, "---\ntitle: Newest coast walk\ndate: 2026-11-24\n---\n\nFresh.\n");
+    assert_eq!(state.edit.text, "Fresh.\n");
+    assert_eq!(rubric_app::state::full_text(&state), "---\ntitle: Newest coast walk\ndate: 2026-11-24\n---\n\nFresh.\n");
     assert!(!state.waiting_for_page);
 
     // Server also notifies rubric/page for the newly opened post.
@@ -461,6 +462,331 @@ fn switching_between_two_posts_moves_the_relays_page_address_to_the_second() {
 
     rubric_app::state::shut(&mut rt.state);
     wait_for("the server's process to end", || !alive(pid));
+}
+
+#[test]
+#[ignore = "starts Bun, a site process and Hugo"]
+fn a_pick_on_a_post_with_six_lines_of_front_matter_places_its_part_on_that_line() {
+    let site = std::env::temp_dir().join(format!("rubric-app-fm-pick-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&site);
+    std::fs::create_dir_all(&site).unwrap();
+    let _cleanup = Cleanup(site.clone());
+    copy_site(&site);
+
+    // Exactly 6 lines of front matter (lines 0..=5), blank line 6, then body starting at file line 7.
+    let post = site.join("pages/posts/coast.md");
+    let raw = "---\ntitle: \"Three days on the coast path\"\ndate: 2026-06-12\ndraft: false\ntags: [coast, walking]\n---\n\nFirst paragraph.\n\n::: a quote\nWords inside the quote.\n:::\n";
+    std::fs::write(&post, raw).unwrap();
+
+    let (tx, rx) = mpsc::channel::<Incoming>();
+    let client = Client::start(&repo(), &site, true, move |m| {
+        let _ = tx.send(m);
+    })
+    .expect("the server starts");
+    let pid = client.pid().unwrap();
+
+    let mut s = rubric_app::state::State::open(post.clone(), raw.into());
+    assert_eq!(rubric_app::state::line_shift(&s), 7);
+    let quote_end = rubric_app::position::line_range(&s.edit.text, 2).end;
+    s.edit.set_caret(quote_end);
+    rubric_app::state::connected(&mut s, client);
+    let asked_id = s.asked.expect("connected asks inlineCompletion for body line 2").0;
+
+    let result = next(&rx, "inlineCompletion response", |m| match m {
+        Incoming::Response { id, result } if *id == asked_id => Some(result.clone()),
+        _ => None,
+    });
+    assert!(rubric_app::state::incoming(&mut s, Incoming::Response { id: asked_id, result }));
+    let ghost = rubric_app::state::showing(&s).expect("pick showing on body line 2");
+    assert_eq!(ghost.line, 2);
+    assert_eq!(ghost.pick.pin.as_ref().unwrap().line, 2);
+
+    // Take the pick with Tab via Runtime so the full app path runs and notifies the server.
+    s.width = 1000.0;
+    s.height = 700.0;
+    let mut rt = rune::Runtime::with_text(s, rubric_app::view, (1000.0, 700.0), rune::Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.frame(0.0);
+    rt.key(rune::KeyEvent { key: rune::Key::Tab, mods: rune::Mods::default() });
+    rt.frame(1.0 / 60.0);
+
+    assert_eq!(rt.state.edit.text.lines().nth(2), Some("::: quote"));
+    let written = site.join("content/posts/coast.md");
+    wait_for("content/posts/coast.md draws quote shortcode", || {
+        std::fs::read_to_string(&written).is_ok_and(|t| t.contains("{{< quote") && t.contains("Words inside the quote."))
+    });
+
+    rubric_app::state::shut(&mut rt.state);
+    wait_for("the server's process to end", || !alive(pid));
+}
+
+#[test]
+#[ignore = "starts Bun, a site process and Hugo"]
+fn a_new_post_is_in_rubric_pages_and_after_delete_is_gone() {
+    let site = std::env::temp_dir().join(format!("rubric-app-s5-new-del-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&site);
+    std::fs::create_dir_all(&site).unwrap();
+    let _cleanup = Cleanup(site.clone());
+    copy_site(&site);
+    let from = repo().join("sites/app-slice");
+    std::fs::copy(from.join("pages/_index.md"), site.join("pages/_index.md")).unwrap();
+    let long = site.join("pages/posts/long.md");
+
+    let (tx, rx) = mpsc::channel::<Incoming>();
+    let client = Client::start(&repo(), &site, true, move |m| {
+        let _ = tx.send(m);
+    })
+    .expect("the server starts");
+    let pid = client.pid().unwrap();
+
+    let mut s = rubric_app::state::State::open(long.clone(), std::fs::read_to_string(&long).unwrap());
+    s.width = 1000.0;
+    s.height = 700.0;
+    rubric_app::state::connected(&mut s, client);
+    let mut rt = rune::Runtime::with_text(s, rubric_app::view, (1000.0, 700.0), rune::Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.frame(0.0);
+
+    // Create a new post via the app's New post path.
+    rt.update(|s, tx| {
+        assert!(rubric_app::posts::new_post(s, tx));
+    });
+    let untitled = site.join("pages/posts/untitled.md");
+    assert_eq!(rt.state.path, untitled);
+    let req_id = rt.state.pages_req.expect("new_post asks rubric/pages");
+    let res = next(&rx, "rubric/pages after New post", |m| match m {
+        Incoming::Response { id, .. } if *id == req_id => Some(m.clone()),
+        _ => None,
+    });
+    assert!(rubric_app::state::incoming(&mut rt.state, res));
+    let pages = rt.state.site_pages.as_ref().expect("site_pages populated");
+    let untitled_uri = rubric_app::state::file_uri(&untitled);
+    let entry = pages.pages.iter()
+        .find(|p| rubric_app::state::unescaped(&p.uri) == rubric_app::state::unescaped(&untitled_uri))
+        .expect("new post listed in rubric/pages");
+    assert_eq!(entry.title, "Untitled");
+    assert!(entry.draft);
+    let content_untitled = site.join("content/posts/untitled.md");
+    wait_for("content/posts/untitled.md drawn", || content_untitled.is_file());
+
+    // Delete the new post: moves to .rubric/trash/, removes content/, and drops from rubric/pages.
+    let untitled_clone = untitled.clone();
+    rt.update(move |s, tx| {
+        assert!(rubric_app::posts::delete_post(s, untitled_clone, tx));
+    });
+    assert!(!untitled.exists());
+    assert!(site.join(".rubric/trash/untitled.md").is_file());
+    assert_eq!(rt.state.path, long, "reverted to the remaining post");
+
+    let req_id2 = rt.state.pages_req.expect("delete_post asks rubric/pages");
+    let res2 = next(&rx, "rubric/pages after Delete", |m| match m {
+        Incoming::Response { id, .. } if *id == req_id2 => Some(m.clone()),
+        _ => None,
+    });
+    assert!(rubric_app::state::incoming(&mut rt.state, res2));
+    let pages2 = rt.state.site_pages.as_ref().unwrap();
+    assert!(
+        !pages2.pages.iter().any(|p| rubric_app::state::unescaped(&p.uri) == rubric_app::state::unescaped(&untitled_uri)),
+        "deleted post gone from rubric/pages"
+    );
+    wait_for("content/posts/untitled.md removed", || !content_untitled.exists());
+
+    rubric_app::state::shut(&mut rt.state);
+    wait_for("the server's process to end", || !alive(pid));
+}
+
+#[test]
+#[ignore = "starts Bun, a site process and Hugo"]
+fn a_new_site_opens_its_first_post_joins_sites_list_and_switching_stops_old_site_process_and_its_hugo() {
+    let root = std::env::temp_dir().join(format!("rubric-app-s6-sites-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let cfg = root.join("config");
+    let site1 = root.join("harbor-log");
+    let site2 = root.join("second-site");
+    std::fs::create_dir_all(&cfg).unwrap();
+    std::fs::create_dir_all(&site2).unwrap();
+    let _c1 = Cleanup(site1.clone());
+    let _c2 = Cleanup(site2.clone());
+    copy_site(&site2);
+    let from = repo().join("sites/app-slice");
+    std::fs::copy(from.join("pages/_index.md"), site2.join("pages/_index.md")).unwrap();
+
+    // 1. Make a new site with `run_new_site` (`rubric new`), start its server, open its first page,
+    //    and confirm it is persisted in `sites.json`.
+    let created = rubric_app::sites::run_new_site(&repo(), &site1, "Harbor Log").expect("rubric new succeeds");
+    assert!(created.join("rubric.md").is_file());
+    assert_eq!(rubric_app::sites::read_site_name(&created), "Harbor Log");
+
+    let (tx1, rx1) = mpsc::channel::<Incoming>();
+    let client1 = Client::start(&repo(), &created, true, move |m| {
+        let _ = tx1.send(m);
+    })
+    .expect("first site server starts");
+    let bridge1_pid = client1.pid().unwrap();
+
+    let mut s = rubric_app::state::State::open_folder(created.clone());
+    s.sites.config_dir = Some(cfg.clone());
+    rubric_app::sites::remember_site(&mut s, &created);
+    rubric_app::state::connected(&mut s, client1);
+    let req_id = s.pages_req.expect("connected asks rubric/pages");
+    let answer = next(&rx1, "rubric/pages for new site", |m| match m {
+        Incoming::Response { id, .. } if *id == req_id => Some(m.clone()),
+        _ => None,
+    });
+    assert!(rubric_app::state::incoming(&mut s, answer));
+    assert!(!s.waiting_for_page, "opened first post or home page of new site");
+    assert!(s.path.is_file(), "opened file exists: {}", s.path.display());
+
+    // Confirm the new site joined `sites.json`.
+    let saved = rubric_app::sites::load_list(Some(&cfg));
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].name, "Harbor Log");
+
+    // Read the running site-process PID (and wait until `.rubric/serve.json` is written).
+    let serve1 = created.join(".rubric/serve.json");
+    wait_for("site1 serve.json", || serve1.is_file());
+    let serve1_json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&serve1).unwrap()).unwrap();
+    let site1_pid = serve1_json["pid"].as_u64().expect("site1 pid in serve.json") as u32;
+    assert!(alive(site1_pid), "site1 process is running before switch");
+
+    // 2. Switch to site2 through the app's switch path: the old client says `rubric/leave` and
+    //    stops, and with no other editor on site1, its process and Hugo stop.
+    let hugo1_pid = hugo_pid(&created).expect("site1's Hugo is running");
+    let mut rt = rune::Runtime::with_text(s, rubric_app::view, (1000.0, 700.0), rune::Env::new(false, 1.0), rubric_app::fonts::text_system());
+    let site2_clone = site2.clone();
+    rt.state.on_switch_site = Some(Box::new(|_, _, _| {}));
+    let t0 = Instant::now();
+    rt.update(move |s, tx| {
+        assert!(rubric_app::sites::switch_to_site(s, site2_clone, tx));
+    });
+
+    // Within one second of the switch, no process of site1 is still running.
+    let deadline = t0 + Duration::from_secs(1);
+    while (alive(site1_pid) || alive(bridge1_pid) || alive(hugo1_pid)) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(!alive(site1_pid), "site1 server process must stop within 1 s after switching");
+    assert!(!alive(bridge1_pid), "site1 bridge process must stop within 1 s after switching");
+    assert!(!alive(hugo1_pid), "site1's Hugo must stop within 1 s after switching");
+    eprintln!("site1 stopped {:?} after the switch", t0.elapsed());
+
+    // Start site2's client and verify it connects and opens its post.
+    let (tx2, rx2) = mpsc::channel::<Incoming>();
+    let client2 = Client::start(&repo(), &site2, true, move |m| {
+        let _ = tx2.send(m);
+    })
+    .expect("second site server starts");
+    let bridge2_pid = client2.pid().unwrap();
+    rubric_app::state::connected(&mut rt.state, client2);
+    let req2 = rt.state.pages_req.expect("connected on site2 asks rubric/pages");
+    let ans2 = next(&rx2, "rubric/pages for site2", |m| match m {
+        Incoming::Response { id, .. } if *id == req2 => Some(m.clone()),
+        _ => None,
+    });
+    assert!(rubric_app::state::incoming(&mut rt.state, ans2));
+    assert!(rt.state.path.starts_with(std::fs::canonicalize(&site2).unwrap()));
+    let serve2 = site2.join(".rubric/serve.json");
+    wait_for("site2 serve.json", || serve2.is_file());
+    let serve2_json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&serve2).unwrap()).unwrap();
+    let site2_pid = serve2_json["pid"].as_u64().expect("site2 pid in serve.json") as u32;
+
+    rubric_app::state::shut(&mut rt.state);
+    wait_for("site2 bridge to end", || !alive(bridge2_pid));
+    // The second site's process is stopped too, before its folder goes, and checked gone.
+    let _ = Command::new("bun").arg(repo().join("src/cli.ts")).arg("stop").arg(&site2).current_dir(repo()).output();
+    wait_for("site2 process to end", || !alive(site2_pid));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The pid of the Hugo serving `site`, found by the port in its `serve.json`.
+fn hugo_pid(site: &Path) -> Option<u32> {
+    let serve: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(site.join(".rubric/serve.json")).ok()?).ok()?;
+    let port = serve["port"].as_u64()?;
+    let out = Command::new("pgrep").arg("-f").arg("--").arg(format!("--renderToMemory --port {port} ")).output().ok()?;
+    String::from_utf8_lossy(&out.stdout).lines().next()?.trim().parse().ok()
+}
+
+#[test]
+#[ignore = "starts Bun, a site process and Hugo"]
+fn a_client_that_arrives_for_a_site_already_left_says_leave_and_that_sites_process_stops() {
+    let root = std::env::temp_dir().join(format!("rubric-app-s9-abc-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let site_b = root.join("b");
+    let site_c = root.join("c");
+    for d in [&site_b, &site_c] {
+        std::fs::create_dir_all(d).unwrap();
+        copy_site(d);
+    }
+    let _cb = Cleanup(site_b.clone());
+    let _cc = Cleanup(site_c.clone());
+
+    // The app went A -> B -> C before B's server answered: B's client arrives late.
+    let mut s = rubric_app::state::State::open_folder(site_c.clone());
+    s.site_gen = 2;
+    let client_b = Client::start(&repo(), &site_b, true, |_| {}).expect("B's server starts");
+    let bridge_b = client_b.pid().unwrap();
+    let serve_b = site_b.join(".rubric/serve.json");
+    wait_for("B's serve.json", || serve_b.is_file());
+    let pid_b = serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&serve_b).unwrap()).unwrap()["pid"].as_u64().unwrap() as u32;
+    wait_for("B's Hugo", || hugo_pid(&site_b).is_some());
+    let hugo_b = hugo_pid(&site_b).unwrap();
+
+    let t0 = Instant::now();
+    rubric_app::state::client_arrived(&mut s, client_b, &site_b, 1);
+    assert!(s.client.is_none(), "a late client never becomes the app's");
+    let deadline = t0 + Duration::from_secs(1);
+    while (alive(pid_b) || alive(hugo_b) || alive(bridge_b)) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(!alive(pid_b) && !alive(hugo_b) && !alive(bridge_b), "no process of B is left");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+#[ignore = "starts Bun, a site process and real Hugo"]
+fn a_cover_image_added_while_hugo_runs_is_served_and_drawn_on_the_page() {
+    let site = std::env::temp_dir().join(format!("rubric-app-s9-cover-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&site);
+    let created = rubric_app::sites::run_new_site(&repo(), &site, "Cover Test").expect("rubric new succeeds");
+    let _cleanup = Cleanup(created.clone());
+    let (tx, rx) = mpsc::channel::<Incoming>();
+    let client = Client::start(&repo(), &created, true, move |m| {
+        let _ = tx.send(m);
+    })
+    .expect("the server starts");
+    let url = next(&rx, "rubric/serving with a url", |m| match m {
+        Incoming::Notification { method, params } if method == "rubric/serving" => params["url"].as_str().map(str::to_string),
+        _ => None,
+    });
+    let port: u16 = url.trim_end_matches('/').rsplit(':').next().unwrap().parse().unwrap();
+    assert!(created.join("static").is_dir());
+    let post = std::fs::read_dir(created.join("pages/posts")).unwrap().flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "md")).expect("a first post");
+    let slug = post.file_stem().unwrap().to_string_lossy().into_owned();
+    wait_for("the first post served", || http_get(port, &format!("/posts/{slug}/")).is_some_and(|(code, _)| code == 200));
+
+    std::fs::create_dir_all(created.join("static/images")).unwrap();
+    std::fs::write(created.join("static/images/coast.png"), [0x89, 0x50, 0x4e, 0x47]).unwrap();
+    let uri = rubric_app::state::file_uri(&post);
+    client.notify("textDocument/didOpen", json!({ "textDocument": {
+        "uri": uri, "languageId": "markdown", "version": 1,
+        "text": "---\ntitle: \"The first post\"\ndate: 2026-11-27\ncover: /images/coast.png\n---\n\nBody.\n",
+    }}));
+    wait_for("the cover image served", || http_get(port, "/images/coast.png").is_some_and(|(code, _)| code == 200));
+    wait_for("the cover drawn on the page", || http_get(port, &format!("/posts/{slug}/")).is_some_and(|(_, body)| body.contains("part-cover") && body.contains("/images/coast.png")));
+    client.stop();
+}
+
+/// A plain GET against Hugo on `port`: the status code and the body.
+fn http_get(port: u16, path: &str) -> Option<(u16, String)> {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
+    stream.write_all(format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").as_bytes()).ok()?;
+    let mut buf = Vec::new();
+    stream.read_to_end(&mut buf).ok()?;
+    let text = String::from_utf8_lossy(&buf).into_owned();
+    let code = text.split_whitespace().nth(1)?.parse().ok()?;
+    Some((code, text))
 }
 
 /// The ids of the rows of a line's menu.

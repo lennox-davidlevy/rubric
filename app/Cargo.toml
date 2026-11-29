@@ -5,12 +5,14 @@ edition = "2024"
 publish = false
 
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "9396dcb898b906c9b542fa28e728738f882cdfd7" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "9396dcb898b906c9b542fa28e728738f882cdfd7", features = ["native-file-dialog"] }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "9396dcb898b906c9b542fa28e728738f882cdfd7" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 wry = "0.57.2"
 raw-window-handle = "0.6.2"
+# The writer's own day for a new post (`localtime_r`); already in the tree through Rune.
+libc = "0.2"
 
 # The web view's thread runs GTK on Linux only; elsewhere the page is not attached yet.
 [target.'cfg(target_os = "linux")'.dependencies]

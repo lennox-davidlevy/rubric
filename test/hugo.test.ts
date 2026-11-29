@@ -331,3 +331,45 @@ test.skipIf(!hugo)("a variant is drawn by its own name beside its part, which th
     rmSync(site, { recursive: true, force: true });
   }
 });
+
+// A post's own cover drawn where the frame has none (page.html) brings the cover's CSS with it,
+// so it is cropped and sized as a framed cover is. It reads `cover` only, and is not drawn
+// where the frame places a cover.
+test.skipIf(!hugo)("the fallback cover loads the cover's CSS and reads cover, not image", () => {
+  const site = mkdtempSync(join(tmpdir(), "rubric-hugo-cover-"));
+  const build = (frame: unknown[]) => {
+    rmSync(join(site, "public"), { recursive: true, force: true });
+    mkdirSync(join(site, "content/rubric-frame"), { recursive: true });
+    writeFileSync(join(site, "content/rubric-frame/index.md"), JSON.stringify({ title: "Frame", build: { render: "never", list: "never" }, frame, theme: { name: "paper" } }));
+    const b = Bun.spawnSync([hugo!, "--quiet", ...siteArgs(site), "-d", join(site, "public")]);
+    expect(b.stderr.toString()).toBe("");
+    expect(b.exitCode).toBe(0);
+  };
+  const page = (slug: string) => readFileSync(join(site, `public/posts/${slug}/index.html`), "utf8");
+  const css = (html: string) => {
+    const href = /<link rel="stylesheet" href="([^"]+)"/.exec(html)![1]!;
+    return readFileSync(join(site, "public", href), "utf8");
+  };
+  try {
+    writeFileSync(
+      join(site, "hugo.toml"),
+      readFileSync(join(root, "testing/hugo.toml"), "utf8").replace(/^themesDir = .*$/m, `themesDir = ${JSON.stringify(join(root, "catalogs"))}`),
+    );
+    mkdirSync(join(site, "content/posts"), { recursive: true });
+    writeFileSync(join(site, "content/posts/coast.md"), "---\ntitle: Coast\ndate: 2026-06-12\ncover: /images/coast.png\n---\n\nWalk.\n");
+    writeFileSync(join(site, "content/posts/plain.md"), "---\ntitle: Plain\ndate: 2026-06-11\nimage: /images/coast.png\n---\n\nWalk.\n");
+
+    build([]);
+    const coast = page("coast");
+    expect(coast).toContain("part-cover");
+    expect(css(coast).includes(".part-cover img")).toBe(true);
+    const plain = page("plain");
+    expect(plain).not.toContain("part-cover");
+
+    // With a cover in the frame, the page draws that one only.
+    build([{ part: "cover", settings: {} }]);
+    expect(page("coast").match(/class="part part-cover"/g)?.length).toBe(1);
+  } finally {
+    rmSync(site, { recursive: true, force: true });
+  }
+});

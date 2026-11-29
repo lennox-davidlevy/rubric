@@ -10,6 +10,7 @@ pub const ITEM: f32 = 30.0;
 pub const SEP: f32 = 9.0;
 pub const HEAD: f32 = 26.0;
 pub const SEG: f32 = 32.0;
+pub const STEP: f32 = 32.0;
 pub const FIELD: f32 = 36.0;
 pub const TITLE: f32 = 28.0;
 pub const TEXT: f32 = 40.0;
@@ -22,41 +23,66 @@ pub const MARGIN: f32 = 8.0;
 /// The most rows a list shows at once, under its field or heading; the rest scroll.
 pub const LIST_ROWS: f32 = 12.0;
 
-/// A key held with Cmd (Ctrl off the Mac), and Shift when `shift`, that chooses a row from
-/// anywhere in its panel.
+/// A key held with Cmd (Ctrl off the Mac), and Shift/Alt when set, or a bare key when `bare`,
+/// that chooses a row from anywhere in its panel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chord {
     pub key: Key,
     pub shift: bool,
+    pub alt: bool,
+    pub bare: bool,
 }
 
 impl Chord {
     pub fn cmd(key: Key) -> Chord {
-        Chord { key, shift: false }
+        Chord { key, shift: false, alt: false, bare: false }
     }
 
     pub fn cmd_shift(key: Key) -> Chord {
-        Chord { key, shift: true }
+        Chord { key, shift: true, alt: false, bare: false }
+    }
+
+    pub fn cmd_alt(key: Key) -> Chord {
+        Chord { key, shift: false, alt: true, bare: false }
+    }
+
+    pub fn bare(key: Key) -> Chord {
+        Chord { key, shift: false, alt: false, bare: true }
     }
 
     pub fn matches(&self, ev: &KeyEvent) -> bool {
-        ev.mods.cmd && !ev.mods.alt && ev.mods.shift == self.shift && ev.key == self.key
+        if self.bare {
+            !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift && ev.key == self.key
+        } else {
+            ev.mods.cmd && ev.mods.alt == self.alt && ev.mods.shift == self.shift && ev.key == self.key
+        }
     }
 
-    /// "⌘↩" on the Mac, "Ctrl+Enter" elsewhere.
+    /// "⌘↩" on the Mac, "Ctrl+Enter" elsewhere (or "Esc" for a bare key).
     pub fn label(&self) -> String {
         let mac = cfg!(target_os = "macos");
+        if self.bare {
+            return match &self.key {
+                Key::Escape => "Esc".to_string(),
+                Key::Enter => if mac { "↩".to_string() } else { "Enter".to_string() },
+                other => format!("{other:?}"),
+            };
+        }
         let key = match &self.key {
             Key::Enter => if mac { "↩".to_string() } else { "Enter".to_string() },
             Key::Delete | Key::Backspace => if mac { "⌫".to_string() } else { "Delete".to_string() },
             Key::Command(c) => c.to_ascii_uppercase().to_string(),
             other => format!("{other:?}"),
         };
-        match (mac, self.shift) {
-            (true, false) => format!("⌘{key}"),
-            (true, true) => format!("⇧⌘{key}"),
-            (false, false) => format!("Ctrl+{key}"),
-            (false, true) => format!("Ctrl+Shift+{key}"),
+        match (mac, self.alt, self.shift) {
+            (true, false, false) => format!("⌘{key}"),
+            (true, false, true) => format!("⇧⌘{key}"),
+            (true, true, false) => format!("⌥⌘{key}"),
+            (true, true, true) => format!("⌥⇧⌘{key}"),
+            (false, false, false) => format!("Ctrl+{key}"),
+            (false, false, true) => format!("Ctrl+Shift+{key}"),
+            (false, true, false) => format!("Ctrl+Alt+{key}"),
+            (false, true, true) => format!("Ctrl+Alt+Shift+{key}"),
         }
     }
 }
@@ -96,6 +122,10 @@ impl Item {
         self.key = Some(Chord::cmd(k));
         self
     }
+    pub fn key_chord(mut self, c: Chord) -> Item {
+        self.key = Some(c);
+        self
+    }
     pub fn check(mut self, on: bool) -> Item {
         self.check = on;
         self
@@ -123,6 +153,17 @@ pub enum Row {
     Head { name: String, note: String },
     /// A choice of a few: Left and Right change it.
     Seg { id: String, label: String, choices: Vec<String>, on: usize },
+    /// A numeric/named stepper (`−  100%  +` with a reset key): Left/Right step, Return resets.
+    Step {
+        id: String,
+        label: String,
+        value: String,
+        /// True when not at its resting default (drawn bold in `ink` instead of `ink2`).
+        changed: bool,
+        can_dec: bool,
+        can_inc: bool,
+        key: Option<Chord>,
+    },
     /// A line of text, typed in `State::field` while it has the focus; `value` is what it
     /// shows otherwise, and what the field starts with.
     Field { id: String, label: Option<String>, placeholder: String, value: String },
@@ -137,6 +178,7 @@ impl Row {
             Row::Sep => SEP,
             Row::Head { .. } => HEAD,
             Row::Seg { .. } => SEG,
+            Row::Step { .. } => STEP,
             Row::Field { .. } => FIELD,
             Row::Title(_) => TITLE,
             Row::Text(_) => TEXT,
@@ -147,7 +189,7 @@ impl Row {
     pub fn takes_focus(&self) -> bool {
         match self {
             Row::Item(i) => !i.off,
-            Row::Seg { .. } | Row::Field { .. } => true,
+            Row::Seg { .. } | Row::Step { .. } | Row::Field { .. } => true,
             _ => false,
         }
     }
@@ -155,7 +197,7 @@ impl Row {
     pub fn id(&self) -> Option<&str> {
         match self {
             Row::Item(i) => Some(&i.id),
-            Row::Seg { id, .. } | Row::Field { id, .. } => Some(id),
+            Row::Seg { id, .. } | Row::Step { id, .. } | Row::Field { id, .. } => Some(id),
             _ => None,
         }
     }
@@ -262,6 +304,8 @@ pub enum Taken {
     Chose(String),
     /// A `Seg` took the choice at this index.
     Set(String, usize),
+    /// A `Step` stepped by `-1` (smaller), `1` (larger), or `0` (reset).
+    Step(String, i8),
     /// Return in a field, with its text.
     Submitted(String, String),
     /// Esc on a second panel: it closed and the first has the focus.
@@ -287,11 +331,12 @@ pub fn key(stack: &mut Vec<Panel>, ev: &KeyEvent, text: &str, live: bool) -> Tak
     let in_field = live && matches!(panel.row(), Some(Row::Field { .. }));
     if ev.mods.cmd {
         let chosen = panel.rows.iter().find_map(|r| match r {
-            Row::Item(i) if !i.off && i.key.as_ref().is_some_and(|k| k.matches(ev)) => Some(i.id.clone()),
+            Row::Item(i) if !i.off && i.key.as_ref().is_some_and(|k| k.matches(ev)) => Some(Taken::Chose(i.id.clone())),
+            Row::Step { id, key: Some(k), .. } if k.matches(ev) => Some(Taken::Step(id.clone(), 0)),
             _ => None,
         });
-        if let Some(id) = chosen {
-            return Taken::Chose(id);
+        if let Some(taken) = chosen {
+            return taken;
         }
         // Cut, copy, paste and select-all in a field are the field's.
         if in_field && matches!(&ev.key, Key::Command('a' | 'c' | 'v' | 'x' | 'z')) {
@@ -315,6 +360,7 @@ pub fn key(stack: &mut Vec<Panel>, ev: &KeyEvent, text: &str, live: bool) -> Tak
         }
         Key::Enter if !ev.mods.shift => match panel.row().cloned() {
             Some(Row::Item(i)) => Taken::Chose(i.id),
+            Some(Row::Step { id, .. }) => Taken::Step(id, 0),
             Some(Row::Field { id, .. }) => Taken::Submitted(id, text.to_string()),
             _ => Taken::Moved,
         },
@@ -328,6 +374,15 @@ pub fn key(stack: &mut Vec<Panel>, ev: &KeyEvent, text: &str, live: bool) -> Tak
                     }
                     *on = next;
                     Taken::Set(id.clone(), next)
+                }
+                Row::Step { id, can_dec, can_inc, .. } => {
+                    if right && *can_inc {
+                        Taken::Step(id.clone(), 1)
+                    } else if !right && *can_dec {
+                        Taken::Step(id.clone(), -1)
+                    } else {
+                        Taken::Moved
+                    }
                 }
                 // Left on a second panel goes back to the first.
                 _ if !right && depth > 1 => {
@@ -649,5 +704,35 @@ mod tests {
         let r = place([150.0, 100.0, 2.0, 29.0], tiny, &[small()]).rects[0];
         assert_eq!(r[2], 200.0 - 2.0 * MARGIN);
         assert!(inside(r, tiny), "{r:?}");
+    }
+
+    #[test]
+    fn a_stepper_row_steps_left_and_right_stops_at_ends_and_resets_on_return_or_chord() {
+        let reset = Chord::cmd_alt(Key::Command('0'));
+        let make = |can_dec: bool, can_inc: bool| {
+            vec![Panel::new("v", "View", 252.0, vec![Row::Step {
+                id: "page-zoom".into(),
+                label: "Page".into(),
+                value: "100%".into(),
+                changed: false,
+                can_dec,
+                can_inc,
+                key: Some(reset.clone()),
+            }])]
+        };
+        let mut s = make(true, true);
+        assert_eq!(key(&mut s, &ev(Key::Left), "", false), Taken::Step("page-zoom".into(), -1));
+        assert_eq!(key(&mut s, &ev(Key::Right), "", false), Taken::Step("page-zoom".into(), 1));
+        assert_eq!(key(&mut s, &ev(Key::Enter), "", false), Taken::Step("page-zoom".into(), 0));
+        let alt_zero = KeyEvent { key: Key::Command('0'), mods: Mods { cmd: true, ctrl: true, alt: true, ..Mods::default() } };
+        assert_eq!(key(&mut s, &alt_zero, "", false), Taken::Step("page-zoom".into(), 0));
+
+        let mut at_min = make(false, true);
+        assert_eq!(key(&mut at_min, &ev(Key::Left), "", false), Taken::Moved);
+        assert_eq!(key(&mut at_min, &ev(Key::Right), "", false), Taken::Step("page-zoom".into(), 1));
+
+        let mut at_max = make(true, false);
+        assert_eq!(key(&mut at_max, &ev(Key::Right), "", false), Taken::Moved);
+        assert_eq!(key(&mut at_max, &ev(Key::Left), "", false), Taken::Step("page-zoom".into(), -1));
     }
 }

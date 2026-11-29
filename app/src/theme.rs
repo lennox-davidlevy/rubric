@@ -129,7 +129,7 @@ impl File {
 /// number that is no color, a key OpenCode adds later) does not cost the writer the theme.
 const USED: &[&str] = &[
     "background", "backgroundPanel", "backgroundElement", "text", "textMuted", "textFaint", "line", "borderSubtle",
-    "border", "hover", "primary", "accent", "onAccent", "error",
+    "border", "hover", "primary", "accent", "onAccent", "error", "ground",
 ];
 
 /// Every role of a theme for one mode; `None` is transparent. A color with an alpha channel
@@ -210,6 +210,8 @@ pub struct Tokens {
     pub accent: Rgb,
     pub on: Rgb,
     pub fail: Rgb,
+    /// Ground behind a zoomed-out or phone-width page.
+    pub ground: Rgb,
 }
 
 /// The tokens from a theme's roles. OpenCode's `background` is where the work is, so it is the
@@ -224,8 +226,12 @@ pub fn tokens(roles: &HashMap<String, Option<Rgb>>, mode: Mode) -> Tokens {
     let accent = role("primary").or_else(|| role("accent")).unwrap_or_else(|| hex("#4257d0"));
     let (white, black) = (hex("#ffffff"), hex("#111111"));
     let far = |c: Rgb| (c.luminance() - accent.luminance()).abs();
+    let bg = role("backgroundPanel").unwrap_or_else(|| pane.mix(ink, 0.04));
+    let ground = role("ground").unwrap_or_else(|| {
+        if dark { bg.mix(Rgb([0, 0, 0]), 0.35) } else { bg.mix(ink, 0.08) }
+    });
     Tokens {
-        bg: role("backgroundPanel").unwrap_or_else(|| pane.mix(ink, 0.04)),
+        bg,
         pane,
         pop: role("backgroundElement").unwrap_or_else(|| if dark { pane.mix(ink, 0.08) } else { pane }),
         ink,
@@ -236,6 +242,7 @@ pub fn tokens(roles: &HashMap<String, Option<Rgb>>, mode: Mode) -> Tokens {
         accent,
         on: role("onAccent").unwrap_or(if far(white) >= far(black) { white } else { black }),
         fail: role("error").unwrap_or_else(|| hex("#e07a7a")),
+        ground,
     }
 }
 
@@ -253,6 +260,7 @@ pub struct Palette {
     pub accent: Color,
     pub on: Color,
     pub fail: Color,
+    pub ground: Color,
 }
 
 impl From<Tokens> for Palette {
@@ -260,7 +268,7 @@ impl From<Tokens> for Palette {
         Palette {
             bg: t.bg.color(), pane: t.pane.color(), pop: t.pop.color(), ink: t.ink.color(), ink2: t.ink2.color(),
             ink3: t.ink3.color(), line: t.line.color(), hover: t.hover.color(), accent: t.accent.color(), on: t.on.color(),
-            fail: t.fail.color(),
+            fail: t.fail.color(), ground: t.ground.color(),
         }
     }
 }
@@ -389,25 +397,82 @@ pub fn saved(config: &Path) -> (Option<String>, Option<Mode>) {
 
 /// Keeps `name` and `mode` in `<config>/app.json`, every other key as it was; written whole.
 pub fn save(config: &Path, name: &str, mode: Mode) -> std::io::Result<()> {
+    edit_app_json(config, |settings| {
+        settings.insert("theme".into(), Value::String(name.into()));
+        settings.insert("mode".into(), Value::String(mode.key().into()));
+    })
+}
+
+/// The one writer of `<config>/app.json`: reads it, lets `edit` change its keys, and writes it
+/// whole. A file that cannot be read is never written over; one that does not parse is moved
+/// aside (`app.json.corrupt`, as `sites.json` is) and a new one begun, never silently replaced.
+pub fn edit_app_json(config: &Path, edit: impl FnOnce(&mut serde_json::Map<String, Value>)) -> std::io::Result<()> {
     let path = config.join("app.json");
-    let mut settings = std::fs::read_to_string(&path).ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
-    settings.insert("theme".into(), Value::String(name.into()));
-    settings.insert("mode".into(), Value::String(mode.key().into()));
+    let mut settings = match std::fs::read_to_string(&path) {
+        Ok(t) => match serde_json::from_str::<Value>(&t).ok().and_then(|v| v.as_object().cloned()) {
+            Some(map) => map,
+            None => {
+                let aside = (1..)
+                    .map(|n| path.with_file_name(if n == 1 { "app.json.corrupt".to_string() } else { format!("app.json.corrupt-{n}") }))
+                    .find(|p| !p.exists())
+                    .expect("a free name");
+                std::fs::rename(&path, &aside)?;
+                eprintln!("app.json did not parse; kept as {}", aside.display());
+                serde_json::Map::new()
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
+        Err(e) => return Err(e),
+    };
+    edit(&mut settings);
     std::fs::create_dir_all(config)?;
     let text = serde_json::to_string_pretty(&Value::Object(settings)).expect("json") + "\n";
     crate::markdown::save(&path, &text)
+}
+
+/// The writing and page zooms kept in `<config>/app.json`, if valid.
+pub fn saved_zooms(config: &Path) -> (Option<u16>, Option<crate::toolbar::PageZoom>) {
+    let Some(v) = std::fs::read_to_string(config.join("app.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else {
+        return (None, None);
+    };
+    let writing = v.get("writingZoom")
+        .and_then(Value::as_u64)
+        .and_then(|n| u16::try_from(n).ok())
+        .filter(|n| crate::toolbar::WRITING_STEPS.contains(n));
+    let page = match v.get("pageZoom") {
+        Some(Value::String(s)) if s == "fit" || s == "whole" => Some(crate::toolbar::PageZoom::Fit),
+        Some(Value::Number(n)) => n.as_u64()
+            .and_then(|n| u16::try_from(n).ok())
+            .map(crate::toolbar::PageZoom::Percent)
+            .filter(|z| crate::toolbar::PAGE_STEPS.contains(z)),
+        _ => None,
+    };
+    (writing, page)
+}
+
+/// Keeps `writing_zoom` and `page_zoom` in `<config>/app.json`, every other key as it was;
+/// written whole.
+pub fn save_zooms(config: &Path, writing_zoom: u16, page_zoom: crate::toolbar::PageZoom) -> std::io::Result<()> {
+    edit_app_json(config, |settings| {
+        settings.insert("writingZoom".into(), Value::Number(writing_zoom.into()));
+        let page_val = match page_zoom {
+            crate::toolbar::PageZoom::Fit => Value::String("fit".into()),
+            crate::toolbar::PageZoom::Percent(p) => Value::Number(p.into()),
+        };
+        settings.insert("pageZoom".into(), page_val);
+    })
 }
 
 /// The themes, the one drawn, and where the choice is kept.
 #[derive(Clone, Debug)]
 pub struct Look {
     pub themes: Vec<Entry>,
-    /// The name drawn now.
+    /// The name drawn now (`"paper"`, `"ink"`, etc.).
     pub name: String,
     pub mode: Mode,
+    /// When true, follows the system's light or dark appearance (`Paper` in light, `Ink` in dark)
+    /// and persists `"theme": "system"` in `app.json`.
+    pub follow_system: bool,
     pub palette: Palette,
     /// `None`: nothing is read or written (the tests).
     pub config: Option<PathBuf>,
@@ -415,15 +480,34 @@ pub struct Look {
 
 impl Look {
     /// The theme from `wanted` (`RUBRIC_APP_THEME`), else the one kept in `config`, else Paper;
-    /// a name that is not there is Paper too. The mode is `mode` (`RUBRIC_APP_MODE`), else the
-    /// one kept with the theme, else light.
+    /// a name that is not there is Paper too. `"system"` follows the system's light or dark
+    /// appearance (`Paper` / `Ink`). The mode is `mode` (`RUBRIC_APP_MODE`), else the one kept
+    /// with the theme, else light.
     pub fn load(config: Option<PathBuf>, wanted: Option<String>, mode: Option<Mode>) -> Look {
         let themes = load(config.as_deref());
         let (kept, kept_mode) = config.as_deref().map(saved).unwrap_or_default();
-        let mode = mode.or(kept_mode).unwrap_or(Mode::Light);
-        let mut look = Look { themes, name: String::new(), mode, palette: Palette::from(paper(mode)), config };
+        let effective_mode = mode.or(kept_mode).unwrap_or(Mode::Light);
+        let follow_system = match wanted.as_deref() {
+            Some("system") => true,
+            Some(_) => false,
+            None => kept.as_deref() == Some("system"),
+        };
+        let mut look = Look {
+            themes,
+            name: String::new(),
+            mode: effective_mode,
+            follow_system,
+            palette: Palette::from(paper(effective_mode)),
+            config,
+        };
+        if follow_system {
+            let dark = effective_mode == Mode::Dark;
+            look.mode = if dark { Mode::Dark } else { Mode::Light };
+            look.show(if dark { "ink" } else { "paper" });
+            return look;
+        }
         for name in [wanted, kept, Some(DEFAULT.to_string())].into_iter().flatten() {
-            if look.show(&name) {
+            if name != "system" && look.show(&name) {
                 break;
             }
         }
@@ -438,6 +522,42 @@ impl Look {
         true
     }
 
+    /// Switches to `System` (following light/dark) and applies `system_dark` immediately.
+    pub fn set_system(&mut self, system_dark: bool) {
+        self.follow_system = true;
+        self.mode = if system_dark { Mode::Dark } else { Mode::Light };
+        self.show(if system_dark { "ink" } else { "paper" });
+    }
+
+    /// Switches to one of the named bundled/custom themes, disabling `follow_system`.
+    pub fn set_named(&mut self, name: &str) -> bool {
+        let mode = self.themes.iter().find(|e| e.name == name).and_then(Entry::only).unwrap_or(self.mode);
+        let prev_mode = self.mode;
+        self.mode = mode;
+        if self.show(name) {
+            self.follow_system = false;
+            true
+        } else {
+            self.mode = prev_mode;
+            false
+        }
+    }
+
+    /// Updates the drawn theme when `follow_system` is active and the OS appearance changes.
+    /// Returns true if the drawn palette or mode changed.
+    pub fn apply_system_dark(&mut self, system_dark: bool) -> bool {
+        if !self.follow_system {
+            return false;
+        }
+        let target_mode = if system_dark { Mode::Dark } else { Mode::Light };
+        let target_name = if system_dark { "ink" } else { "paper" };
+        if self.mode == target_mode && self.name == target_name {
+            return false;
+        }
+        self.mode = target_mode;
+        self.show(target_name)
+    }
+
     /// Draws the theme shown now in `mode`.
     pub fn set_mode(&mut self, mode: Mode) {
         let old = self.mode;
@@ -448,10 +568,10 @@ impl Look {
         }
     }
 
-    /// Keeps the theme drawn now, and its mode.
+    /// Keeps the theme drawn now (or `"system"`), and its mode.
     pub fn keep(&self) -> std::io::Result<()> {
         match &self.config {
-            Some(c) => save(c, &self.name, self.mode),
+            Some(c) => save(c, if self.follow_system { "system" } else { &self.name }, self.mode),
             None => Ok(()),
         }
     }
@@ -464,6 +584,36 @@ fn paper(mode: Mode) -> Tokens {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn an_app_json_that_does_not_parse_is_moved_aside_and_one_that_cannot_be_read_is_kept() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("rubric-app-s9-appjson-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("app.json");
+        std::fs::write(&path, "{ \"theme\": \"paper\", broken").unwrap();
+        save_zooms(&dir, 120, crate::toolbar::PageZoom::Fit).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("app.json.corrupt")).unwrap(), "{ \"theme\": \"paper\", broken");
+        let now: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(now["writingZoom"], 120);
+
+        // Every writer goes through the one place.
+        std::fs::write(&path, "not json").unwrap();
+        save(&dir, "ink", Mode::Dark).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("app.json.corrupt-2")).unwrap(), "not json");
+        std::fs::write(&path, "[1, 2]").unwrap();
+        crate::settings::save_markdown_mode(&dir, crate::markdown::MarkdownMode::Plain).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("app.json.corrupt-3")).unwrap(), "[1, 2]");
+
+        // One that cannot be read is not written over.
+        std::fs::write(&path, "{\"theme\":\"kept\"}").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(save_zooms(&dir, 100, crate::toolbar::PageZoom::Fit).is_err());
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"theme\":\"kept\"}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
     use super::*;
 
     fn file(json: &str) -> File {
@@ -492,6 +642,10 @@ mod tests {
             ["#1e232b", "#252b35", "#2c333f", "#e3e7ee", "#98a2b3", "#687386", "#3b424e", "#323843", "#86c5cd", "#e58f7c"]);
         assert_eq!(bundled("paper", Mode::Light).on.hex(), "#ffffff");
         assert_eq!(bundled("fjord", Mode::Dark).on.hex(), "#10151c");
+        assert_eq!(bundled("paper", Mode::Light).ground.hex(), "#e4e3de");
+        assert_eq!(bundled("ink", Mode::Dark).ground.hex(), "#0c0c0b");
+        assert_eq!(bundled("sepia", Mode::Light).ground.hex(), "#e3d9c6");
+        assert_eq!(bundled("fjord", Mode::Dark).ground.hex(), "#161a20");
     }
 
     #[test]
@@ -633,5 +787,24 @@ mod tests {
     fn a_name_reads_as_words() {
         let e = Entry { name: "catppuccin-frappe".into(), file: file(r#"{ "theme": {} }"#), own: false };
         assert_eq!(e.label(), "Catppuccin frappe");
+    }
+
+    #[test]
+    fn zooms_are_kept_in_app_json_and_read_back_without_clobbering_other_keys() {
+        use crate::toolbar::PageZoom;
+        let d = temp("zooms");
+        save(&d, "ink", Mode::Dark).unwrap();
+        save_zooms(&d, 125, PageZoom::Percent(50)).unwrap();
+        assert_eq!(saved_zooms(&d), (Some(125), Some(PageZoom::Percent(50))));
+        assert_eq!(saved(&d), (Some("ink".into()), Some(Mode::Dark)));
+
+        save_zooms(&d, 200, PageZoom::Fit).unwrap();
+        assert_eq!(saved_zooms(&d), (Some(200), Some(PageZoom::Fit)));
+        assert_eq!(saved(&d), (Some("ink".into()), Some(Mode::Dark)));
+
+        // Unknown zoom values are ignored safely.
+        std::fs::write(d.join("app.json"), r#"{ "writingZoom": 133, "pageZoom": 42 }"#).unwrap();
+        assert_eq!(saved_zooms(&d), (None, None));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

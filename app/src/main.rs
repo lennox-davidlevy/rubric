@@ -9,6 +9,7 @@ use rubric_app::state::{self, State};
 enum Target {
     File(PathBuf, String),
     Folder(PathBuf),
+    Sites(Vec<rubric_app::sites::SiteRecord>),
 }
 
 static OPENED: OnceLock<Target> = OnceLock::new();
@@ -45,12 +46,17 @@ fn init() -> State {
     let mut s = match OPENED.get().expect("opened before run") {
         Target::File(path, text) => State::open(path.clone(), text.clone()),
         Target::Folder(dir) => State::open_folder(dir.clone()),
+        Target::Sites(list) => State::open_sites(list.clone(), None),
     };
     s.width = SIZE.0;
-    // The app's theme: RUBRIC_APP_THEME for one run, else the one kept, else Paper.
+    s.height = SIZE.1;
+    // The app's theme, zooms, and settings from `<config>/app.json`.
+    let config = rubric_app::theme::config_dir();
     let wanted = std::env::var("RUBRIC_APP_THEME").ok().filter(|v| !v.is_empty());
-    let look = rubric_app::theme::Look::load(rubric_app::theme::config_dir(), wanted, rubric_app::theme::Mode::from_env());
+    let look = rubric_app::theme::Look::load(config.clone(), wanted, rubric_app::theme::Mode::from_env());
     state::set_look(&mut s, look);
+    state::load_saved_zooms(&mut s, config.as_deref());
+    state::load_saved_settings(&mut s, config.as_deref());
     s
 }
 
@@ -69,42 +75,78 @@ fn site_of(file: &Path) -> Option<PathBuf> {
     file.ancestors().skip(1).find(|d| d.join("rubric.md").is_file()).map(Path::to_path_buf)
 }
 
+/// Starts `site`'s server from a thread of its own. The site left behind is not stopped here: its
+/// client said `rubric/leave` as it went, and its process stops only if no other editor is on it.
+fn spawn_site_server(handle: rune::AppHandle<State>, repo: PathBuf, site: PathBuf, live: bool, site_gen: u64) {
+    std::thread::spawn(move || {
+        let to_ui = handle.clone();
+        let started = Client::start(&repo, &site, !live, move |m| to_ui.update_if(move |s, tx| {
+            if s.site_gen != site_gen {
+                return false;
+            }
+            let changed = state::incoming(s, m);
+            state::follow_up(s, tx);
+            changed
+        }));
+        match started {
+            Ok(client) => handle.update(move |s, _| state::client_arrived(s, client, &site, site_gen)),
+            Err(e) => {
+                eprintln!("server: {e}");
+                handle.update(move |s, _| {
+                    state::site_not_started(s, site_gen);
+                });
+            }
+        }
+    });
+}
+
 fn main() {
     let begun = std::time::Instant::now();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let Some(arg) = args.iter().find(|a| !a.starts_with("--")) else {
-        eprintln!("usage: rubric-app <post.md | site-folder>");
-        std::process::exit(2);
-    };
-    let path = match std::fs::canonicalize(arg) {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("{arg}: {e}");
-            std::process::exit(1);
-        }
-    };
     let live = args.iter().any(|a| a == "--live");
     x11_session();
-    let (target, site) = if path.is_dir() {
-        if !path.join("rubric.md").is_file() {
-            eprintln!("{}: not a Rubric site (no rubric.md)", path.display());
-            std::process::exit(1);
-        }
-        (Target::Folder(path.clone()), Some(path))
-    } else {
-        let text = match std::fs::read_to_string(&path) {
-            Ok(t) => t,
-            Err(e) => {
-                eprintln!("{}: {e}", path.display());
-                std::process::exit(1);
+
+    let mut known_sites = rubric_app::sites::load_list(None);
+    let (target, site) = match args.iter().find(|a| !a.starts_with("--")) {
+        Some(arg) => {
+            let path = match std::fs::canonicalize(arg) {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("{arg}: {e}");
+                    std::process::exit(1);
+                }
+            };
+            if path.is_dir() {
+                if !path.join("rubric.md").is_file() {
+                    eprintln!("{}: not a Rubric site (no rubric.md)", path.display());
+                    std::process::exit(1);
+                }
+                (Target::Folder(path.clone()), Some(path))
+            } else {
+                let text = match std::fs::read_to_string(&path) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        eprintln!("{}: {e}", path.display());
+                        std::process::exit(1);
+                    }
+                };
+                let site = site_of(&path);
+                (Target::File(path, text), site)
             }
-        };
-        let site = site_of(&path);
-        (Target::File(path, text), site)
+        }
+        None => match rubric_app::sites::startup_site(&known_sites) {
+            Some(last) => (Target::Folder(last.clone()), Some(last)),
+            None => (Target::Sites(known_sites.clone()), None),
+        },
     };
+    if let Some(s_dir) = &site {
+        let name = rubric_app::sites::read_site_name(s_dir);
+        rubric_app::sites::upsert_site(&mut known_sites, s_dir.clone(), name, rubric_app::sites::now_secs());
+        let _ = rubric_app::sites::save_list(None, &known_sites);
+    }
     let _ = OPENED.set(target);
 
-    let app = App::new(AppSpec::<State> {
+    let mut app = App::new(AppSpec::<State> {
         fonts: rubric_app::fonts::FONTS,
         families: rubric_app::fonts::FAMILIES,
         // For `--snap out.png --scene themes` in a debug build: the list of themes, drawn headless.
@@ -117,27 +159,122 @@ fn main() {
     });
     // On Linux, no system frame: the toolbar row moves the window and the edges resize it.
     #[cfg(target_os = "linux")]
-    let app = app.window_options(rune::WindowOptions { borderless: true, ..Default::default() });
+    {
+        app = app.window_options(rune::WindowOptions { borderless: true, ..Default::default() });
+    }
+
+    // Settings secondary window (Ctrl+,): starts windowless (zero startup cost), takes keys
+    // independently, closes by hiding without quitting the app, and exits with the main window.
+    let settings_app = App::new(AppSpec::<rubric_app::settings::SettingsState> {
+        fonts: rubric_app::fonts::FONTS,
+        families: rubric_app::fonts::FAMILIES,
+        on_key: Some(rubric_app::settings::key),
+        ..AppSpec::new(
+            "Settings",
+            (rubric_app::settings::WINDOW_WIDTH, rubric_app::settings::WINDOW_HEIGHT),
+            rubric_app::settings::SettingsState::default,
+            rubric_app::settings::view,
+        )
+    })
+    .windowless()
+    .on_close(|s, _| s.on_closed());
+    let settings_opts = rune::WindowOptions {
+        borderless: cfg!(target_os = "linux"),
+        resizable: false,
+        visible: false,
+        min_size: Some((rubric_app::settings::WINDOW_WIDTH, 420.0)),
+        ..Default::default()
+    };
+    let (settings_handle, _settings_win) = app.window(
+        rune::WindowSpec::from_app("settings", settings_app).options(settings_opts),
+    );
+
+    // Wire bidirectional handles between the main window and the Settings window.
+    {
+        let open_h = settings_handle.clone();
+        let sync_h = settings_handle.clone();
+        app.handle().update(move |s, _| {
+            let oh = open_h.clone();
+            s.on_open_settings = Some(Box::new(move |s: &State| {
+                let snap = state::settings_snapshot(s);
+                oh.update(move |st, tx| { st.apply_snapshot(snap, tx); st.reveal_model(tx); });
+                oh.open();
+            }));
+            let sh = sync_h.clone();
+            s.on_sync_settings = Some(Box::new(move |s: &State| {
+                if sh.is_visible() {
+                    let snap = state::settings_snapshot(s);
+                    sh.update(move |st, tx| st.apply_snapshot(snap, tx));
+                }
+            }));
+        });
+        let main_h = app.handle();
+        settings_handle.update(move |st, _| {
+            let h1 = main_h.clone();
+            st.on_theme = Some(Box::new(move |choice| {
+                h1.update(move |s, tx| {
+                    tx.color_motion(rune::Spring::NONE);
+                    state::apply_theme_choice(s, choice);
+                });
+            }));
+            let h2 = main_h.clone();
+            st.on_markdown = Some(Box::new(move |mode| {
+                h2.update(move |s, tx| {
+                    tx.color_motion(rune::Spring::NONE);
+                    state::set_markdown_mode(s, mode);
+                });
+            }));
+            let h3 = main_h.clone();
+            st.on_drafter_query = Some(Box::new(move |harness, model, auto_apply| {
+                h3.update_if(move |s, _| {
+                    state::query_settings_drafter(s, harness, model, auto_apply);
+                    false
+                });
+            }));
+            let h4 = main_h.clone();
+            st.on_set_drafter = Some(Box::new(move |harness, model, effort| {
+                h4.update_if(move |s, _| {
+                    state::apply_settings_drafter(s, harness, model, effort);
+                    false
+                });
+            }));
+            let h6 = main_h.clone();
+            st.on_key_changed = Some(Box::new(move || {
+                h6.update_if(|s, _| {
+                    state::ask_jev_key_source(s);
+                    false
+                });
+            }));
+            let h5 = main_h.clone();
+            st.on_new_sites_in = Some(Box::new(move |dir| {
+                h5.update_if(move |s, _| {
+                    s.sites.default_parent = dir;
+                    false
+                });
+            }));
+        });
+    }
+
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("app/ is in the repo").to_path_buf();
+    // Wire site switching (and Retry): starts the new site's server.
+    {
+        let switch_handle = app.handle();
+        let switch_repo = repo.clone();
+        app.handle().update(move |s, _| {
+            let h = switch_handle.clone();
+            let r = switch_repo.clone();
+            s.on_switch_site = Some(Box::new(move |_old_site, new_site, site_gen| {
+                spawn_site_server(h.clone(), r.clone(), new_site, live, site_gen);
+            }));
+        });
+    }
 
     // The server, from a thread of its own, so the first frame never waits on it.
     match site {
         Some(site) => {
-            let handle = app.handle();
-            std::thread::spawn(move || {
-                let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("app/ is in the repo").to_path_buf();
-                let to_ui = handle.clone();
-                let started = Client::start(&repo, &site, !live, move |m| to_ui.update_if(move |s, tx| {
-                    let changed = state::incoming(s, m);
-                    state::follow_up(s, tx);
-                    changed
-                }));
-                match started {
-                    Ok(client) => handle.update(move |s, _| state::connected(s, client)),
-                    Err(e) => eprintln!("server: {e}"),
-                }
-            });
+            spawn_site_server(app.handle(), repo, site, live, 0);
         }
-        None => eprintln!("server: no rubric.md above the file"),
+        None => {}
     }
 
     // The seconds of "drafting 12 s" and the end of a flash: a thread that wakes the app once
@@ -204,9 +341,14 @@ fn main() {
         };
         // The web view starts at once, empty; the page's address comes from the server.
         // With the time since the top of `main`, for task 5's measure.
+        let load_handle = handle.clone();
         let loaded = move |url: String| {
             if url != "about:blank" {
                 eprintln!("page loaded {url} {} ms", begun.elapsed().as_millis());
+                load_handle.update_if(|s, _| {
+                    state::page_loaded(s);
+                    false
+                });
             }
         };
         let deaths = handle.clone();
@@ -218,7 +360,7 @@ fn main() {
         let press_handle = handle.clone();
         let pressed = move || {
             press_handle.update_if(|s, tx| {
-                let had_overlay = s.drawer.open || rubric_app::toolbar::view_open(s);
+                let had_overlay = s.drawer.open || rubric_app::toolbar::view_open(s) || rubric_app::post::open(s);
                 state::page_pressed_tx(s, tx);
                 had_overlay
             });

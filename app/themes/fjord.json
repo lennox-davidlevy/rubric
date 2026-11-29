@@ -11,6 +11,7 @@
     "hover": "#dce6ff12",
     "primary": "#86c5cd",
     "onAccent": "#10151c",
-    "error": "#e58f7c"
+    "error": "#e58f7c",
+    "ground": "#161a20"
   }
 }

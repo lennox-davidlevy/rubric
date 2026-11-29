@@ -13,6 +13,10 @@ pub mod page;
 pub mod panel;
 pub mod part;
 pub mod position;
+pub mod post;
+pub mod posts;
+pub mod settings;
+pub mod sites;
 pub mod split;
 pub mod state;
 pub mod theme;
@@ -27,8 +31,14 @@ use panel::{Item, Panel, Row};
 use state::State;
 use theme::Palette;
 
-/// The writing column's widest, in points: the design's 540 and the pane's padding.
+/// The writing column's widest at 100% zoom, in points: the design's 540 and the pane's padding.
 pub const COLUMN: f32 = 540.0 + 2.0 * PAD;
+
+/// The writing column's widest at writing zoom `scale`, so a line holds the same words whenever
+/// the pane is wide enough.
+pub fn column_width(scale: f32) -> f32 {
+    540.0 * scale + 2.0 * PAD
+}
 /// The writing pane's padding at the sides, and the column's top.
 const PAD: f32 = 24.0;
 const TOP: f32 = 56.0;
@@ -57,8 +67,31 @@ pub fn kit(p: &Palette) -> Kit {
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    let sys_dark = cx.system_dark();
     let p = s.look.palette;
     cx.help_look(toolbar::help_look(&p));
+    let sync_sys = |mut w: El| -> El {
+        if s.system_dark != sys_dark {
+            w = w.child(
+                el().key(format!("sys-dark-{sys_dark}")).absolute(0.0, 0.0).w(0.0).h(0.0)
+                    .on_mount(move |s: &mut State, tx| {
+                        tx.color_motion(Spring::NONE);
+                        state::apply_system_dark(s, sys_dark);
+                    }),
+            );
+        }
+        w
+    };
+    if s.sites.open {
+        let (window, layer) = sites::view(s);
+        return rune_kit::root(sync_sys(window), layer)
+            .on_window_focus(|s: &mut State, focused, tx| state::window_focused(s, focused, tx));
+    }
+    if s.site_settings.open {
+        let (window, layer) = settings::site_settings_view(s);
+        return rune_kit::root(sync_sys(window), layer)
+            .on_window_focus(|s: &mut State, focused, tx| state::window_focused(s, focused, tx));
+    }
     let scale = cx.env().scale;
     let slide = s.view_slide.get();
     let room = (s.width - DIVIDER).max(0.0);
@@ -106,18 +139,40 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if instant_under {
         divider = divider.instant_changes();
     }
+    let wide_status = s.split <= 0.0 && draft::wide_status(s);
+    let page_h = (s.height - TITLE - if wide_status { STATUS } else { 0.0 }).max(0.0);
+    let sheet = state::page_sheet(s, [page_x, TITLE, page_w, page_h]);
+    let page_bg = if sheet.on_ground || s.page_life.stopped {
+        p.ground
+    } else if slide.is_some() {
+        p.bg.alpha(0.0)
+    } else {
+        p.bg
+    };
     let mut page = el().key("page").absolute(page_x, 0.0).w(page_w).h_full()
-        .fill(if slide.is_some() { p.bg.alpha(0.0) } else { p.bg })
+        .fill(page_bg)
         .on_layout(move |s: &mut State, rect| {
             state::page_laid_out(s, rect, scale);
         });
+    if sheet.on_ground && slide.is_none() && !s.page_life.stopped && page_w >= 1.0 && page_h >= 1.0 {
+        let fx = (sheet.rect[0] - page_x - 1.0).max(0.0);
+        let fw = (sheet.rect[2] + 2.0).min((page_w - fx).max(0.0));
+        page = page.child(
+            el().key("page-frame")
+                .absolute(fx, 0.0)
+                .w(fw)
+                .h(page_h)
+                .border_sides([0.0, 1.0, 0.0, 1.0], p.line)
+                .transition(Transition::none())
+                .instant_changes(),
+        );
+    }
     page = match slide.map(|v| v.curve) {
         None => page.instant_changes(),
         Some(state::SlideCurve::Spring) => page,
         Some(state::SlideCurve::DrawerOpen) => page.frame_motion(Curve::tween(drawer::SLIDE_SECS, Easing::EASE_OUT)),
         Some(state::SlideCurve::DrawerClose) => page.frame_motion(Curve::tween(drawer::SLIDE_SECS, Easing::EASE_IN)),
     };
-    let wide_status = s.split <= 0.0 && draft::wide_status(s);
     let mut writing_pane = writing(s, !wide_status).w(shown_left);
     if instant_under {
         writing_pane = writing_pane.instant_changes();
@@ -188,20 +243,53 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             }
         }
     }
+    // Same-frame layout sync when writing zoom changes: runs inside `deliver_mounts` after
+    // `"editor"` lays out at the new size and before painting, so draft boxes and `quiet_rect`
+    // never draw a frame at the old size.
+    if s.writing_zoom != s.writing_zoom_synced {
+        window = window.child(
+            el().key(format!("writing-zoom-{}", s.writing_zoom))
+                .absolute(0.0, 0.0)
+                .w(0.0)
+                .h(0.0)
+                .on_mount(|s: &mut State, tx| state::writing_zoom_mounted(s, tx)),
+        );
+    }
+    let wz = s.writing_scale();
     // The pick, dimmed, right after the caret; the caret is read only while there is one, so
     // the view does not re-run on every caret move.
     if let Some(g) = state::showing(s)
         && let Some([x, y, w, _]) = cx.caret("editor")
     {
         window = window.child(
-            text(ghost::line(&g.pick.show).to_string()).key("ghost").font(fonts::writing()).color(p.ink3).absolute(x + w, y),
+            text(ghost::line(&g.pick.show).to_string()).key("ghost").font(fonts::writing_at(wz)).color(p.ink3).absolute(x + w, y),
         );
     }
     let mut layer = Vec::new();
     // The drawer sits below the toolbar over the left 300 points, sliding in and out in 140 ms.
     layer.extend(drawer::view(s));
-    // The View popover hangs from its toolbar button, with a scrim so a press elsewhere closes it.
-    if toolbar::view_open(s) {
+    // A post's menu (or its Delete confirmation step) opens inside the drawer above its rows.
+    if drawer::menu_open(s) {
+        let h = (s.height - TITLE).max(0.0);
+        layer.push(
+            el().key("drawer-menu-scrim")
+                .absolute(0.0, TITLE)
+                .w(drawer::WIDTH)
+                .h(h)
+                .transition(Transition::none())
+                .on_press_tx(|s: &mut State, tx| drawer::close_menu(s, tx)),
+        );
+        layer.push(
+            el().key("drawer-menu-scrim-out")
+                .absolute(drawer::WIDTH, TITLE)
+                .w((s.width - drawer::WIDTH).max(0.0))
+                .h(h)
+                .transition(Transition::none())
+                .on_press_tx(|s: &mut State, tx| drawer::close(s, tx)),
+        );
+        let rect = drawer::current_menu_rect(s);
+        layer.push(panel_view(s, &s.panels[0], 0, rect, None));
+    } else if toolbar::view_open(s) {
         layer.push(rune_kit::scrim_tx("panel-scrim", |s: &mut State, tx| {
             let prev_cover = s.left_cover;
             look::close_panels(s);
@@ -212,6 +300,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         }));
         let rect = toolbar::view_rect(s);
         layer.push(panel_view(s, &s.panels[0], 0, rect, None));
+    } else if post::open(s) {
+        layer.push(rune_kit::scrim_tx("panel-scrim", |s: &mut State, tx| {
+            post::close(s, tx);
+        }));
+        let placed = panel::place(post::anchor_rect(s), s.pane, &s.panels);
+        if let Some(rect) = placed.rects.first() {
+            layer.push(panel_view(s, &s.panels[0], 0, *rect, None));
+        }
     } else if !s.panels.is_empty() && !s.anchor_wait {
         // The editor panels, in the layer above the window's, hang from the left edge of their
         // line's text and its bottom, taken when they open: a caret moving along the line (a
@@ -224,7 +320,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             (None, Some(c)) if ed[2] > 0.0 => [ed[0], c[1], 1.0, c[3]],
             (None, Some(c)) => c,
             // Before anything was laid out, the top of the column.
-            (None, None) => s.anchor.map_or([s.pane[0] + PAD, s.pane[1] + TOP, 1.0, fonts::LINE], |a| [ed[0], ed[1] + a.dy, 1.0, a.h]),
+            (None, None) => s.anchor.map_or([s.pane[0] + PAD, s.pane[1] + TOP, 1.0, fonts::line_at(wz)], |a| [ed[0], ed[1] + a.dy, 1.0, a.h]),
         };
         window = window.child(
             el().key("panel-anchor").absolute(line[0], line[1]).w(1.0).h(line[3])
@@ -243,7 +339,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             layer.push(panel_view(s, p, first + n, *rect, back));
         }
     }
-    rune_kit::root(window, layer)
+    rune_kit::root(sync_sys(window), layer)
         .on_window_focus(|s: &mut State, focused, tx| state::window_focused(s, focused, tx))
 }
 
@@ -258,7 +354,7 @@ fn opening() -> Transition {
 }
 
 /// One panel at `rect`; `back` names the panel it replaced, drawn as a first row that goes back.
-fn panel_view(s: &State, p: &Panel, depth: usize, rect: [f32; 4], back: Option<&str>) -> El {
+pub(crate) fn panel_view(s: &State, p: &Panel, depth: usize, rect: [f32; 4], back: Option<&str>) -> El {
     let c = s.look.palette;
     let kit = kit(&c);
     // What stays put: the row back, and a list's field or heading.
@@ -288,13 +384,19 @@ fn panel_view(s: &State, p: &Panel, depth: usize, rect: [f32; 4], back: Option<&
         popover::fit_scroll(rows)
     };
     let body = col().w_full().h(inner).min_h(0.0).child(fixed).child(scroll);
-    popover::raised(&kit, col().key(format!("panel-{depth}")).padding(panel::PAD).child(body), 8.0)
+    let mut panel_el = popover::raised(&kit, col().key(format!("panel-{depth}")).padding(panel::PAD).child(body), 8.0)
         .fill(c.pop)
         .border(panel::BORDER, c.line)
         .absolute(rect[0], rect[1])
         .w(rect[2])
         .h(rect[3])
-        .transition(opening())
+        .transition(opening());
+    if p.id == toolbar::VIEW {
+        // Swallow clicks on disabled stepper buttons, separators, and padding inside View so
+        // they never fall through to `panel-scrim` and close the popover.
+        panel_el = panel_el.preserve_focus_on_press(true).on_press(|_: &mut State| {});
+    }
+    panel_el
 }
 
 fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
@@ -336,10 +438,57 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
                 .child(segs)
                 .on_pointer_move_local(hover)
         }
-        Row::Field { label, placeholder, value, .. } if depth + 1 < s.panels.len() || !on => {
+        Row::Step { label, value, changed, can_dec, can_inc, key: reset_key, .. } => {
+            let base_key = key.clone().unwrap_or_else(|| format!("step-{i}"));
+            let active_btn_bg = if on { c.line } else { c.hover };
+            let dim_btn_bg = c.hover.alpha(0.45);
+            let mut dec = row().key(format!("{base_key}-dec")).w(24.0).h(24.0).radius(5.0).center()
+                .fill(if *can_dec { active_btn_bg } else { dim_btn_bg })
+                .preserve_focus_on_press(true)
+                .child(text("−").font(rune::TextStyle::new(14.0, 400.0)).color(if *can_dec { c.ink } else { c.ink3 }));
+            if *can_dec {
+                dec = dec.cursor(Cursor::Pointer)
+                    .on_press_tx(move |s: &mut State, tx| look::step_pressed(s, depth, i, -1, tx));
+            } else {
+                dec = dec.on_press(|_: &mut State| {});
+            }
+            let val = row().key(format!("{base_key}-val")).w(44.0).justify_center().center_y()
+                .child(text(value.clone()).font(fonts::ui(if *changed { 600.0 } else { 400.0 })).color(if *changed { c.ink } else { c.ink2 }));
+            let mut inc = row().key(format!("{base_key}-inc")).w(24.0).h(24.0).radius(5.0).center()
+                .fill(if *can_inc { active_btn_bg } else { dim_btn_bg })
+                .preserve_focus_on_press(true)
+                .child(text("+").font(rune::TextStyle::new(14.0, 400.0)).color(if *can_inc { c.ink } else { c.ink3 }));
+            if *can_inc {
+                inc = inc.cursor(Cursor::Pointer)
+                    .on_press_tx(move |s: &mut State, tx| look::step_pressed(s, depth, i, 1, tx));
+            } else {
+                inc = inc.on_press(|_: &mut State| {});
+            }
+            let mut controls = row().grow(1.0).gap(2.0).center_y()
+                .child(dec)
+                .child(val)
+                .child(inc)
+                .child(el().grow(1.0));
+            if let Some(k) = reset_key {
+                controls = controls.child(
+                    row().key(format!("{base_key}-reset")).px(5.0).py(3.0).radius(4.0).border(1.0, c.line)
+                        .cursor(Cursor::Pointer)
+                        .preserve_focus_on_press(true)
+                        .on_press_tx(move |s: &mut State, tx| look::step_pressed(s, depth, i, 0, tx))
+                        .child(text(k.label()).font(fonts::key()).color(c.ink2)),
+                );
+            }
+            row().w_full().h(panel::STEP).pl(10.0).pr(6.0).gap(6.0).center_y().radius(5.0)
+                .fill(if on { c.hover } else { c.pop.alpha(0.0) })
+                .child(text(label.clone()).key(format!("step-label-{i}")).font(fonts::caption(400.0)).color(c.ink2).w(46.0))
+                .child(controls)
+                .on_pointer_move_local(hover)
+        }
+        Row::Field { id, label, placeholder, value } if depth + 1 < s.panels.len() || !on => {
             // Not the one typed in (under a second panel, or another row has the focus): its
             // text, not a field.
-            let shown = if value.is_empty() { (placeholder.clone(), c.ink3) } else { (value.clone(), c.ink) };
+            let ink = if p.id == post::PANEL && id == "date" && post::date_unread(s, value) { c.fail } else { c.ink };
+            let shown = if value.is_empty() { (placeholder.clone(), c.ink3) } else { (value.clone(), ink) };
             let boxed = row().grow(1.0).h(30.0).px(9.0).center_y().radius(6.0).fill(c.pane).border(1.0, c.line)
                 .child(text(shown.0).font(fonts::ui(400.0)).color(shown.1).truncate().shrink());
             let mut line = row().w_full().h(panel::FIELD).py(3.0).px(2.0).gap(8.0).center_y();
@@ -351,18 +500,20 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
             }
             line.child(boxed)
         }
-        Row::Field { label, placeholder, .. } => {
+        Row::Field { id, label, placeholder, .. } => {
+            let ink = if p.id == post::PANEL && id == "date" && post::date_unread(s, &s.field.text) { c.fail } else { c.ink };
             let input = text_input(&s.field, fonts::ui(400.0))
                 .key("panel-field")
                 .label(placeholder.clone())
                 .w_full()
-                .color(c.ink)
+                .color(ink)
                 .caret(c.accent, c.accent.alpha(0.25))
                 .placeholder(placeholder.clone(), c.ink3)
                 .on_edit(|s: &mut State| &mut s.field)
                 .on_input_change(|s: &mut State, tx| {
                     trace::say(|| format!("change field  {:?}", s.field.text));
-                    insert::typed(s, tx)
+                    insert::typed(s, tx);
+                    post::typed(s, tx);
                 })
                 .on_input_key(editor::field_key);
             let mut boxed = row().grow(1.0).h(30.0).px(9.0).center_y().radius(6.0).fill(c.pane).border(1.0, c.line).child(input);
@@ -483,13 +634,17 @@ fn status(s: &State) -> Option<El> {
 
 fn writing(s: &State, show_status: bool) -> El {
     let p = s.look.palette;
-    let field = text_input(&s.edit, fonts::writing())
+    let z = s.writing_scale();
+    let field = text_input(&s.edit, fonts::writing_at(z))
         .key("editor")
         .on_layout_tx(|s: &mut State, rect, tx| state::editor_laid_out(s, rect, tx))
         .label("Writing")
+        // Until a page is open there is nothing to save writing into.
+        .disabled(s.waiting_for_page)
         .w_full()
         .color(p.ink)
         .caret(p.accent, p.accent.alpha(0.25))
+        .reveal_caret_on_focus(true)
         .spans(s.spans.clone())
         .on_edit(|s: &mut State| &mut s.edit)
         // Return types a newline; without this it goes to the default button. A submit is not
@@ -517,9 +672,101 @@ fn writing(s: &State, show_status: bool) -> El {
             });
         })
         .on_input_key(editor::key);
-    let scroll = col().key("writing").w_full().grow(1.0).min_h(0.0).fill(p.pane).scroll(ScrollSpec { stick_bottom: false }).child(
-        col().w_full().items_center().pt(TOP).pb(48.0).child(col().w_full().max_w(COLUMN).px(PAD).child(field)),
-    );
+    let mut column = col().w_full().max_w(column_width(z));
+    if s.post.is_managed() {
+        let title_field = text_input(&s.title_edit, fonts::title_at(z))
+            .key("post-title")
+            .label("Title")
+            .disabled(s.waiting_for_page)
+            .w_full()
+            .color(p.ink)
+            .caret(p.accent, p.accent.alpha(0.25))
+            .placeholder("Title", p.ink3)
+            .reveal_caret_on_focus(true)
+            .on_edit(|s: &mut State| &mut s.title_edit)
+            .on_submit(|s: &mut State, tx| {
+                s.edit.set_caret(0);
+                tx.focus("editor", false);
+                state::moved(s);
+            })
+            .on_input_paste(|s: &mut State, content, tx| {
+                let raw = content.text();
+                if raw.contains(['\n', '\r']) {
+                    let clean = post::sanitize_single_line(raw);
+                    s.title_edit.insert(&clean);
+                    state::title_changed(s, tx);
+                    true
+                } else {
+                    false
+                }
+            })
+            .on_input_change(|s: &mut State, tx| {
+                state::title_changed(s, tx);
+            })
+            .on_input_key(editor::title_key);
+        let facts = post::quiet_text(s).unwrap_or_default();
+        let has_facts = !facts.is_empty();
+        let shown = if has_facts { facts } else { "Post details".into() };
+        let quiet_bg = if s.quiet_hover || post::open(s) { p.hover } else { p.pane.alpha(0.0) };
+        let quiet_btn = row()
+            .key("post-quiet")
+            .px(6.0)
+            .py(3.0)
+            .radius(5.0)
+            .fill(quiet_bg)
+            .cursor(Cursor::Pointer)
+            .preserve_focus_on_press(true)
+            .on_hover_change(|s: &mut State, on, tx| {
+                tx.color_motion(Spring::NONE);
+                s.quiet_hover = on;
+            })
+            .on_layout_tx(|s: &mut State, rect, tx| {
+                s.quiet_rect = rect;
+                if !post::open(s) {
+                    tx.live_only();
+                }
+            })
+            .on_press_tx(|s: &mut State, tx| {
+                post::toggle(s, tx);
+            })
+            .child(text(shown).key("post-quiet-text").font(fonts::quiet_at(z)).color(if has_facts { p.ink2 } else { p.ink3 }));
+        column = column
+            .child(col().w_full().px(PAD).pb(6.0 * z).child(title_field))
+            .child(row().w_full().px(PAD - 6.0).pb(22.0 * z).child(quiet_btn))
+            .child(col().w_full().px(PAD).child(field));
+    } else {
+        column = column.child(col().w_full().px(PAD).child(field));
+    }
+    let inner_h = s.pane[3].max((s.height - TITLE).max(0.0));
+    let inner = col().key("writing-body").grow(1.0).min_w(0.0).min_h(inner_h).items_center().pt(TOP).pb(48.0)
+        // A click in the margins places the caret where a click on that line's text would; only
+        // below the last line does it go to the end. A background press: the column is no button.
+        .on_background_press_tx(|s: &mut State, tx| {
+            if s.waiting_for_page {
+                return;
+            }
+            let end = s.edit.text.len();
+            let Some(p) = tx.press_point() else {
+                s.edit.set_caret(end);
+                tx.focus("editor", false);
+                state::moved(s);
+                return;
+            };
+            let below = std::rc::Rc::new(std::cell::Cell::new(false));
+            let seen = below.clone();
+            tx.text_line("editor", end, move |_: &mut State, line, _| {
+                seen.set(line.is_some_and(|l| p.window_y >= l.rect[1] + l.rect[3]));
+            });
+            tx.text_offset_at("editor", p.window_x, p.window_y, move |s: &mut State, at, tx| {
+                let end = s.edit.text.len();
+                s.edit.set_caret(if below.get() { end } else { at.unwrap_or(end) });
+                tx.focus("editor", false);
+                state::moved(s);
+            });
+        })
+        .child(column);
+    let scroll = col().key("writing").w_full().grow(1.0).min_h(0.0).fill(p.pane).scroll(ScrollSpec { stick_bottom: false })
+        .child(row().w_full().min_h(inner_h).px(toolbar::EDGE).child(inner));
     let mut pane = col().key("writing-pane").h_full().fill(p.pane)
         .on_layout(|s: &mut State, rect| s.pane = rect)
         .child(scroll);

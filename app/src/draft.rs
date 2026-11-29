@@ -78,6 +78,22 @@ pub fn statuses(params: &Value) -> Vec<(u32, Status)> {
     }).collect()
 }
 
+/// Parses `jev-error` diagnostics from `textDocument/publishDiagnostics`, returning `(line, message)`.
+pub fn jev_errors(params: &Value) -> Vec<(u32, String)> {
+    let Some(list) = params.get("diagnostics").and_then(Value::as_array) else { return Vec::new() };
+    list.iter().filter_map(|d| {
+        if d.get("source").and_then(Value::as_str) != Some("rubric") {
+            return None;
+        }
+        if d.get("code").and_then(Value::as_str) != Some("jev-error") {
+            return None;
+        }
+        let line = d.get("range")?.get("start")?.get("line")?.as_u64()? as u32;
+        let msg = d.get("message")?.as_str()?.to_string();
+        Some((line, msg))
+    }).collect()
+}
+
 /// What follows `new:` on a line that opens a new part (`^\s*:::+\s*new:`, as the Lua), trimmed.
 pub fn new_words(line: &str) -> Option<&str> {
     let t = line.trim_start();
@@ -432,6 +448,14 @@ fn caret_status(s: &State) -> Option<(u32, String, Said, &'static str)> {
 /// What the bottom of the writing pane (or the window's foot in page-only view) says: a failed
 /// save or disk conflict takes precedence over drafts, flashes, and page status.
 pub fn line(s: &State) -> Option<Said> {
+    if s.site_failed {
+        return Some(Said {
+            label: "Site not started".into(),
+            tone: Tone::Warn,
+            fact: "Its server did not answer.".into(),
+            actions: vec![("Retry".into(), None)],
+        });
+    }
     if let Some(msg) = &s.save_error {
         return Some(Said {
             label: "Post not saved".into(),
@@ -448,19 +472,55 @@ pub fn line(s: &State) -> Option<Said> {
             actions: vec![("Reload".into(), None), ("Overwrite".into(), None)],
         });
     }
+    if s.unsaved_kept.is_some() {
+        return Some(Said {
+            label: "Unsaved writing kept".into(),
+            tone: Tone::Warn,
+            fact: "Writing from an earlier close was saved aside.".into(),
+            actions: vec![("Open".into(), None), ("Discard".into(), None)],
+        });
+    }
     if let Some((said, _)) = &s.flash {
         return Some(said.clone());
     }
     if s.page_life.stopped {
         return Some(Said { label: "Page stopped".into(), tone: Tone::Warn, fact: String::new(), actions: vec![("Reload".into(), Some(reload_chord()))] });
     }
+    if let Some(said) = caret_jev_error(s) {
+        return Some(said);
+    }
     caret_status(s).map(|(_, _, said, _)| said)
+}
+
+/// What a `jev-error` diagnostic on the caret's line says in the status line: `"No Jev key"`
+/// when no key is set (with Settings action), or `"Could not reach Jev"` with the server's error.
+fn caret_jev_error(s: &State) -> Option<Said> {
+    let (line, _) = caret_line(s);
+    let (_, msg) = s.jev_errors.iter().find(|(l, _)| *l == line)?;
+    if msg.contains("TYPESAFE_API_KEY is not set") {
+        Some(Said {
+            label: "No Jev key".into(),
+            tone: Tone::Warn,
+            fact: "Parts not suggested".into(),
+            actions: vec![("Settings".into(), Some(crate::toolbar::chord(crate::toolbar::Shortcut::Settings)))],
+        })
+    } else {
+        let detail = msg.strip_prefix("could not reach Jev: ").unwrap_or(msg).trim();
+        Some(Said {
+            label: "Could not reach Jev".into(),
+            tone: Tone::Warn,
+            fact: readable(detail),
+            actions: Vec::new(),
+        })
+    }
 }
 
 /// Whether the status line claims a full-width strip at the window's foot in page-only view.
 pub fn wide_status(s: &State) -> bool {
-    s.save_error.is_some()
+    s.site_failed
+        || s.save_error.is_some()
         || s.disk_conflict
+        || s.unsaved_kept.is_some()
         || s.page_life.stopped
         || s.flash.as_ref().is_some_and(|(said, _)| said.tone == Tone::Warn)
 }
@@ -566,12 +626,13 @@ pub fn mark_color(status: &Status, p: &crate::theme::Palette) -> rune::Color {
     }
 }
 
-/// Width of a line of writing in points, measured with the compiled-in Literata face.
-pub fn writing_width(line: &str) -> f32 {
+/// Width of a line of writing in points at writing zoom `scale`, measured with the compiled-in
+/// Literata face.
+pub fn writing_width(line: &str, scale: f32) -> f32 {
     thread_local! {
         static TEXT: std::cell::RefCell<rune::text::TextSystem> = std::cell::RefCell::new(crate::fonts::text_system());
     }
-    TEXT.with(|t| t.borrow_mut().measure(line, crate::fonts::writing(), 1.0).0)
+    TEXT.with(|t| t.borrow_mut().measure(line, crate::fonts::writing_at(scale), 1.0).0)
 }
 
 /// Width of a 12-point caption label, cached by string so idle/scrolling views measure nothing.
@@ -600,6 +661,7 @@ pub fn diagnostics(s: &mut State, params: &Value) {
         return;
     }
     s.drafts = statuses(params);
+    s.jev_errors = jev_errors(params);
     s.now_ms = now_ms();
     s.spans = state::spans(s);
     s.draft_marks = marks(s);
@@ -651,8 +713,7 @@ pub fn drafted(s: &mut State, params: &Value) {
 }
 
 pub fn send(s: &mut State, method: &str, what: What, line: u32, text: String, params: Value) -> Option<i64> {
-    let c = s.client.as_ref()?;
-    let id = c.request(method, params);
+    let id = state::request(s, method, params)?;
     let now = std::time::Instant::now();
     s.pending.insert(id, Asked { line, text, what });
     s.sent_at.insert(id, now);
@@ -878,9 +939,9 @@ pub fn closed(s: &mut State, peeking: bool) {
 
 /// The page draws `part` on the menu's line, or with none, the line as it is.
 pub fn peek(s: &State, part: Option<&str>) {
-    let (Some(c), Some(open)) = (&s.client, &s.view) else { return };
+    let Some(open) = &s.view else { return };
     let line = find(&s.edit.text, open.asked.line, &open.asked.text).unwrap_or(open.asked.line);
-    c.notify("rubric/peek", json!({ "uri": s.uri, "line": line, "part": part }));
+    state::notify(s, "rubric/peek", json!({ "uri": s.uri, "line": line, "part": part }));
 }
 
 /// The focus moved in the panel `id`: in Similar parts the page draws that part; in Takes the
@@ -952,7 +1013,7 @@ pub fn status_key(s: &mut State, ev: &KeyEvent) -> bool {
         state::reload_page(s);
         return true;
     }
-    if s.save_error.is_some() || s.disk_conflict || !s.panels.is_empty() {
+    if s.save_error.is_some() || s.disk_conflict || s.unsaved_kept.is_some() || !s.panels.is_empty() {
         return false;
     }
     let Some((line, text, said, id)) = caret_status(s) else { return false };
@@ -965,6 +1026,12 @@ pub fn status_key(s: &mut State, ev: &KeyEvent) -> bool {
 
 /// A press on action `idx` of the status line.
 pub fn status_pressed(s: &mut State, idx: usize, tx: &mut Tx) {
+    if s.site_failed {
+        if idx == 0 {
+            state::retry_site(s);
+        }
+        return;
+    }
     if s.save_error.is_some() {
         if idx == 0 {
             state::save(s);
@@ -985,12 +1052,32 @@ pub fn status_pressed(s: &mut State, idx: usize, tx: &mut Tx) {
         }
         return;
     }
+    if s.unsaved_kept.is_some() {
+        match idx {
+            0 => {
+                if state::open_unsaved_kept(s, tx) {
+                    state::sync_draft_boxes(s, tx);
+                }
+            }
+            1 => {
+                state::discard_unsaved_kept(s);
+            }
+            _ => {}
+        }
+        return;
+    }
     if s.flash.is_some() {
         return;
     }
     if s.page_life.stopped {
         if idx == 0 {
             state::reload_page(s);
+        }
+        return;
+    }
+    if let Some(said) = caret_jev_error(s) {
+        if idx == 0 && !said.actions.is_empty() {
+            state::open_settings(s);
         }
         return;
     }

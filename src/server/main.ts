@@ -15,7 +15,7 @@ import {
 } from "vscode-languageserver/node";
 import { TextDocument } from "vscode-languageserver-textdocument";
 import { atPlace, Cache, type Catalog, type PageKind, type ThemeChoice } from "../core/index.ts";
-import { ask, rankThemes, refine, traits, warm } from "../jev.ts";
+import { ask, jevKeySource, rankThemes, refine, traits, warm } from "../jev.ts";
 import { openSite, type Site } from "../site.ts";
 import { brief as shortName, DEFAULT_DRAFTER, describe, efforts, fastDrafter, HARNESSES, installed, modelProblem, models, MODES, suggested, toolHarness, type Drafter, type HarnessName, type Mode } from "./harness.ts";
 import { stubHarness, stubRefiner, stubResolver, stubThemeRanker } from "./stub.ts";
@@ -34,8 +34,9 @@ export interface SiteServerOptions {
 
 export interface SiteServer {
   workspace: Workspace;
-  // Serves one editor over a pair of streams; resolves when it leaves.
-  attach(input: Readable, output: Writable): Promise<void>;
+  // Serves one editor over a pair of streams; resolves when it leaves, with whether it said
+  // `rubric/leave` first (it is done with the site, not just closing).
+  attach(input: Readable, output: Writable): Promise<boolean>;
   clients(): number;
   // Says again to every editor where the page is, or why there is none.
   announce(): void;
@@ -72,7 +73,7 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
 
   // The editors attached, each with the pages it has open. A page open in
   // two is the site's until both close it; the last change wins.
-  interface Client { connection: Connection; open: Set<string> }
+  interface Client { connection: Connection; open: Set<string>; leaving: boolean }
   const clients = new Set<Client>();
   const opens = new Map<string, number>();
   const toAll = (send: (c: Connection) => void) => { for (const c of clients) send(c.connection); };
@@ -176,8 +177,8 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
   void workspace.buildAll();
   const config = watchConfig(workspace, (m) => toAll((c) => c.console.info(m)));
 
-  function attach(input: Readable, output: Writable): Promise<void> {
-    return new Promise((done) => {
+  function attach(input: Readable, output: Writable): Promise<boolean> {
+    return new Promise<boolean>((done) => {
       let shutdown = false;
       let left = false;
       // An editor's exit, or its process gone, ends its connection only.
@@ -188,7 +189,7 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
         exit: () => leave(),
       }, ProposedFeatures.all);
       const documents = new TextDocuments(TextDocument);
-      const me: Client = { connection, open: new Set() };
+      const me: Client = { connection, open: new Set(), leaving: false };
       clients.add(me);
       const leave = () => {
         if (left) return;
@@ -197,10 +198,15 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
         for (const f of me.open) closeFile(f);
         me.open.clear();
         connection.dispose();
-        done();
+        done(me.leaving);
       };
-      input.on("close", leave);
-      input.on("end", leave);
+      // The stream can end before the messages read from it are handled (an editor sends
+      // `rubric/leave` and `exit` and closes at once): those go first, so the leave is seen.
+      const ended = () => {
+        if (!left) setTimeout(leave, 100);
+      };
+      input.on("close", ended);
+      input.on("end", ended);
       serveConnection(connection, documents, me);
       documents.listen(connection);
       connection.listen();
@@ -261,6 +267,16 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       sentPage.delete(document.uri);
       const f = file(document.uri);
       if (f && me.open.delete(f)) closeFile(f);
+    });
+
+    // Where the Jev key in use comes from (`environment`, `file` or `none`), never the key:
+    // the app cannot see this process's environment.
+    connection.onRequest("rubric/jevKey", () => ({ source: jevKeySource() }));
+
+    // The editor is done with this site (the app switching to another): when it is the last
+    // to go, the site's process need not wait for another.
+    connection.onNotification("rubric/leave", () => {
+      me.leaving = true;
     });
 
     // The writer's cursor, from the Neovim plugin, to the live preview.

@@ -1,0 +1,1671 @@
+//! A post's details: splitting front matter from the body, reading and rewriting the five
+//! managed keys (`title`, `date`, `draft`, `tags`, `cover`) while leaving every other byte of
+//! front matter untouched, shifting line numbers between the body and the whole file in one
+//! place, and the Post panel (Ctrl+Shift+I or the quiet line under the title).
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use rune::{FileDialogOptions, Spring, Tx};
+use serde_json::Value;
+
+use crate::drawer::{current_year, format_date};
+use crate::panel::{Item, Panel, Row, Taken};
+use crate::state::{self, State};
+
+/// The Post panel's id and width in points (picture 71).
+pub const PANEL: &str = "post";
+pub const WIDTH: f32 = 320.0;
+
+const MANAGED_KEYS: [&str; 5] = ["title", "date", "draft", "tags", "cover"];
+
+const MONTHS: [&str; 12] = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+];
+
+const SHORT_MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// The five front-matter details the Post panel knows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Details {
+    pub title: String,
+    /// Raw date as written in front matter (ISO `YYYY-MM-DD`, or unparsed text as typed).
+    pub date: Option<String>,
+    pub draft: bool,
+    pub tags: Vec<String>,
+    pub cover: Option<String>,
+}
+
+/// Readable YAML front matter kept apart from the body, or a post with no front matter yet
+/// (`present == false`). Every untouched line keeps its exact bytes and line ending.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrontMatter {
+    pub present: bool,
+    /// Opening delimiter line including its newline (e.g. `"---\n"` or `"---\r\n"`).
+    pub open: String,
+    /// Raw front-matter lines inside the fences, each including its original line ending.
+    pub lines: Vec<String>,
+    /// Closing delimiter without its trailing newline (e.g. `"---"` or `"..."`).
+    pub close: String,
+    /// Exact line-ending / blank-line separator between `close` and the body (e.g. `"\n\n"`).
+    pub after: String,
+    /// Default line ending for newly inserted lines (`"\n"` or `"\r\n"`).
+    pub eol: String,
+    pub details: Details,
+}
+
+impl Default for FrontMatter {
+    fn default() -> Self {
+        FrontMatter {
+            present: false,
+            open: "---\n".into(),
+            lines: Vec::new(),
+            close: "---".into(),
+            after: "\n\n".into(),
+            eol: "\n".into(),
+            details: Details::default(),
+        }
+    }
+}
+
+/// How the app holds a file: either front matter separated from the body (`Managed`), or the
+/// entire file left in the writing field (`Raw`) when front matter cannot be parsed or uses a
+/// multi-line form the app does not write.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Post {
+    Managed(FrontMatter),
+    Raw,
+}
+
+impl Post {
+    pub fn is_managed(&self) -> bool {
+        matches!(self, Post::Managed(_))
+    }
+
+    pub fn details(&self) -> Option<&Details> {
+        match self {
+            Post::Managed(fm) => Some(&fm.details),
+            Post::Raw => None,
+        }
+    }
+
+    pub fn front_matter(&self) -> Option<&FrontMatter> {
+        match self {
+            Post::Managed(fm) => Some(fm),
+            Post::Raw => None,
+        }
+    }
+
+    pub fn front_matter_mut(&mut self) -> Option<&mut FrontMatter> {
+        match self {
+            Post::Managed(fm) => Some(fm),
+            Post::Raw => None,
+        }
+    }
+
+    /// Number of lines preceding line 0 of the body in the whole file.
+    pub fn line_offset(&self, body: &str) -> u32 {
+        match self {
+            Post::Raw => 0,
+            Post::Managed(fm) => fm.line_offset(body),
+        }
+    }
+
+    /// Joins the front matter (if present) and `body` back into the full file text.
+    pub fn join(&self, body: &str) -> String {
+        match self {
+            Post::Raw => body.to_string(),
+            Post::Managed(fm) => fm.join(body),
+        }
+    }
+
+    /// Zero-allocation check whether `self.join(body) == full`.
+    pub fn matches_full(&self, body: &str, full: &str) -> bool {
+        match self {
+            Post::Raw => body == full,
+            Post::Managed(fm) => fm.matches_full(body, full),
+        }
+    }
+}
+
+impl FrontMatter {
+    fn effective_after<'a>(&'a self, body: &str) -> &'a str {
+        if !self.after.is_empty() || body.is_empty() {
+            &self.after
+        } else if self.eol == "\r\n" {
+            "\r\n\r\n"
+        } else {
+            "\n\n"
+        }
+    }
+
+    /// Number of `\n` lines in the front-matter prefix before `body` line 0.
+    pub fn line_offset(&self, body: &str) -> u32 {
+        if !self.present {
+            return 0;
+        }
+        let after = self.effective_after(body);
+        let mut n = count_lf(&self.open);
+        for l in &self.lines {
+            n += count_lf(l);
+        }
+        n += count_lf(&self.close) + count_lf(after);
+        n
+    }
+
+    pub fn join(&self, body: &str) -> String {
+        if !self.present {
+            return body.to_string();
+        }
+        let after = self.effective_after(body);
+        let cap = self.open.len()
+            + self.lines.iter().map(String::len).sum::<usize>()
+            + self.close.len()
+            + after.len()
+            + body.len();
+        let mut out = String::with_capacity(cap);
+        out.push_str(&self.open);
+        for l in &self.lines {
+            out.push_str(l);
+        }
+        out.push_str(&self.close);
+        out.push_str(after);
+        out.push_str(body);
+        out
+    }
+
+    /// Zero-allocation equality check against `full` (used by `state::clean` on every frame).
+    pub fn matches_full(&self, body: &str, full: &str) -> bool {
+        if !self.present {
+            return body == full;
+        }
+        let after = self.effective_after(body);
+        let prefix_len = self.open.len()
+            + self.lines.iter().map(String::len).sum::<usize>()
+            + self.close.len()
+            + after.len();
+        if full.len() != prefix_len + body.len() {
+            return false;
+        }
+        if !full.ends_with(body) {
+            return false;
+        }
+        let mut rest = &full[..prefix_len];
+        for piece in std::iter::once(self.open.as_str())
+            .chain(self.lines.iter().map(String::as_str))
+            .chain([self.close.as_str(), after])
+        {
+            match rest.strip_prefix(piece) {
+                Some(next) => rest = next,
+                None => return false,
+            }
+        }
+        rest.is_empty()
+    }
+
+    fn ensure_present(&mut self) {
+        if !self.present {
+            self.present = true;
+            self.open = format!("---{}", self.eol);
+            self.close = "---".into();
+            self.after = format!("{}{}", self.eol, self.eol);
+        }
+    }
+
+    fn find_key(&self, key: &str) -> Option<usize> {
+        self.lines.iter().position(|l| line_key(l) == Some(key))
+    }
+
+    fn set_or_insert_line(&mut self, key: &str, value_line: String) {
+        self.ensure_present();
+        if let Some(i) = self.find_key(key) {
+            let eol = line_eol(&self.lines[i], &self.eol);
+            self.lines[i] = format!("{value_line}{eol}");
+        } else {
+            self.lines.push(format!("{value_line}{}", self.eol));
+        }
+    }
+
+    fn remove_key(&mut self, key: &str) {
+        if let Some(i) = self.find_key(key) {
+            self.lines.remove(i);
+        }
+    }
+
+    /// Takes out a top-level key with the lines that belong to it (an indented block or a `- `
+    /// list under it). Returns whether anything was taken out.
+    pub fn drop_key_block(&mut self, key: &str) -> bool {
+        let Some(i) = self.find_key(key) else { return false };
+        let mut end = i + 1;
+        while end < self.lines.len() {
+            let line = strip_eol(&self.lines[end]);
+            if line.starts_with([' ', '\t']) || line.starts_with("- ") || line == "-" {
+                end += 1;
+            } else {
+                break;
+            }
+        }
+        self.lines.drain(i..end);
+        true
+    }
+
+    /// Rewrites `title` in place (or adds `title:` if absent), keeping double quotes when the
+    /// existing line was double-quoted or when YAML requires them. Returns whether anything changed.
+    pub fn set_title(&mut self, raw: &str) -> bool {
+        let clean = sanitize_single_line(raw);
+        if self.present && self.details.title == clean && self.find_key("title").is_some() {
+            return false;
+        }
+        let was_double_quoted = self.find_key("title")
+            .and_then(|i| line_value(&self.lines[i]))
+            .is_some_and(|v| v.trim().starts_with('"'));
+        let formatted = if clean.is_empty() {
+            "\"\"".to_string()
+        } else if was_double_quoted || needs_yaml_quotes(&clean) {
+            quote_yaml_double(&clean)
+        } else {
+            clean.clone()
+        };
+        self.details.title = clean;
+        self.set_or_insert_line("title", format!("title: {formatted}"));
+        true
+    }
+
+    /// Sets `date`: parses ISO (`2026-06-12`) or human (`12 June 2026` / `June 12, 2026`) into
+    /// canonical `YYYY-MM-DD`; keeps unparseable text as written; removes `date:` when empty.
+    pub fn set_date(&mut self, raw: &str) -> bool {
+        let trimmed = sanitize_single_line(raw).trim().to_string();
+        if trimmed.is_empty() {
+            let had = self.details.date.take().is_some() || self.find_key("date").is_some();
+            if had {
+                self.remove_key("date");
+            }
+            return had;
+        }
+        // Only a date that can be read is written: Hugo refuses a page whose date it cannot read.
+        let Some(day) = parse_date(&trimmed) else { return false };
+        // The same day as the date there: its line (and any time of day on it) is kept.
+        if self.present
+            && self.find_key("date").is_some()
+            && self.details.date.as_deref().and_then(parse_date).as_deref() == Some(day.as_str())
+        {
+            return false;
+        }
+        self.details.date = Some(day.clone());
+        self.set_or_insert_line("date", format!("date: {day}"));
+        true
+    }
+
+    /// Sets `draft`: writes `draft: true` when ticked, removes the `draft:` line when unticked.
+    pub fn set_draft(&mut self, on: bool) -> bool {
+        if !on {
+            let had = self.details.draft || self.find_key("draft").is_some();
+            self.details.draft = false;
+            if had {
+                self.remove_key("draft");
+            }
+            return had;
+        }
+        if self.present && self.details.draft && self.find_key("draft").is_some() {
+            return false;
+        }
+        self.details.draft = true;
+        self.set_or_insert_line("draft", "draft: true".into());
+        true
+    }
+
+    /// Sets `tags` from a comma-separated string, written as `tags: [a, b]`; removes `tags:` when empty.
+    pub fn set_tags_str(&mut self, raw: &str) -> bool {
+        let tags: Vec<String> = sanitize_single_line(raw)
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        self.set_tags(tags)
+    }
+
+    pub fn set_tags(&mut self, tags: Vec<String>) -> bool {
+        if tags.is_empty() {
+            let had = !self.details.tags.is_empty() || self.find_key("tags").is_some();
+            self.details.tags.clear();
+            if had {
+                self.remove_key("tags");
+            }
+            return had;
+        }
+        if self.present && self.details.tags == tags && self.find_key("tags").is_some() {
+            return false;
+        }
+        let items: Vec<String> = tags.iter().map(|t| format_flow_item(t)).collect();
+        self.details.tags = tags;
+        self.set_or_insert_line("tags", format!("tags: [{}]", items.join(", ")));
+        true
+    }
+
+    /// Sets `cover` path; removes `cover:` when empty.
+    pub fn set_cover(&mut self, raw: &str) -> bool {
+        let clean = sanitize_single_line(raw).trim().to_string();
+        if clean.is_empty() {
+            let had = self.details.cover.take().is_some() || self.find_key("cover").is_some();
+            if had {
+                self.remove_key("cover");
+            }
+            return had;
+        }
+        if self.present && self.details.cover.as_deref() == Some(clean.as_str()) && self.find_key("cover").is_some() {
+            return false;
+        }
+        let formatted = if needs_yaml_quotes(&clean) { quote_yaml_double(&clean) } else { clean.clone() };
+        self.details.cover = Some(clean);
+        self.set_or_insert_line("cover", format!("cover: {formatted}"));
+        true
+    }
+}
+
+/// Splits a file's text into `(Post, body)`.
+///
+/// - No front matter: `Post::Managed` with `present = false` and `body = text`.
+/// - Readable YAML front matter (`---` ... `---` or `...`): `Post::Managed` with `present = true`
+///   and `body` starting after the closing delimiter and at most one blank line.
+/// - Unreadable front matter (unclosed `---`, TOML `+++`, invalid YAML syntax, duplicate managed
+///   keys, or any of the five managed keys written in a form the app does not write such as a
+///   multi-line list or block scalar): `Post::Raw` with `body = text`.
+pub fn split(text: &str) -> (Post, String) {
+    // A byte order mark hides the opening `---`: never guess, open the file as it is.
+    if text.starts_with('\u{FEFF}') {
+        return (Post::Raw, text.to_string());
+    }
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let first_end = text.find('\n').map_or(text.len(), |i| i + 1);
+    let first_line = &text[..first_end];
+    let first_trimmed = strip_eol(first_line);
+
+    if first_trimmed == "+++" {
+        return (Post::Raw, text.to_string());
+    }
+    if first_trimmed != "---" {
+        let fm = FrontMatter { eol: eol.into(), ..FrontMatter::default() };
+        return (Post::Managed(fm), text.to_string());
+    }
+
+    // Must have a newline after the opening `---` to enclose anything.
+    if !first_line.ends_with('\n') {
+        return (Post::Raw, text.to_string());
+    }
+
+    let mut pos = first_end;
+    let mut raw_lines = Vec::new();
+    let mut close: Option<(String, usize)> = None;
+
+    while pos < text.len() {
+        let next = text[pos..].find('\n').map_or(text.len(), |i| pos + i + 1);
+        let slice = &text[pos..next];
+        let trimmed = strip_eol(slice);
+        if trimmed == "---" || trimmed == "..." {
+            // `close` holds the delimiter bytes without trailing line ending.
+            close = Some((trimmed.to_string(), pos + trimmed.len()));
+            break;
+        }
+        raw_lines.push(slice.to_string());
+        pos = next;
+    }
+
+    let Some((close_delim, after_start)) = close else {
+        return (Post::Raw, text.to_string());
+    };
+
+    let Some(details) = parse_front_matter(&raw_lines) else {
+        return (Post::Raw, text.to_string());
+    };
+
+    // Consume the closing delimiter's newline, plus at most one blank line (`\n` or `\r\n`).
+    let mut body_start = after_start;
+    if text[body_start..].starts_with("\r\n") {
+        body_start += 2;
+    } else if text[body_start..].starts_with('\n') {
+        body_start += 1;
+    }
+    if text[body_start..].starts_with("\r\n") {
+        body_start += 2;
+    } else if text[body_start..].starts_with('\n') {
+        body_start += 1;
+    }
+
+    let fm = FrontMatter {
+        present: true,
+        open: first_line.to_string(),
+        lines: raw_lines,
+        close: close_delim,
+        after: text[after_start..body_start].to_string(),
+        eol: eol.into(),
+        details,
+    };
+    (Post::Managed(fm), text[body_start..].to_string())
+}
+
+/// Parses and validates the front-matter lines. Returns `None` if the YAML does not parse or if
+/// any managed key (`title`, `date`, `draft`, `tags`, `cover`) uses a form the app does not write.
+fn parse_front_matter(lines: &[String]) -> Option<Details> {
+    let mut details = Details::default();
+    let mut seen_managed = [false; 5];
+    let mut current_key: Option<&str> = None;
+    let mut current_is_managed = false;
+
+    for raw in lines {
+        let line = strip_eol(raw);
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if line.starts_with(' ') || line.starts_with('\t') {
+            // Indented continuation line: forbidden before any key or under a managed key.
+            if current_key.is_none() || current_is_managed {
+                return None;
+            }
+            continue;
+        }
+        // Top-level mapping entry: `<key>:` followed by end-of-line or whitespace.
+        let colon = line.find(':')?;
+        let key = &line[..colon];
+        if key.is_empty() || !is_yaml_key(key) {
+            return None;
+        }
+        let after_colon = &line[colon + 1..];
+        if !after_colon.is_empty() && !after_colon.starts_with([' ', '\t']) {
+            return None;
+        }
+        let val = after_colon.trim();
+        current_key = Some(key);
+
+        if let Some(idx) = MANAGED_KEYS.iter().position(|&k| k == key) {
+            if seen_managed[idx] {
+                return None;
+            }
+            seen_managed[idx] = true;
+            current_is_managed = true;
+            match key {
+                "title" => {
+                    details.title = parse_scalar(val)?;
+                }
+                "date" => {
+                    let s = parse_scalar(val)?;
+                    if !s.is_empty() {
+                        details.date = Some(s);
+                    }
+                }
+                "draft" => {
+                    details.draft = parse_bool(val)?;
+                }
+                "tags" => {
+                    details.tags = parse_flow_list(val)?;
+                }
+                "cover" => {
+                    let s = parse_scalar(val)?;
+                    if !s.is_empty() {
+                        details.cover = Some(s);
+                    }
+                }
+                _ => unreachable!(),
+            }
+        } else {
+            current_is_managed = false;
+            // Basic sanity check on unmanaged single-line quotes so broken YAML isn't missed.
+            if !val.is_empty() && !unmanaged_value_plausible(val) {
+                return None;
+            }
+        }
+    }
+
+    Some(details)
+}
+
+fn is_yaml_key(key: &str) -> bool {
+    key.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+
+fn unmanaged_value_plausible(val: &str) -> bool {
+    if val.starts_with('"') {
+        return parse_double_quoted(val).is_some();
+    }
+    if val.starts_with('\'') {
+        return parse_single_quoted(val).is_some();
+    }
+    if val.starts_with('[') && !val.contains(']') {
+        return false;
+    }
+    if val.starts_with('{') && !val.contains('}') {
+        return false;
+    }
+    true
+}
+
+fn parse_scalar(val: &str) -> Option<String> {
+    if val.is_empty() || val.starts_with('#') {
+        return Some(String::new());
+    }
+    if val.starts_with('"') {
+        return parse_double_quoted(val);
+    }
+    if val.starts_with('\'') {
+        return parse_single_quoted(val);
+    }
+    // Reject block scalars (`|`, `>`, `|-`, `>-`, etc.) and flow collections (`[`, `{`).
+    if matches!(val.as_bytes()[0], b'|' | b'>' | b'[' | b'{' | b'&' | b'*' | b'!') {
+        return None;
+    }
+    let clean = strip_inline_comment(val).trim();
+    Some(clean.to_string())
+}
+
+fn parse_double_quoted(val: &str) -> Option<String> {
+    let bytes = val.as_bytes();
+    if bytes.first() != Some(&b'"') {
+        return None;
+    }
+    let mut out = String::new();
+    let mut chars = val[1..].char_indices();
+    while let Some((i, c)) = chars.next() {
+        if c == '"' {
+            let rest = val[1 + i + 1..].trim();
+            if !rest.is_empty() && !rest.starts_with('#') {
+                return None;
+            }
+            return Some(out);
+        }
+        if c == '\\' {
+            match chars.next().map(|(_, ch)| ch)? {
+                '"' => out.push('"'),
+                '\\' => out.push('\\'),
+                'n' => return None, // multi-line escaped newline not allowed in single-line fields
+                't' => out.push('\t'),
+                other => {
+                    out.push('\\');
+                    out.push(other);
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    None
+}
+
+fn parse_single_quoted(val: &str) -> Option<String> {
+    if !val.starts_with('\'') {
+        return None;
+    }
+    let mut out = String::new();
+    let mut chars = val[1..].char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if c == '\'' {
+            if chars.peek().is_some_and(|&(_, next)| next == '\'') {
+                chars.next();
+                out.push('\'');
+                continue;
+            }
+            let rest = val[1 + i + 1..].trim();
+            if !rest.is_empty() && !rest.starts_with('#') {
+                return None;
+            }
+            return Some(out);
+        }
+        out.push(c);
+    }
+    None
+}
+
+fn parse_bool(val: &str) -> Option<bool> {
+    match strip_inline_comment(val).trim() {
+        "true" | "True" | "TRUE" => Some(true),
+        "false" | "False" | "FALSE" => Some(false),
+        _ => None,
+    }
+}
+
+fn parse_flow_list(val: &str) -> Option<Vec<String>> {
+    if !val.starts_with('[') {
+        return None;
+    }
+    // Find closing `]` outside quotes.
+    let mut close_idx = None;
+    let mut in_dq = false;
+    let mut in_sq = false;
+    let mut escaped = false;
+    for (i, c) in val.char_indices().skip(1) {
+        if in_dq {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_dq = false;
+            }
+        } else if in_sq {
+            if c == '\'' {
+                in_sq = false;
+            }
+        } else {
+            match c {
+                '"' => in_dq = true,
+                '\'' => in_sq = true,
+                '[' | '{' => return None,
+                ']' => {
+                    close_idx = Some(i);
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+    let close = close_idx?;
+    let tail = val[close + 1..].trim();
+    if !tail.is_empty() && !tail.starts_with('#') {
+        return None;
+    }
+    let inner = val[1..close].trim();
+    if inner.is_empty() {
+        return Some(Vec::new());
+    }
+    // Split on commas outside quotes.
+    let mut items = Vec::new();
+    let mut start = 0;
+    let mut in_dq = false;
+    let mut in_sq = false;
+    let mut escaped = false;
+    for (i, c) in inner.char_indices() {
+        if in_dq {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_dq = false;
+            }
+        } else if in_sq {
+            if c == '\'' {
+                in_sq = false;
+            }
+        } else {
+            match c {
+                '"' => in_dq = true,
+                '\'' => in_sq = true,
+                ',' => {
+                    let part = inner[start..i].trim();
+                    if !part.is_empty() {
+                        items.push(parse_scalar(part)?);
+                    }
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    if in_dq || in_sq {
+        return None;
+    }
+    let last = inner[start..].trim();
+    if !last.is_empty() {
+        items.push(parse_scalar(last)?);
+    }
+    Some(items)
+}
+
+fn strip_inline_comment(val: &str) -> &str {
+    let bytes = val.as_bytes();
+    for i in 0..bytes.len() {
+        if bytes[i] == b'#' && (i == 0 || bytes[i - 1] == b' ' || bytes[i - 1] == b'\t') {
+            return &val[..i];
+        }
+    }
+    val
+}
+
+fn line_key(raw: &str) -> Option<&str> {
+    let line = strip_eol(raw);
+    if line.starts_with([' ', '\t', '#']) || line.is_empty() {
+        return None;
+    }
+    let colon = line.find(':')?;
+    let key = &line[..colon];
+    if !key.is_empty() && is_yaml_key(key) { Some(key) } else { None }
+}
+
+fn line_value(raw: &str) -> Option<&str> {
+    let line = strip_eol(raw);
+    let colon = line.find(':')?;
+    Some(&line[colon + 1..])
+}
+
+fn line_eol<'a>(raw: &str, default: &'a str) -> &'a str {
+    if raw.ends_with("\r\n") {
+        "\r\n"
+    } else if raw.ends_with('\n') {
+        "\n"
+    } else {
+        default
+    }
+}
+
+fn strip_eol(s: &str) -> &str {
+    s.strip_suffix("\r\n").or_else(|| s.strip_suffix('\n')).unwrap_or(s)
+}
+
+fn count_lf(s: &str) -> u32 {
+    s.bytes().filter(|&b| b == b'\n').count() as u32
+}
+
+/// Removes any `\r` or `\n` from single-line inputs (like the title field), replacing line-break
+/// runs with a single space.
+pub fn sanitize_single_line(s: &str) -> String {
+    if !s.contains(['\n', '\r']) {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut in_break = false;
+    for ch in s.chars() {
+        if ch == '\n' || ch == '\r' {
+            if !in_break {
+                out.push(' ');
+                in_break = true;
+            }
+        } else {
+            in_break = false;
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn needs_yaml_quotes(s: &str) -> bool {
+    if s.is_empty() {
+        return true;
+    }
+    if s.starts_with([' ', '\t']) || s.ends_with([' ', '\t']) {
+        return true;
+    }
+    if matches!(
+        s.to_ascii_lowercase().as_str(),
+        "true" | "false" | "null" | "~" | "yes" | "no" | "on" | "off"
+    ) {
+        return true;
+    }
+    let first = s.as_bytes()[0];
+    if matches!(first, b'-' | b'?' | b':' | b',' | b'[' | b']' | b'{' | b'}' | b'#' | b'&' | b'*' | b'!' | b'|' | b'>' | b'\'' | b'"' | b'%' | b'@' | b'`') {
+        return true;
+    }
+    s.contains(": ") || s.contains(" #") || s.ends_with(':') || s.contains(['"', '\'', '\n', '\r', '\t'])
+}
+
+fn format_flow_item(s: &str) -> String {
+    if needs_yaml_quotes(s) || s.contains([',', '[', ']', '{', '}']) {
+        quote_yaml_double(s)
+    } else {
+        s.to_string()
+    }
+}
+
+fn quote_yaml_double(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\t' => out.push_str("\\t"),
+            '\n' | '\r' => out.push(' '),
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Parses `YYYY-MM-DD`, `YYYY-MM-DDT...`, `12 June 2026`, `12 Jun 2026`, `June 12, 2026`,
+/// `Jun 12 2026`, or `6/12/2026` (month, day, year) into canonical `YYYY-MM-DD`. Returns `None` if unreadable or not a valid calendar date.
+pub fn parse_date(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    // ISO prefix `YYYY-MM-DD` (optionally followed by `T...` or space).
+    let iso_part = s.split(['T', ' ']).next().unwrap_or(s);
+    if iso_part.contains('-') {
+        let mut parts = iso_part.split('-');
+        let y_str = parts.next()?;
+        let m_str = parts.next()?;
+        let d_str = parts.next()?;
+        if parts.next().is_none() && y_str.len() == 4 {
+            let y: i32 = y_str.parse().ok()?;
+            let m: u32 = m_str.parse().ok()?;
+            let d: u32 = d_str.parse().ok()?;
+            if valid_date(y, m, d) {
+                return Some(format!("{y:04}-{m:02}-{d:02}"));
+            }
+        }
+        return None;
+    }
+
+    // `6/12/2026` and `06/12/2026`: month, day, year.
+    if s.contains('/') {
+        let parts: Vec<&str> = s.split('/').collect();
+        if let [m, d, y] = parts[..]
+            && y.len() == 4
+            && (1..=2).contains(&m.len())
+            && (1..=2).contains(&d.len())
+            && let (Ok(m), Ok(d), Ok(y)) = (m.parse::<u32>(), d.parse::<u32>(), y.parse::<i32>())
+            && valid_date(y, m, d)
+        {
+            return Some(format!("{y:04}-{m:02}-{d:02}"));
+        }
+        return None;
+    }
+
+    let tokens: Vec<&str> = s.split_whitespace().map(|t| t.trim_matches(',')).filter(|t| !t.is_empty()).collect();
+    if tokens.len() != 3 {
+        return None;
+    }
+    // `12 June 2026`
+    if let (Ok(d), Some(m), Ok(y)) = (tokens[0].parse::<u32>(), parse_month(tokens[1]), tokens[2].parse::<i32>()) {
+        if tokens[2].len() == 4 && valid_date(y, m, d) {
+            return Some(format!("{y:04}-{m:02}-{d:02}"));
+        }
+    }
+    // `June 12, 2026`
+    if let (Some(m), Ok(d), Ok(y)) = (parse_month(tokens[0]), tokens[1].parse::<u32>(), tokens[2].parse::<i32>()) {
+        if tokens[2].len() == 4 && valid_date(y, m, d) {
+            return Some(format!("{y:04}-{m:02}-{d:02}"));
+        }
+    }
+    None
+}
+
+fn parse_month(word: &str) -> Option<u32> {
+    MONTHS.iter().position(|m| m.eq_ignore_ascii_case(word))
+        .or_else(|| SHORT_MONTHS.iter().position(|m| m.eq_ignore_ascii_case(word)))
+        .map(|i| i as u32 + 1)
+}
+
+fn valid_date(year: i32, month: u32, day: u32) -> bool {
+    if !(1..=12).contains(&month) || day == 0 {
+        return false;
+    }
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => if leap { 29 } else { 28 },
+        _ => return false,
+    };
+    day <= max_day
+}
+
+/// Formats a stored date for the Post panel's Date field: `12 June 2026` when parseable,
+/// otherwise the raw string as written.
+pub fn panel_date(raw: &str) -> String {
+    if let Some(iso) = parse_date(raw) {
+        let mut parts = iso.split('-');
+        if let (Some(y), Some(m), Some(d)) = (
+            parts.next().and_then(|s| s.parse::<i32>().ok()),
+            parts.next().and_then(|s| s.parse::<usize>().ok()),
+            parts.next().and_then(|s| s.parse::<u32>().ok()),
+        ) && (1..=12).contains(&m)
+        {
+            return format!("{d} {} {y}", MONTHS[m - 1]);
+        }
+    }
+    raw.to_string()
+}
+
+/// Formats the quiet line under the title: only what the post has, joined by ` · `.
+/// Date (`12 June`, with year when not `this_year`, or raw text if unparseable), `Draft`,
+/// comma-separated tags, and cover filename.
+pub fn quiet_line(details: &Details, this_year: i32) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(raw_date) = details.date.as_deref().filter(|d| !d.trim().is_empty()) {
+        let shown = parse_date(raw_date)
+            .and_then(|iso| format_date(&iso, this_year))
+            .unwrap_or_else(|| raw_date.trim().to_string());
+        parts.push(shown);
+    }
+    if details.draft {
+        parts.push("Draft".into());
+    }
+    if !details.tags.is_empty() {
+        parts.push(details.tags.join(", "));
+    }
+    if let Some(cover) = details.cover.as_deref().filter(|c| !c.trim().is_empty()) {
+        let name = cover.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or(cover);
+        parts.push(name.to_string());
+    }
+    parts.join(" · ")
+}
+
+// ---------------------------------------------------------------------------
+// The line shift, in one place: body line <-> file line.
+// ---------------------------------------------------------------------------
+
+/// Shifts a 0-based body line to its 0-based line in the whole file sent to the server.
+pub fn to_file_line(shift: u32, body_line: u32) -> u32 {
+    body_line.saturating_add(shift)
+}
+
+/// Shifts a 0-based file line from the server back to its 0-based body line; returns `None` if
+/// the line lies inside the front matter (dropped).
+pub fn to_body_line(shift: u32, file_line: u32) -> Option<u32> {
+    file_line.checked_sub(shift)
+}
+
+/// Shifts outgoing LSP request/notification params from body lines to file lines.
+pub fn outgoing_to_file(method: &str, mut params: Value, shift: u32) -> Value {
+    if shift == 0 {
+        return params;
+    }
+    match method {
+        "rubric/cursor" | "rubric/peek" | "rubric/part" | "rubric/draft" => {
+            if let Some(line) = params.get("line").and_then(Value::as_u64) {
+                params["line"] = Value::from(to_file_line(shift, line as u32));
+            }
+        }
+        "textDocument/inlineCompletion" => {
+            if let Some(line) = params.get("position").and_then(|p| p.get("line")).and_then(Value::as_u64) {
+                params["position"]["line"] = Value::from(to_file_line(shift, line as u32));
+            }
+        }
+        _ => {}
+    }
+    params
+}
+
+/// Shifts incoming LSP notification params from file lines to body lines. Returns `None` if the
+/// whole notification belongs to a front-matter line and must be dropped.
+pub fn incoming_notification_from_file(method: &str, mut params: Value, shift: u32) -> Option<Value> {
+    if shift == 0 {
+        return Some(params);
+    }
+    match method {
+        "textDocument/publishDiagnostics" => {
+            if let Some(list) = params.get_mut("diagnostics").and_then(Value::as_array_mut) {
+                list.retain_mut(|d| {
+                    let Some(start_line) = d.get("range").and_then(|r| r.get("start")).and_then(|s| s.get("line")).and_then(Value::as_u64) else {
+                        return false;
+                    };
+                    let Some(body_start) = to_body_line(shift, start_line as u32) else {
+                        return false;
+                    };
+                    d["range"]["start"]["line"] = Value::from(body_start);
+                    if let Some(end_line) = d.get("range").and_then(|r| r.get("end")).and_then(|e| e.get("line")).and_then(Value::as_u64) {
+                        d["range"]["end"]["line"] = Value::from(to_body_line(shift, end_line as u32).unwrap_or(body_start));
+                    }
+                    true
+                });
+            }
+            Some(params)
+        }
+        "rubric/drafted" => {
+            if let Some(line) = params.get("line").and_then(Value::as_u64) {
+                let body_line = to_body_line(shift, line as u32)?;
+                params["line"] = Value::from(body_line);
+            }
+            Some(params)
+        }
+        _ => Some(params),
+    }
+}
+
+/// Shifts an incoming `textDocument/inlineCompletion` response from file lines to body lines,
+/// dropping any item whose target or pin line lies inside the front matter.
+pub fn incoming_completion_from_file(mut result: Value, shift: u32) -> Value {
+    if shift == 0 {
+        return result;
+    }
+    let items = if result.get("items").is_some() {
+        result.get_mut("items").and_then(Value::as_array_mut)
+    } else {
+        result.as_array_mut()
+    };
+    if let Some(list) = items {
+        list.retain_mut(|item| {
+            if let Some(start_line) = item.get("range").and_then(|r| r.get("start")).and_then(|s| s.get("line")).and_then(Value::as_u64) {
+                let Some(body_line) = to_body_line(shift, start_line as u32) else { return false };
+                item["range"]["start"]["line"] = Value::from(body_line);
+            }
+            if let Some(end_line) = item.get("range").and_then(|r| r.get("end")).and_then(|e| e.get("line")).and_then(Value::as_u64) {
+                let Some(body_line) = to_body_line(shift, end_line as u32) else { return false };
+                item["range"]["end"]["line"] = Value::from(body_line);
+            }
+            if let Some(arg) = item.get_mut("command")
+                .filter(|c| c.get("command").and_then(Value::as_str) == Some("rubric.pin"))
+                .and_then(|c| c.get_mut("arguments"))
+                .and_then(|a| a.get_mut(0))
+                .and_then(Value::as_object_mut)
+            {
+                if let Some(line) = arg.get("line").and_then(Value::as_u64) {
+                    let Some(body_line) = to_body_line(shift, line as u32) else { return false };
+                    arg.insert("line".into(), Value::from(body_line));
+                }
+                if let Some(drop) = arg.get("drop").and_then(Value::as_u64) {
+                    match to_body_line(shift, drop as u32) {
+                        Some(body_drop) => {
+                            arg.insert("drop".into(), Value::from(body_drop));
+                        }
+                        None => {
+                            arg.remove("drop");
+                        }
+                    }
+                }
+            }
+            true
+        });
+    }
+    result
+}
+
+/// Shifts an incoming `rubric/part` or `rubric/draft` response (`close`, `drop`) from file lines
+/// to body lines.
+pub fn incoming_response_from_file(mut result: Value, shift: u32) -> Value {
+    if shift == 0 {
+        return result;
+    }
+    if let Some(obj) = result.as_object_mut() {
+        for field in ["close", "drop"] {
+            if let Some(line) = obj.get(field).and_then(Value::as_u64) {
+                match to_body_line(shift, line as u32) {
+                    Some(body_line) => {
+                        obj.insert(field.into(), Value::from(body_line));
+                    }
+                    None => {
+                        obj.remove(field);
+                    }
+                }
+            }
+        }
+    }
+    result
+}
+
+// ---------------------------------------------------------------------------
+// The Post panel (picture 71, Ctrl+Shift+I or clicking the quiet line).
+// ---------------------------------------------------------------------------
+
+/// Whether the Post panel is currently open.
+pub fn open(s: &State) -> bool {
+    s.panels.first().is_some_and(|p| p.id == PANEL)
+}
+
+/// Builds the Post panel's rows from `s.post`, including Cover (`Change…` opens the system image
+/// chooser, falling back to an inline text field if no XDG portal answers).
+pub fn panel(s: &State) -> Option<Panel> {
+    let details = s.post.details()?;
+    let key_note = crate::toolbar::chord(crate::toolbar::Shortcut::PostDetails).label();
+    let date_val = details.date.as_deref().map(panel_date).unwrap_or_default();
+    let cover_row = if s.cover_fallback {
+        Row::Field {
+            id: "cover".into(),
+            label: Some("Cover".into()),
+            placeholder: "/images/cover.jpg".into(),
+            value: details.cover.clone().unwrap_or_default(),
+        }
+    } else {
+        let cover_name = details.cover.as_deref()
+            .filter(|c| !c.trim().is_empty())
+            .map(|c| c.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or(c).to_string())
+            .unwrap_or_else(|| "None".into());
+        Row::Item(Item::new("cover", "Cover").note(cover_name).chip("Change…"))
+    };
+    let rows = vec![
+        Row::Head { name: "Post".into(), note: key_note },
+        Row::Field { id: "title".into(), label: Some("Title".into()), placeholder: "Untitled".into(), value: details.title.clone() },
+        Row::Field { id: "date".into(), label: Some("Date".into()), placeholder: "12 June 2026".into(), value: date_val },
+        Row::Item(Item::new("draft", "Draft").check(details.draft)),
+        Row::Field { id: "tags".into(), label: Some("Tags".into()), placeholder: "coast, walking".into(), value: details.tags.join(", ") },
+        cover_row,
+    ];
+    Some(Panel::new(PANEL, "Post", WIDTH, rows))
+}
+
+/// Converts a chosen image file into a site-relative URL for `cover:`:
+/// - If `chosen` is already inside `<site>/static/`, strips `<site>/static` and returns `"/..."`.
+/// - Otherwise copies `chosen` into `<site>/static/images/<unique-name>` and returns `"/images/<name>"`.
+pub fn cover_url_for(site: &Path, chosen: &Path) -> io::Result<String> {
+    let static_dir = site.join("static");
+    let canon_static = std::fs::canonicalize(&static_dir).unwrap_or_else(|_| static_dir.clone());
+    let canon_chosen = std::fs::canonicalize(chosen).unwrap_or_else(|_| chosen.to_path_buf());
+    if let Ok(rel) = canon_chosen.strip_prefix(&canon_static) {
+        let mut parts = Vec::new();
+        for c in rel.components() {
+            parts.push(c.as_os_str().to_string_lossy().into_owned());
+        }
+        return Ok(format!("/{}", parts.join("/")));
+    }
+    let images_dir = static_dir.join("images");
+    std::fs::create_dir_all(&images_dir)?;
+    let stem = chosen.file_stem().and_then(|s| s.to_str()).filter(|s| !s.is_empty()).unwrap_or("cover");
+    let ext = chosen.extension().and_then(|s| s.to_str()).filter(|s| !s.is_empty());
+    let mut dest_name = match ext {
+        Some(e) => format!("{stem}.{e}"),
+        None => stem.to_string(),
+    };
+    let mut dest: PathBuf = images_dir.join(&dest_name);
+    let mut n = 2u32;
+    while dest.exists() {
+        dest_name = match ext {
+            Some(e) => format!("{stem}-{n}.{e}"),
+            None => format!("{stem}-{n}"),
+        };
+        dest = images_dir.join(&dest_name);
+        n += 1;
+    }
+    std::fs::copy(chosen, &dest)?;
+    Ok(format!("/images/{dest_name}"))
+}
+
+/// Opens the system image chooser for the open post's `cover:` (or switches Cover to an inline
+/// path field if no XDG portal answers).
+pub fn choose_cover(s: &mut State, tx: &mut Tx) {
+    let site = s.current_site.clone().or_else(|| state::site_of(&s.path));
+    let dir = site.as_ref().and_then(|root| {
+        let images = root.join("static/images");
+        if images.is_dir() {
+            Some(images)
+        } else {
+            let st = root.join("static");
+            st.is_dir().then_some(st)
+        }
+    });
+    let opts = FileDialogOptions {
+        title: "Choose cover image".into(),
+        directory: dir,
+        ..Default::default()
+    }
+    .filter("Images", &["png", "jpg", "jpeg", "gif", "webp", "avif", "svg"]);
+
+    tx.open_file(opts, |s: &mut State, res, tx| match res {
+        Ok(Some(chosen)) => {
+            let url = match s.current_site.clone().or_else(|| state::site_of(&s.path)) {
+                Some(site) => match cover_url_for(&site, &chosen) {
+                    Ok(u) => u,
+                    Err(e) => {
+                        eprintln!("cover copy failed: {e}");
+                        return;
+                    }
+                },
+                None => chosen.to_string_lossy().into_owned(),
+            };
+            if let Some(fm) = s.post.front_matter_mut()
+                && fm.set_cover(&url)
+            {
+                state::details_changed(s, tx);
+            }
+            s.cover_fallback = false;
+            if open(s) {
+                refresh_panel(s, Some("cover"), false);
+            }
+        }
+        Ok(None) => {}
+        Err(_) => {
+            s.cover_fallback = true;
+            if open(s) {
+                refresh_panel(s, Some("cover"), true);
+                crate::look::give_field(s, tx);
+            }
+        }
+    });
+}
+
+/// Opens the Post panel hung under the quiet line, or closes it if already open.
+pub fn toggle(s: &mut State, tx: &mut Tx) {
+    if open(s) {
+        close(s, tx);
+        return;
+    }
+    open_panel(s, tx);
+}
+
+pub fn open_panel(s: &mut State, tx: &mut Tx) {
+    if !s.post.is_managed() || s.split <= 0.0 {
+        return;
+    }
+    tx.color_motion(Spring::NONE);
+    let prev_cover = s.left_cover;
+    let had_drawer = s.drawer.open;
+    if s.drawer.open {
+        s.drawer.open = false;
+        s.drawer.hovered = None;
+    }
+    crate::look::close_panels(s);
+    s.cover_fallback = false;
+    if let Some(p) = panel(s) {
+        s.panels = vec![p];
+        crate::look::sync_field(s);
+        // If `"post-title"` had focus, hand keys back to `"editor"` (or keep them off the title)
+        // so panel arrow keys route through `editor::key`.
+        tx.focus("editor", false);
+    }
+    crate::toolbar::sync_cover(s);
+    state::begin_cover_slide(s, tx.scale(), had_drawer, prev_cover);
+}
+
+pub fn close(s: &mut State, tx: &mut Tx) {
+    crate::look::close_panels(s);
+    if s.split > 0.0 {
+        tx.focus("editor", false);
+    }
+}
+
+/// Anchor rectangle for hanging the Post panel under the quiet line.
+pub fn anchor_rect(s: &State) -> [f32; 4] {
+    if s.quiet_rect[2] > 0.0 {
+        s.quiet_rect
+    } else {
+        [s.pane[0] + 24.0, s.pane[1] + 56.0 + 44.0, 200.0, 24.0]
+    }
+}
+
+/// Live typing inside one of the Post panel's fields: updates front matter and the row value at once.
+pub fn typed(s: &mut State, tx: &mut Tx) {
+    if !open(s) {
+        return;
+    }
+    let Some(row_id) = s.panels.last().and_then(Panel::active_id).map(str::to_string) else { return };
+    let val = sanitize_single_line(&s.field.text);
+    if val != s.field.text {
+        s.field.text = val.clone();
+        let end = s.field.text.len();
+        s.field.set_caret(end);
+    }
+    apply_field(s, &row_id, &val, false, tx);
+}
+
+/// Leaving the Date field (another row, a click elsewhere, or the panel closing): the text typed
+/// there is read now, written only when it can be read, and left in the field otherwise.
+pub fn leave_date(s: &mut State) {
+    let Some(raw) = s.date_typed.take() else { return };
+    if s.post.front_matter_mut().is_some_and(|fm| fm.set_date(&raw)) {
+        state::details_changed_quiet(s);
+    }
+}
+
+/// Whether the Date field shows text that was left or submitted and cannot be read.
+pub fn date_unread(s: &State, value: &str) -> bool {
+    s.date_typed.is_none() && !value.trim().is_empty() && parse_date(value).is_none()
+}
+
+/// Handles choices, submissions, and dismissal in the Post panel.
+pub fn act(s: &mut State, taken: Taken, tx: &mut Tx) {
+    match taken {
+        Taken::Chose(id) if id == "draft" => {
+            let next = !s.post.details().is_some_and(|d| d.draft);
+            if let Some(fm) = s.post.front_matter_mut()
+                && fm.set_draft(next)
+            {
+                state::details_changed(s, tx);
+            }
+            refresh_panel(s, Some("draft"), false);
+        }
+        Taken::Chose(id) | Taken::Chip(id) if id == "cover" => {
+            choose_cover(s, tx);
+        }
+        Taken::Submitted(id, val) => {
+            apply_field(s, &id, &val, true, tx);
+        }
+        Taken::Closed | Taken::Passed => {
+            close(s, tx);
+        }
+        _ => {}
+    }
+}
+
+fn apply_field(s: &mut State, row_id: &str, raw: &str, normalize_display: bool, tx: &mut Tx) {
+    let changed = match row_id {
+        "title" => {
+            let clean = sanitize_single_line(raw);
+            if s.title_edit.text != clean {
+                s.title_edit = rune::TextEdit::new(clean.clone());
+                let end = s.title_edit.text.len();
+                s.title_edit.set_caret(end);
+            }
+            s.post.front_matter_mut().is_some_and(|fm| fm.set_title(&clean))
+        }
+        // Typing only holds the text; Return (or leaving the field) reads it.
+        "date" if !normalize_display => {
+            s.date_typed = Some(raw.to_string());
+            false
+        }
+        "date" => {
+            s.date_typed = None;
+            s.post.front_matter_mut().is_some_and(|fm| fm.set_date(raw))
+        }
+        "tags" => s.post.front_matter_mut().is_some_and(|fm| fm.set_tags_str(raw)),
+        "cover" => s.post.front_matter_mut().is_some_and(|fm| fm.set_cover(raw)),
+        _ => false,
+    };
+    if changed {
+        state::details_changed(s, tx);
+    }
+    // Keep the panel's Row::Field value synchronized with what was typed (or normalized on Return).
+    if let Some(p) = s.panels.first_mut().filter(|p| p.id == PANEL) {
+        for r in &mut p.rows {
+            if let Row::Field { id, value, .. } = r
+                && id == row_id
+            {
+                *value = if normalize_display {
+                    match row_id {
+                        "title" => s.post.details().map(|d| d.title.clone()).unwrap_or_default(),
+                        // What cannot be read stays as typed, drawn in the failed color.
+                        "date" if !raw.trim().is_empty() && parse_date(raw).is_none() => raw.to_string(),
+                        "date" => s.post.details().and_then(|d| d.date.as_deref()).map(panel_date).unwrap_or_default(),
+                        "tags" => s.post.details().map(|d| d.tags.join(", ")).unwrap_or_default(),
+                        "cover" => s.post.details().and_then(|d| d.cover.clone()).unwrap_or_default(),
+                        _ => raw.to_string(),
+                    }
+                } else {
+                    raw.to_string()
+                };
+            }
+        }
+    }
+    if normalize_display && let Some(p) = s.panels.first().filter(|p| p.id == PANEL) {
+        if let Some(Row::Field { value, .. }) = p.row() {
+            s.field = rune::TextEdit::new(value.clone());
+            let end = s.field.text.len();
+            s.field.set_caret(end);
+        }
+    }
+}
+
+fn refresh_panel(s: &mut State, focus: Option<&str>, sync_field: bool) {
+    let Some(mut fresh) = panel(s) else { return };
+    if let Some(id) = focus {
+        fresh.focus(id);
+    }
+    s.panels = vec![fresh];
+    if sync_field {
+        crate::look::sync_field(s);
+    }
+}
+
+/// Returns the formatted quiet line for `s`, or `None` if the post is `Raw`.
+pub fn quiet_text(s: &State) -> Option<String> {
+    let d = s.post.details()?;
+    Some(quiet_line(d, current_year()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::path::Path;
+
+    fn collect_md(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                collect_md(&p, out);
+            } else if p.extension().and_then(|s| s.to_str()) == Some("md") {
+                out.push(p);
+            }
+        }
+    }
+
+    /// Splits `text`, checks it joins back to the same bytes, and returns the body and whether the
+    /// front matter was read.
+    fn round_trip(text: &str) -> (String, bool) {
+        let (post, body) = split(text);
+        assert_eq!(post.join(&body), text, "round trip of {text:?}");
+        assert!(post.matches_full(&body, text));
+        let read = post.details().is_some() && matches!(&post, Post::Managed(fm) if fm.present);
+        (body, read)
+    }
+
+    #[test]
+    fn split_and_join_keep_every_byte_at_the_edges() {
+        // CRLF throughout: the body starts after the blank line, line endings kept.
+        let (body, read) = round_trip("---\r\ntitle: Fog\r\ndate: 2026-05-19\r\n---\r\n\r\nMist.\r\nCliffs.\r\n");
+        assert!(read);
+        assert_eq!(body, "Mist.\r\nCliffs.\r\n");
+        // No final newline.
+        let (body, read) = round_trip("---\ntitle: Fog\n---\n\nMist.");
+        assert!(read);
+        assert_eq!(body, "Mist.");
+        // Front matter only, with and without a newline after the closing line.
+        let (body, read) = round_trip("---\ntitle: Fog\n---\n");
+        assert!(read);
+        assert_eq!(body, "");
+        let (body, read) = round_trip("---\ntitle: Fog\n---");
+        assert!(read);
+        assert_eq!(body, "");
+        // An empty body after the blank line.
+        let (body, read) = round_trip("---\ntitle: Fog\n---\n\n");
+        assert!(read);
+        assert_eq!(body, "");
+        // `---` inside the body is the body's.
+        let (body, read) = round_trip("---\ntitle: Fog\n---\n\nAbove.\n\n---\n\nBelow.\n");
+        assert!(read);
+        assert_eq!(body, "Above.\n\n---\n\nBelow.\n");
+        // Typing into an empty body after front matter only adds the blank line once.
+        let (post, _) = split("---\ntitle: Fog\n---\n");
+        assert_eq!(post.join("Words."), "---\ntitle: Fog\n---\nWords.");
+    }
+
+    #[test]
+    fn a_post_that_starts_with_a_byte_order_mark_opens_raw() {
+        let text = "\u{FEFF}---\ntitle: Fog\n---\n\nMist.\n";
+        let (post, body) = split(text);
+        assert!(matches!(post, Post::Raw), "never guessed at");
+        assert_eq!(body, text, "the whole file, mark and all, is the writing");
+        assert_eq!(post.join(&body), text);
+    }
+
+    #[test]
+    fn every_sample_post_splits_and_joins_to_the_exact_same_bytes() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut files = Vec::new();
+        collect_md(&repo.join("testing/pages"), &mut files);
+        collect_md(&repo.join("sites/app-slice/pages"), &mut files);
+        assert!(files.len() >= 10, "expected sample posts, found {}", files.len());
+        for f in files {
+            let raw = std::fs::read_to_string(&f).unwrap();
+            let (post, body) = split(&raw);
+            assert!(post.is_managed(), "expected managed front matter in {}", f.display());
+            assert_eq!(post.join(&body), raw, "round-trip mismatch in {}", f.display());
+            assert!(post.matches_full(&body, &raw), "matches_full mismatch in {}", f.display());
+            assert!(!body.starts_with("---\n"), "front matter leaked into body of {}", f.display());
+        }
+    }
+
+    #[test]
+    fn reads_all_five_keys_and_preserves_unmanaged_lines_and_comments_byte_for_byte() {
+        let raw = "---\n# writer comment\ntitle: \"Three days on the coast path\"\ndate: 2026-06-12\ndraft: true\ntags: [coast, walking]\nhide: [comments, pager]\ncover: /images/estuary.jpg\ncustom:\n  nested: keep me\n---\n\nThe path leaves St Dogmaels.\n";
+        let (mut post, body) = split(raw);
+        assert_eq!(body, "The path leaves St Dogmaels.\n");
+        assert_eq!(post.line_offset(&body), 12);
+
+        let d = post.details().unwrap().clone();
+        assert_eq!(d.title, "Three days on the coast path");
+        assert_eq!(d.date.as_deref(), Some("2026-06-12"));
+        assert!(d.draft);
+        assert_eq!(d.tags, vec!["coast", "walking"]);
+        assert_eq!(d.cover.as_deref(), Some("/images/estuary.jpg"));
+
+        // Rewrite title: every other line stays byte-for-byte identical.
+        post.front_matter_mut().unwrap().set_title("Four days on the coast");
+        let joined = post.join(&body);
+        assert_eq!(
+            joined,
+            "---\n# writer comment\ntitle: \"Four days on the coast\"\ndate: 2026-06-12\ndraft: true\ntags: [coast, walking]\nhide: [comments, pager]\ncover: /images/estuary.jpg\ncustom:\n  nested: keep me\n---\n\nThe path leaves St Dogmaels.\n"
+        );
+
+        // Untick draft: removes only the `draft:` line.
+        post.front_matter_mut().unwrap().set_draft(false);
+        assert!(!post.join(&body).contains("draft:"));
+        assert!(post.join(&body).contains("# writer comment\n"));
+        assert!(post.join(&body).contains("hide: [comments, pager]\n"));
+        assert!(post.join(&body).contains("custom:\n  nested: keep me\n"));
+        assert_eq!(post.line_offset(&body), 11);
+
+        // Tick draft back on: adds `draft: true` at the end of front matter.
+        post.front_matter_mut().unwrap().set_draft(true);
+        assert!(post.join(&body).contains("custom:\n  nested: keep me\ndraft: true\n---"));
+        assert_eq!(post.line_offset(&body), 12);
+
+        // Rewrite date, tags, and cover each in place while leaving every other byte untouched.
+        post.front_matter_mut().unwrap().set_date("15 July 2026");
+        post.front_matter_mut().unwrap().set_tags_str("sea, cliff, wind");
+        post.front_matter_mut().unwrap().set_cover("/images/cliff.jpg");
+        assert_eq!(
+            post.join(&body),
+            "---\n# writer comment\ntitle: \"Four days on the coast\"\ndate: 2026-07-15\ntags: [sea, cliff, wind]\nhide: [comments, pager]\ncover: /images/cliff.jpg\ncustom:\n  nested: keep me\ndraft: true\n---\n\nThe path leaves St Dogmaels.\n"
+        );
+    }
+
+    #[test]
+    fn adds_front_matter_on_first_detail_change_for_a_post_with_none() {
+        let raw = "Plain writing.\n";
+        let (mut post, body) = split(raw);
+        assert!(post.is_managed());
+        assert_eq!(body, raw);
+        assert_eq!(post.line_offset(&body), 0);
+        assert_eq!(post.join(&body), raw);
+
+        post.front_matter_mut().unwrap().set_title("A new heading");
+        let joined = post.join(&body);
+        assert_eq!(joined, "---\ntitle: A new heading\n---\n\nPlain writing.\n");
+        assert_eq!(post.line_offset(&body), 4);
+    }
+
+    #[test]
+    fn refuses_unreadable_front_matter_and_multiline_managed_forms() {
+        let cases = [
+            // Unclosed front matter
+            "---\ntitle: Unclosed\nBody line\n",
+            // TOML front matter
+            "+++\ntitle = \"TOML\"\n+++\n\nBody\n",
+            // Syntax error (line with no colon)
+            "---\ntitle: Good\nnot a mapping line\n---\n\nBody\n",
+            // Unclosed double quote
+            "---\ntitle: \"No closing quote\n---\n\nBody\n",
+            // Multi-line block list (indented) for tags
+            "---\ntitle: Walk\ntags:\n  - coast\n  - walking\n---\n\nBody\n",
+            // Multi-line block list (unindented) for tags
+            "---\ntitle: Walk\ntags:\n- coast\n- walking\n---\n\nBody\n",
+            // Block scalar for title
+            "---\ntitle: >\n  Wrapped title\n---\n\nBody\n",
+            // Non-boolean draft
+            "---\ntitle: Walk\ndraft: maybe\n---\n\nBody\n",
+            // Scalar tags instead of flow list
+            "---\ntitle: Walk\ntags: walking\n---\n\nBody\n",
+            // Duplicate managed key
+            "---\ntitle: One\ntitle: Two\n---\n\nBody\n",
+        ];
+        for raw in cases {
+            let (post, body) = split(raw);
+            assert_eq!(post, Post::Raw, "should refuse: {raw:?}");
+            assert_eq!(body, raw, "raw post keeps full text in body");
+            assert_eq!(post.line_offset(&body), 0);
+        }
+    }
+
+    #[test]
+    fn parses_dates_keeps_unreadable_as_written_and_formats_quiet_line() {
+        assert_eq!(parse_date("2026-06-12").as_deref(), Some("2026-06-12"));
+        assert_eq!(parse_date("12 June 2026").as_deref(), Some("2026-06-12"));
+        assert_eq!(parse_date("June 12, 2026").as_deref(), Some("2026-06-12"));
+        assert_eq!(parse_date("2026-06-12T08:30:00Z").as_deref(), Some("2026-06-12"));
+        assert_eq!(parse_date("2026-02-30"), None);
+        assert_eq!(parse_date("early summer"), None);
+
+        assert_eq!(panel_date("2026-06-12"), "12 June 2026");
+        assert_eq!(panel_date("early summer"), "early summer");
+
+        let d = Details {
+            title: "Three days".into(),
+            date: Some("2026-06-12".into()),
+            draft: true,
+            tags: vec!["coast".into(), "walking".into()],
+            cover: Some("/images/estuary.jpg".into()),
+        };
+        assert_eq!(quiet_line(&d, 2026), "12 June · Draft · coast, walking · estuary.jpg");
+        assert_eq!(quiet_line(&d, 2027), "12 June 2026 · Draft · coast, walking · estuary.jpg");
+
+        let minimal = Details { date: Some("early summer".into()), ..Details::default() };
+        assert_eq!(quiet_line(&minimal, 2026), "early summer");
+        assert_eq!(quiet_line(&Details::default(), 2026), "");
+    }
+
+    #[test]
+    fn set_date_writes_only_a_date_it_can_read_and_keeps_a_same_day_line_with_its_time() {
+        assert_eq!(parse_date("6/12/2026").as_deref(), Some("2026-06-12"));
+        assert_eq!(parse_date("06/12/2026").as_deref(), Some("2026-06-12"));
+        assert_eq!(parse_date("13/12/2026"), None);
+        assert_eq!(parse_date("6/12/26"), None);
+        assert_eq!(parse_date("6/12"), None);
+
+        let text = "---\ntitle: Walk\ndate: 2026-06-12T08:30:00+01:00\n---\n\nBody.\n";
+        let (mut post, body) = split(text);
+        let fm = post.front_matter_mut().unwrap();
+        assert!(!fm.set_date("12 June 2026"), "the same day leaves the line as it is");
+        assert!(!fm.set_date("6/12/2026"));
+        assert!(!fm.set_date("early summer"), "a date that cannot be read is not written");
+        assert!(!fm.set_date("6/1"), "nor a partly typed one");
+        assert_eq!(post.join(&body), text);
+
+        assert!(post.front_matter_mut().unwrap().set_date("7/4/2026"));
+        assert!(post.join(&body).contains("date: 2026-07-04\n"));
+        assert!(post.front_matter_mut().unwrap().set_date(""));
+        assert!(!post.join(&body).contains("date:"));
+    }
+
+    #[test]
+    fn line_shift_translates_outgoing_and_incoming_and_drops_front_matter_lines() {
+        let shift = 5;
+        assert_eq!(to_file_line(shift, 2), 7);
+        assert_eq!(to_body_line(shift, 7), Some(2));
+        assert_eq!(to_body_line(shift, 4), None);
+
+        let cur = outgoing_to_file("rubric/cursor", json!({ "uri": "file:///a.md", "line": 3 }), shift);
+        assert_eq!(cur["line"], 8);
+        let ic = outgoing_to_file("textDocument/inlineCompletion", json!({ "position": { "line": 2, "character": 9 } }), shift);
+        assert_eq!(ic["position"]["line"], 7);
+
+        let diags = incoming_notification_from_file(
+            "textDocument/publishDiagnostics",
+            json!({
+                "uri": "file:///a.md",
+                "diagnostics": [
+                    { "range": { "start": { "line": 2, "character": 0 }, "end": { "line": 2, "character": 5 } }, "code": "new-part" },
+                    { "range": { "start": { "line": 7, "character": 0 }, "end": { "line": 7, "character": 5 } }, "code": "draft-ready" }
+                ]
+            }),
+            shift,
+        ).unwrap();
+        let list = diags["diagnostics"].as_array().unwrap();
+        assert_eq!(list.len(), 1, "front-matter diagnostic dropped");
+        assert_eq!(list[0]["range"]["start"]["line"], 2);
+
+        assert!(incoming_notification_from_file("rubric/drafted", json!({ "line": 3, "status": "ready" }), shift).is_none());
+        let drafted = incoming_notification_from_file("rubric/drafted", json!({ "line": 8, "status": "ready" }), shift).unwrap();
+        assert_eq!(drafted["line"], 3);
+
+        let comp = incoming_completion_from_file(
+            json!([
+                { "insertText": " bad", "range": { "start": { "line": 1, "character": 0 } } },
+                { "insertText": " quote", "range": { "start": { "line": 7, "character": 11 } }, "command": { "command": "rubric.pin", "arguments": [{ "line": 7, "text": "::: quote", "drop": 9 }] } }
+            ]),
+            shift,
+        );
+        let arr = comp.as_array().unwrap();
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0]["range"]["start"]["line"], 2);
+        assert_eq!(arr[0]["command"]["arguments"][0]["line"], 2);
+        assert_eq!(arr[0]["command"]["arguments"][0]["drop"], 4);
+
+        let resp = incoming_response_from_file(json!({ "name": "quote", "close": 10, "drop": 10 }), shift);
+        assert_eq!(resp["close"], 5);
+        assert_eq!(resp["drop"], 5);
+    }
+}

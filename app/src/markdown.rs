@@ -18,15 +18,55 @@ pub struct Theme {
     pub warn: Color,
 }
 
+/// How the writing editor draws Markdown: styled in place, or plain text with every line at the
+/// writing's size and weight and marks in ink.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum MarkdownMode {
+    #[default]
+    Styled,
+    Plain,
+}
+
+impl MarkdownMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MarkdownMode::Styled => "styled",
+            MarkdownMode::Plain => "plain",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<MarkdownMode> {
+        match s {
+            "styled" => Some(MarkdownMode::Styled),
+            "plain" => Some(MarkdownMode::Plain),
+            _ => None,
+        }
+    }
+}
+
 /// The editor's text size, in points; headings are larger (the Overview's H1 30, H2 22).
 pub const BODY: f32 = crate::fonts::BODY;
 const HEADINGS: [f32; 3] = [30.0, 22.0, 19.0];
 
-/// Styles for the whole text: ATX headings, `**bold**`, `*italic*`, the colons of `:::` lines,
-/// and fenced code, inside which nothing else is styled. A `::: new:` line's colons are dim
-/// until `drafts` (line, tone) says where its draft is. Runs over the whole text; no
-/// incremental pass.
+/// Styles for the whole text at 100% writing zoom (styled mode).
 pub fn spans(text: &str, theme: &Theme, drafts: &[(u32, Tone)]) -> Vec<Span> {
+    spans_at(text, theme, drafts, 1.0)
+}
+
+/// Styles for the whole text at writing zoom `scale`, respecting `mode` (`Plain` returns no spans
+/// so every line draws at the writing's size, weight, and ink).
+pub fn spans_with_mode(text: &str, theme: &Theme, drafts: &[(u32, Tone)], scale: f32, mode: MarkdownMode) -> Vec<Span> {
+    match mode {
+        MarkdownMode::Styled => spans_at(text, theme, drafts, scale),
+        MarkdownMode::Plain => Vec::new(),
+    }
+}
+
+/// Styles for the whole text at writing zoom `scale`: ATX headings, `**bold**`, `*italic*`, the
+/// colons of `:::` lines, and fenced code, inside which nothing else is styled. A `::: new:`
+/// line's colons are dim until `drafts` (line, tone) says where its draft is. Runs over the whole
+/// text; no incremental pass.
+pub fn spans_at(text: &str, theme: &Theme, drafts: &[(u32, Tone)], scale: f32) -> Vec<Span> {
     let mut out = Vec::new();
     let mut fence: Option<(u8, usize)> = None;
     let mut start = 0;
@@ -56,7 +96,7 @@ pub fn spans(text: &str, theme: &Theme, drafts: &[(u32, Tone)]) -> Vec<Span> {
                 Tone::Warn => theme.warn,
             }));
         } else if let Some(level) = heading_level(rest) {
-            let size = HEADINGS.get(level - 1).copied().unwrap_or(BODY);
+            let size = HEADINGS.get(level - 1).copied().unwrap_or(BODY) * scale;
             let marks = start + lead + level;
             out.push(Span::new(start + lead, marks).size(size).color(theme.dim));
             if marks < end {
@@ -215,6 +255,16 @@ mod tests {
         let b = text.find("b**").unwrap();
         assert_eq!(&text[b..b + 1], "b");
         assert!(at(&s, b, b + 1).weight.is_some());
+    }
+
+    #[test]
+    fn plain_mode_draws_no_heading_sizes_or_dimmed_marks_and_styled_does() {
+        let text = "# Heading\n## Sub\n**bold** *italic*\n::: quote\n:::";
+        let styled = spans_with_mode(text, &T, &[], 1.0, MarkdownMode::Styled);
+        assert!(styled.iter().any(|s| s.size.is_some_and(|sz| sz > BODY)), "styled draws heading sizes");
+        assert!(styled.iter().any(|s| s.color == Some(T.dim)), "styled dims marks");
+        let plain = spans_with_mode(text, &T, &[], 1.0, MarkdownMode::Plain);
+        assert!(plain.is_empty(), "plain draws no heading sizes or mark spans: {plain:?}");
     }
 
     #[test]
