@@ -633,7 +633,7 @@ Seen in the app, not from rows. Built by an Opus session on `shell-3`, in `app/`
 - The month is always six weeks tall, so it keeps its height from one month to the next.
 - A date typed another way shows how it reads at the field's right, as the design's "typed" card; the design's red field border is not built (the text is red), nor its `None` placeholder.
 - `Not a date` and its fix are a panel row of their own (`Row::Warn`), there only when the Date row's text was left or submitted and cannot be read, and gone while it is typed in.
-- Step 2 waits for David: where the band costs least is in the findings, "Sitting 11, steps 0b, 1 and 3".
+- Step 2 was decided on 2026-11-29 (the app's own strip, above) and is built: the findings, "Sitting 11, step 2".
 
 ## The fourth round, reviewed (2026-11-29), and sitting 12: the drafter
 

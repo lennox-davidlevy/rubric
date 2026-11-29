@@ -319,6 +319,8 @@ pub struct State {
     pub writing_zoom: u16,
     /// Writing zoom percent last synchronized against `"editor"`'s laid-out rect and draft boxes.
     pub writing_zoom_synced: u16,
+    /// Whether the web view's bounds were last set with the Draft strip showing.
+    pub band_synced: bool,
     /// Screen Y (in window points) to keep the writing caret anchored at across a writing-zoom change.
     pub writing_zoom_anchor: Option<f32>,
     /// Last laid-out top Y of `"writing-body"` (used to compute scroll offset when anchoring zoom).
@@ -493,7 +495,7 @@ impl State {
             bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_url: None, page_path: None, ghost: None, asked: None, height: 0.0,
             view: None, choice: None, drafts: Vec::new(), jev_errors: Vec::new(), flash: None, now_ms: draft::now_ms(),
             pending: HashMap::new(), looked: std::cell::Cell::new(None), looked_sent: None, looked_server_ms: 0.0, sent_at: HashMap::new(), ticker: None, look, title, pane: [0.0; 4],
-            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, setting: false, insert: None, drafter: None, drafter_tool: None, focus_field: false, focus_editor: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_models_loading: false, tool_models: HashMap::new(), tool_models_reqs: HashMap::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_close_settings: None, settings_open: false, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
+            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, setting: false, insert: None, drafter: None, drafter_tool: None, focus_field: false, focus_editor: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, band_synced: false, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_models_loading: false, tool_models: HashMap::new(), tool_models_reqs: HashMap::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_close_settings: None, settings_open: false, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
             view_btn_rect: [0.0; 4], toolbar_hover: None, tips: crate::tip::Tips::default(),
             current_site, site_gen: 0, sites: crate::sites::Sites::default(), cover_fallback: false, on_switch_site: None, site_failed: false, date_typed: None, date_picker: None, jev_key_source: None, jev_key_req: None,
         };
@@ -2221,7 +2223,7 @@ pub fn page_target_rect(s: &State) -> [f32; 4] {
 }
 
 /// Computes the web view's sheet rectangle and zoom scale inside `pane` (`[x, y, w, h]` in window
-/// points) for the current `page_zoom` and `page_width`.
+/// points) for the current `page_zoom` and `page_width`, under the Draft strip when it shows.
 ///
 /// - Desktop at `100%`, `125%`, `150%`: fills the pane width cleanly so text is crisp while writing.
 /// - Desktop at `Fit` and `50%`: renders a real `1200`-point desktop browser canvas scaled down
@@ -2230,6 +2232,8 @@ pub fn page_target_rect(s: &State) -> [f32; 4] {
 ///   centered on `--ground` whenever narrower than the pane.
 pub fn page_sheet(s: &State, pane: [f32; 4]) -> PageSheet {
     use crate::toolbar::{DESKTOP_WIDTH, PHONE_WIDTH, PageWidth, PageZoom};
+    // The Draft strip, when it shows, takes the pane's top; the page has what is under it.
+    let pane = crate::band::below(s, pane);
     let [px, py, pw, ph] = pane;
     if pw < 1.0 || ph < 1.0 {
         return PageSheet { rect: pane, zoom: 1.0, on_ground: false };
@@ -2263,6 +2267,17 @@ pub fn page_sheet(s: &State, pane: [f32; 4]) -> PageSheet {
             }
         }
     }
+}
+
+/// The Draft strip came or went (`shown`): the web view takes its place under it at once. A slide
+/// running then was aimed with the strip as it was, so it ends where it is and the view lands.
+pub fn band_changed(s: &mut State, shown: bool, scale: f32) -> Vec<crate::page::PageCmd> {
+    if s.band_synced == shown {
+        return Vec::new();
+    }
+    s.band_synced = shown;
+    s.view_slide.set(None);
+    apply_page_view(s, scale)
 }
 
 /// Applies the current `page_zoom` and `page_width` to the web view's bounds and zoom level.
@@ -2590,7 +2605,7 @@ pub fn page_presented(s: &State, rect: [f32; 4], scale: f32) -> Option<crate::pa
         (cx, cy, done)
     } else {
         let cx = pane_x;
-        let cy = px(rect[1]) as i32;
+        let cy = px(crate::band::below(s, rect)[1]) as i32;
         (cx, cy, cx == slide.target_x && cy == slide.target_y)
     };
     if settled {

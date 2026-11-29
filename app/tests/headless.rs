@@ -3260,13 +3260,14 @@ fn failed_save_or_unreadable_target_keeps_first_post_open() {
 fn in_page_only_view_the_page_gives_way_to_the_drawer_and_returns_on_close() {
     use rubric_app::page::PageCmd;
     let (mut rt, sent, dir, home, first, second) = site_runtime("page-only");
+    // The site's first post is a draft: the page sits under the Draft strip throughout.
 
     cmd_key(&mut rt, '3', false);
     settle_slide(&mut rt);
     assert_eq!(rt.state.split, 0.0);
     let resting = rect_of(&rt, "page");
     assert_eq!(resting[0], rubric_app::DIVIDER);
-    assert_eq!(rt.state.bounds.get(), Some((6, 40, 994, 660)));
+    assert_eq!(rt.state.bounds.get(), Some((6, 40 + BAND, 994, (660 - BAND) as u32)));
 
     // Open drawer in page-only view: drawer sits in its final place [0..300] from Frame 0, while
     // page slides smoothly right over 140 ms at its larger width (994) and resizes ONCE to 700 at rest.
@@ -3281,7 +3282,7 @@ fn in_page_only_view_the_page_gives_way_to_the_drawer_and_returns_on_close() {
     let open_cmds = settle_slide(&mut rt);
     assert!(open_cmds.len() >= 4, "multi-frame 140 ms open slide: {open_cmds:?}");
     let open_bounds: Vec<_> = open_cmds.iter().filter(|c| matches!(c, PageCmd::Bounds { .. })).collect();
-    assert_eq!(open_bounds, vec![&PageCmd::Bounds { x: 300, y: 40, w: 700, h: 660 }], "resized once at rest");
+    assert_eq!(open_bounds, vec![&PageCmd::Bounds { x: 300, y: 40 + BAND, w: 700, h: (660 - BAND) as u32 }], "resized once at rest");
 
     let req = sent.try_recv().expect("rubric/pages");
     tell(&mut rt, Incoming::Response { id: req["id"].as_i64().unwrap(), result: Ok(pages_reply(&home, &first, &second)) });
@@ -3289,13 +3290,13 @@ fn in_page_only_view_the_page_gives_way_to_the_drawer_and_returns_on_close() {
 
     let shifted = rect_of(&rt, "page");
     assert!((shifted[0] - 300.0).abs() < 0.5, "page left {} != 300", shifted[0]);
-    assert_eq!(rt.state.bounds.get(), Some((300, 40, 700, 660)));
+    assert_eq!(rt.state.bounds.get(), Some((300, 40 + BAND, 700, (660 - BAND) as u32)));
 
     // Esc closes drawer: page resizes ONCE to 994 at start, drawer stays underneath at [0..300]
     // while page slides smoothly back to x=6 over 140 ms with Move-only updates, then unmounts.
     rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
     rt.frame(1.0 / 60.0);
-    assert_eq!(rt.state.bounds.get(), Some((300, 40, 994, 660)), "grows once to 994 before sliding back");
+    assert_eq!(rt.state.bounds.get(), Some((300, 40 + BAND, 994, (660 - BAND) as u32)), "grows once to 994 before sliding back");
     assert!(rt.presented("drawer").is_some(), "drawer stays underneath while page slides back over it");
     let close_x = rt.presented("page").unwrap().0[0];
     assert!(close_x < 300.0 && close_x > 6.0, "page slides back over 140 ms, frame 1 x={close_x}");
@@ -3306,7 +3307,7 @@ fn in_page_only_view_the_page_gives_way_to_the_drawer_and_returns_on_close() {
     assert_eq!(rt.state.left_cover, 0.0);
     assert!(rt.presented("drawer").is_none(), "held drawer unmounted at rest");
     assert_eq!(rect_of(&rt, "page")[0], resting[0]);
-    assert_eq!(rt.state.bounds.get(), Some((6, 40, 994, 660)));
+    assert_eq!(rt.state.bounds.get(), Some((6, 40 + BAND, 994, (660 - BAND) as u32)));
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -7129,4 +7130,81 @@ fn a_steppers_button_at_its_end_stays_in_place_outlined_in_the_hairline_and_take
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.state.writing_zoom, 80, "no press taken");
     assert!(rubric_app::toolbar::view_open(&rt.state));
+}
+
+// Sitting 11, step 2: the Draft strip above the page.
+
+const DRAFTED: &str = "---\ntitle: Three days\ndate: 2026-06-12\ndraft: true\n---\n\nThe path.\n";
+const BAND: i32 = rubric_app::band::HEIGHT as i32;
+
+#[test]
+fn a_draft_has_the_strip_over_the_page_and_the_page_starts_under_it() {
+    let rt = runtime(DRAFTED, 0);
+    let page = rect_of(&rt, "page");
+    let band = rect_of(&rt, "page-band");
+    assert_eq!((band[0], band[1], band[2]), (page[0], page[1], page[2]), "across the pane's top");
+    assert_eq!(rt.state.bounds.get(), Some((503, 40 + BAND, 497, (660 - BAND) as u32)), "the page is shorter by the strip");
+
+    let mut rt = runtime(DATED, 0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.presented("page-band").is_none(), "no strip on a published post");
+    assert_eq!(rt.state.bounds.get(), Some((503, 40, 497, 660)));
+}
+
+#[test]
+fn the_draft_switch_moves_the_strip_and_the_page_in_the_frame_it_is_pressed() {
+    let (mut rt, _sent) = details_open(DATED);
+    let row = rubric_app::look::row_key(rubric_app::post::PANEL, "draft");
+    let press = |rt: &mut Runtime<State>| {
+        settle(rt);
+        let (x, y) = rt.find(&row).expect("the Draft row is drawn");
+        rt.pointer_down(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+    };
+    press(&mut rt);
+    assert!(rt.presented("page-band").is_some(), "the strip is there in the press's frame");
+    assert_eq!(rt.state.bounds.get(), Some((503, 40 + BAND, 497, (660 - BAND) as u32)));
+    press(&mut rt);
+    assert!(rt.presented("page-band").is_none(), "and gone in the next press's frame");
+    assert_eq!(rt.state.bounds.get(), Some((503, 40, 497, 660)));
+}
+
+#[test]
+fn in_page_only_view_and_on_the_ground_the_page_stays_under_the_strip() {
+    let mut rt = runtime(DRAFTED, 0);
+    cmd_key(&mut rt, '3', false);
+    settle_slide(&mut rt);
+    assert!(rt.state.view_slide.get().is_none(), "the slide comes to rest under the strip");
+    assert_eq!(rt.state.bounds.get(), Some((6, 40 + BAND, 994, (660 - BAND) as u32)));
+    assert_eq!(rect_of(&rt, "page-band")[2], 994.0, "the strip spans the pane");
+
+    // Phone width: the sheet on the ground, its frame starting under the strip; the strip keeps
+    // the pane's width and its own height.
+    rt.update(|s, tx| {
+        s.page_width = rubric_app::toolbar::PageWidth::Phone;
+        rubric_app::state::apply_page_view(s, tx.scale());
+    });
+    rt.frame(1.0 / 60.0);
+    let band = rect_of(&rt, "page-band");
+    let frame = rect_of(&rt, "page-frame");
+    assert_eq!((band[2], band[3]), (994.0, rubric_app::band::HEIGHT));
+    assert_eq!(frame[1], band[1] + band[3], "the sheet's frame starts under the strip");
+    assert_eq!(rt.state.bounds.get().unwrap().1, 40 + BAND);
+}
+
+#[test]
+fn the_draft_switch_during_a_slide_lands_the_page_under_the_strip() {
+    let mut rt = runtime(DATED, 0);
+    rt.key(KeyEvent { key: Key::Command('3'), mods: Mods { cmd: true, ..Mods::default() } });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.view_slide.get().is_some(), "the panes are sliding");
+    rt.update(|s, _| {
+        assert!(s.post.front_matter_mut().unwrap().set_draft(true));
+        rubric_app::state::details_changed_quiet(s);
+    });
+    settle_slide(&mut rt);
+    assert!(rt.state.view_slide.get().is_none(), "nothing left sliding");
+    assert_eq!(rt.state.bounds.get(), Some((6, 40 + BAND, 994, (660 - BAND) as u32)));
 }

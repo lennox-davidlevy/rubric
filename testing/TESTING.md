@@ -650,7 +650,7 @@ Start as for section O (release app, fresh `$TMP_CFG`, the stub), on a post with
 
 ## U. The shell, sitting 11: no colored rings, the key's buttons, the date's picker, a stepper's end (branch `shell-3`)
 
-Start as for section O (release app, fresh `$TMP_CFG`, the stub), on `sites/app-slice/pages/posts/first-post.md`. Check U1–U4 and U9 in Paper and in Ink (`Ctrl+T`). The Draft band on the page is not built yet.
+Start as for section O (release app, fresh `$TMP_CFG`, the stub), on `sites/app-slice/pages/posts/first-post.md`. Check U1–U4, U9 and U20–U25 in Paper and in Ink (`Ctrl+T`).
 
 | # | Do | Expect |
 |---|---|---|
@@ -673,6 +673,12 @@ Start as for section O (release app, fresh `$TMP_CFG`, the stub), on `sites/app-
 | U17 | Press `Use <today>` | Today's date is written; the warning goes. |
 | U18 | Type in Date again | The warning goes while you type. |
 | U19 | View; `Ctrl+-` until 80% | The writing stepper's `−` stays where it was, outlined in a gray line, dimmed. Pressing it does nothing and View stays open. Same for `+` at 200%, and the page's at 50% and 150%. |
+| U20 | Look at the page (`first-post.md` is a draft) | A strip reading `Draft` across the page's top, a hairline under it; the page starts under it. |
+| U21 | `Ctrl+Shift+I`, press `Draft` | The strip goes in the same instant and the page takes its height back. The page does not reload. |
+| U22 | Press `Draft` again | The strip is back at once. |
+| U23 | `Ctrl+3`, then `Ctrl+1` | The strip spans the page pane in page-only view and in both panes, and moves with the page while the panes slide. |
+| U24 | View: `Fit`, then Phone width, then `100%` | The strip keeps its height and its text's size at every zoom and width; the narrow page sits under it, its side lines starting under the strip. |
+| U25 | `Ctrl+O`, open `The long walk` | No strip. |
 
 **After section U:** as after section O.
 
@@ -904,4 +910,15 @@ S4 - jev key in settings is better. Save Key is too tall compared to rest when l
 
 General. Always err to white/black border outlines never glowing blue, for all menus, including the drawer where we see the pages. a selected page has that blue border. make rule, no glowing borders, err to white or black hairline.
 
+## U Notes
 
+U7 - i dont love the bold lettering that i see, anywhere tbh I want less bold everywhere, we can do the rest of the app on polish, but for the delete jev key, no bold and also `Parts stop being suggested` get rid of that. just have `confrim remove whatever` or whatever is standard. If you can articulate, and define what about this type of writing in UIs that i hate, over explanation, etc, somehow, get it to my global config so Less is more, less wordy, etc is unified. i dunno, i just hate it.
+
+
+For the date picker... the calendar is good. lets ensure that the selected date is erred to white or black box with opposite color, its colored right now, like the rest, i think also the tool choices ie claude or opencode have a blue checkmark same with save button. might be ok if its limited to only very important things? ok i digress.
+
+So for the date picker. We can't just have a particular format of date and also allow people to write the date. it will be too confusing.
+
+i tried 06/20/26 which didnt work. you know? So either we have a catch for all potential dates (i am unsure rust has an equivalent date package like node, but there was one that could guess all reasonable dates based on input), or we do something different.
+
+Pressing drraft makes the rendered page jump and and down like its trying to scroll up or down and then stop. removing it same thing. Dunno whats going on there. 
