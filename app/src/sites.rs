@@ -1612,7 +1612,7 @@ fn grid_body(s: &State, p: &Palette) -> El {
     let viewport = col().w_full().grow(1.0).min_h(0.0).fill(p.pane)
         .scroll(ScrollSpec { stick_bottom: false })
         .child(content);
-    rune_kit::scroll_bar(&kit, "sites-list", "sites-scroll", viewport).w_full().grow(1.0).min_h(0.0)
+    crate::scroll_bar(&kit, "sites-scroll", viewport).w_full().grow(1.0).min_h(0.0)
 }
 
 fn new_site_tile(s: &State, p: &Palette, w: f32, card_h: f32) -> El {

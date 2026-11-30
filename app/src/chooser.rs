@@ -541,7 +541,7 @@ pub fn view<S: Owner>(c: &Chooser, p: &Palette, filter: &TextEdit, h: f32, prefi
         }
     }
     let vp = col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).instant_changes().child(list);
-    models = models.child(rune_kit::scroll_bar(&kit, &format!("{prefix}-models"), &scroll_key(prefix), vp).w_full().grow(1.0).min_h(0.0));
+    models = models.child(crate::scroll_bar(&kit, &scroll_key(prefix), vp).w_full().grow(1.0).min_h(0.0));
 
     // The effort: the meter and its step's name, once the model's steps are known.
     let mut effort = row().key(format!("{prefix}-effort")).w_full().h(EFFORT - 1.0).px(8.0).gap(8.0).center_y();

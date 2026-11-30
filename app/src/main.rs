@@ -486,7 +486,7 @@ fn main() {
         };
         let window_scale = window.scale().unwrap_or(1.0);
         let page = Page::attach(id, window_scale, "about:blank", loaded, |e| eprintln!("page failed: {e}"), died, pressed, on_key, page_covered.clone(), outside, zoomed);
-        handle.update(move |s, _| state::page_attached(s, page));
+        handle.update(move |s, tx| state::page_attached(s, page, tx.scale()));
     })
     // Linux runs `on_close` when the window closes but not `on_quit`, so the server and the page go here.
     .on_close(|s, _| state::shut(s))

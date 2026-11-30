@@ -440,6 +440,9 @@ pub fn toggle_view(s: &mut State, tx: &mut Tx) {
         sync_cover(s);
     }
     crate::state::begin_cover_slide(s, tx.scale(), had_drawer, prev_cover);
+    if had_drawer {
+        crate::drawer::leave(s, tx);
+    }
 }
 
 /// Handles a choice, step, or dismissal from the View popover.

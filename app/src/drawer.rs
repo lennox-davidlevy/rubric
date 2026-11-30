@@ -86,6 +86,9 @@ pub struct Drawer {
     pub renaming_uri: Option<String>,
     /// Single-line editor for in-place Rename (always present so `on_edit` never panics).
     pub rename_edit: TextEdit,
+    /// Closed and still sliding out over the writing, until this time on the frame clock: it
+    /// stays drawn, whole and inert, so it leaves by moving and never fades.
+    pub leaving: Option<f64>,
 }
 
 impl Default for Drawer {
@@ -107,6 +110,7 @@ impl Default for Drawer {
             menu: None,
             renaming_uri: None,
             rename_edit: TextEdit::new(""),
+            leaving: None,
         }
     }
 }
@@ -187,6 +191,7 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     s.view_slide.set(None);
     crate::look::close_panels(s);
     s.drawer.open = true;
+    s.drawer.leaving = None;
     s.drawer.hovered = None;
     s.drawer.more_hover = None;
     s.drawer.new_hover = false;
@@ -237,6 +242,34 @@ pub fn close_no_focus(s: &mut State, tx: &mut Tx) {
     s.site_settings.open = false;
     crate::toolbar::sync_cover(s);
     state::begin_cover_slide(s, tx.scale(), true, prev_cover);
+    leave(s, tx);
+}
+
+/// The drawer just closed: unless the page holds it while sliding back over it, it slides out
+/// over the writing for `SLIDE_SECS`, drawn whole, then goes (`left`).
+pub(crate) fn leave(s: &mut State, tx: &mut Tx) {
+    let held = s.view_slide.get().is_some_and(|v| v.hold_drawer);
+    if held || s.split <= 0.0 {
+        s.drawer.leaving = None;
+        return;
+    }
+    s.drawer.leaving = Some(tx.clock() + f64::from(SLIDE_SECS));
+    tx.wake_after(std::time::Duration::from_secs_f32(SLIDE_SECS));
+}
+
+/// The drawer's slide out has ended by `clock`: it goes. Answers whether it went.
+pub fn left(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
+    match s.drawer.leaving {
+        Some(until) if clock >= until => {
+            s.drawer.leaving = None;
+            true
+        }
+        Some(until) => {
+            tx.wake_after(std::time::Duration::from_secs_f64(until - clock));
+            false
+        }
+        None => false,
+    }
 }
 
 /// Closes the drawer and returns keys to the writing when the writing pane is shown.
@@ -719,7 +752,8 @@ pub fn row_label(entry: &PageEntry) -> &str {
 /// mounted until the page finishes sliding back over it on close).
 pub fn view(s: &State) -> Vec<El> {
     let held = !s.drawer.open && s.view_slide.get().is_some_and(|v| v.hold_drawer);
-    if !s.drawer.open && !held {
+    let leaving = !s.drawer.open && !held && s.drawer.leaving.is_some();
+    if !s.drawer.open && !held && !leaving {
         return Vec::new();
     }
     let under_page = s.split <= 0.0 || held;
@@ -808,7 +842,7 @@ pub fn view(s: &State) -> Vec<El> {
     }
 
     let viewport = col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).instant_changes().child(list);
-    let scrolled = rune_kit::scroll_bar(&kit, "drawer-list", "drawer-scroll", viewport).w_full().grow(1.0).min_h(0.0);
+    let scrolled = crate::scroll_bar(&kit, "drawer-scroll", viewport).w_full().grow(1.0).min_h(0.0);
 
     // The foot: a hairline and the gear at the right, which opens Settings. Theme and Parts are
     // not drawn until those screens exist.
@@ -844,18 +878,30 @@ pub fn view(s: &State) -> Vec<El> {
 
     if under_page {
         drawer = drawer.transition(Transition::none()).instant_changes();
+    } else if leaving {
+        // It slides out by moving its whole width, drawn whole and taking nothing, and is gone
+        // at once when the slide ends: Rune fades whatever leaves, so it leaves already gone.
+        drawer = drawer
+            .animated_changes()
+            .transition(Transition::none())
+            .offset(-WIDTH, 0.0)
+            .offset_motion(Curve::tween(SLIDE_SECS, Easing::EASE_IN))
+            .inert();
     } else {
-        // It slides; what it holds lands at once.
+        // It slides in from the left; what it holds lands at once. Back from leaving, it slides
+        // back from where it got to.
         drawer = drawer
             .animated_changes()
             .transition(Transition::move_edge(Edge::Leading))
             .transition_motion(
                 Curve::tween(SLIDE_SECS, Easing::EASE_OUT),
                 Curve::tween(SLIDE_SECS, Easing::EASE_IN),
-            );
+            )
+            .offset(0.0, 0.0)
+            .offset_motion(Curve::tween(SLIDE_SECS, Easing::EASE_OUT));
     }
 
-    if held {
+    if held || leaving {
         vec![drawer]
     } else {
         let scrim = el().key("drawer-scrim")

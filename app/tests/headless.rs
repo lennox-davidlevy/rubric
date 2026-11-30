@@ -1875,17 +1875,15 @@ fn right_click_inside_a_selection_keeps_it_and_enables_copy() {
 }
 
 #[test]
-fn right_click_with_a_panel_open_on_another_line_closes_it_and_the_next_opens_the_pressed_lines_panel() {
+fn right_click_with_a_panel_open_on_another_line_closes_it_and_opens_the_pressed_lines_panel() {
     let text = "\nsecond line\nthird line\nfourth line";
     let (mut rt, _sent) = on_line(text, 0);
     press(&mut rt, Key::Tab);
     assert_eq!(rt.state.panels.len(), 1);
     assert_eq!(rt.state.panels[0].rows.iter().filter_map(|r| r.id()).collect::<Vec<_>>(), ["insert", "new", "cut", "copy", "paste"]);
-    let caret = rt.state.edit.focus;
-    right_click_line(&mut rt, 3);
-    assert!(rt.state.panels.is_empty(), "a press outside the menu closes it");
-    assert_eq!(rt.state.edit.focus, caret, "and does nothing else");
+    // One right-click: the open menu closes and line 3's opens in its place.
     let box_ = right_click_line(&mut rt, 3);
+    assert_eq!(rubric_app::position::line_char(&rt.state.edit.text, rt.state.edit.focus).0, 3);
     assert_eq!(rt.state.panels.len(), 1);
     assert_eq!(rt.state.panels[0].rows.iter().filter_map(|r| r.id()).collect::<Vec<_>>(), ["cut", "copy", "paste"]);
     settle(&mut rt);
@@ -8060,4 +8058,90 @@ fn a_click_in_the_page_closes_an_open_menu_first() {
     settle(&mut rt);
     assert!(rt.state.panels.is_empty());
     assert_eq!(rt.state.edit.range(), (text.find("After").unwrap(), text.find("After").unwrap()));
+}
+
+// Sitting 17.
+
+/// Settings asks `rubric/drafter`, the writer chooses before it answers, and the answer to
+/// `rubric/setDrafter` comes first: the older answer leaves the choice, the effort and the
+/// drafter's name as chosen, and only its models are kept.
+#[test]
+fn a_drafter_answer_asked_before_a_choice_leaves_the_choice_as_made() {
+    for (model, effort) in [("sonnet", Some("xhigh")), ("haiku", None)] {
+        let mut rt = runtime("text", 0);
+        rt.state.settings_drafter = rubric_app::settings::SavedDrafter { harness: "claude".into(), model: Some("opus".into()), effort: Some("medium".into()) };
+        let (client, sent) = rubric_app::lsp::Client::recording();
+        rubric_app::state::connected(&mut rt.state, client);
+        while sent.try_recv().is_ok() {}
+        rubric_app::state::open_settings(&mut rt.state);
+        let asked = std::iter::from_fn(|| sent.try_recv().ok()).find(|m| m["method"] == "rubric/drafter").expect("rubric/drafter");
+        rubric_app::state::apply_settings_drafter(&mut rt.state, "claude".into(), Some(model.into()), effort.map(String::from));
+        let set = std::iter::from_fn(|| sent.try_recv().ok()).find(|m| m["method"] == "rubric/setDrafter").expect("rubric/setDrafter");
+        let short = format!("{model}, {}", effort.unwrap_or("default"));
+        answer(&mut rt, &set, json!({ "short": short, "tool": "Claude Code" }));
+        // Asked about Opus before the choice: Opus's three steps, the server's old effort.
+        answer(&mut rt, &asked, json!({ "harness": "claude", "model": "opus", "effort": "medium", "short": "opus, medium", "models": ["opus", "sonnet", "haiku"], "efforts": ["low", "medium", "high"] }));
+        let d = &rt.state.settings_drafter;
+        assert_eq!((d.model.as_deref(), d.effort.as_deref()), (Some(model), effort), "the choice as made");
+        assert_eq!(rt.state.drafter.as_deref(), Some(short.as_str()), "the drafter's name from the choice");
+        assert_eq!(rt.state.tool_models.get("claude").map(|k| k.models.len()), Some(3), "its models kept");
+    }
+}
+
+/// The drawer closed over the writing slides out whole: drawn at full opacity on every frame it
+/// is drawn, further left each frame, and gone once the slide is over.
+#[test]
+fn the_drawer_leaves_by_sliding_out_whole_and_then_is_gone() {
+    let (mut rt, dir, _) = drawer_open("s17-leave");
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    let mut xs = Vec::new();
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+        if let Some((rect, opacity)) = rt.presented("drawer") {
+            assert_eq!(opacity, 1.0, "drawn whole while it slides");
+            xs.push(rect[0]);
+        }
+    }
+    assert!(!rt.state.drawer.open);
+    assert!(xs.len() >= 4, "drawn through the slide: {xs:?}");
+    assert!(xs.windows(2).all(|w| w[1] <= w[0]) && xs[xs.len() - 1] < xs[0], "slides left: {xs:?}");
+    assert!(rt.presented("drawer").is_none(), "gone once the slide is over");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// With the drawer open, a press in the page closes it and goes no further: the page neither
+/// takes the keys nor the press.
+#[test]
+fn a_press_in_the_page_closes_the_drawer_and_does_nothing_else() {
+    let (mut rt, dir, _) = drawer_open("s17-page-press");
+    assert!(rubric_app::state::covered(&rt.state), "the page's press is the drawer's");
+    let caret = rt.state.edit.focus;
+    rt.update(|s, tx| rubric_app::state::page_pressed_covered(s, tx));
+    settle(&mut rt);
+    assert!(!rt.state.drawer.open && !rt.state.page_has_keys);
+    assert_eq!(rt.state.edit.focus, caret);
+    assert!(!rubric_app::state::covered(&rt.state), "the next press is the page's");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A right-click on the menu's own line, or where there is no line, only closes the menu.
+#[test]
+fn a_right_click_on_the_menus_own_line_or_off_the_writing_only_closes_it() {
+    let text = "first\n\nsecond\n\nlast";
+    let (mut rt, sent) = on_line(text, 0);
+    right_click_line(&mut rt, 3);
+    assert_eq!(top(&rt).as_deref(), Some("insert-menu"));
+    while sent.try_recv().is_ok() {}
+    right_click_line(&mut rt, 3);
+    assert!(rt.state.panels.is_empty(), "closed: {:?}", top(&rt));
+    right_click_line(&mut rt, 1);
+    assert_eq!(top(&rt).as_deref(), Some("insert-menu"));
+    while sent.try_recv().is_ok() {}
+    let (x, y) = rt.find("toolbar-view").unwrap();
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.panels.is_empty());
+    assert!(sent.try_recv().is_err(), "nothing asked");
 }

@@ -65,6 +65,14 @@ pub const STATUS: f32 = 34.0;
 pub const BUTTON: f32 = 26.0;
 
 /// Rune's kit, colored from the app's theme, for what the kit draws (the panels' surface).
+/// A list's scroll bar: a thin thumb over its right edge while the pointer is over the list,
+/// shown and hidden at once, with no fade, widening or easing of its color.
+#[track_caller]
+pub fn scroll_bar(k: &Kit, key: &str, viewport: El) -> El {
+    use rune_kit::ScrollBar;
+    viewport.key(key).scroll_bar_styled(rune_kit::ScrollBarStyle::native(k.c.border_base, k.c.border_strong).inside())
+}
+
 pub fn kit(p: &Palette) -> Kit {
     let mut k = Kit::from_palette(PaletteSeed { bg: p.pop, fg: p.ink, accent: p.accent });
     k.c.surface_raised = p.pop;
@@ -339,10 +347,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             }
         }
     } else if !s.panels.is_empty() && !s.anchor_wait {
-        // A press outside a line's menus closes them, as Esc does, and goes no further.
-        layer.push(rune_kit::scrim_tx("panel-scrim", |s: &mut State, tx| {
-            state::pressed_outside(s, tx);
-        }).wheel_scrolls("writing").preserve_focus_on_press(true));
+        // A press outside a line's menus closes them, as Esc does, and goes no further; a
+        // right-click on another line of the writing opens that line's menu in its place.
+        layer.push(
+            el().key("panel-scrim").role("none").absolute(0.0, 0.0).w_full().h_full()
+                .on_press_tx(|s: &mut State, tx| {
+                    state::pressed_outside(s, tx);
+                })
+                .on_secondary_press(|s: &mut State, p, tx| state::secondary_outside(s, p.x, p.y, tx))
+                .wheel_scrolls("writing")
+                .preserve_focus_on_press(true),
+        );
         // The editor panels, in the layer above the window's, hang from the left edge of their
         // line's text and its bottom, taken when they open: a caret moving along the line (a
         // setting written) leaves them where they are; scrolling and a resize move them with it.
@@ -400,7 +415,8 @@ fn settings_scrim(s: &State) -> Option<El> {
 /// A window whose every change lands in the frame that makes it: nothing fades, scales or
 /// eases in or out. What slides (the drawer, the page) says so with `El::animated_changes`.
 pub fn at_once(root: El) -> El {
-    root.instant_changes()
+    // A hover is Rune's own paint, resolved in the frame that draws it, and lands and goes at once.
+    root.instant_changes().hover_motion_within(rune::Anim::INSTANT, rune::Anim::INSTANT)
 }
 
 /// One panel at `rect`; `back` names the panel it replaced, drawn as a first row that goes back.
@@ -448,7 +464,7 @@ pub(crate) fn panel_view(s: &State, p: &Panel, depth: usize, rect: [f32; 4], bac
     let inner = rect[3] - 2.0 * (panel::PAD + panel::BORDER);
     // A list's rows scroll with a scroll bar that shows; a menu's only when the pane cuts it.
     let scroll = if p.list {
-        rune_kit::scroll_bar(&kit, &format!("panel-{depth}-list"), "scroll", popover::fit_scroll(rows)).w_full().shrink().min_h(0.0)
+        scroll_bar(&kit, &format!("panel-{depth}-scroll"), popover::fit_scroll(rows)).w_full().shrink().min_h(0.0)
     } else {
         popover::fit_scroll(rows)
     };

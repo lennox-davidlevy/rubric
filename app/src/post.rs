@@ -1281,6 +1281,9 @@ pub fn open_panel(s: &mut State, tx: &mut Tx) {
     }
     crate::toolbar::sync_cover(s);
     state::begin_cover_slide(s, tx.scale(), had_drawer, prev_cover);
+    if had_drawer {
+        crate::drawer::leave(s, tx);
+    }
 }
 
 pub fn close(s: &mut State, tx: &mut Tx) {

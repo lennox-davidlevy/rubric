@@ -220,6 +220,9 @@ fn main() {
     // disk-change stat vs read cost.
     drawer_bench(&text, samples);
 
+    // Sitting 17: hover-to-drawn and key-to-drawn, a toolbar button, a menu row, a drawer row.
+    hover_bench(&text, samples);
+
     if args.iter().any(|a| a == "--server") {
         server(&text, samples);
     }
@@ -441,4 +444,221 @@ fn server(text: &str, samples: usize) {
     client.stop();
     let _ = std::process::Command::new("bun").arg(repo.join("src/cli.ts")).arg("stop").arg(&site).current_dir(&repo).output();
     let _ = std::fs::remove_dir_all(&site);
+}
+
+/// The frames from an input to its element drawn as it ends, the input's own frame counted as
+/// one: the last frame on which the element keyed `key` paints differently from the one before.
+fn frames_to_drawn(rec: &rune::motion_gate::Recording, key: &str, from: usize) -> usize {
+    let Some(t) = rec.tracks.iter().find(|t| t.path.ends_with(&format!("/{key}"))) else { return 0 };
+    let colors = |k: usize| t.paint_at(k).map(|p| p.colors.map(|c| [c.r, c.g, c.b, c.a]));
+    let mut last = 0;
+    for k in from..rec.frames {
+        if colors(k) != colors(k - 1) {
+            last = k - from + 1;
+        }
+    }
+    last
+}
+
+/// A site of 30 pages, the long post open with a `new:` line at its end, connected.
+fn hover_runtime(text: &str) -> (Runtime<State>, std::sync::mpsc::Receiver<serde_json::Value>, std::path::PathBuf, serde_json::Value) {
+    use serde_json::json;
+    let dir = std::env::temp_dir().join(format!("rubric-hover-bench-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("pages/posts")).unwrap();
+    let post = dir.join("pages/posts/one.md");
+    let body = format!("{text}\n::: new: a tide clock");
+    std::fs::write(&post, &body).unwrap();
+    let mut pages = vec![json!({ "uri": rubric_app::state::file_uri(&post), "kind": "post", "title": "The long walk", "date": "2026-11-27", "draft": false })];
+    for i in 0..29 {
+        pages.push(json!({ "uri": format!("file:///tmp/bench/post-{i:03}.md"), "kind": "post", "title": format!("Post {i}"), "date": "2025-06-01", "draft": false }));
+    }
+    let mut s = State::open(post, body.clone());
+    s.width = 1400.0;
+    s.height = 900.0;
+    s.edit.set_caret(s.edit.text.len());
+    let (client, sent) = rubric_app::lsp::Client::recording();
+    rubric_app::state::connected(&mut s, client);
+    let mut rt = Runtime::with_text(s, rubric_app::view, (1400.0, 900.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.frame(0.0);
+    while rt.frame(1.0 / 120.0) {}
+    while sent.try_recv().is_ok() {}
+    (rt, sent, dir, json!({ "site": "Bench Site", "pages": pages }))
+}
+
+fn hover_bench(text: &str, samples: usize) {
+    use rubric_app::lsp::Incoming;
+    use rune::motion_gate::Run;
+    use rune::{Key, KeyEvent, Mods};
+    let key = |k: Key| KeyEvent { key: k, mods: Mods::default() };
+    let cmd_o = KeyEvent { key: Key::Command('o'), mods: Mods { cmd: true, ctrl: true, ..Mods::default() } };
+    let settle = |rt: &mut Runtime<State>| { let mut n = 0; while n < 240 && rt.frame(1.0 / 120.0) { n += 1; } };
+    let report = |case: &str, cpu: Vec<f64>, frames: Vec<usize>| {
+        let (m, p, x) = stats(cpu);
+        let worst = frames.iter().max().copied().unwrap_or(0);
+        println!("METRIC case={case} metric=cpu_ms median={m:.4} p95={p:.4} max={x:.4} n={samples} frames_to_drawn_max={worst}");
+    };
+
+    // The toolbar's View button: the pointer onto it, and off.
+    let (mut rt, _sent, dir, _) = hover_runtime(text);
+    let (vx, vy) = rt.find("toolbar-view").unwrap();
+    let mut cpu = Vec::new();
+    for i in 0..samples {
+        let c0 = rune::thread_cpu_ms();
+        if i % 2 == 0 { rt.pointer_move(vx, vy) } else { rt.pointer_move(700.0, 450.0) }
+        rt.frame(1.0 / 120.0);
+        cpu.push(rune::thread_cpu_ms() - c0);
+        settle(&mut rt);
+    }
+    let mut r = Run::new(rt, 120.0);
+    r.step();
+    let mut frames = Vec::new();
+    for i in 0..6 {
+        let from = r.rec.frames;
+        r.act("hover", |rt| if i % 2 == 0 { rt.pointer_move(vx, vy) } else { rt.pointer_move(700.0, 450.0) });
+        r.play(0.5);
+        frames.push(frames_to_drawn(&r.rec, "toolbar-view", from));
+    }
+    report("hover_toolbar", cpu, frames);
+
+    // The pointer still on View while Esc closes its popover: the button as hovered, at once.
+    let mut frames = Vec::new();
+    for _ in 0..3 {
+        r.act("press View", |rt| { rt.pointer_move(vx, vy); rt.pointer_down(vx, vy); rt.pointer_up(vx, vy); });
+        r.play(0.5);
+        let from = r.rec.frames;
+        r.act("Esc", |rt| rt.key(key(Key::Escape)));
+        r.play(0.5);
+        frames.push(frames_to_drawn(&r.rec, "toolbar-view", from));
+    }
+    println!("METRIC case=hover_toolbar_after_close metric=frames frames_to_drawn_max={} n=3", frames.iter().max().copied().unwrap_or(0));
+
+    // The drawer's button by its key (Ctrl+O): the button filled, and not.
+    let (mut rt, sent, _, payload) = hover_runtime(text);
+    rt.key(cmd_o.clone());
+    rt.frame(1.0 / 120.0);
+    let id = std::iter::from_fn(|| sent.try_recv().ok()).find(|m| m["method"] == "rubric/pages").unwrap()["id"].as_i64().unwrap();
+    rt.update(|s, _| { rubric_app::state::incoming(s, Incoming::Response { id, result: Ok(payload.clone()) }); });
+    settle(&mut rt);
+    rt.key(key(Key::Escape));
+    settle(&mut rt);
+    let mut cpu = Vec::new();
+    for _ in 0..samples {
+        let c0 = rune::thread_cpu_ms();
+        rt.key(cmd_o.clone());
+        rt.frame(1.0 / 120.0);
+        cpu.push(rune::thread_cpu_ms() - c0);
+        settle(&mut rt);
+        while sent.try_recv().is_ok() {}
+    }
+    let mut r = Run::new(rt, 120.0);
+    r.step();
+    let mut frames = Vec::new();
+    for _ in 0..6 {
+        let from = r.rec.frames;
+        r.act("ctrl+o", |rt| rt.key(cmd_o.clone()));
+        r.play(0.5);
+        frames.push(frames_to_drawn(&r.rec, "toolbar-drawer", from));
+    }
+    report("key_toolbar", cpu, frames);
+
+    // A drawer row: the pointer onto one row, then another; Down from row to row.
+    let (mut rt, sent, _, payload) = hover_runtime(text);
+    rt.key(cmd_o.clone());
+    rt.frame(1.0 / 120.0);
+    let id = std::iter::from_fn(|| sent.try_recv().ok()).find(|m| m["method"] == "rubric/pages").unwrap()["id"].as_i64().unwrap();
+    rt.update(|s, _| { rubric_app::state::incoming(s, Incoming::Response { id, result: Ok(payload.clone()) }); });
+    settle(&mut rt);
+    let rows: Vec<(f32, f32)> = (2..6).map(|i| rt.find(&format!("drawer-row-{i}")).unwrap()).collect();
+    let mut cpu = Vec::new();
+    for i in 0..samples {
+        let (x, y) = rows[i % rows.len()];
+        let c0 = rune::thread_cpu_ms();
+        rt.pointer_move(x - 60.0, y);
+        rt.frame(1.0 / 120.0);
+        cpu.push(rune::thread_cpu_ms() - c0);
+        settle(&mut rt);
+    }
+    let mut key_cpu = Vec::new();
+    rt.pointer_move(1300.0, 20.0);
+    settle(&mut rt);
+    for i in 0..samples {
+        let c0 = rune::thread_cpu_ms();
+        rt.key(key(if (i / 3) % 2 == 0 { Key::Down } else { Key::Up }));
+        rt.frame(1.0 / 120.0);
+        key_cpu.push(rune::thread_cpu_ms() - c0);
+        settle(&mut rt);
+    }
+    let mut r = Run::new(rt, 120.0);
+    r.step();
+    let (mut frames, mut key_frames) = (Vec::new(), Vec::new());
+    for i in 0..4 {
+        let (x, y) = rows[i];
+        let from = r.rec.frames;
+        r.act("hover row", |rt| rt.pointer_move(x - 60.0, y));
+        r.play(0.5);
+        frames.push(frames_to_drawn(&r.rec, &format!("drawer-row-{}", i + 2), from));
+    }
+    r.act("away", |rt| rt.pointer_move(1300.0, 20.0));
+    r.play(0.5);
+    for _ in 0..4 {
+        let to = r.rt.state.drawer.selected + 1;
+        let from = r.rec.frames;
+        r.act("down", |rt| rt.key(key(Key::Down)));
+        r.play(0.5);
+        key_frames.push(frames_to_drawn(&r.rec, &format!("drawer-row-{to}"), from));
+    }
+    report("hover_drawer_row", cpu, frames);
+    report("key_drawer_row", key_cpu, key_frames);
+
+    // A menu's row: Tab on an empty line opens the insert menu; then the pointer and Down.
+    let (mut rt, _sent, _, _) = hover_runtime(text);
+    rt.update(|s, _| s.edit.set_caret(s.edit.text.find("\n\n").unwrap() + 1));
+    settle(&mut rt);
+    rt.update_if(|s, _| rubric_app::state::moved(s));
+    settle(&mut rt);
+    rt.key(key(Key::Tab));
+    settle(&mut rt);
+    let keys: Vec<String> = rt.elements().into_iter().filter_map(|e| e.key).filter(|k| k.starts_with("row-")).collect();
+    assert!(keys.len() >= 2, "the menu has rows: {keys:?}");
+    let at: Vec<(f32, f32)> = keys.iter().map(|k| rt.find(k).unwrap()).collect();
+    let mut cpu = Vec::new();
+    for i in 0..samples {
+        let (x, y) = at[i % 2];
+        let c0 = rune::thread_cpu_ms();
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 120.0);
+        cpu.push(rune::thread_cpu_ms() - c0);
+        settle(&mut rt);
+    }
+    let mut key_cpu = Vec::new();
+    for i in 0..samples {
+        let c0 = rune::thread_cpu_ms();
+        rt.key(key(if i % 2 == 0 { Key::Down } else { Key::Up }));
+        rt.frame(1.0 / 120.0);
+        key_cpu.push(rune::thread_cpu_ms() - c0);
+        settle(&mut rt);
+    }
+    let mut r = Run::new(rt, 120.0);
+    r.step();
+    let (mut frames, mut key_frames) = (Vec::new(), Vec::new());
+    for i in 0..4 {
+        let (x, y) = at[i % 2];
+        let from = r.rec.frames;
+        r.act("hover row", |rt| rt.pointer_move(x, y));
+        r.play(0.5);
+        frames.push(frames_to_drawn(&r.rec, &keys[i % 2], from));
+    }
+    for i in 0..4 {
+        let from = r.rec.frames;
+        r.act("key", |rt| rt.key(key(if i % 2 == 0 { Key::Down } else { Key::Up })));
+        r.play(0.5);
+        let on = r.rt.state.panels.last().map(|p| p.active).unwrap_or(0);
+        let k = keys.iter().find(|k| r.rt.find(k).is_some() && rubric_app::look::row_key(&r.rt.state.panels.last().unwrap().id, r.rt.state.panels.last().unwrap().rows[on].id().unwrap_or("")) == **k).cloned().unwrap_or_default();
+        key_frames.push(frames_to_drawn(&r.rec, &k, from));
+    }
+    report("hover_menu_row", cpu, frames);
+    report("key_menu_row", key_cpu, key_frames);
+    let _ = std::fs::remove_dir_all(dir);
 }

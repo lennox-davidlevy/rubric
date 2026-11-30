@@ -729,7 +729,12 @@ fn keep_tool_models(s: &mut State, tool: &str, v: &serde_json::Value, asked_mode
 
 /// Persists the chosen drafter to `app.json` and sends `rubric/setDrafter` to the server.
 pub fn apply_settings_drafter(s: &mut State, harness: String, model: Option<String>, effort: Option<String>) {
-    s.settings_drafter = crate::settings::SavedDrafter { harness: harness.clone(), model: model.clone(), effort: effort.clone() };
+    // A `rubric/drafter` asked before this choice describes the drafter before it: only its
+    // models are kept, for the tool it asked about.
+    if let Some((id, _)) = s.settings_drafter_req.take() {
+        s.tool_models_reqs.insert(id, s.settings_drafter.harness.clone());
+    }
+    s.settings_drafter =crate::settings::SavedDrafter { harness: harness.clone(), model: model.clone(), effort: effort.clone() };
     s.has_saved_drafter = true;
     if let Some(cfg) = &s.look.config {
         let _ = crate::settings::save_drafter(cfg, &s.settings_drafter);
@@ -1304,6 +1309,7 @@ pub fn schedule_save(s: &mut State, tx: &mut Tx) {
 /// Does nothing and schedules no wakes while neither is due.
 pub fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     let mut changed = crate::insert::poll(s, clock, tx);
+    changed |= crate::drawer::left(s, clock, tx);
     if s.save_arm {
         s.save_arm = false;
         s.save_due = Some(clock + AUTOSAVE_SECS);
@@ -2106,6 +2112,25 @@ pub fn secondary_press(s: &mut State, byte: usize, tx: &mut Tx) {
     }
 }
 
+/// A right-click at (`x`, `y`) in the window while a line's menu is open: the menu closes, and
+/// on another line of the writing in view that line's menu opens, as a right-click there does.
+/// On the menu's own line, or anywhere else, the menu only closes.
+pub fn secondary_outside(s: &mut State, x: f32, y: f32, tx: &mut Tx) {
+    let line = crate::position::line_char(&s.edit.text, s.edit.focus).0;
+    pressed_outside(s, tx);
+    let inside = |r: [f32; 4]| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3];
+    if !inside(s.pane) || !inside(s.editor_rect) {
+        return;
+    }
+    tx.text_offset_at("editor", x, y, move |s: &mut State, at, tx| {
+        if let Some(byte) = at
+            && crate::position::line_char(&s.edit.text, byte).0 != line
+        {
+            secondary_press(s, byte, tx);
+        }
+    });
+}
+
 /// Locks a panel's anchor from a `TextLine` box so it hangs from that line on its first frame.
 pub fn anchor_from_line(s: &mut State, line: Option<rune::TextLine>) {
     s.anchor_wait = false;
@@ -2830,15 +2855,8 @@ pub fn page_presented(s: &State, rect: [f32; 4], scale: f32) -> Option<crate::pa
 /// The web view exists: it takes the last bounds the pane had (or parks immediately off-window
 /// when the Sites screen is open or writing-only is active), applies any saved page zoom, and
 /// loads the page's address if the server gave it first.
-pub fn page_attached(s: &mut State, page: crate::page::Page) {
-    if s.sites.open || s.split >= 1.0 {
-        let off_x = s.width.max(1400.0).round() as i32 + 64;
-        let off_y = s.height.max(900.0).round() as i32 + 64;
-        let (w, h) = s.bounds.get().map_or((1, 1), |(_, _, w, h)| (w.max(1), h.max(1)));
-        let b = (off_x, off_y, w, h);
-        s.bounds.set(Some(b));
-        page.send(crate::page::PageCmd::Bounds { x: b.0, y: b.1, w: b.2, h: b.3 });
-    } else if let Some(b) = s.bounds.get() {
+pub fn page_attached(s: &mut State, page: crate::page::Page, scale: f32) {
+    if let Some(b) = attached_bounds(s, scale) {
         page.send(crate::page::PageCmd::Bounds { x: b.0, y: b.1, w: b.2, h: b.3 });
     }
     let (fw, fs) = s.page_frame_sent.get();
@@ -2855,10 +2873,23 @@ pub fn page_attached(s: &mut State, page: crate::page::Page) {
     s.page = Some(page);
 }
 
+/// Where a page just attached goes, in pixels: off the window while it is hidden (Sites, or the
+/// writing alone), as `park_page_now` puts it; else where the page was laid out.
+pub fn attached_bounds(s: &State, scale: f32) -> Option<(i32, i32, u32, u32)> {
+    if s.sites.open || s.split >= 1.0 {
+        let scale = if scale > 0.0 { scale } else { 1.0 };
+        let off_x = (s.width.max(1400.0) * scale).round() as i32 + 64;
+        let off_y = (s.height.max(900.0) * scale).round() as i32 + 64;
+        let (w, h) = s.bounds.get().map_or((1, 1), |(_, _, w, h)| (w.max(1), h.max(1)));
+        s.bounds.set(Some((off_x, off_y, w, h)));
+    }
+    s.bounds.get()
+}
+
 /// Something is open over the window that a press outside it closes: Settings, a menu or panel,
-/// the drawer's post menu, the site's form. The page swallows its press then (`page_pressed_tx`).
+/// the drawer, its post menu or the site's form. The page swallows its press then.
 pub fn covered(s: &State) -> bool {
-    s.settings_open || !s.panels.is_empty() || (s.drawer.open && s.site_settings.open) || s.sites.sheet.is_some()
+    s.settings_open || !s.panels.is_empty() || s.drawer.open || s.sites.sheet.is_some()
 }
 
 /// A press outside what is open: it closes, as its Esc closes it, and the press goes no further.
@@ -2870,7 +2901,7 @@ pub fn pressed_outside(s: &mut State, tx: &mut Tx) -> bool {
         close_settings(s);
         return true;
     }
-    if crate::drawer::menu_open(s) || (s.drawer.open && s.site_settings.open) {
+    if s.drawer.open {
         crate::drawer::close(s, tx);
         return true;
     }
@@ -2939,7 +2970,7 @@ pub fn page_pressed_covered(s: &mut State, tx: &mut Tx) {
     }
     // The press came from the page's thread, not Rune's input: the drawer's and the page's
     // slides play only when said so.
-    if s.view_slide.get().is_some() {
+    if s.view_slide.get().is_some() || s.drawer.leaving.is_some() {
         tx.animated();
     }
 }
@@ -3021,6 +3052,18 @@ mod tests {
 
     fn reload_key() -> rune::KeyEvent {
         rune::KeyEvent { key: rune::Key::Command('r'), mods: rune::Mods { cmd: true, shift: true, ..rune::Mods::default() } }
+    }
+
+    #[test]
+    fn a_page_attached_while_hidden_goes_off_the_window_in_pixels_at_any_scale() {
+        let mut s = State::open(PathBuf::from("/x/walk.md"), "# Walk\n".into());
+        s.width = 1600.0;
+        s.height = 1000.0;
+        s.split = 1.0;
+        for scale in [1.0, 2.0] {
+            let (x, y, _, _) = attached_bounds(&s, scale).unwrap();
+            assert!(x as f32 >= s.width * scale && y as f32 >= s.height * scale, "at {scale}: {x}, {y}");
+        }
     }
 
     #[test]
