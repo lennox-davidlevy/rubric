@@ -1,1 +1,1 @@
-::: theme paper
+::: theme schematic

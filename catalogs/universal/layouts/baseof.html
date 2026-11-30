@@ -77,6 +77,10 @@
 <meta name="rubric-source" content="{{ .Path }}">
 {{- end }}
 <meta name="rubric-relay" content="{{ site.Params.rubric.relay | default "http://127.0.0.1:1416" }}">
+{{- /* The app's sample post stays put: it never follows the cursor away. */}}
+{{- if .Params.rubric.sample }}
+<meta name="rubric-sample" content="true">
+{{- end }}
 {{- with resources.Get "js/rubric-live.js" | fingerprint }}
 <script src="{{ .RelPermalink }}"></script>
 {{- end }}

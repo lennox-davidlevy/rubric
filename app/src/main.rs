@@ -414,15 +414,16 @@ fn main() {
                 let s = &rt.state;
                 let focused: Vec<String> = rt.elements().into_iter().filter(|e| e.focused).map(|e| e.key.clone().unwrap_or_else(|| "?".into())).collect();
                 let panels: Vec<String> = s.panels.iter().map(|p| format!("{}@{}", p.id, p.active_id().unwrap_or("-"))).collect();
-                format!("focused {focused:?} ime_area {:?} panels {panels:?} field_live {} held {} edit.focused {} field.focused {}",
-                    rt.ime_area.map(|a| a.map(|v| v.round())), s.field_live, s.held.is_some(), s.edit.focused, s.field.focused)
+                format!("focused {focused:?} ime_area {:?} panels {panels:?} field_live {} held {} edit.focused {} field.focused {} picker {:?}",
+                    rt.ime_area.map(|a| a.map(|v| v.round())), s.field_live, s.held.is_some(), s.edit.focused, s.field.focused, s.site_theme.open.then_some(s.site_theme.at))
             });
         }
         if rt.state.edit.range() != rt.state.last_range {
             moves.update_if(|s, _| state::moved(s));
         }
         state::sync_page_colors(&rt.state);
-        // What the page's press does next: its own, or closing what is open over the window.
+        // What the page's press does next: its own, or closing what is open over the window (or
+        // nothing, with the theme picker open).
         covered_flag.store(state::covered(&rt.state), std::sync::atomic::Ordering::Relaxed);
     })
     .on_window(move |window| {
@@ -443,6 +444,7 @@ fn main() {
         let loaded = move |url: String| {
             if url != "about:blank" {
                 eprintln!("page loaded {url} {} ms", begun.elapsed().as_millis());
+                rubric_app::trace::say(|| format!("page   loaded {url}"));
                 load_handle.update_if(|s, _| {
                     state::page_loaded(s);
                     false

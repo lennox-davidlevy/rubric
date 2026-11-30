@@ -56,9 +56,9 @@ export interface ThemeList {
 // hugo.toml's, with the line's swapped pieces.
 export interface SiteThemeList extends ThemeList {
   current: ThemeChoice;
-  // Whether the site has a post; without one, the sample post's address.
+  // Whether the site has a post, and the sample post's address.
   post: boolean;
-  sample?: string;
+  sample: string;
 }
 
 // How likely each theme is, by name, for the words on the line: Jev, or the

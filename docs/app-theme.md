@@ -136,3 +136,23 @@ David's notes, which change the plan:
 4. Tests: `palette=` written and removed; the strip's word; a press in the sample moves nothing.
 
 Each sitting: stop when it runs, say how to see each change, write no rows or records. The typing measure's numbers must not rise.
+
+### Sitting 20, David's notes, and sitting 21 (2026-11-30)
+
+David ran sitting 20 natively. The shade, staying open, `Colors` and the narrow rows are kept. Two things were wrong:
+
+- **The sample never shows for a new site.** `rubric new` writes `pages/posts/first.md` (a title and a date, no body), so a new site has a post and "no post" is never true on the first day. What the writer sees is a title, a date and the footer. And the sample as built is thinner than what Neovim's pictures show, which are drawn from the catalog's `page/sample.md` (a lead, prose, a quote, a callout, headings).
+- **Going to page only with the picker open closes it.** It should stay, as the column.
+
+Decided here (David may overrule):
+
+| What | Decision | Why |
+|---|---|---|
+| The sample's text | The catalog's `page/sample.md`, the page the previews are drawn from, with its picture | One sample, the one the themes were judged on |
+| When the sample is there | Always available: `rubric/themes { site: true }` always draws it and gives its address. `post` stays in the answer | A writer with one short post also wants to see a quote and a callout in a theme |
+| What the picker shows | The sample when the open post's body is under 50 words, else the writer's page. A control flips between the two and the flip holds until the picker closes | The first day shows something worth judging; a year-old site shows itself |
+| The control | One icon at the right of the switch's row, before the `x`: Lucide `file-text`, tip `Sample`, shaded while the sample shows | An icon where it says it |
+| The strip | `Sample` while the sample shows; the post's own (`Draft` or none) otherwise | As built |
+| View changes while open | Page only keeps the picker as its column, both panes keeps it in the writing pane's place; writing only does nothing while it is open | The writer is choosing a look and needs the page |
+
+Sitting 21 is two small runs started by the planner: the server's (the sample's text and always giving it; full review) and the app's (the default, the control, the view changes).

@@ -250,11 +250,17 @@ pub fn panes(s: &State) -> Panes {
 /// Switches panes; `Both` always puts the divider at half and half, whatever the split was.
 /// Starts a smooth view-switch slide so writing and page move together without resizing the
 /// web view per frame. The View popover stays open, its chosen pane redrawn; any other menu
-/// closes.
+/// closes. The theme picker stays open: in the writing pane's place with both panes, the page's
+/// column in page only; writing only does nothing while it is open, the page being what is chosen.
 pub fn set_panes(s: &mut State, mode: Panes, tx: &mut Tx) {
-    // The theme picker is in the writing pane's place, with the page beside it.
-    if mode != Panes::Both {
-        crate::site_theme::leave(s, tx);
+    let picker = s.site_theme.open;
+    if picker {
+        if mode == Panes::Write {
+            refresh_view_panel(s);
+            return;
+        }
+        // The view chosen now is the one kept when the picker closes.
+        s.site_theme.split_before = None;
     }
     let old_split = s.split;
     let prev_cover = s.left_cover;
@@ -273,9 +279,10 @@ pub fn set_panes(s: &mut State, mode: Panes, tx: &mut Tx) {
         // With View open the keys stay in it; closing it gives them to the writing.
         Panes::Both | Panes::Write => {
             if !s.drawer.open && !keep_view {
-                tx.focus("editor", false);
+                tx.focus(writing_keys(s), false);
             }
         }
+        Panes::Page if picker && !keep_view => tx.focus(crate::site_theme::FIELD, false),
         Panes::Page => {}
     }
     refresh_view_panel(s);
@@ -285,6 +292,12 @@ pub fn set_panes(s: &mut State, mode: Panes, tx: &mut Tx) {
     } else if (s.left_cover - prev_cover).abs() > 0.5 {
         crate::state::begin_cover_slide(s, tx.scale(), false, prev_cover);
     }
+}
+
+/// What has the keys in the writing pane's place: the theme picker's field while it is open, else
+/// the writing.
+pub fn writing_keys(s: &State) -> &'static str {
+    if s.site_theme.open { crate::site_theme::FIELD } else { "editor" }
 }
 
 /// Whether the View popover is open.
@@ -414,10 +427,12 @@ pub fn view_rect(s: &State) -> [f32; 4] {
 }
 
 /// Keeps `s.left_cover` in sync with what is open at the left (at least 300 points while the
-/// drawer or the View popover is open).
+/// drawer or the View popover is open; the theme picker's column in page-only view).
 pub fn sync_cover(s: &mut State) {
     s.left_cover = if s.drawer.open {
         crate::drawer::WIDTH
+    } else if crate::site_theme::in_column(s) {
+        crate::site_theme::COLUMN
     } else if view_open(s) {
         let r = view_rect(s);
         LEFT_COVER.max(r[0] + r[2])
@@ -438,8 +453,8 @@ pub fn toggle_view(s: &mut State, tx: &mut Tx) {
     }
     if view_open(s) {
         crate::look::close_panels(s);
-        if s.split > 0.0 {
-            tx.focus("editor", false);
+        if s.split > 0.0 || s.site_theme.open {
+            tx.focus(writing_keys(s), false);
         }
     } else {
         crate::look::close_panels(s);
@@ -473,8 +488,8 @@ pub fn act(s: &mut State, taken: Taken, tx: &mut Tx) {
                 crate::look::close_panels(s);
                 crate::state::begin_cover_slide(s, tx.scale(), false, prev_cover);
                 open_in_browser(s, tx);
-                if s.split > 0.0 {
-                    tx.focus("editor", false);
+                if s.split > 0.0 || s.site_theme.open {
+                    tx.focus(writing_keys(s), false);
                 }
             }
             _ => {}
@@ -499,8 +514,8 @@ pub fn act(s: &mut State, taken: Taken, tx: &mut Tx) {
             let prev_cover = s.left_cover;
             crate::look::close_panels(s);
             crate::state::begin_cover_slide(s, tx.scale(), false, prev_cover);
-            if s.split > 0.0 {
-                tx.focus("editor", false);
+            if s.split > 0.0 || s.site_theme.open {
+                tx.focus(writing_keys(s), false);
             }
         }
         _ => {}

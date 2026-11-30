@@ -20,7 +20,15 @@ fn trace() -> Option<&'static Mutex<Trace>> {
         let path = std::env::var_os("RUBRIC_APP_TRACE").filter(|p| !p.is_empty())?;
         let file = std::fs::File::create(&path).map_err(|e| eprintln!("trace: {e}")).ok()?;
         eprintln!("trace: writing {}", std::path::Path::new(&path).display());
-        Some(Mutex::new(Trace { file, begun: Instant::now(), last: String::new() }))
+        let begun = Instant::now();
+        // The system's monotonic clock at `begun`, so a driver outside can put its own times on
+        // the same line (Python's `time.monotonic()`).
+        let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        // SAFETY: a plain libc call writing into a local.
+        unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+        let mut file = file;
+        let _ = writeln!(file, "{:10.1} clock monotonic_ms {:.3}", 0.0, ts.tv_sec as f64 * 1000.0 + ts.tv_nsec as f64 / 1e6);
+        Some(Mutex::new(Trace { file, begun, last: String::new() }))
     }).as_ref()
 }
 

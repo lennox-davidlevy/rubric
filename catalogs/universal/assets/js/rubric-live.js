@@ -22,6 +22,8 @@
   const meta = (name) => document.querySelector(`meta[name="${name}"]`)?.content;
   const source = meta("rubric-source");
   const relay = meta("rubric-relay");
+  // The app's sample post: restyled live, but never leaves for the cursor.
+  const stays = meta("rubric-sample") === "true";
   const warn = (why) => {
     console.warn(`rubric-live: ${why}`);
     try { window.ipc?.postMessage(`live: ${why}`); } catch {}
@@ -291,7 +293,7 @@
         clicked = undefined;
         // A redraw under way has the page's old markers; it follows when done.
         if (!running) follow(c.line, mine);
-      } else if (c.url && c.url !== location.pathname) location.assign(c.url);
+      } else if (c.url && c.url !== location.pathname && !stays) location.assign(c.url);
     };
   }
 })();

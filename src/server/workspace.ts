@@ -2027,19 +2027,18 @@ export class Workspace {
   }
 
   // The same list for an editor with no rubric.md open (the app): the
-  // site's theme as drawn, the order by `words`, and, while the site has no
-  // post, the sample post's address, drawn into content/ for the page.
+  // site's theme as drawn, the order by `words`, whether the site has a
+  // post, and the sample post's address, drawn into content/ for the page.
   async siteThemes(words?: string, rank?: ThemeRanker): Promise<SiteThemeList> {
     const text = this.#docs.get(this.#rubric)?.text ?? (await readFile(this.#rubric, "utf8").catch(() => ""));
     const line = scan(text, this.site.catalog).directives.find((d) => d.kind === "theme")?.theme?.choice;
     const own = typeof this.site.params.theme === "string" ? this.site.params.theme : "paper";
     const list = await this.#ordered(themeList(this.site), words?.trim() || undefined, rank);
     const post = await this.#hasPost();
-    // Taken away whenever there is a post, even one a crashed server left.
+    // Drawn on every request, so one a crashed server left is made current.
     await this.#sampleWrite;
-    if (!post) await (this.#sampleWrite = writeSample(this.site, this.#docs.keys()));
-    else removeSample(this.site, this.#docs.keys());
-    return { ...list, current: { ...line, name: line?.name ?? own }, post, ...(post ? {} : { sample: SAMPLE_URL }) };
+    await (this.#sampleWrite = writeSample(this.site, this.#docs.keys()));
+    return { ...list, current: { ...line, name: line?.name ?? own }, post, sample: SAMPLE_URL };
   }
 
   // Whether the site has a post: a page under pages/posts/, on disk or open.

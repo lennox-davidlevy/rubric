@@ -310,12 +310,22 @@ pub fn write_hugo_lines(site: &Path, name: Option<&str>, address: Option<&str>) 
     Ok(())
 }
 
-/// Writes the theme chosen in the picker into `<site>/rubric.md`: the theme line names `name` and
-/// swaps no piece (`with_theme_line`). Whole, by rename, and not at all when nothing changes. A
-/// site with no `rubric.md` gets one holding the line.
-pub fn write_theme_line(site: &Path, name: &str) -> io::Result<()> {
-    if name.is_empty() || name.contains(char::is_whitespace) {
+/// Writes the choice made in the picker into `<site>/rubric.md`: the theme line names `name`,
+/// followed by each swapped piece in `pieces` (`palette`, `pairing` or `scale`, as
+/// `palette=moss`), and nothing else (`with_theme_line`). Whole, by rename, and not at all when
+/// nothing changes. A site with no `rubric.md` gets one holding the line. A name or piece that
+/// is not one word of letters, digits, `-`, `_` or `.` is refused and nothing is written.
+pub fn write_theme_line(site: &Path, name: &str, pieces: &[(String, String)]) -> io::Result<()> {
+    let word = |w: &str| !w.is_empty() && w.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    if !word(name) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a theme's name"));
+    }
+    let mut words = name.to_string();
+    for (key, value) in pieces {
+        if !matches!(key.as_str(), "palette" | "pairing" | "scale") || !word(value) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a theme's piece"));
+        }
+        words.push_str(&format!(" {key}={value}"));
     }
     let path = site.join("rubric.md");
     let old = match std::fs::read_to_string(&path) {
@@ -323,14 +333,15 @@ pub fn write_theme_line(site: &Path, name: &str) -> io::Result<()> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e),
     };
-    let new = with_theme_line(&old, name);
+    let new = with_theme_line(&old, &words);
     if new != old {
         crate::markdown::save(&path, &new)?;
     }
     Ok(())
 }
 
-/// `text`, a site's `rubric.md`, with its theme line reading `::: theme <name>`: the line the
+/// `text`, a site's `rubric.md`, with its theme line reading `::: theme <name>` (`name` may carry
+/// its pieces, `lantern palette=moss`): the line the
 /// server takes as the theme line (the first, outside front matter and code fences, by the rules
 /// of `scan` in `src/core/scan.ts`) is replaced whole, its colons kept and any swapped piece or
 /// words dropped. With none, the line and a blank line go on top, under any front matter. Every
@@ -1858,17 +1869,28 @@ mod tests {
     fn the_theme_line_is_written_whole_and_a_missing_rubric_md_is_made() {
         let d = temp("theme-line");
         std::fs::write(d.join("rubric.md"), "::: theme paper palette=dracula\n\n::: banner\n:::\n").unwrap();
-        write_theme_line(&d, "lantern").unwrap();
+        write_theme_line(&d, "lantern", &[]).unwrap();
         assert_eq!(std::fs::read_to_string(d.join("rubric.md")).unwrap(), "::: theme lantern\n\n::: banner\n:::\n");
         // No temporary file is left beside it.
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
         std::fs::remove_file(d.join("rubric.md")).unwrap();
-        write_theme_line(&d, "ledger").unwrap();
+        write_theme_line(&d, "ledger", &[]).unwrap();
         assert_eq!(std::fs::read_to_string(d.join("rubric.md")).unwrap(), "::: theme ledger\n");
         // A name that would break the line is refused and nothing is written.
-        assert!(write_theme_line(&d, "two words").is_err());
-        assert!(write_theme_line(&d, "a\nb").is_err());
+        assert!(write_theme_line(&d, "two words", &[]).is_err());
+        assert!(write_theme_line(&d, "a\nb", &[]).is_err());
+        let piece = |k: &str, v: &str| vec![(k.to_string(), v.to_string())];
+        assert!(write_theme_line(&d, "ledger", &piece("palette", "a b")).is_err());
+        assert!(write_theme_line(&d, "ledger", &piece("palette", "")).is_err());
+        assert!(write_theme_line(&d, "ledger", &piece("look", "x")).is_err());
+        assert!(write_theme_line(&d, "ledger", &piece("palette", "x=y")).is_err());
         assert_eq!(std::fs::read_to_string(d.join("rubric.md")).unwrap(), "::: theme ledger\n");
+        // A palette is written after the name; the theme's own palette is no piece at all.
+        std::fs::write(d.join("rubric.md"), "# kept\n\n::: theme ledger pairing=mono\n\n::: banner\n:::\n").unwrap();
+        write_theme_line(&d, "ledger", &[("palette".into(), "moss".into()), ("pairing".into(), "mono".into())]).unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("rubric.md")).unwrap(), "# kept\n\n::: theme ledger palette=moss pairing=mono\n\n::: banner\n:::\n");
+        write_theme_line(&d, "ledger", &piece("pairing", "mono")).unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("rubric.md")).unwrap(), "# kept\n\n::: theme ledger pairing=mono\n\n::: banner\n:::\n");
         let _ = std::fs::remove_dir_all(&d);
     }
 

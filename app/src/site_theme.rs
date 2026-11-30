@@ -1,9 +1,13 @@
 //! The site's theme picker (`Ctrl+Shift+T`, or the palette in the drawer's foot): a list of the
-//! catalog's themes in the writing pane's place, with the page beside it as the preview. Walking
-//! the list restyles the page (`rubric/previewTheme`); Return or a press chooses, writing
-//! `rubric.md`'s theme line; Esc leaves the site as it was. Typing filters by name and sentence;
-//! words that match nothing order the whole list by fit (`rubric/themes` with `words`) after a
-//! pause. Not the app's own theme, which is `look.rs`.
+//! catalog's themes in the writing pane's place (in page-only view, a column the page gives up),
+//! with the page beside it as the preview. Walking the list restyles the page
+//! (`rubric/previewTheme`); Return or a press chooses, writing `rubric.md`'s theme line, and the
+//! picker stays; Esc or its close leaves, putting back a row only looked at. Typing filters by
+//! name and sentence; words that match nothing order the whole list by fit (`rubric/themes` with
+//! `words`) after a pause. `Colors` is the same list for the palettes: the theme's own first,
+//! choosing one writes `palette=`. The page shows the sample post while the picker is open when
+//! the open post's body is thin, else the post; the control beside the close flips between them.
+//! Not the app's own theme, which is `look.rs`.
 
 use rune::{Color, Cursor, El, Key, KeyEvent, ScrollSpec, Spring, TextEdit, Tx, col, el, icon, row, text, text_input};
 use serde_json::{Value, json};
@@ -15,6 +19,17 @@ use crate::{fonts, icons};
 
 /// A row's height, in points.
 pub const ROW: f32 = 30.0;
+
+/// Under this width the rows are the colors and the name, and the sentence shows under the row
+/// looked at only.
+pub const NARROW: f32 = 460.0;
+
+/// The column the page gives up in page-only view.
+pub const COLUMN: f32 = crate::toolbar::LEFT_COVER;
+
+/// A post's body under this many words is too thin to judge a theme by: the picker opens on the
+/// sample.
+pub const THIN: usize = 50;
 
 /// How long the field waits, without a key, before asking for the order by fit.
 pub const PAUSE: f64 = 0.3;
@@ -36,6 +51,25 @@ pub struct Theme {
     pub sentence: String,
     /// Paper, ink and accent.
     pub colors: [Color; 3],
+    /// Its own palette's name.
+    pub palette: String,
+}
+
+/// One palette of the catalog, as the `Colors` list draws it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Palette {
+    pub name: String,
+    pub shown: String,
+    /// Paper, tint, ink, muted and accent.
+    pub colors: [Color; 5],
+}
+
+/// The switch's two lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    #[default]
+    Theme,
+    Colors,
 }
 
 /// What the line under the field says, when it says anything.
@@ -50,6 +84,10 @@ pub enum Note {
 #[derive(Clone, Debug, Default)]
 pub struct Picker {
     pub open: bool,
+    /// Which list is shown.
+    pub mode: Mode,
+    /// Every palette, in the catalog's order.
+    pub palettes: Vec<Palette>,
     /// The filter or the words to order by.
     pub field: TextEdit,
     /// Every theme, in the catalog's order.
@@ -57,7 +95,8 @@ pub struct Picker {
     /// The site's theme as drawn, and its theme line's whole choice (swapped pieces with it).
     pub current: Option<String>,
     pub current_choice: Value,
-    /// The rows shown, as indices into `themes`, and the one looked at (an index into `rows`).
+    /// The rows shown, as indices into `themes` (or `palettes` in `Colors`), and the one looked at
+    /// (an index into `rows`).
     pub rows: Vec<usize>,
     pub at: Option<usize>,
     /// The list asked when the picker opened, until it is answered.
@@ -70,14 +109,29 @@ pub struct Picker {
     pub order_failed: Option<String>,
     /// When the order by fit is asked, once the pause is over.
     pub due: Option<f64>,
-    /// The last look sent with `rubric/previewTheme`: a theme's name, or `None` for the site's.
-    pub sent: Option<Option<String>>,
+    /// The last look sent with `rubric/previewTheme`: a theme choice, or `Null` for the site's.
+    pub sent: Option<Value>,
+    /// The sample post's address, from the list's answer; none when it gave none.
+    pub sample: Option<String>,
+    /// Whether the page shows the sample now (loaded by the picker, put back when it closes).
+    pub sample_shown: bool,
+    /// Open the picker once the site's server and page are ready: a site just made.
+    pub open_when_ready: bool,
+    /// Raised by each choice written. An answer asked before the last one carries a `current`
+    /// older than the file, and it is not taken.
+    pub writes: u64,
+    /// `writes` when the list and the order by fit were asked.
+    pub list_writes: u64,
+    pub order_writes: u64,
     /// Raised to scroll the row looked at into view in the next frame.
     pub reveal: u64,
     /// The list's height as laid out, for Page Up and Page Down.
     pub list_h: f32,
-    /// The split when the picker opened with a pane hidden; put back when it closes.
+    /// The split when the picker opened from writing only; put back when it closes, unless the
+    /// view was changed while it was open.
     pub split_before: Option<f32>,
+    /// The list's width as laid out, for its narrow form.
+    pub width: f32,
     /// Whether the title line had the keys when the picker opened.
     pub title_had_focus: bool,
 }
@@ -85,6 +139,11 @@ pub struct Picker {
 /// Whether `ev` is the key that opens and closes the picker.
 pub fn is_key(ev: &KeyEvent) -> bool {
     toolbar::shortcut(ev) == Some(Shortcut::SiteTheme)
+}
+
+/// A text's words, as white space separates them.
+pub fn words(text: &str) -> usize {
+    text.split_whitespace().count()
 }
 
 /// A theme's name as a row shows it: its first letter capitalized and hyphens as spaces.
@@ -113,6 +172,25 @@ pub fn parse_themes(v: &Value) -> Vec<Theme> {
                     shown: shown_name(&name),
                     sentence: t.get("description").and_then(Value::as_str).unwrap_or_default().to_string(),
                     colors: [color(&colors, "paper", none), color(&colors, "ink", none), color(&colors, "accent", none)],
+                    palette: t.get("palette").and_then(Value::as_str).unwrap_or_default().to_string(),
+                    name,
+                })
+            })
+            .collect()
+    })
+}
+
+/// The palettes of a `rubric/themes` answer, in its order.
+pub fn parse_palettes(v: &Value) -> Vec<Palette> {
+    let none = Color::TRANSPARENT;
+    v.get("palette").and_then(Value::as_array).map_or_else(Vec::new, |list| {
+        list.iter()
+            .filter_map(|p| {
+                let name = p.get("name")?.as_str()?.to_string();
+                let c = p.get("colors").cloned().unwrap_or(Value::Null);
+                Some(Palette {
+                    shown: shown_name(&name),
+                    colors: ["paper", "tint", "ink", "muted", "accent"].map(|k| color(&c, k, none)),
                     name,
                 })
             })
@@ -139,11 +217,44 @@ fn query(p: &Picker) -> String {
     p.field.text.trim().to_string()
 }
 
+/// The site's theme's own palette, if the list has it.
+fn own_palette(p: &Picker) -> Option<&str> {
+    let cur = p.current.as_deref()?;
+    p.themes.iter().find(|t| t.name == cur).map(|t| t.palette.as_str()).filter(|n| !n.is_empty())
+}
+
+/// The palette the site is drawn in: its theme line's swap, else its theme's own.
+pub fn current_palette(p: &Picker) -> Option<&str> {
+    p.current_choice.get("palette").and_then(Value::as_str).or_else(|| own_palette(p))
+}
+
+/// The `Colors` rows: the theme's own palette, then every other in the catalog's order. A filter
+/// keeps those whose name holds it, in the catalog's order.
+fn palette_rows(p: &Picker, q: &str) -> Vec<usize> {
+    if !q.is_empty() {
+        let q = q.to_lowercase();
+        return p.palettes.iter().enumerate()
+            .filter(|(_, c)| c.name.to_lowercase().contains(&q) || c.shown.to_lowercase().contains(&q))
+            .map(|(i, _)| i)
+            .collect();
+    }
+    let own = own_palette(p);
+    let first = p.palettes.iter().position(|c| Some(c.name.as_str()) == own);
+    first.into_iter().chain((0..p.palettes.len()).filter(|&i| Some(i) != first)).collect()
+}
+
+/// Whether the `Colors` list has its own palette on top, with a rule under it.
+pub fn own_on_top(p: &Picker) -> bool {
+    p.mode == Mode::Colors && query(p).is_empty() && own_palette(p).is_some_and(|o| p.palettes.iter().any(|c| c.name == o))
+}
+
 /// What the line under the field says.
 pub fn note(p: &Picker) -> Option<Note> {
     let q = query(p);
     if q.is_empty() {
         None
+    } else if p.mode == Mode::Colors {
+        p.rows.is_empty().then_some(Note::NoMatch)
     } else if p.order_failed.as_deref() == Some(q.as_str()) {
         Some(Note::NotOrdered)
     } else {
@@ -154,6 +265,9 @@ pub fn note(p: &Picker) -> Option<Note> {
 /// Whether the rows are the order by fit for what is typed.
 pub fn ordered(p: &Picker) -> bool {
     let q = query(p);
+    if p.mode == Mode::Colors {
+        return false;
+    }
     !q.is_empty() && p.order.as_ref().is_some_and(|(w, _)| *w == q)
 }
 
@@ -161,6 +275,9 @@ pub fn ordered(p: &Picker) -> bool {
 /// or every theme when it could not be. Words waiting for their order show nothing yet.
 fn rows_for(p: &Picker) -> Vec<usize> {
     let q = query(p);
+    if p.mode == Mode::Colors {
+        return palette_rows(p, &q);
+    }
     if q.is_empty() {
         return (0..p.themes.len()).collect();
     }
@@ -175,43 +292,115 @@ fn rows_for(p: &Picker) -> Vec<usize> {
     }
 }
 
-/// The row of the site's theme, if it is shown.
+/// The row of the site's theme (or palette, in `Colors`), if it is shown.
 fn current_row(p: &Picker) -> Option<usize> {
+    if p.mode == Mode::Colors {
+        let cur = current_palette(p)?;
+        return p.rows.iter().position(|&i| p.palettes[i].name == cur);
+    }
     let cur = p.current.as_deref()?;
     p.rows.iter().position(|&i| p.themes[i].name == cur)
 }
 
-/// The theme looked at, if any.
+/// The theme looked at, if any (none in `Colors`).
 pub fn looked_at(p: &Picker) -> Option<&Theme> {
+    if p.mode == Mode::Colors {
+        return None;
+    }
     p.at.and_then(|a| p.rows.get(a)).map(|&i| &p.themes[i])
+}
+
+/// The palette looked at in `Colors`, if any.
+pub fn palette_looked_at(p: &Picker) -> Option<&Palette> {
+    if p.mode != Mode::Colors {
+        return None;
+    }
+    p.at.and_then(|a| p.rows.get(a)).map(|&i| &p.palettes[i])
+}
+
+/// The key of the row looked at, if any.
+fn looked_key(p: &Picker) -> Option<String> {
+    match p.mode {
+        Mode::Theme => looked_at(p).map(|t| row_key(&t.name)),
+        Mode::Colors => palette_looked_at(p).map(|c| palette_key(&c.name)),
+    }
+}
+
+/// A palette row's key.
+pub fn palette_key(name: &str) -> String {
+    format!("site-theme-palette-{name}")
+}
+
+/// The site's choice as the server gives it, without an empty piece.
+fn site_choice(p: &Picker) -> Value {
+    let mut c = p.current_choice.clone();
+    if let Some(m) = c.as_object_mut() {
+        m.retain(|_, v| v.as_str().is_some_and(|s| !s.is_empty()));
+    }
+    c
+}
+
+/// The look the row looked at stands for, as a theme choice; `Null` when it is the site's own, or
+/// when nothing is looked at. A theme alone; in `Colors`, the site's theme and its other pieces
+/// with the palette looked at (none for the theme's own).
+fn wanted(p: &Picker) -> Value {
+    let want = match p.mode {
+        Mode::Theme => match looked_at(p) {
+            Some(t) if p.current.as_deref() != Some(t.name.as_str()) => json!({ "name": t.name }),
+            _ => return Value::Null,
+        },
+        Mode::Colors => match (palette_looked_at(p), p.current.as_deref()) {
+            (Some(c), Some(_)) => palette_choice(p, &c.name),
+            _ => return Value::Null,
+        },
+    };
+    if want == site_choice(p) { Value::Null } else { want }
+}
+
+/// The site's choice with its palette set to `palette`, left out when it is the theme's own.
+fn palette_choice(p: &Picker, palette: &str) -> Value {
+    let mut c = site_choice(p);
+    if !c.is_object() {
+        c = json!({});
+    }
+    if let Some(cur) = &p.current {
+        c["name"] = json!(cur);
+    }
+    let m = c.as_object_mut().expect("an object");
+    if own_palette(p) == Some(palette) {
+        m.remove("palette");
+    } else {
+        m.insert("palette".into(), json!(palette));
+    }
+    c
 }
 
 /// The rows again for what is typed. With nothing typed the site's theme is looked at; with a
 /// filter or an order, the first row. The page follows.
 fn refresh(s: &mut State, keep: bool) {
     let p = &mut s.site_theme;
-    let before = looked_at(p).map(|t| t.name.clone());
+    let before = looked_key(p);
     p.rows = rows_for(p);
-    let kept = keep.then(|| before.and_then(|n| p.rows.iter().position(|&i| p.themes[i].name == n))).flatten();
+    let kept = keep.then(|| before.and_then(|k| p.rows.iter().position(|&i| match p.mode {
+        Mode::Theme => row_key(&p.themes[i].name) == k,
+        Mode::Colors => palette_key(&p.palettes[i].name) == k,
+    }))).flatten();
     p.at = kept.or_else(|| if query(p).is_empty() { current_row(p).or((!p.rows.is_empty()).then_some(0)) } else { (!p.rows.is_empty()).then_some(0) });
     p.reveal += 1;
     preview(s);
 }
 
-/// The page in the theme looked at: its name, or the site's own choice (pieces and all) on the
+/// The page in the look of the row looked at, or the site's own choice (pieces and all) on the
 /// site's row and when nothing is looked at. Sent only when it changes.
 fn preview(s: &mut State) {
     let p = &s.site_theme;
-    let name = looked_at(p).map(|t| t.name.clone()).filter(|n| p.current.as_deref() != Some(n.as_str()));
+    let want = wanted(p);
     // Nothing was sent yet and the site's own look is wanted: the page already has it.
-    if p.sent.is_none() && name.is_none() || p.sent.as_ref() == Some(&name) {
+    if p.sent.is_none() && want.is_null() || p.sent.as_ref() == Some(&want) {
         return;
     }
-    let params = match &name {
-        Some(n) => json!({ "theme": { "name": n } }),
-        None => json!({}),
-    };
-    s.site_theme.sent = Some(name);
+    let params = if want.is_null() { json!({}) } else { json!({ "theme": want }) };
+    s.site_theme.sent = Some(want);
     state::notify(s, "rubric/previewTheme", params);
 }
 
@@ -227,12 +416,16 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     s.date_picker = None;
     s.site_settings.open = false;
     let title_had_focus = s.title_edit.focused;
-    if s.split <= 0.0 || s.split >= 1.0 {
+    // From writing only, the page comes back beside it; from page only, the page gives up a
+    // column at the left.
+    if s.split >= 1.0 {
         s.site_theme.split_before = Some(s.split);
         toolbar::set_panes(s, toolbar::Panes::Both, tx);
     }
     let p = &mut s.site_theme;
     p.open = true;
+    p.open_when_ready = false;
+    p.mode = Mode::Theme;
     p.title_had_focus = title_had_focus;
     p.field = TextEdit::new("");
     p.order = None;
@@ -240,36 +433,46 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     p.order_failed = None;
     p.due = None;
     p.sent = None;
+    p.sample_shown = false;
+    if s.split <= 0.0 {
+        let prev_cover = s.left_cover;
+        toolbar::sync_cover(s);
+        state::begin_cover_slide(s, tx.scale(), false, prev_cover);
+    }
     refresh(s, false);
     s.site_theme.list_req = state::request(s, "rubric/themes", json!({ "site": true }));
+    s.site_theme.list_writes = s.site_theme.writes;
     tx.focus(FIELD, false);
 }
 
-/// Closes the picker: the page goes back to the site's theme (written first, when `chosen` is
-/// another theme), and the writing has the keys again where it had them.
-fn close(s: &mut State, chosen: Option<String>, tx: &mut Tx) {
+/// Whether the picker takes a column at the left over the page (page-only view).
+pub fn in_column(s: &State) -> bool {
+    s.site_theme.open && s.split <= 0.0
+}
+
+/// Closes the picker: the page goes back to the site's theme, its last choice (a row only looked
+/// at is put back), the sample's place to the page it showed, and the writing has the keys again
+/// where it had them. Esc, the key again, the close, or anything that takes the window elsewhere.
+pub fn leave(s: &mut State, tx: &mut Tx) {
     if !s.site_theme.open {
         return;
     }
     tx.color_motion(Spring::NONE);
-    if let Some(name) = chosen.filter(|n| s.site_theme.current.as_deref() != Some(n.as_str()))
-        && let Some(site) = s.current_site.clone()
-    {
-        match crate::settings::write_theme_line(&site, &name) {
-            Ok(()) => s.site_theme.current = Some(name),
-            Err(e) => crate::draft::flash(s, "Theme not saved", crate::draft::Tone::Warn, format!("rubric.md: {}", e.kind())),
-        }
-    }
-    // After the write: the server reads rubric.md as it draws the site again, so no frame shows
-    // the old theme between the one looked at and the one chosen.
+    // The server reads rubric.md as it draws the site again, so a choice just written is drawn.
     state::notify(s, "rubric/previewTheme", json!({}));
+    show_post(s);
+    let prev_cover = s.left_cover;
     let p = &mut s.site_theme;
     p.open = false;
     p.sent = None;
     p.list_req = None;
     p.order_req = None;
     p.due = None;
-    if let Some(split) = p.split_before.take() {
+    if prev_cover > 0.0 && s.split <= 0.0 {
+        toolbar::sync_cover(s);
+        state::begin_cover_slide(s, tx.scale(), false, prev_cover);
+    }
+    if let Some(split) = s.site_theme.split_before.take() {
         toolbar::set_panes(s, if split <= 0.0 { toolbar::Panes::Page } else { toolbar::Panes::Write }, tx);
     }
     if s.split > 0.0 {
@@ -277,15 +480,71 @@ fn close(s: &mut State, chosen: Option<String>, tx: &mut Tx) {
     }
 }
 
-/// Esc, the key again, or anything that takes the window elsewhere: the site as it was.
-pub fn leave(s: &mut State, tx: &mut Tx) {
-    close(s, None, tx);
+/// Return or a press: the row looked at is the site's. The theme line is written (a theme alone,
+/// or the site's theme with the palette), the check moves, the page stays in that look and the
+/// picker stays open. The site's own choice writes nothing. A write that fails says so and
+/// leaves the site as it was.
+pub fn choose(s: &mut State, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    let p = &s.site_theme;
+    // Until the list answers, the site's choice is the last opening's, maybe changed since.
+    if p.list_req.is_some() {
+        return;
+    }
+    let choice = match p.mode {
+        Mode::Theme => match looked_at(p) {
+            Some(t) if p.current.as_deref() != Some(t.name.as_str()) => json!({ "name": t.name }),
+            _ => return,
+        },
+        Mode::Colors => match palette_looked_at(p) {
+            Some(c) if p.current.is_some() && palette_choice(p, &c.name) != site_choice(p) => palette_choice(p, &c.name),
+            _ => return,
+        },
+    };
+    let Some(site) = s.current_site.clone() else { return };
+    let piece = |k: &str| choice.get(k).and_then(Value::as_str).map(str::to_string);
+    let name = piece("name").unwrap_or_default();
+    let pieces: Vec<(String, String)> = ["palette", "pairing", "scale"].iter().filter_map(|&k| piece(k).map(|v| (k.to_string(), v))).collect();
+    if let Err(e) = crate::settings::write_theme_line(&site, &name, &pieces) {
+        crate::draft::flash(s, "Theme not saved", crate::draft::Tone::Warn, format!("rubric.md: {}", e.kind()));
+        return;
+    }
+    let p = &mut s.site_theme;
+    p.current = Some(name);
+    p.current_choice = choice.clone();
+    p.writes += 1;
+    // The page shows the choice: it was looked at, or, chosen with a press before any look, the
+    // server draws it from the line just written.
+    if p.sent.as_ref() != Some(&choice) {
+        state::notify(s, "rubric/previewTheme", json!({}));
+    }
+    s.site_theme.sent = Some(Value::Null);
+    // The Colors list starts from the new theme's own palette.
+    if s.site_theme.mode == Mode::Theme {
+        let keep = s.site_theme.at;
+        s.site_theme.rows = rows_for(&s.site_theme);
+        s.site_theme.at = keep;
+    }
 }
 
-/// Return or a press: the theme looked at is the site's.
-pub fn choose(s: &mut State, tx: &mut Tx) {
-    let Some(name) = looked_at(&s.site_theme).map(|t| t.name.clone()) else { return };
-    close(s, Some(name), tx);
+/// The switch: `Theme` or `Colors`. The field empties and the site's own row is looked at.
+pub fn set_mode(s: &mut State, mode: Mode, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    let p = &mut s.site_theme;
+    if !p.open || p.mode == mode {
+        return;
+    }
+    p.mode = mode;
+    // The rows index the other list until they are drawn again.
+    p.rows.clear();
+    p.at = None;
+    p.field = TextEdit::new("");
+    p.order = None;
+    p.order_req = None;
+    p.order_failed = None;
+    p.due = None;
+    refresh(s, false);
+    tx.focus(FIELD, false);
 }
 
 /// Opens or closes the picker.
@@ -293,7 +552,8 @@ pub fn toggle(s: &mut State, tx: &mut Tx) {
     if s.site_theme.open { leave(s, tx) } else { open(s, tx) }
 }
 
-/// Moves the look to row `at`, scrolled into view, and restyles the page.
+/// Moves the look to row `at`, scrolled into view, and restyles the page. The row's shade is
+/// drawn in the key's frame: no fade (sitting 20's find-out).
 fn walk_to(s: &mut State, at: usize, tx: &mut Tx) {
     let p = &mut s.site_theme;
     if p.rows.is_empty() {
@@ -301,7 +561,10 @@ fn walk_to(s: &mut State, at: usize, tx: &mut Tx) {
     }
     let at = at.min(p.rows.len() - 1);
     p.at = Some(at);
-    tx.scroll_into_view_in(LIST, row_key(&p.themes[p.rows[at]].name));
+    tx.color_motion(Spring::NONE);
+    if let Some(k) = looked_key(p) {
+        tx.scroll_into_view_in(LIST, k);
+    }
     preview(s);
 }
 
@@ -311,6 +574,7 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if !s.site_theme.open {
         return false;
     }
+    crate::trace::say(|| format!("key    picker {:?} {:?}", ev.key, ev.mods));
     if let Some(sc) = toolbar::shortcut(ev) {
         return match sc {
             Shortcut::SiteTheme => {
@@ -318,9 +582,12 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 true
             }
             // Nothing of the writing while it is hidden, and the app's own themes hang from it.
-            Shortcut::Themes | Shortcut::PostDetails | Shortcut::WritingZoomIn | Shortcut::WritingZoomOut | Shortcut::WritingZoomReset | Shortcut::BothPanes => true,
+            Shortcut::Themes | Shortcut::PostDetails | Shortcut::WritingZoomIn | Shortcut::WritingZoomOut | Shortcut::WritingZoomReset => true,
+            // The views keep the picker (`toolbar::set_panes`): page only as its column, both
+            // panes in the writing's place; writing only does nothing while it is open.
+            Shortcut::BothPanes | Shortcut::WritingOnly | Shortcut::PageOnly => toolbar::key(s, ev, tx),
             Shortcut::PageZoomIn | Shortcut::PageZoomOut | Shortcut::PageZoomReset | Shortcut::TogglePageWidth | Shortcut::OpenInBrowser | Shortcut::Save | Shortcut::Settings => toolbar::key(s, ev, tx),
-            Shortcut::CloseWindow | Shortcut::Drawer | Shortcut::NewPost | Shortcut::Sites | Shortcut::WritingOnly | Shortcut::PageOnly | Shortcut::ReloadPage => {
+            Shortcut::CloseWindow | Shortcut::Drawer | Shortcut::NewPost | Shortcut::Sites | Shortcut::ReloadPage => {
                 leave(s, tx);
                 toolbar::key(s, ev, tx);
                 true
@@ -337,13 +604,15 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     match ev.key {
         Key::Escape => leave(s, tx),
         Key::Enter => choose(s, tx),
+        // Tab goes between the switch's two lists.
+        Key::Tab => set_mode(s, if s.site_theme.mode == Mode::Theme { Mode::Colors } else { Mode::Theme }, tx),
         Key::Up if len > 0 => walk_to(s, if looking { at.saturating_sub(1) } else { 0 }, tx),
         Key::Down if len > 0 => walk_to(s, if looking { at + 1 } else { 0 }, tx),
         Key::PageUp if len > 0 => walk_to(s, at.saturating_sub(page), tx),
         Key::PageDown if len > 0 => walk_to(s, at + page, tx),
         Key::Home if len > 0 => walk_to(s, 0, tx),
         Key::End if len > 0 => walk_to(s, len - 1, tx),
-        Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Home | Key::End | Key::Tab => {}
+        Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Home | Key::End => {}
         _ => return false,
     }
     true
@@ -355,7 +624,7 @@ pub fn typed(s: &mut State, tx: &mut Tx) {
     let q = query(&s.site_theme);
     let p = &mut s.site_theme;
     p.due = None;
-    if !q.is_empty() && filter(&p.themes, &q).is_empty() && orderable(&q) && !p.order.as_ref().is_some_and(|(w, _)| *w == q) && p.order_failed.as_deref() != Some(q.as_str()) {
+    if p.mode == Mode::Theme && !q.is_empty() && filter(&p.themes, &q).is_empty() && orderable(&q) && !p.order.as_ref().is_some_and(|(w, _)| *w == q) && p.order_failed.as_deref() != Some(q.as_str()) {
         // Words already asked for keep their question; any other is dropped when it answers.
         if !p.order_req.as_ref().is_some_and(|(_, w)| *w == q) {
             p.order_req = None;
@@ -368,6 +637,12 @@ pub fn typed(s: &mut State, tx: &mut Tx) {
 
 /// At the start of each frame (`AppSpec::poll`): the order by fit asked once the pause is over.
 pub fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
+    // A site just made: the picker opens once its server and page are there.
+    if s.site_theme.open_when_ready && !s.site_theme.open && s.client.is_some() && !s.waiting_for_page && !s.sites.open {
+        s.site_theme.open_when_ready = false;
+        open(s, tx);
+        return true;
+    }
     let Some(due) = s.site_theme.due else { return false };
     if clock < due {
         tx.wake_after(std::time::Duration::from_secs_f64(due - clock));
@@ -386,6 +661,7 @@ fn ask_order(s: &mut State) {
     s.site_theme.order_failed = None;
     if let Some(id) = state::request(s, "rubric/themes", json!({ "site": true, "words": q })) {
         s.site_theme.order_req = Some((id, q));
+        s.site_theme.order_writes = s.site_theme.writes;
     }
 }
 
@@ -404,8 +680,14 @@ pub fn answered(s: &mut State, id: i64, result: &Result<Value, String>) -> bool 
     if p.list_req == Some(id) {
         p.list_req = None;
         if let Ok(v) = result {
-            take_list(p, v);
+            let fresh = p.list_writes == p.writes;
+            take_list(p, v, fresh);
+            p.sample = v.get("sample").and_then(Value::as_str).map(str::to_string);
             refresh(s, true);
+            // A thin post shows little of a theme: the sample instead.
+            if words(&s.edit.text) < THIN {
+                show_sample(s);
+            }
         }
         return true;
     }
@@ -422,20 +704,66 @@ pub fn answered(s: &mut State, id: i64, result: &Result<Value, String>) -> bool 
             return true;
         }
     };
-    take_list(p, v);
+    let fresh = p.order_writes == p.writes;
+    take_list(p, v, fresh);
     let order = parse_themes(v).iter().filter_map(|t| p.themes.iter().position(|o| o.name == t.name)).collect();
     p.order = Some((words, order));
     refresh(s, false);
     true
 }
 
-fn take_list(p: &mut Picker, v: &Value) {
+/// The page shows the sample while the picker is open, when the list gave one.
+fn show_sample(s: &mut State) {
+    let p = &s.site_theme;
+    if !p.open || p.sample_shown {
+        return;
+    }
+    let (Some(path), Some(root)) = (p.sample.clone(), s.page_url.clone()) else { return };
+    let url = format!("{}/{}", root.trim_end_matches('/'), path.trim_start_matches('/'));
+    if let Some(page) = &s.page {
+        page.send(crate::page::PageCmd::Load(url));
+    }
+    s.site_theme.sample_shown = true;
+}
+
+/// The page shows the open post again, if it showed the sample.
+fn show_post(s: &mut State) {
+    if !s.site_theme.sample_shown {
+        return;
+    }
+    s.site_theme.sample_shown = false;
+    if let (Some(page), Some(url)) = (&s.page, toolbar::browser_url(s).or_else(|| s.page_url.clone())) {
+        page.send(crate::page::PageCmd::Load(url));
+    }
+}
+
+/// The control beside the close: the page flips between the sample and the open post, and holds
+/// until the picker closes. The look sent stays on whichever shows.
+pub fn flip_sample(s: &mut State, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    if !s.site_theme.open {
+        return;
+    }
+    if s.site_theme.sample_shown { show_post(s) } else { show_sample(s) }
+}
+
+/// Whether the page shows the sample post: the strip reads `Sample`, and a press in it moves
+/// nothing.
+pub fn showing_sample(s: &State) -> bool {
+    s.site_theme.open && s.site_theme.sample_shown
+}
+
+fn take_list(p: &mut Picker, v: &Value, fresh: bool) {
     let themes = parse_themes(v);
     // The catalog's order is the one kept; an order by fit is its own rows.
     if p.themes.is_empty() || v.get("ranked").is_none() {
         p.themes = themes;
+        let palettes = parse_palettes(v);
+        if !palettes.is_empty() {
+            p.palettes = palettes;
+        }
     }
-    if let Some(cur) = v.get("current") {
+    if let Some(cur) = v.get("current").filter(|_| fresh) {
         p.current = cur.get("name").and_then(Value::as_str).map(str::to_string);
         p.current_choice = cur.clone();
     }
@@ -445,40 +773,72 @@ fn take_list(p: &mut Picker, v: &Value) {
 /// into view: answered by the view's marker, once.
 fn revealer(s: &State) -> Option<El> {
     let p = &s.site_theme;
-    let name = looked_at(p)?.name.clone();
+    let name = looked_key(p)?;
     let n = p.reveal;
     Some(
         el().key(format!("site-theme-reveal-{n}")).absolute(0.0, 0.0).w(0.0).h(0.0)
-            .on_mount(move |_: &mut State, tx| tx.scroll_into_view_in(LIST, row_key(&name))),
+            .on_mount(move |_: &mut State, tx| tx.scroll_into_view_in(LIST, name.clone())),
     )
 }
 
-/// The picker over the writing pane: the switch, the field, the line under it when it says
-/// something, and the list.
+/// The picker over the writing pane (or in page-only view's column): the switch, the sample's
+/// control when there is a sample, and the close; the field, the line under it when it says something, and the list.
 pub fn view(s: &State) -> El {
     let c = s.look.palette;
     let kit = crate::kit(&c);
     let p = &s.site_theme;
-    // The switch: Theme, and Colors, which is drawn and does nothing until it is built.
-    let seg = |label: &str, on: bool| {
+    let narrow = p.width > 0.0 && p.width < NARROW;
+    let seg = |label: &str, mode: Mode| {
+        let on = p.mode == mode;
         row().key(format!("site-theme-seg-{}", label.to_lowercase())).grow(1.0).h_full().justify_center().center_y().radius(4.0)
+            .role("button")
+            .label(label.to_string())
             .fill(if on { c.pop } else { c.pop.alpha(0.0) })
             .border(1.0, if on { c.line } else { c.line.alpha(0.0) })
-            .child(text(label.to_string()).font(fonts::ui(400.0)).color(if on { c.ink } else { c.ink3 }))
+            .cursor(Cursor::Pointer)
+            .preserve_focus_on_press(true)
+            .on_press_tx(move |s: &mut State, tx| set_mode(s, mode, tx))
+            .child(text(label.to_string()).font(fonts::ui(if on { 500.0 } else { 400.0 })).color(if on { c.ink } else { c.ink2 }))
     };
-    let switch = row().key("site-theme-switch").w(200.0).h(28.0).padding(2.0).gap(2.0).radius(6.0).fill(c.hover)
-        .child(seg("Theme", true))
-        .child(seg("Colors", false));
+    let mut switch = row().key("site-theme-switch").h(28.0).padding(2.0).gap(2.0).radius(6.0).fill(c.hover)
+        .child(seg("Theme", Mode::Theme))
+        .child(seg("Colors", Mode::Colors));
+    switch = if narrow { switch.grow(1.0).min_w(0.0) } else { switch.w(200.0) };
+    let close = row().key("site-theme-close").w(28.0).h(28.0).radius(5.0).center()
+        .role("button")
+        .label("Close")
+        .cursor(Cursor::Pointer)
+        .preserve_focus_on_press(true)
+        .on_press_tx(leave)
+        .child(icon(&icons::X, icons::PICKER).color(c.ink2));
+    let close = tip::with::<State>(close, "site-theme-close", Tip::new("Close").side(rune::Side::Bottom));
+    let mut top = row().key("site-theme-top").w_full().gap(6.0).center_y()
+        .child(switch)
+        .child(el().grow(1.0));
+    if p.sample.is_some() {
+        let on = p.sample_shown;
+        let sample = row().key("site-theme-sample").w(28.0).h(28.0).radius(5.0).center()
+            .role("button")
+            .label("Sample")
+            .fill(if on { c.hover } else { c.hover.alpha(0.0) })
+            .cursor(Cursor::Pointer)
+            .preserve_focus_on_press(true)
+            .on_press_tx(flip_sample)
+            .child(icon(&icons::FILE_TEXT, icons::PICKER).color(if on { c.ink } else { c.ink2 }));
+        top = top.child(tip::with::<State>(sample, "site-theme-sample", Tip::new("Sample").side(rune::Side::Bottom)));
+    }
+    let top = top.child(close);
     let ordered = ordered(p);
     let (glyph, glyph_name) = if ordered { (&icons::ARROW_DOWN_WIDE_NARROW, "Ordered by fit") } else { (&icons::SEARCH, "Filter") };
+    let hint = if p.mode == Mode::Colors { "Filter colors" } else { "Filter or describe" };
     let input = text_input(&p.field, fonts::ui(400.0))
         .key(FIELD)
-        .label("Filter or describe")
+        .label(hint)
         .grow(1.0)
         .min_w(0.0)
         .color(c.ink)
         .caret(c.accent, c.accent.alpha(0.25))
-        .placeholder("Filter or describe", c.ink3)
+        .placeholder(hint, c.ink3)
         .on_edit(|s: &mut State| &mut s.site_theme.field)
         .on_input_change(typed)
         .on_input_key(key);
@@ -486,12 +846,18 @@ pub fn view(s: &State) -> El {
         .fill(c.pane).border(1.0, c.line)
         .child(icon(glyph, icons::PICKER).key("site-theme-field-icon").role("img").label(glyph_name).color(c.ink2))
         .child(input);
-    let mut body = col().key("site-theme").absolute(0.0, 0.0).w_full().h_full().fill(c.pane).pt(10.0).px(8.0)
+    let mut body = col().key("site-theme").fill(c.pane).pt(10.0).px(8.0)
         // A press on the picker's ground keeps the field's keys and goes no further.
         .preserve_focus_on_press(true)
         .on_press(|_: &mut State| {})
-        .child(switch)
+        .on_layout(|s: &mut State, rect| s.site_theme.width = rect[2])
+        .child(top)
         .child(field);
+    body = if in_column(s) {
+        body.absolute(0.0, crate::TITLE).w(COLUMN.min(s.width)).h((s.height - crate::TITLE).max(0.0)).border_sides([0.0, 1.0, 0.0, 0.0], c.line)
+    } else {
+        body.absolute(0.0, 0.0).w_full().h_full()
+    };
     if let Some(n) = note(p) {
         let (words, ink) = match n {
             Note::NoMatch => ("No match", c.ink3),
@@ -512,8 +878,15 @@ pub fn view(s: &State) -> El {
         body = body.child(line);
     }
     let mut list = col().w_full().pr(4.0);
+    let rule = own_on_top(p);
     for (n, &i) in p.rows.iter().enumerate() {
-        list = list.child(row_view(s, &p.themes[i], n));
+        list = list.child(match p.mode {
+            Mode::Theme => row_view(s, &p.themes[i], n, narrow),
+            Mode::Colors => palette_view(s, &p.palettes[i], n),
+        });
+        if rule && n == 0 {
+            list = list.child(row().key("site-theme-own-rule").w_full().h(9.0).center_y().child(el().grow(1.0).h(1.0).fill(c.line)));
+        }
     }
     let viewport = col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).instant_changes().child(list)
         .on_layout(|s: &mut State, rect| s.site_theme.list_h = rect[3]);
@@ -524,15 +897,36 @@ pub fn view(s: &State) -> El {
     body
 }
 
-fn row_view(s: &State, t: &Theme, n: usize) -> El {
+/// A row's color blocks, each 8 by 14 points, in a hairline.
+fn blocks(s: &State, key: String, colors: &[Color]) -> El {
+    let mut b = row().key(key).clip_rounded(3.0).radius(3.0).border(1.0, s.look.palette.line);
+    for &color in colors {
+        b = b.child(el().w(8.0).h(14.0).fill(color));
+    }
+    b
+}
+
+/// The site's choice is checked at a row's end.
+fn check(s: &State) -> El {
+    icon(&icons::CHECK, icons::PICKER).key("site-theme-current").role("img").label("Current").color(s.look.palette.ink2)
+}
+
+fn row_view(s: &State, t: &Theme, n: usize, narrow: bool) -> El {
     let c = s.look.palette;
     let p = &s.site_theme;
     let on = p.at == Some(n);
-    let mut blocks = row().key(format!("site-theme-colors-{}", t.name)).clip_rounded(3.0).radius(3.0).border(1.0, c.line);
-    for color in t.colors {
-        blocks = blocks.child(el().w(8.0).h(14.0).fill(color));
+    let mut line = row().w_full().gap(10.0).center_y()
+        .child(blocks(s, format!("site-theme-colors-{}", t.name), &t.colors))
+        .child(text(t.shown.clone()).font(fonts::ui(if on { 500.0 } else { 400.0 })).color(c.ink));
+    line = if narrow {
+        line.child(el().grow(1.0))
+    } else {
+        line.child(text(t.sentence.clone()).font(fonts::ui(400.0)).color(c.ink2).truncate().shrink().grow(1.0).min_w(0.0))
+    };
+    if p.current.as_deref() == Some(t.name.as_str()) {
+        line = line.child(check(s));
     }
-    let mut r = row().key(row_key(&t.name)).w_full().h(ROW).px(10.0).gap(10.0).center_y().radius(5.0)
+    let mut r = col().key(row_key(&t.name)).w_full().min_h(ROW).px(10.0).justify_center().gap(2.0).radius(5.0)
         .role("button")
         .label(t.shown.clone())
         .fill(if on { c.hover } else { c.pane.alpha(0.0) })
@@ -542,11 +936,32 @@ fn row_view(s: &State, t: &Theme, n: usize) -> El {
             s.site_theme.at = Some(n);
             choose(s, tx);
         })
-        .child(blocks)
-        .child(text(t.shown.clone()).font(fonts::ui(if on { 500.0 } else { 400.0 })).color(c.ink))
-        .child(text(t.sentence.clone()).font(fonts::ui(400.0)).color(c.ink2).truncate().shrink().grow(1.0).min_w(0.0));
-    if p.current.as_deref() == Some(t.name.as_str()) {
-        r = r.child(icon(&icons::CHECK, icons::PICKER).key("site-theme-current").role("img").label("Current").color(c.ink2));
+        .child(line);
+    // Narrow, the sentence is under the row looked at only.
+    if narrow && on && !t.sentence.is_empty() {
+        r = r.pb(5.0).child(text(t.sentence.clone()).key("site-theme-sentence").font(fonts::caption(400.0)).color(c.ink2).wrap().w_full().pl(26.0));
+    }
+    r
+}
+
+fn palette_view(s: &State, pal: &Palette, n: usize) -> El {
+    let c = s.look.palette;
+    let p = &s.site_theme;
+    let on = p.at == Some(n);
+    let mut r = row().key(palette_key(&pal.name)).w_full().h(ROW).px(10.0).gap(10.0).center_y().radius(5.0)
+        .role("button")
+        .label(pal.shown.clone())
+        .fill(if on { c.hover } else { c.pane.alpha(0.0) })
+        .cursor(Cursor::Pointer)
+        .preserve_focus_on_press(true)
+        .on_press_tx(move |s: &mut State, tx| {
+            s.site_theme.at = Some(n);
+            choose(s, tx);
+        })
+        .child(blocks(s, format!("site-theme-palette-colors-{}", pal.name), &pal.colors))
+        .child(text(pal.shown.clone()).font(fonts::ui(if on { 500.0 } else { 400.0 })).color(c.ink).grow(1.0));
+    if current_palette(p) == Some(pal.name.as_str()) {
+        r = r.child(check(s));
     }
     r
 }
@@ -579,6 +994,14 @@ mod tests {
         assert!(!orderable("q1x2"));
         assert!(orderable("cozy"));
         assert!(orderable("a b"));
+    }
+
+    #[test]
+    fn words_are_what_white_space_separates() {
+        assert_eq!(words(""), 0);
+        assert_eq!(words("  \n\t "), 0);
+        assert_eq!(words("First body.\n\n::: banner\n:::\n"), 5);
+        assert_eq!(words(&"word ".repeat(THIN - 1)), THIN - 1);
     }
 
     #[test]

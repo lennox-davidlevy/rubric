@@ -2,7 +2,7 @@
 //! input and the frame that commits it, as Rune's `long_note` measures), and `markdown::spans`
 //! over the whole post.
 //!
-//! cargo run --release --features bench --bin typing -- [post.md] [--samples 60]
+//! cargo run --release --features bench --bin typing -- [post.md] [--samples 60] [--server] [--picker]
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -40,6 +40,11 @@ fn main() {
         eprintln!("typing: a debug build; measure a --release one");
     }
     println!("POST bytes={} words={} lines={}", text.len(), text.split_whitespace().count(), text.lines().count());
+    // `--picker` measures the theme picker alone.
+    if args.iter().any(|a| a == "--picker") {
+        picker_bench(&text, samples);
+        return;
+    }
 
     let theme = rubric_app::state::marks(&rubric_app::theme::Look::load(None, None, None).palette);
     let mut runs = Vec::new();
@@ -223,6 +228,9 @@ fn main() {
     // Sitting 17: hover-to-drawn and key-to-drawn, a toolbar button, a menu row, a drawer row.
     hover_bench(&text, samples);
 
+    // Sitting 20: a Down in the site's theme picker, three ways.
+    picker_bench(&text, samples);
+
     if args.iter().any(|a| a == "--server") {
         server(&text, samples);
     }
@@ -379,6 +387,86 @@ fn drawer_bench(text: &str, samples: usize) {
     println!("METRIC case=view_switch_frame metric=cpu_ms median={m:.4} p95={p:.4} max={x:.4}");
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The site's theme picker open over the long post with 72 themes: a Down, its CPU (the key and
+/// the frame that commits it) and the frames to the row drawn, three ways. Idle: each Down after
+/// the window has rested. Restyling: each Down two frames after the one before, with the page's
+/// `loaded` from the restyle that one started handled between them. Held: a Down every four
+/// frames (30 a second at 120 Hz), never resting, as a held key repeats.
+fn picker_bench(text: &str, samples: usize) {
+    use rune::motion_gate::Run;
+    use rune::{Key, KeyEvent, Mods};
+    use serde_json::json;
+    let down = KeyEvent { key: Key::Down, mods: Mods::default() };
+    let up = KeyEvent { key: Key::Up, mods: Mods::default() };
+    let settle = |rt: &mut Runtime<State>| { let mut n = 0; while n < 240 && rt.frame(1.0 / 120.0) { n += 1; } };
+    let themes: Vec<serde_json::Value> = (0..72)
+        .map(|i| json!({ "name": format!("theme-{i:02}"), "description": "Serif on warm paper, wide margins, and a quiet date line.",
+            "palette": format!("palette-{i:02}"), "colors": { "paper": "#f7f2e8", "ink": "#2a241c", "accent": "#9a4a22", "muted": "#75675a", "tint": "#efe7d6" } }))
+        .collect();
+    let palettes: Vec<serde_json::Value> = (0..72)
+        .map(|i| json!({ "name": format!("palette-{i:02}"), "scheme": "light", "colors": { "paper": "#f7f2e8", "ink": "#2a241c", "accent": "#9a4a22", "muted": "#75675a", "tint": "#efe7d6" } }))
+        .collect();
+    let answer = json!({ "themes": themes, "palette": palettes, "pairing": [], "scale": [], "current": { "name": "theme-00" }, "post": true });
+    let opened = || {
+        let (mut rt, sent, dir, _) = hover_runtime(text);
+        rt.state.current_site = Some(dir.clone());
+        rt.update(|s, tx| rubric_app::site_theme::open(s, tx));
+        rt.frame(1.0 / 120.0);
+        let id = std::iter::from_fn(|| sent.try_recv().ok()).find(|m| m["method"] == "rubric/themes").expect("the list is asked")["id"].as_i64().unwrap();
+        let a = answer.clone();
+        rt.update(|s, _| { rubric_app::state::incoming(s, rubric_app::lsp::Incoming::Response { id, result: Ok(a) }); });
+        settle(&mut rt);
+        assert_eq!(rt.state.site_theme.rows.len(), 72, "the list is in");
+        (rt, sent, dir)
+    };
+    let row_at = |rt: &Runtime<State>| rubric_app::site_theme::looked_at(&rt.state.site_theme).map(|t| rubric_app::site_theme::row_key(&t.name)).unwrap();
+    // Down to row 40 and back, so the list scrolls as it would.
+    let key_for = |i: usize| if (i / 40) % 2 == 0 { down.clone() } else { up.clone() };
+
+    for case in ["idle", "restyling", "held"] {
+        let (mut rt, sent, dir) = opened();
+        let mut cpu = Vec::new();
+        for i in 0..samples {
+            let c0 = rune::thread_cpu_ms();
+            rt.key(key_for(i));
+            rt.frame(1.0 / 120.0);
+            cpu.push(rune::thread_cpu_ms() - c0);
+            let previewed = std::iter::from_fn(|| sent.try_recv().ok()).any(|m| m["method"] == "rubric/previewTheme");
+            assert!(previewed, "{case}: each Down restyles the page");
+            match case {
+                "idle" => settle(&mut rt),
+                "restyling" => {
+                    rt.frame(1.0 / 120.0);
+                    rt.update(|s, _| { rubric_app::state::page_loaded(s); });
+                    rt.frame(1.0 / 120.0);
+                }
+                _ => for _ in 0..3 { rt.frame(1.0 / 120.0); },
+            }
+        }
+        let mut r = Run::new(rt, 120.0);
+        r.step();
+        let mut frames = Vec::new();
+        for i in 0..8 {
+            let from = r.rec.frames;
+            r.act("key", |rt| rt.key(key_for(i)));
+            let k = row_at(&r.rt);
+            match case {
+                "idle" => r.play(0.5),
+                "restyling" => {
+                    r.play(2.0 / 120.0);
+                    r.act("loaded", |rt| rt.update(|s, _| { rubric_app::state::page_loaded(s); }));
+                    r.play(0.5);
+                }
+                _ => r.play(3.0 / 120.0),
+            }
+            frames.push(frames_to_drawn(&r.rec, &k, from));
+        }
+        let (m, p, x) = stats(cpu);
+        println!("METRIC case=picker_down_{case} metric=cpu_ms median={m:.4} p95={p:.4} max={x:.4} n={samples} frames_to_drawn_max={}", frames.iter().max().copied().unwrap_or(0));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 /// Against the real server with the stub resolver, on a copy of `sites/app-slice` in a temporary

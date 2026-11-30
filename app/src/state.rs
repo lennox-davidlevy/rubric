@@ -1539,7 +1539,8 @@ fn reveal_caret(tx: &mut Tx, caret: usize) {
 /// come back to the writing and it shows the line. The text is not touched. A line in the front
 /// matter or past the end does nothing. Answers whether anything changed.
 pub fn page_clicked(s: &mut State, file_line: u32) -> bool {
-    if s.waiting_for_page {
+    // Under the theme picker the writing is hidden, and the sample is no one's writing.
+    if s.waiting_for_page || s.site_theme.open {
         return false;
     }
     let Some(line) = file_line.checked_sub(line_shift(s)) else { return false };
@@ -2897,9 +2898,10 @@ pub fn attached_bounds(s: &State, scale: f32) -> Option<(i32, i32, u32, u32)> {
 }
 
 /// Something is open over the window that a press outside it closes: Settings, a menu or panel,
-/// the drawer, its post menu or the site's form. The page swallows its press then.
+/// the drawer, its post menu or the site's form. The page swallows its press then. The site's
+/// theme picker too, though a press in the page leaves it open: the page is its preview.
 pub fn covered(s: &State) -> bool {
-    s.settings_open || !s.panels.is_empty() || s.drawer.open || s.sites.sheet.is_some()
+    s.settings_open || !s.panels.is_empty() || s.drawer.open || s.sites.sheet.is_some() || s.site_theme.open
 }
 
 /// A press outside what is open: it closes, as its Esc closes it, and the press goes no further.
@@ -2932,8 +2934,8 @@ pub fn pressed_outside(s: &mut State, tx: &mut Tx) -> bool {
     if view {
         begin_cover_slide(s, tx.scale(), false, prev_cover);
     }
-    if s.split > 0.0 {
-        tx.focus("editor", false);
+    if s.split > 0.0 || s.site_theme.open {
+        tx.focus(crate::toolbar::writing_keys(s), false);
     }
     true
 }
@@ -2971,7 +2973,9 @@ pub fn page_pressed(s: &mut State) {
 }
 
 /// A press in the page while something is open over the window (`covered`): it closes that, as
-/// a press anywhere outside it does, and the page never sees the press nor takes the keys.
+/// a press anywhere outside it does, and the page never sees the press nor takes the keys. The
+/// theme picker is not closed by it (`pressed_outside` leaves it be), so with it alone open the
+/// press does nothing.
 pub fn page_pressed_covered(s: &mut State, tx: &mut Tx) {
     let prev_cover = s.left_cover;
     let had_drawer = s.drawer.open;

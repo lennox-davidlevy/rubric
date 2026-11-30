@@ -237,6 +237,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut window = window
         .child(toolbar::bar(s))
         .child(panes);
+    // Page-only view: the theme picker in the column the page gave up.
+    if site_theme::in_column(s) {
+        window = window.child(site_theme::view(s));
+    }
     if wide_status && let Some(line) = status(s) {
         window = window.child(line.instant_changes());
     }
@@ -326,8 +330,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             let prev_cover = s.left_cover;
             look::close_panels(s);
             state::begin_cover_slide(s, tx.scale(), false, prev_cover);
-            if s.split > 0.0 {
-                tx.focus("editor", false);
+            if s.split > 0.0 || s.site_theme.open {
+                tx.focus(toolbar::writing_keys(s), false);
             }
         }));
         let rect = toolbar::view_rect(s);
@@ -1072,7 +1076,8 @@ fn writing(s: &State, show_status: bool) -> El {
         pane = pane.child(line);
     }
     // The theme picker takes the pane's place over the writing, which stays as it was under it.
-    if s.site_theme.open {
+    // In page-only view it is a column of the window's instead.
+    if s.site_theme.open && !site_theme::in_column(s) {
         pane = pane.child(site_theme::view(s));
     }
     pane
