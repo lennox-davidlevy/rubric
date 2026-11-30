@@ -108,54 +108,105 @@ Not in the round: the theme picker and builder, Parts, Appearance, and what Publ
 
 At the end: the Menus table's new rows; every word a writer sees, in one list, and the words that were cut; where the design departs from the plan's guesses above and why; the decisions David might overrule; what could not be settled.
 
+## The round, reviewed (2026-11-30)
+
+Two rounds, pulled at `1796081847-ddbc` and `1796082663-9405` into `reference/rubric-design/round-site/` and `round-site2/` (ignored by git), drawn in `shots-site/` and `shots-site2/`. The second added drafting frame parts, asked for after the first. The round holds; what it settled replaces the guesses above where they differ.
+
+| What | Settled | Cards |
+|---|---|---|
+| The drawer | Home; Pages with +; Tags, only once a post has one; Posts with +. A tag pressed is bold and Posts shows only its posts. A tag's menu: `Page for this tag` (later, drawn dimmed), `Rename` | `site-drawer*`, `site-page-menu`, room for later |
+| The list's name and place | `Layout`, an icon at the drawer's foot (Lucide `panels-top-left`, ⌘⇧L in its tip) beside Theme. It takes the writing pane's place, as Theme does, with the page beside it | `layout-button`, `layout-new` |
+| The list | Two groups, `Every page` and `Every post`, a checkbox a part, the page redrawn as one is switched. A part's one choice is a two-way switch under its row while it is on (`Scrolls`/`Stays`, `Left`/`Right`). Comments with no service: `No service`, `Comments are not shown.`, `Set service…` | `layout-*` |
+| A part's row | › opens what it holds; `···` opens `Edit…`, `Change…`. Turning off one that holds writing: `Its notice is lost.`, `Keep`, `Turn off` | `layout-part-menu`, `layout-off` |
+| What holds writing | Banner, footer, sidebar, author and profiles are written in the writing pane, titled with the part's name, saved as a post is. The header's links are a list of their own | `banner-write`, `author-write` |
+| The header's links | `In the header`: pages and tags with their icons, dragged to order, `−` to take out; `Not in it` with `+`; `+ Address`. Too many for the width: the rest under `More` in the page. `‹ Layout` once, in the bar, Esc in its tip | `header-*` |
+| One page that differs | `Leave out` in the details, with what is left out beside it; it opens the two groups of what is on, checked | `post-leave`, `about-leave` |
+| Home | A line of the writer's own, then `::: posts`. The part's menu: Style (`Dates`, `Titles`, `Cards`) and Tag. A second list is a second `posts` part | `home-*` |
+| A new site | Name, then the theme over a sample post, then the caret on the first post's title. No other step | `start-*` |
+| From the page | A press on a part opens Layout at it. A right-click's menu sits in the writing pane, since nothing draws over the web view: `Edit…`, `Change…`, `Leave out here`, `Turn off` | `page-press`, `page-rclick` |
+| Change… on a frame part | The flow the writing has: words, then `Draft variant` with what drafts | `page-change`, `layout-change` |
+| A new frame part | `+ New part` at the foot of each group: words, then `Draft`. While it drafts, its row reads `Drafting 0:12` with Stop. Drafted, it is a row beside the built-in parts; a drafted header switched on takes the built-in header's place | `layout-newpart`, `layout-drafting`, `layout-drafted` |
+
+Taken from the round into the decisions:
+
+- **`post-list` becomes `posts`.** A rename changes what Jev reads, so the catalog goes from version 13 to 14. The CSS class stays `post-list` (the skins and the layout's list use it). A page that still says `post-list` is read as `posts` for one version, through the same path that reads a renamed variant.
+- **The header's links belong to the site, not to a header part.** They are the body of whichever header block is on. A drafted header draws that body as its links, as the built-in one does; the drafter's brief says so. Switching headers moves the body to the new block.
+- **One part in each place at a time.** A drafted part says which built-in part it stands for (`for: header` in its `part.yaml`). Switching it on switches that one off, and back.
+- **Drafting a frame part** lifts the rule that a writer's own part goes in the writing (`src/core/catalog.ts:235`), and gives the drafter the frame's places and the layout's slots (`src/server/draft.ts:160` lists writing parts only).
+
+**Starters, added by David after the round.** A part that holds writing shows the shape of what it expects, for built-in parts and drafted ones alike. Most of it exists: the catalog has a `body` for each of its 42 parts that hold writing, the drafter's brief requires one (`src/server/draft.ts:223`), accepting a pick on an empty block writes it (`workspace.ts:646`), and Neovim draws an empty block's starter faded and fills it on a key (`editors/nvim/lua/rubric/starters.lua`, from `rubric/starters`). The app does neither: Insert part… writes an empty block (`app/src/insert.rs:481`) and nothing reads `rubric/starters`. So:
+
+- An empty block in the app shows its part's starter faded, drawn as ghost text is (`app/src/ghost.rs`), and the accept key fills it. Typing in the block drops it.
+- The same in a block opened from Layout (an empty banner shows its notice's shape).
+- Switching a part on in Layout writes its starter, so the page shows it at once; that text is the writer's to replace.
+- A part that holds writing with no `body` fails the catalog's check, and a draft with none is refused, so every part, built-in or drafted, has one.
+
+Fixed in the build, not sent back:
+
+- The drafting row's Stop is a filled square, never an empty one beside a checkbox (`layout-drafting` reads as two checkboxes).
+- `Edit…` is not in `···` when the row has ›; the menu holds `Change…` alone, or the row has no `···`.
+- Text in red only for `Turn off` and `Remove`, as `Delete` is today.
+
 ## The sittings
 
-Drafted before the design round. Sitting 26 stands as written; 27 to 30 are revised after the round's review. Each is one builder session, tried by David before its rows are written.
+Revised after the round. Each is one builder session, tried by David before its rows are written.
 
-### Sitting 26: the ground (server, layouts, `rubric new`; nothing seen in the app)
+### Sitting 26: the ground (server, layouts, catalog, `rubric new`; nothing seen in the app)
 
 Find out first, each reported before it is built on:
-1. The header part against the plain header: draw a post in every theme with `::: header` holding two links (`bun scripts/theme.ts look`, three widths) and list any theme where the part is worse than the plain one. David decides from the pictures whether the links live in the header block or in `hugo.toml`'s menu.
+1. The header part against the plain header: draw a post in every theme with `::: header` holding five links (`bun scripts/theme.ts look`, three widths) and list any theme where the part is worse than the plain one, or where five links do not fit and `More` is needed.
 2. Whether a tag's page takes a title and words from `pages/tags/<tag>/_index.md` with nothing changed, and what `rubric/pages` calls that file.
 3. Every place a fallback is drawn when the frame has no part (`baseof.html`, `page.html`), as a list.
+4. Every `post-list` written in `testing/`, `samples.yaml`, the examples and the tests.
 
 Build:
-4. A hidden part is gone: each fallback also asks whether this page hides it. A name in `hide` that is no frame part is a problem with its own `Code`, underlined at the name.
-5. Home: `rubric new` writes `::: post-list` into `pages/_index.md`; `home.html` draws its own list only when the page has none.
-6. A card draws the post's cover when it has one, cropped as the theme's other pictures are. A change to what a part draws, not to what Jev reads, so the catalog's version stays.
-7. `rubric new` writes `rubric.md` as decided: the theme line, a header with `Posts`, a footer with `RSS`.
-8. `rubric/frame`: the site's frame parts in the two groups, each with its readable name, whether it is on, its settings and their values, whether it holds writing, and the lines it has in `rubric.md`. Read from the open text when an editor holds the file, else from disk.
-9. `rubric/frameEdit { part, on?, settings?, links? }`: answers the whole new text of `rubric.md` and writes nothing. On adds the block in plain form with its starter body; off removes the block and nothing else; every other byte is kept.
-10. `rubric/pages` also answers the site's tags, each with its count of posts.
+5. A hidden part is gone: each fallback also asks whether this page hides it. A name in `hide` that is no frame part is a problem with its own `Code`, underlined at the name.
+6. `post-list` renamed `posts` (catalog version 14), the old name read as the new for one version; the CSS class kept.
+7. Home: `rubric new` writes `::: posts` into `pages/_index.md`; `home.html` draws its own list only when the page has none.
+8. A card draws the post's cover when it has one.
+9. The header part: links that do not fit go under `More`, in the page's own HTML and CSS, no script where CSS does it.
+10. `rubric new` writes `rubric.md`: the theme line, a header with `Posts`, a footer with `RSS`, in plain form.
+11. `rubric/frame`: the frame's parts in the two groups, each with its readable name, whether it is on, its settings and values, whether it holds writing, its lines in `rubric.md`, and the writer's own frame parts with what each stands for. From the open text when an editor holds the file, else from disk.
+12. `rubric/frameEdit { part, on?, settings?, links? }`: answers the whole new text of `rubric.md` and writes nothing. On adds the block in plain form with its starter body (a header's, the current links); off removes the block and nothing else; switching to a part that stands for another moves the body and switches the other off. Every other byte kept.
+13. `rubric/pages` also answers the tags, each with its count of posts.
+14. The catalog's check fails a part that holds writing and has no `body`; a draft with none is refused.
 
-Tests (`bun test`): each fallback gone when hidden; the unknown name's problem; a new site's home with its list and no second one; a card with and without a cover; `frameEdit` on, off and a setting, with a comment and a typed block beside it kept byte for byte; tags counted from open text. `bun run test:slow`, since what the server answers an editor grew. Full review: it touches the server and a writer's file.
+Tests (`bun test`): each fallback gone when hidden; the unknown name's problem; `post-list` still drawn as `posts`; a new site's home with one list; a card with and without a cover; `frameEdit` on, off, a setting, links, and a switch between two headers, with a comment and a typed block kept byte for byte; tags counted from open text. `bun run test:slow`, since what the server answers an editor grew. Full review.
 
 ### Sitting 27: pages and the header's links (app)
 
-`New page` in the drawer, made as a post is but under `pages/` with no date. It joins the header through `frameEdit`. A row in a page's details takes it out and puts it back. Deleting a page removes its link; a rename that moves the file rewrites it. Tests assert what `rubric.md` holds after each, and that an open `rubric.md` is changed in memory, never under an open document.
+First, starters in the app ("Starters" above): an empty block's starter drawn faded from `rubric/starters`, filled on the accept key, gone once the block holds anything. Tests assert the text after accepting and that a typed character leaves no starter behind.
 
-### Sitting 28: what is around the writing, and one page that differs (app)
+Then: `New page` (+ by Pages) makes a page under `pages/` with no date, and it joins the header through `frameEdit`. The header's links screen as drawn: in it, not in it, order by dragging, `+ Address`, `‹ Layout` in the bar. Deleting a page removes its link; a rename that moves the file rewrites it. Tests assert what `rubric.md` holds after each, and that an open `rubric.md` is changed in memory, never under an open document.
 
-The list as the design round drew it, over `rubric/frame` and `frameEdit`; the page beside it redrawn on each change; a part's one choice; comments' service. The confirmation for switching off a part that holds writing. In a page's details, the row that leaves parts out, writing `hide`. The theme picker changes the open text when `rubric.md` is open. Tests: on and off reach `rubric.md` and nothing else changes; the details row lists only what is on and only the first group for a page; `hide` survives a save with the other front matter untouched.
+### Sitting 28: Layout, and one page that differs (app)
 
-### Sitting 29: the six that hold writing (app)
+Layout at the drawer's foot (⌘⇧L) in the writing pane's place, over `rubric/frame` and `frameEdit`; the page redrawn on each change; the two-way switches; comments' `No service`; `Keep` and `Turn off` for a part that holds writing. `Leave out` in a page's details, writing `hide`, showing only what is on and only `Every page` for a page that is not a post. The theme picker changes the open text when `rubric.md` is open. Tests: on and off reach `rubric.md` and nothing else changes; `Leave out` lists only what is on; `hide` survives a save with the other front matter untouched.
 
-As the round settles. Planned: `rubric.md` in the writing pane as its own kind of document, with no title line and no details, opened at the block; the page stays on the one last shown; autosave as for a post. Find out first what the app does with no cursor answer, and the disk conflict with Neovim holding the file. Tests: no front matter is ever written into `rubric.md`; a `:::` line typed there is asked only about the frame (the stub).
+### Sitting 29: what holds writing (app)
+
+The banner, footer, sidebar, author and profiles opened from › in the writing pane: the block's body as a document of its own kind, titled with the part's name, no details, saved back into its block in `rubric.md` as a post saves. Find out first how the app holds one block of a file as a document (the line shift front matter has, `post.rs:984`, is the model), and the disk conflict with Neovim holding the file. The page stays on the one last shown. Tests: only that block changes; a `:::` line typed in it is asked only about the writing (the stub); nothing is written into `rubric.md` outside the block.
 
 ### Sitting 30: tags (app)
 
-Tags as a group in the drawer, from `rubric/pages`; pressing one lists its posts; a tag joins and leaves the header as a page does. Tests assert the list shown for a tag and the header's lines.
+Tags in the drawer from `rubric/pages`; a tag pressed is bold and Posts shows its posts; a tag joins and leaves the header from the links screen. `Rename` rewrites the tag in every post that has it and in the header. Tests assert the posts shown for a tag, every file a rename changes, and the header's lines.
+
+### Sitting 31: changing and drafting frame parts (server and app)
+
+Find out first: what the drafter needs to draw a frame part (the slot it is drawn in, the page it is around, the header's links as its body) and one stub draft of a header that reads the links; whether `Change…` on a frame part needs anything the writing's variants do not.
+
+Build: a writer's own part may be `place: site`, with `for:` naming the built-in part it stands for; the drafter's brief for the frame; `Change…` from a part's `···` and from the page's right-click menu, as in the writing; `+ New part` at the foot of each group; the drafting row with Stop; a drafted part beside the built-in ones, and switching one on switches the other off. Tests against the stub drafter: a drafted header draws the site's links; switching headers keeps the links; a frame part never appears in a page's Insert part… nor a writing part in Layout. Full review. One paid draft at most, asked first.
 
 ### Rules for these sittings
 
-Those of `docs/app-shell.md`, "Rules for every sitting": the app started with `--stub` or `RUBRIC_STUB=1`; never read `.env`; no draft; no window on David's display; nothing committed. No sitting here needs a live call.
+Those of `docs/app-shell.md`, "Rules for every sitting": the app started with `--stub` or `RUBRIC_STUB=1`; never read `.env`; no draft but sitting 31's one, asked first; no window on David's display; nothing committed.
 
 ## Later, on this ground
 
 Each of these is added without moving a store or redrawing the list, which is what the step is for:
 
-- A press on a frame part in the page opens the list at it; a right-click leaves it out of this page (brief, item 8).
-- A tag's own page: a title, a few words, and its posts as cards.
+- A press on a frame part in the page opens Layout at it; the right-click menu in the writing pane (`page-press`, `page-rclick`).
+- A tag's own page: a title, a few words, and its posts as cards (`Page for this tag` in the tag's menu).
 - A link typed in the writing offers the site's pages and tags.
 - A link to a page that is gone, as a problem.
 - Posts and pages that differ as kinds, without ticking each page.
@@ -164,6 +215,5 @@ Each of these is added without moving a store or redrawing the list, which is wh
 
 ## Open, David's to give
 
-1. The names: `Every page` and `Every post`, or the designer's.
-2. After find-out 1: the header's links in `rubric.md` or in `hugo.toml`.
-3. Whether tags (sitting 30) are inside this step or ride after Publish. Recommended: inside; a blog sorted by nothing is the first thing the cooking blogger trips on.
+1. After find-out 1 of sitting 26: whether the header part stands in for the plain header in every theme.
+2. Whether sitting 31 (drafting frame parts) is inside this step or rides after Publish. Recommended: after Publish; a site is ready to show without its own header.
