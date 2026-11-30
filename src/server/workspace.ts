@@ -388,6 +388,12 @@ export class Workspace {
     return doc ? splitLines(doc.text).length : undefined;
   }
 
+  // The open file whose page is `rel` (its file as Hugo knows it, as `cursor` says it).
+  fileOf(rel: string): string | undefined {
+    for (const [file, doc] of this.#docs) if (doc.rel === rel && doc.page !== "site") return file;
+    return undefined;
+  }
+
   // Where the writer's cursor is, for the live preview to follow: the page's
   // file as Hugo knows it, its address, and the line. Nothing for rubric.md,
   // which is not a page of its own.

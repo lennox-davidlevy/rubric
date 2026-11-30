@@ -7858,3 +7858,93 @@ fn in_settings_a_tool_looked_at_whose_models_fail_shows_why_not_loading() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+
+/// A post long enough to scroll, with front matter: paragraph `i` starts on the file's line
+/// `4 + 2 * i`.
+fn long_post() -> String {
+    let mut body = String::new();
+    for i in 0..80 {
+        body.push_str(&format!("Paragraph {i} along the coast path with enough words to fill a full line.\n\n"));
+    }
+    format!("---\ntitle: Long walk\n---\n\n{body}")
+}
+
+fn clicked(rt: &mut Runtime<State>, uri: &str, line: u32) {
+    tell(rt, Incoming::Notification { method: "rubric/clicked".into(), params: json!({ "uri": uri, "line": line }) });
+    rt.frame(1.0 / 60.0);
+}
+
+/// The caret's line on screen lies inside the writing's viewport.
+fn caret_in_view(rt: &Runtime<State>) -> bool {
+    let view = rect_of(rt, "writing");
+    let line = rt.text_line("editor", rt.state.edit.range().1).expect("caret line");
+    line.rect[1] >= view[1] && line.rect[1] + line.rect[3] <= view[1] + view[3]
+}
+
+#[test]
+fn a_click_in_the_page_puts_the_caret_at_the_blocks_line_and_shows_it_without_touching_the_text() {
+    let text = long_post();
+    let (mut rt, sent) = on_line(&text, 0);
+    settle(&mut rt);
+    let uri = rt.state.uri.clone();
+    let before = (rt.state.edit.text.clone(), rt.state.version);
+    rt.state.page_has_keys = true;
+
+    clicked(&mut rt, &uri, 4 + 2 * 60);
+    settle(&mut rt);
+    let at = rt.state.edit.text.find("Paragraph 60").unwrap();
+    assert_eq!(rt.state.edit.range(), (at, at), "the caret is at the start of the block's line");
+    assert!(caret_in_view(&rt), "the writing scrolled to the line");
+    assert!(editor_focused(&rt));
+    assert!(!rt.state.page_has_keys, "the keys come back to the writing");
+    assert_eq!((rt.state.edit.text.clone(), rt.state.version), before, "the text is not changed");
+    let cursor: Vec<Value> = std::iter::from_fn(|| sent.try_recv().ok()).filter(|m| m["method"] == "rubric/cursor").collect();
+    assert_eq!(cursor.last().map(|m| m["params"]["line"].clone()), Some(json!(4 + 2 * 60)), "the page is told the file's line");
+}
+
+#[test]
+fn a_click_on_a_line_already_in_view_moves_the_caret_and_not_the_writing() {
+    let text = long_post();
+    let (mut rt, _sent) = on_line(&text, 0);
+    settle(&mut rt);
+    let uri = rt.state.uri.clone();
+    let body_top = rect_of(&rt, "writing-body")[1];
+
+    clicked(&mut rt, &uri, 4 + 2 * 3);
+    settle(&mut rt);
+    let at = rt.state.edit.text.find("Paragraph 3 ").unwrap();
+    assert_eq!(rt.state.edit.range(), (at, at));
+    assert_eq!(rect_of(&rt, "writing-body")[1], body_top, "nothing scrolled");
+}
+
+#[test]
+fn a_click_past_the_end_in_the_front_matter_or_for_another_post_is_ignored() {
+    let text = long_post();
+    let (mut rt, _sent) = on_line(&text, 0);
+    settle(&mut rt);
+    let uri = rt.state.uri.clone();
+    let caret = rt.state.edit.range();
+    let lines = text.split('\n').count() as u32;
+
+    for (u, line) in [(uri.as_str(), lines), (uri.as_str(), 1), ("file:///other.md", 4 + 2 * 60)] {
+        clicked(&mut rt, u, line);
+        assert_eq!(rt.state.edit.range(), caret, "{u} line {line} moves nothing");
+    }
+    // The text's last line is a line like any other.
+    clicked(&mut rt, &uri, lines - 1);
+    assert_eq!(rt.state.edit.range().1, rt.state.edit.text.len());
+}
+
+#[test]
+fn a_click_in_the_page_closes_an_open_menu_first() {
+    let text = "::: quote\nWords inside.\n:::\n\nAfter.\n";
+    let (mut rt, _sent) = part_menu(text, 0, quote("catalog"), json!({ "words": "A quote", "of": "quote", "catalog": true }));
+    settle(&mut rt);
+    assert!(!rt.state.panels.is_empty(), "a menu is open");
+    let uri = rt.state.uri.clone();
+
+    clicked(&mut rt, &uri, 4);
+    settle(&mut rt);
+    assert!(rt.state.panels.is_empty());
+    assert_eq!(rt.state.edit.range(), (text.find("After").unwrap(), text.find("After").unwrap()));
+}

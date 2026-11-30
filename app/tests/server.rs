@@ -931,3 +931,53 @@ fn the_drafter_answers_carry_each_models_steps_and_the_drafter_in_parts() {
     client.stop();
     wait_for("the server's process to end", || !alive(pid));
 }
+
+#[test]
+#[ignore = "starts Bun, a site process and Hugo"]
+fn a_click_posted_to_the_relay_moves_the_apps_caret_to_that_line() {
+    use std::io::{Read, Write};
+    let site = std::env::temp_dir().join(format!("rubric-app-click-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&site);
+    std::fs::create_dir_all(&site).unwrap();
+    let _cleanup = Cleanup(site.clone());
+    copy_site(&site);
+    let file = std::fs::read_to_string(site.join("pages/posts/long.md")).unwrap();
+    let line = file.lines().position(|l| l == "## The walk out of town").unwrap() as u32;
+
+    let (tx, rx) = mpsc::channel::<Incoming>();
+    let client = Client::start(&repo(), &site, true, move |m| {
+        let _ = tx.send(m);
+    })
+    .expect("the server starts");
+    let mut s = rubric_app::state::State::open_folder(site.clone());
+    rubric_app::state::connected(&mut s, client);
+    let req = s.pages_req.expect("connected asks rubric/pages");
+    let answer = next(&rx, "rubric/pages", |m| match m {
+        Incoming::Response { id, .. } if *id == req => Some(m.clone()),
+        _ => None,
+    });
+    assert!(rubric_app::state::incoming(&mut s, answer));
+    let before = s.edit.text.clone();
+    // The server has the post open once it says its page.
+    next(&rx, "rubric/page", |m| matches!(m, Incoming::Notification { method, .. } if method == "rubric/page").then_some(()));
+
+    // What rubric-live.js posts on a click in the page.
+    let serve: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(site.join(".rubric/serve.json")).unwrap()).unwrap();
+    let port = serve["relay"].as_u64().unwrap() as u16;
+    let body = json!({ "source": "posts/long.md", "line": line }).to_string();
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(stream, "POST /click HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+    let mut reply = String::new();
+    let _ = stream.read_to_string(&mut reply);
+    assert!(reply.starts_with("HTTP/1.1 204"), "{reply}");
+
+    let clicked = next(&rx, "rubric/clicked", |m| match m {
+        Incoming::Notification { method, .. } if method == "rubric/clicked" => Some(m.clone()),
+        _ => None,
+    });
+    assert!(rubric_app::state::incoming(&mut s, clicked));
+    let caret = s.edit.range().1;
+    assert!(s.edit.text[caret..].starts_with("## The walk out of town"), "the caret is at the heading's start");
+    assert_eq!(s.edit.text, before);
+    rubric_app::state::shut(&mut s);
+}

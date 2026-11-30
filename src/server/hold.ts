@@ -49,6 +49,11 @@ export class CursorHold {
     this.#release(false);
   }
 
+  // The count of lines the page on screen was drawn from, when known.
+  drawn(source: string): number | undefined {
+    return this.#shown.get(source);
+  }
+
   stop(): void {
     this.#drop();
   }

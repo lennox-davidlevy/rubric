@@ -43,6 +43,10 @@ export interface SiteServer {
   clients(): number;
   // Says again to every editor where the page is, or why there is none.
   announce(): void;
+  // A plain click in the page `source` on the block at `line`: the editors with its post open
+  // are told (`rubric/clicked`). `drawn` is the count of lines the page was drawn from; a click
+  // on a page drawn from another count than the editor's text, or past its end, is dropped.
+  click(source: string, line: number, drawn?: number): boolean;
   dispose(): void;
 }
 
@@ -504,6 +508,14 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
     announce: () => {
       const serving = opts.serving?.();
       if (serving) toAll((c) => void c.sendNotification("rubric/serving", serving));
+    },
+    click: (source, line, drawn) => {
+      const f = workspace.fileOf(source);
+      const lines = f === undefined ? undefined : workspace.lines(f);
+      if (f === undefined || lines === undefined || line >= lines || (drawn !== undefined && drawn !== lines)) return false;
+      const uri = pathToFileURL(f).href;
+      toOpen(f, (c) => void c.sendNotification("rubric/clicked", { uri, line }));
+      return true;
     },
     dispose: () => {
       config.close();

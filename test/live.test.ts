@@ -95,7 +95,47 @@ interface HarnessOptions {
   fetchMs?: number;
   // Markers on the page: each line's block at a place down the page.
   marks?: { line: number; y: number }[];
+  // Markers as elements, for clicks (`FakeEl`); in place of `marks`.
+  markers?: FakeEl[];
 }
+
+// An element for clicks: where it is in the document, what it is inside, and
+// whether it takes the press itself.
+class FakeEl {
+  static count = 0;
+  order = FakeEl.count++;
+  parentElement: FakeEl | null = null;
+  children: FakeEl[] = [];
+  nextElementSibling: FakeEl | null = null;
+  dataset: Record<string, string> = {};
+  constructor(public takes = false, public top = 0) {}
+  add(...kids: FakeEl[]): this {
+    for (const k of kids) {
+      const last = this.children.at(-1);
+      if (last) last.nextElementSibling = k;
+      k.parentElement = this;
+      this.children.push(k);
+    }
+    return this;
+  }
+  contains(o: FakeEl | null): boolean {
+    for (let e = o; e; e = e.parentElement) if (e === this) return true;
+    return false;
+  }
+  closest(): FakeEl | null {
+    for (let e: FakeEl | null = this; e; e = e.parentElement) if (e.takes) return e;
+    return null;
+  }
+  compareDocumentPosition(o: FakeEl): number {
+    if (this.contains(o)) return 16 | 4;
+    if (o.contains(this)) return 8 | 2;
+    return o.order < this.order ? 2 : 4;
+  }
+  getBoundingClientRect() { return { top: this.top }; }
+}
+
+// Document order is the order made: make parents before children.
+const marker = (line: number) => Object.assign(new FakeEl(), { dataset: { rubricLine: String(line) } });
 
 function mount(opts: HarnessOptions) {
   let reloads = 0;
@@ -116,7 +156,9 @@ function mount(opts: HarnessOptions) {
     }
   }
 
+  const listeners = new Map<string, ((e: unknown) => void)[]>();
   const documentObj = {
+    addEventListener: (type: string, f: (e: unknown) => void) => listeners.set(type, [...(listeners.get(type) ?? []), f]),
     title: "Post",
     body: doc.body,
     head: { append() {} },
@@ -126,7 +168,7 @@ function mount(opts: HarnessOptions) {
       return null;
     },
     querySelectorAll: (sel: string) => sel === "link[data-rubric-line]"
-      ? (opts.marks ?? []).map((m) => ({
+      ? opts.markers ?? (opts.marks ?? []).map((m) => ({
         dataset: { rubricLine: String(m.line) },
         nextElementSibling: { offsetHeight: 40, getBoundingClientRect: () => ({ top: m.y - (windowObj.scrollY as number) }) },
       }))
@@ -162,7 +204,7 @@ function mount(opts: HarnessOptions) {
   };
 
   const fn = new Function(
-    "window", "document", "location", "fetch", "DOMParser", "EventSource", "Node", "CustomEvent", "console", "matchMedia", "scrollTo",
+    "window", "document", "location", "fetch", "DOMParser", "EventSource", "Node", "CustomEvent", "console", "matchMedia", "scrollTo", "Element", "getSelection",
     SCRIPT,
   );
   fn(
@@ -172,11 +214,13 @@ function mount(opts: HarnessOptions) {
     fetchSpy,
     FakeDOMParser,
     FakeEventSource,
-    { ELEMENT_NODE: 1 },
+    { ELEMENT_NODE: 1, DOCUMENT_POSITION_PRECEDING: 2 },
     class FakeCustomEvent { constructor(public type: string) {} },
     { warn: () => {} },
     () => ({ matches: true }),
     scrollSpy,
+    FakeEl,
+    () => ({ isCollapsed: true }),
   );
 
   const Plugin = windowObj.LiveReloadPluginRubric as new () => { reload(path: string): boolean };
@@ -190,6 +234,12 @@ function mount(opts: HarnessOptions) {
     urls,
     scrolls,
     scrollBy: (y: number) => { windowObj.scrollY = y; },
+    // A press and its click at (x, y) on `target`.
+    click: (target: FakeEl, y: number, more: Record<string, unknown> = {}, from?: { x: number; y: number }) => {
+      for (const f of listeners.get("pointerdown") ?? []) f({ clientX: from?.x ?? 10, clientY: from?.y ?? y });
+      const e = { button: 0, detail: 1, clientX: 10, clientY: y, target, defaultPrevented: false, ...more };
+      for (const f of listeners.get("click") ?? []) f(e);
+    },
   };
 }
 
@@ -327,4 +377,55 @@ test("a cursor that comes during a redraw waits for the new page", async () => {
   expect(h.drawn()).toBe(1);
   // The new page, with the block in view, does not move.
   expect(h.scrolls).toEqual([]);
+});
+
+test("a plain click on the writing posts its block's line; a click on the frame, a link, with a key held, twice or after a drag posts nothing", async () => {
+  const posted: unknown[] = [];
+  // The header, then the writing: a block at line 4 down to 300, one at line 8 from 300 with a link in it.
+  const header = new FakeEl();
+  const main = new FakeEl();
+  const m4 = marker(4), p4 = new FakeEl(false, 100), m8 = marker(8), p8 = new FakeEl(false, 300);
+  const words = new FakeEl(false, 310), link = new FakeEl(true, 320);
+  main.add(m4, p4, m8, p8);
+  p8.add(words, link);
+  const h = mount({
+    relay: "http://127.0.0.1:1416",
+    markers: [m4, m8],
+    fetchImpl: (url, init) => {
+      if (url.endsWith("/click")) posted.push(JSON.parse(String(init?.body)));
+      return Promise.resolve({ ok: true, status: 200, text: async () => JSON.stringify(["initial"]) });
+    },
+  });
+  await Bun.sleep(5);
+
+  h.click(words, 315);
+  h.click(main, 250);
+  expect(posted).toEqual([{ source: "posts/long.md", line: 8 }, { source: "posts/long.md", line: 4 }]);
+
+  h.click(header, 20);
+  h.click(link, 320);
+  h.click(words, 315, { ctrlKey: true });
+  h.click(words, 315, { detail: 2 });
+  h.click(words, 315, {}, { x: 200, y: 315 });
+  h.click(words, 315, { button: 1 });
+  expect(posted.length).toBe(2);
+});
+
+test("the cursor a click sends back does not move the page when its block is in view", async () => {
+  const m4 = marker(4), p4 = new FakeEl(false, 100), m40 = marker(40), p40 = new FakeEl(false, 2000);
+  const main = new FakeEl().add(m4, p4, m40, p40);
+  Object.assign(p4, { offsetHeight: 40 });
+  const h = mount({
+    relay: "http://127.0.0.1:1416",
+    markers: [m4, m40],
+    fetchImpl: () => Promise.resolve({ ok: true, status: 200, text: async () => JSON.stringify(["initial"]) }),
+  });
+  await Bun.sleep(5);
+  h.click(p4, 110);
+  h.sse()!.onmessage!({ data: JSON.stringify({ source: "posts/long.md", line: 4 }) });
+  expect(h.scrolls).toEqual([]);
+  // A cursor the writer moved there follows as before.
+  h.sse()!.onmessage!({ data: JSON.stringify({ source: "posts/long.md", line: 4 }) });
+  expect(h.scrolls.length).toBe(1);
+  void main;
 });

@@ -9,7 +9,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createMessageConnection, StreamMessageReader, StreamMessageWriter, type MessageConnection } from "vscode-jsonrpc/node";
 import { newSite } from "../src/new-site.ts";
-import { alive, isHugoBuilt, readServing, running, socketPath } from "../src/server/site-process.ts";
+import { openSiteServer } from "../src/server/main.ts";
+import { alive, isHugoBuilt, parseClick, readServing, running, socketPath } from "../src/server/site-process.ts";
 
 const repo = join(import.meta.dir, "..");
 const tmp = mkdtempSync(join(tmpdir(), "rubric-process-"));
@@ -276,6 +277,65 @@ test("rubric/page reports the open page's URL path and updates when front matter
 
   await leave({ conn, proc, notes: new Map() });
 }, 20_000);
+
+test("a click posted to the relay reaches only the editors with that page open, as its document and line", async () => {
+  const root = join(tmp, "click");
+  newSite(root);
+  const a = await editor(root);
+  const b = await editor(root);
+  pids.push(readServing(root)!.pid!);
+  const clicks = (e: Editor) => {
+    const got: { uri: string; line: number }[] = [];
+    e.conn.onNotification("rubric/clicked", (p: { uri: string; line: number }) => void got.push(p));
+    return got;
+  };
+  const toA = clicks(a), toB = clicks(b);
+  const post = join(root, "pages/posts/coast.md");
+  await open(a, post, "---\ntitle: Coast\n---\n\nOne.\n\nTwo.\n");
+  await open(b, join(root, "pages/about.md"), "---\ntitle: About\n---\n\nMe.\n");
+  await Bun.sleep(200);
+
+  const relay = `http://127.0.0.1:${readServing(root)!.relay}/click`;
+  const send = (body: string) => fetch(relay, { method: "POST", body }).then((r) => r.status);
+  expect(await send(JSON.stringify({ source: "posts/coast.md", line: 6 }))).toBe(204);
+  expect(await until(() => toA.length === 1)).toBe(true);
+  expect(toA[0]).toEqual({ uri: pathToFileURL(post).href, line: 6 });
+
+  // Past the text's end, a page no editor has open, and what is not a click: nothing is sent.
+  expect(await send(JSON.stringify({ source: "posts/coast.md", line: 8 }))).toBe(204);
+  expect(await send(JSON.stringify({ source: "posts/gone.md", line: 1 }))).toBe(204);
+  expect(await send("{")).toBe(400);
+  await Bun.sleep(200);
+  expect(toA.length).toBe(1);
+  expect(toB.length).toBe(0);
+
+  await leave(a);
+  await leave(b);
+}, 20_000);
+
+test("a click is dropped when the page was drawn from another count of lines than the editor's text", async () => {
+  const root = join(tmp, "click-stale");
+  newSite(root);
+  const server = await openSiteServer(root, { stub: true });
+  try {
+    const post = join(root, "pages/posts/coast.md");
+    await server.workspace.open(post, "---\ntitle: Coast\n---\n\nOne.\n\nTwo.\n");
+    expect(server.click("posts/coast.md", 4)).toBe(true);
+    expect(server.click("posts/coast.md", 4, 8)).toBe(true);
+    expect(server.click("posts/coast.md", 4, 7)).toBe(false);
+    expect(server.click("posts/coast.md", 8)).toBe(false);
+    expect(server.click("rubric.md", 0)).toBe(false);
+  } finally {
+    server.dispose();
+  }
+});
+
+test("parseClick takes a page and a whole line, nothing else", () => {
+  expect(parseClick('{"source":"posts/a.md","line":3}')).toEqual({ source: "posts/a.md", line: 3 });
+  for (const bad of ['{"source":"posts/a.md","line":-1}', '{"source":"posts/a.md","line":1.5}', '{"source":"","line":1}', '{"line":1}', "[]", "null", "x"]) {
+    expect(parseClick(bad)).toBeUndefined();
+  }
+});
 
 test("the site process passes --buildDrafts to Hugo so draft posts render in the live preview", async () => {
   const root = join(tmp, "drafts-preview");

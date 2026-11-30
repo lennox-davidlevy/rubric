@@ -310,6 +310,9 @@ pub struct State {
     pub focus_field: bool,
     /// A site's initial post just opened from `rubric/pages`: focus `"editor"` on follow-up.
     pub focus_editor: bool,
+    /// The caret was put on a line from outside the writing (a click in the page): on follow-up
+    /// the writing scrolls to it when it is out of view.
+    pub reveal_caret: bool,
     /// The panel's field has the keys (it was typed on, given Return or pressed); a field row
     /// that only has the focus leaves them with the writing.
     pub field_live: bool,
@@ -517,7 +520,7 @@ impl State {
             bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_url: None, page_path: None, ghost: None, asked: None, height: 0.0,
             view: None, choice: None, drafts: Vec::new(), jev_errors: Vec::new(), flash: None, now_ms: draft::now_ms(),
             pending: HashMap::new(), looked: std::cell::Cell::new(None), looked_sent: None, looked_server_ms: 0.0, sent_at: HashMap::new(), ticker: None, look, title, pane: [0.0; 4],
-            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, setting: false, insert: None, drafter: None, drafter_tool: None, drafter_note: None, chooser_filter: TextEdit::new(""), chooser_filter_live: false, chooser_reveal: false, last_models: HashMap::new(), focus_field: false, focus_editor: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, band_synced: false, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), page_frame_sent: std::cell::Cell::new((0.0, 1.0)), page_free: None, page_colors_sent: std::cell::RefCell::new(None), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_models_loading: false, tool_models: HashMap::new(), tool_models_reqs: HashMap::new(), tool_errors: HashMap::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_close_settings: None, settings_open: false, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
+            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, setting: false, insert: None, drafter: None, drafter_tool: None, drafter_note: None, chooser_filter: TextEdit::new(""), chooser_filter_live: false, chooser_reveal: false, last_models: HashMap::new(), focus_field: false, focus_editor: false, reveal_caret: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, band_synced: false, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), page_frame_sent: std::cell::Cell::new((0.0, 1.0)), page_free: None, page_colors_sent: std::cell::RefCell::new(None), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_models_loading: false, tool_models: HashMap::new(), tool_models_reqs: HashMap::new(), tool_errors: HashMap::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_close_settings: None, settings_open: false, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
             view_btn_rect: [0.0; 4], toolbar_hover: None, tips: crate::tip::Tips::default(),
             current_site, site_gen: 0, sites: crate::sites::Sites::default(), cover_fallback: false, on_switch_site: None, site_failed: false, date_typed: None, date_picker: None, jev_key_source: None, jev_key_req: None,
         };
@@ -1493,6 +1496,9 @@ pub fn follow_up(s: &mut State, tx: &mut Tx) {
     if std::mem::take(&mut s.chooser_reveal) {
         crate::draft::reveal_chosen(s, tx);
     }
+    if std::mem::take(&mut s.reveal_caret) {
+        reveal_caret(tx, s.edit.range().1);
+    }
     if std::mem::take(&mut s.focus_field) {
         crate::look::give_field(s, tx);
     } else if std::mem::take(&mut s.focus_editor) && s.split > 0.0 && !s.drawer.open && !s.sites.open && !s.site_settings.open {
@@ -1500,6 +1506,50 @@ pub fn follow_up(s: &mut State, tx: &mut Tx) {
     }
     schedule_save(s, tx);
     sync_draft_boxes(s, tx);
+}
+
+/// Scrolls the writing so the line at byte `caret` shows, a third of the way down, when it is
+/// out of view; a line in view moves nothing.
+fn reveal_caret(tx: &mut Tx, caret: usize) {
+    use std::{cell::Cell, rc::Rc};
+    let view = Rc::new(Cell::new(None::<[f32; 4]>));
+    let body = Rc::new(Cell::new(None::<[f32; 4]>));
+    let (v, b) = (view.clone(), body.clone());
+    tx.read_layout("writing", move |_: &mut State, rect, _| v.set(rect));
+    tx.read_layout("writing-body", move |_: &mut State, rect, _| b.set(rect));
+    tx.text_line("editor", caret, move |_: &mut State, line, tx| {
+        let (Some(line), Some(view), Some(body)) = (line, view.get(), body.get()) else { return };
+        let (top, bottom) = (line.rect[1], line.rect[1] + line.rect[3]);
+        if top >= view[1] && bottom <= view[1] + view[3] {
+            return;
+        }
+        let scrolled = (view[1] - body[1]).max(0.0);
+        tx.scroll_to_y("writing", (scrolled + top - view[1] - view[3] / 3.0).max(0.0));
+    });
+}
+
+/// A plain click in the page on the block that starts at the file's `file_line`
+/// (`rubric/clicked`): the caret goes to the start of that line, an open menu closes, the keys
+/// come back to the writing and it shows the line. The text is not touched. A line in the front
+/// matter or past the end does nothing. Answers whether anything changed.
+pub fn page_clicked(s: &mut State, file_line: u32) -> bool {
+    if s.waiting_for_page {
+        return false;
+    }
+    let Some(line) = file_line.checked_sub(line_shift(s)) else { return false };
+    if line > position::line_char(&s.edit.text, s.edit.text.len()).0 {
+        return false;
+    }
+    crate::look::close_panels(s);
+    s.edit.set_caret(position::line_range(&s.edit.text, line).start);
+    s.focus_editor = true;
+    s.reveal_caret = true;
+    if s.page_has_keys {
+        s.page_has_keys = false;
+        send_page(s, vec![crate::page::PageCmd::Keys(false)]);
+    }
+    moved(s);
+    true
 }
 
 /// Run after each drawn frame (`App::on_frame_drawn`) and after each change: a caret that
@@ -1824,6 +1874,13 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
                 }
             }
             false
+        }
+        Incoming::Notification { method, params } if method == "rubric/clicked" => {
+            let for_me = params.get("uri").and_then(|u| u.as_str()).map(unescaped) == Some(unescaped(&s.uri));
+            match params.get("line").and_then(serde_json::Value::as_u64) {
+                Some(line) if for_me => page_clicked(s, u32::try_from(line).unwrap_or(u32::MAX)),
+                _ => false,
+            }
         }
         Incoming::Notification { method, params } if method == "textDocument/publishDiagnostics" => {
             let for_me = params.get("uri").and_then(|u| u.as_str()).map(unescaped) == Some(unescaped(&s.uri));
