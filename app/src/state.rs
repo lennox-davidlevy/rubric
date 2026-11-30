@@ -1534,6 +1534,27 @@ fn reveal_caret(tx: &mut Tx, caret: usize) {
     });
 }
 
+/// The status line came up under the writing, taking `crate::STATUS` points off its bottom:
+/// a caret line that was wholly in view and is now under it scrolls up just far enough to show.
+/// A line the writer scrolled away from stays put.
+pub fn status_shown(tx: &mut Tx, caret: usize) {
+    use std::{cell::Cell, rc::Rc};
+    let view = Rc::new(Cell::new(None::<[f32; 4]>));
+    let body = Rc::new(Cell::new(None::<[f32; 4]>));
+    let (v, b) = (view.clone(), body.clone());
+    tx.read_layout("writing", move |_: &mut State, rect, _| v.set(rect));
+    tx.read_layout("writing-body", move |_: &mut State, rect, _| b.set(rect));
+    tx.text_line("editor", caret, move |_: &mut State, line, tx| {
+        let (Some(line), Some(view), Some(body)) = (line, view.get(), body.get()) else { return };
+        let (top, bottom, view_bottom) = (line.rect[1], line.rect[1] + line.rect[3], view[1] + view[3]);
+        if top < view[1] || bottom <= view_bottom + 0.5 || bottom > view_bottom + crate::STATUS + 0.5 {
+            return;
+        }
+        let scrolled = (view[1] - body[1]).max(0.0);
+        tx.scroll_to_y("writing", scrolled + bottom - view_bottom);
+    });
+}
+
 /// A plain click in the page on the block that starts at the file's `file_line`
 /// (`rubric/clicked`): the caret goes to the start of that line, an open menu closes, the keys
 /// come back to the writing and it shows the line. The text is not touched. A line in the front

@@ -1073,7 +1073,7 @@ fn writing(s: &State, show_status: bool) -> El {
         .on_layout(|s: &mut State, rect| s.pane = rect)
         .child(scroll);
     if show_status && let Some(line) = status(s) {
-        pane = pane.child(line);
+        pane = pane.child(line.on_mount(|s: &mut State, tx| state::status_shown(tx, s.edit.range().1)));
     }
     // The theme picker takes the pane's place over the writing, which stays as it was under it.
     // In page-only view it is a column of the window's instead.

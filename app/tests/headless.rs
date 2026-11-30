@@ -8767,3 +8767,96 @@ fn leaving_for_the_drawer_or_a_hidden_writing_puts_the_page_back() {
     assert_eq!(rt.state.split, 1.0);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+
+// The caret's line and the status line under the writing.
+
+/// The caret's line lies wholly inside the writing's viewport, and above the status line when
+/// one is drawn.
+fn caret_line_shows(rt: &Runtime<State>) -> bool {
+    let view = rect_of(rt, "writing");
+    let line = rt.text_line("editor", rt.state.edit.range().1).expect("caret line").rect;
+    let floor = rt.find("status").map_or(view[1] + view[3], |_| rect_of(rt, "status")[1]);
+    line[1] >= view[1] && line[1] + line[3] <= (view[1] + view[3]).min(floor) + 0.5
+}
+
+/// A long post with the caret on its last, empty line, the writing scrolled to it.
+fn at_the_bottom() -> (Runtime<State>, std::sync::mpsc::Receiver<Value>) {
+    let text = long_post();
+    let (mut rt, sent) = on_line(&text, text.split('\n').count() as u32 - 1);
+    settle(&mut rt);
+    assert!(rt.find("status").is_none());
+    assert!(caret_line_shows(&rt));
+    (rt, sent)
+}
+
+fn type_text(rt: &mut Runtime<State>, words: &str) {
+    for c in words.chars() {
+        rt.ime(Ime::Commit(c.to_string()));
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+/// The server says no Jev key is set, about the post's last line (the file's, front matter in).
+fn no_jev_key(rt: &mut Runtime<State>) {
+    let line = long_post().split('\n').count() as u32 - 1;
+    diagnostics(rt, json!([{ "range": { "start": { "line": line, "character": 0 }, "end": { "line": line, "character": 3 } },
+        "severity": 2, "code": "jev-error", "source": "rubric", "message": "could not reach Jev: TYPESAFE_API_KEY is not set" }]));
+}
+
+#[test]
+fn a_status_line_coming_up_after_a_line_typed_at_the_bottom_scrolls_the_line_above_it_in_that_frame() {
+    let (mut rt, _sent) = at_the_bottom();
+    type_text(&mut rt, "::: three days");
+    assert!(caret_line_shows(&rt));
+    // The server says something about the line a moment later: the status line comes up.
+    no_jev_key(&mut rt);
+    assert!(rt.find("status").is_some(), "the status line is drawn");
+    assert!(caret_line_shows(&rt), "the line shows above the status line in the frame it came up");
+}
+
+#[test]
+fn a_status_line_coming_up_moves_nothing_when_the_caret_line_already_shows_above_it() {
+    let (mut rt, _sent) = at_the_bottom();
+    type_text(&mut rt, "::: three days");
+    // Room under the line: the writing scrolled down a little past it.
+    let body = rect_of(&rt, "writing-body");
+    let offset = rect_of(&rt, "writing")[1] - body[1];
+    rt.update(move |_, tx| tx.scroll_to_y("writing", offset + 40.0));
+    settle(&mut rt);
+    let body_top = rect_of(&rt, "writing-body")[1];
+    assert!((body[1] - body_top - 40.0).abs() < 0.5, "scrolled 40 points: {} to {body_top}", body[1]);
+    no_jev_key(&mut rt);
+    assert!(rt.find("status").is_some());
+    assert!(caret_line_shows(&rt));
+    assert_eq!(rect_of(&rt, "writing-body")[1], body_top, "nothing scrolled");
+}
+
+#[test]
+fn a_status_line_coming_up_leaves_a_writing_scrolled_away_from_the_caret_where_it_is() {
+    let (mut rt, _sent) = at_the_bottom();
+    type_text(&mut rt, "::: three days");
+    rt.update(|_, tx| tx.scroll_to_y("writing", 0.0));
+    settle(&mut rt);
+    let body_top = rect_of(&rt, "writing-body")[1];
+    no_jev_key(&mut rt);
+    assert!(rt.find("status").is_some());
+    assert_eq!(rect_of(&rt, "writing-body")[1], body_top, "nothing scrolled");
+}
+
+#[test]
+fn a_line_made_at_the_bottom_shows_above_a_status_line_already_up() {
+    let (mut rt, _sent) = at_the_bottom();
+    // A line that brings the status line up with its own keystroke.
+    type_text(&mut rt, "::: new: a tide clock");
+    assert!(rt.find("status").is_some(), "a new: line has its status");
+    assert!(caret_line_shows(&rt));
+    // Return under a status that stays.
+    rt.update(|s, _| rubric_app::draft::flash(s, "Failed", rubric_app::draft::Tone::Warn, "x"));
+    rt.frame(1.0 / 60.0);
+    for _ in 0..3 {
+        press(&mut rt, Key::Enter);
+        assert!(rt.find("status").is_some());
+        assert!(caret_line_shows(&rt), "the new line shows above the status line");
+    }
+}

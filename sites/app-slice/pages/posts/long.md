@@ -17,11 +17,19 @@ Hello world, there is not delay here. This is almost exactly perfect.
 The words, as they were said or written.
 :::
 
-::: new: a new thingH
-:::
+::: rant-heading heat=livid
+## what they did to me last night
+
+Jeez louise what a pain the ass they were
+::: 
 
 We left before the light came up, when the streets were still wet from the night's rain and the bakery on the corner was the only window lit. The plan was simple: follow the old rail line out past the last houses, cross the river at the iron bridge, and keep going until the path ran out or our legs did. Neither of us had walked it before. We had a paper map, a thermos of coffee, and the kind of **stubborn optimism** that only works before breakfast
 
+
+::: toilet size=small
+## This shit
+keeps happening dude!
+:::
 
 This is a test for what i want to do. I want this to be faster, if possible, but who knows if it can be. It is taking these words and rendering them into an app. if there was a way for this to be instant, that would be fantastic, but who knows if that is possible. this is what i am doing. so look at it and now i am done.
 
