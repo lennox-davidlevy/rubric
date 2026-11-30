@@ -32,6 +32,7 @@ Small things ride along with whichever step touches their code: Neovim following
 A full pass over the app's look and feel, after Parts and before the package (David, 2026-11-30). Items gathered as they come up:
 
 - **Suggestions while typing a setting** (David, 2026-11-30). Neovim lists a part's settings and their values as they are typed (the server's `completionProvider`); the app does not yet, though Tab shows them all. Bring the same list into the app as the writer types a key or a value.
+- **A problem's message at the word** (David, 2026-11-30). An unknown setting, or any underlined problem, says what is wrong in a tip beside the word when the caret is on it, not only in the status line at the bottom. The fix stays one key away.
 - **Vim motions in the app** (David, 2026-11-30). A way to move and edit with Vim's keys in the writing, efficient enough that someone used to Neovim does not miss it.
 - From step 4: a `:::` line shown becoming a part in the key sheet; the sheet's `Picks parts from ::: lines.` and the status line's `Parts are not suggested.` cut or kept; the messages "Cached pick … no longer fits" and "Incomplete setting (key=value)"; a dotted underline if Rune gains one.
 
