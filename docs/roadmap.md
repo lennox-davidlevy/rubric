@@ -14,7 +14,7 @@ Someone on Linux or a Mac installs one thing, makes a site, picks how it looks, 
 
 | # | Step | What it is | Done when |
 |---|---|---|---|
-| 1 | Theme picker | The writer picks one of 72 themes, then its colors, with their own page restyled as they look ([app-theme.md](app-theme.md); the design round is done). Starts with the server's sample page for a site with nothing written, and a pass over the themes' names. | A new site gets its look without a terminal. |
+| 1 | Theme picker (done 2026-11-30) | The writer picks one of 72 themes, then its colors, with their own page restyled as they look ([app-theme.md](app-theme.md); the design round is done). Starts with the server's sample page for a site with nothing written, and a pass over the themes' names. | A new site gets its look without a terminal. |
 | 2 | Real by default | The app starts the real server and asks Jev unless told to use the stand-in. One paid live session, asked first. | A typed `:::` line is picked by Jev in the app. |
 | 3 | More drafting tools | Codex, Antigravity (`agy`) and Pi beside Claude Code and OpenCode: each run headless by the server (`src/server/harness.ts`), listed with its models and efforts in the chooser, shown as not installed when it is missing. One paid draft a tool, asked first. | A writer with any one of the five can draft a part. |
 | 4 | First run | The Jev key and the drafting tool asked for as an introduction, not met as an error. Problems in the writing: the underline, the message, its one fix. | A stranger's first five minutes need no help. |
