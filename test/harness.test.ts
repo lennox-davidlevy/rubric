@@ -423,3 +423,27 @@ test("rubric/harnesses names every tool for the writer, installed or not", async
   expect(listed.find((t) => t.name === "claude")?.version).toBe("2.1.0");
   expect(listed.find((t) => t.name === "opencode")?.version).toBeNull();
 });
+
+test("defaultDrafter picks the first installed tool in order: Claude Code, Codex, OpenCode, Antigravity, Pi", async () => {
+  const { defaultDrafter } = await import("../src/server/harness.ts");
+  const withTools = (...have: string[]) => defaultDrafter((h) => have.includes(h));
+
+  expect(withTools("claude", "codex", "opencode", "antigravity", "pi")).toEqual({ harness: "claude", model: "opus", effort: "low" });
+  expect(withTools("codex", "opencode", "antigravity", "pi")).toEqual({ harness: "codex", model: "gpt-6.1-terra", effort: "low" });
+  expect(withTools("opencode", "antigravity", "pi")).toEqual({ harness: "opencode", effort: "low" });
+  expect(withTools("antigravity", "pi")).toEqual({ harness: "antigravity", effort: "low" });
+  expect(withTools("pi")).toEqual({ harness: "pi", effort: "low" });
+  expect(withTools()).toBeUndefined();
+});
+
+test("readClaudeAuth and readOpenCodeAuth detect signed-in and signed-out states without reaching a model", async () => {
+  const { readClaudeAuth, readOpenCodeAuth } = await import("../src/server/harness.ts");
+  expect(readClaudeAuth(JSON.stringify({ loggedIn: true, authMethod: "claude.ai" }), 0)).toBeUndefined();
+  expect(readClaudeAuth(JSON.stringify({ loggedIn: true, authMethod: "api_key" }), 0)).toBeUndefined();
+  expect(readClaudeAuth(JSON.stringify({ loggedIn: false, authMethod: "none" }), 1)).toBe("Claude Code is not signed in");
+  expect(readClaudeAuth("", 1)).toBe("Claude Code is not signed in");
+
+  expect(readOpenCodeAuth("[]", 0)).toBe("OpenCode is not signed in");
+  expect(readOpenCodeAuth(JSON.stringify([{ id: "openai", name: "OpenAI", connections: [{ type: "oauth" }] }]), 0)).toBeUndefined();
+  expect(readOpenCodeAuth("", 1)).toBeUndefined();
+});

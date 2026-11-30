@@ -202,6 +202,9 @@ export async function runSite(root: string, opts: SiteOptions): Promise<RunningS
   let url: string | undefined;
   let problem: string | undefined;
   let hugo: ChildProcess | undefined;
+  let hugoStarting = false;
+  let stopped = false;
+  let startHugo!: () => Promise<void>;
   const server = await openSiteServer(root, {
     stub: opts.stub,
     ...(opts.drafter ? { drafter: opts.drafter } : {}),
@@ -209,6 +212,9 @@ export async function runSite(root: string, opts: SiteOptions): Promise<RunningS
     cursor: (body, source, lines) => hold.cursor(source, body, lines),
     wrote: (rel, lines, changed) => hold.wrote(rel, lines, changed),
     serving: () => ({ ...(url ? { url } : {}), ...(problem ? { problem } : {}) }),
+    retryHugo: () => {
+      if (!stopped && !url && !hugoStarting) void startHugo();
+    },
   });
 
   // A click in the page moves the writing there, unless the page is behind the editor's text.
@@ -228,47 +234,9 @@ export async function runSite(root: string, opts: SiteOptions): Promise<RunningS
     }, 50));
   });
 
-  const found = await ensureHugo();
-  if ("error" in found) {
-    problem = found.error;
-    say(problem);
-  } else {
-    // Ensure `static/` exists before Hugo starts so Hugo watches it and immediately serves
-    // cover images added to `static/images/` during the session.
-    mkdirSync(join(root, "static"), { recursive: true });
-    // In memory: on disk it would write public/, over what `rubric build`
-    // made there, with pages that work only through this server.
-    hugo = spawn(found.path, ["server", ...(await hugoSiteArgs(root)), "--buildDrafts", "--renderToMemory", "--port", String(port), "--bind", "127.0.0.1"], {
-      cwd: root,
-      // The page reaches the relay at the address Hugo writes into it.
-      env: { ...process.env, HUGO_PARAMS_RUBRIC_RELAY: `http://127.0.0.1:${relayPort}` },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    // With this process however it ends; Hugo is not stopped with its parent.
-    process.once("exit", () => hugo?.kill("SIGKILL"));
-    // Each finished build bumps the relay's revision so a preview whose
-    // LiveReload socket stalled still knows to redraw and catches up on reconnect.
-    let outBuf = "";
-    hugo.stdout?.on("data", (b: Buffer) => {
-      const chunk = b.toString();
-      say(chunk.trimEnd());
-      outBuf += chunk;
-      const lines = outBuf.split(/\r?\n/);
-      outBuf = lines.pop() ?? "";
-      for (const line of lines) {
-        if (!isHugoBuilt(line)) continue;
-        relay.built();
-        hold.built();
-      }
-    });
-    hugo.stderr?.on("data", (b: Buffer) => say(b.toString().trimEnd()));
-    url = `http://127.0.0.1:${port}/`;
-  }
-
   const serving: Serving = { root, port, relay: relayPort, pid: process.pid, socket, stub: opts.stub };
   await writeWhole(join(root, SERVE_FILE), JSON.stringify(serving, null, 2) + "\n");
 
-  let stopped = false;
   let finish!: () => void;
   const done = new Promise<void>((r) => (finish = r));
   let idle: ReturnType<typeof setTimeout> | undefined;
@@ -304,16 +272,6 @@ export async function runSite(root: string, opts: SiteOptions): Promise<RunningS
     finish();
   };
 
-  // Hugo gone by itself, its port taken or worse: the page is, so every
-  // editor is told why.
-  hugo?.once("exit", (code) => {
-    if (!stopped) {
-      url = undefined;
-      problem = `Hugo stopped (exit ${code})`;
-      say(problem);
-      server.announce();
-    }
-  });
   // One page's mistake must not end every editor's connection, or leave Hugo
   // holding its port.
   process.on("unhandledRejection", (err) => say(`rubric: ${(err as Error)?.stack ?? String(err)}`));
@@ -321,6 +279,8 @@ export async function runSite(root: string, opts: SiteOptions): Promise<RunningS
   // The site's log says when the process started and stopped, and each editor coming and going,
   // with how many are attached: enough to tell what kept a process running.
   const note = (what: string) => say(`rubric: ${what} at ${stamp()}, ${server.clients()} editors`);
+  // Accept editors before Hugo is fetched: a slow download must never block LSP initialize.
+  // Once Hugo starts (or fails to fetch), `server.announce()` tells every attached editor.
   accept = (sock) => {
     clearTimeout(idle);
     const left = server.attach(sock, sock);
@@ -337,6 +297,70 @@ export async function runSite(root: string, opts: SiteOptions): Promise<RunningS
   note(`started (pid ${process.pid})`);
   for (const sock of early.splice(0)) accept(sock);
   armIdle();
+
+  startHugo = async () => {
+    if (stopped || hugoStarting) return;
+    hugoStarting = true;
+    problem = undefined;
+    try {
+      const found = await ensureHugo();
+      if (stopped) return;
+      if ("error" in found) {
+        url = undefined;
+        problem = found.error;
+        say(problem);
+        server.announce();
+        return;
+      }
+      // Ensure `static/` exists before Hugo starts so Hugo watches it and immediately serves
+      // cover images added to `static/images/` during the session.
+      mkdirSync(join(root, "static"), { recursive: true });
+      // In memory: on disk it would write public/, over what `rubric build`
+      // made there, with pages that work only through this server.
+      const child = spawn(found.path, ["server", ...(await hugoSiteArgs(root)), "--buildDrafts", "--renderToMemory", "--port", String(port), "--bind", "127.0.0.1"], {
+        cwd: root,
+        // The page reaches the relay at the address Hugo writes into it.
+        env: { ...process.env, HUGO_PARAMS_RUBRIC_RELAY: `http://127.0.0.1:${relayPort}` },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      hugo = child;
+      // With this process however it ends; Hugo is not stopped with its parent.
+      process.once("exit", () => child.kill("SIGKILL"));
+      // Each finished build bumps the relay's revision so a preview whose
+      // LiveReload socket stalled still knows to redraw and catches up on reconnect.
+      let outBuf = "";
+      child.stdout?.on("data", (b: Buffer) => {
+        const chunk = b.toString();
+        say(chunk.trimEnd());
+        outBuf += chunk;
+        const lines = outBuf.split(/\r?\n/);
+        outBuf = lines.pop() ?? "";
+        for (const line of lines) {
+          if (!isHugoBuilt(line)) continue;
+          relay.built();
+          hold.built();
+        }
+      });
+      child.stderr?.on("data", (b: Buffer) => say(b.toString().trimEnd()));
+      // Hugo gone by itself, its port taken or worse: the page is, so every
+      // editor is told why.
+      child.once("exit", (code) => {
+        if (!stopped && hugo === child) {
+          url = undefined;
+          problem = `Hugo stopped (exit ${code})`;
+          say(problem);
+          server.announce();
+        }
+      });
+      url = `http://127.0.0.1:${port}/`;
+      problem = undefined;
+      server.announce();
+    } finally {
+      hugoStarting = false;
+    }
+  };
+
+  await startHugo();
 
   return { ...(url ? { url } : {}), ...(problem ? { problem } : {}), serving, stop, done };
 }

@@ -348,7 +348,7 @@ describe("Jev key resolution", () => {
       expect(jevKeyPath()).toBe(join(dir, "rubric", "jev.key"));
       expect(resolveJevKey()).toBeUndefined();
       const missing = await ask(catalog, "a quote", "post");
-      expect(missing.resolution).toEqual({ outcome: "error", message: "could not reach Jev: TYPESAFE_API_KEY is not set" });
+      expect(missing.resolution).toEqual({ outcome: "error", message: "could not reach Jev: TYPESAFE_API_KEY is not set", kind: "missing" });
       expect(auths).toEqual([]);
 
       // File alone: reads key from $XDG_CONFIG_HOME/rubric/jev.key.
@@ -376,7 +376,7 @@ describe("Jev key resolution", () => {
       rmSync(keyFile);
       expect(resolveJevKey()).toBeUndefined();
       const removed = await ask(catalog, "a quote", "post");
-      expect(removed.resolution).toEqual({ outcome: "error", message: "could not reach Jev: TYPESAFE_API_KEY is not set" });
+      expect(removed.resolution).toEqual({ outcome: "error", message: "could not reach Jev: TYPESAFE_API_KEY is not set", kind: "missing" });
     } finally {
       globalThis.fetch = realFetch;
       if (prevKey === undefined) delete process.env.TYPESAFE_API_KEY;
@@ -384,6 +384,47 @@ describe("Jev key resolution", () => {
       if (prevXdg === undefined) delete process.env.XDG_CONFIG_HOME;
       else process.env.XDG_CONFIG_HOME = prevXdg;
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("checkKey answers ok, refused, or unreachable via GET /v1/models and ask distinguishes refused from unreachable", async () => {
+    const { ask, checkKey } = await import("../src/jev.ts");
+    const realFetch = globalThis.fetch;
+    const seen: { url: string; method?: string; auth?: string }[] = [];
+    let mode: "ok" | "401" | "403" | "503" | "throw" = "ok";
+    globalThis.fetch = (async (url: string, init?: { method?: string; headers?: Record<string, string> }) => {
+      seen.push({ url, method: init?.method, auth: init?.headers?.authorization });
+      if (mode === "throw") throw new Error("network down");
+      if (mode === "401") return new Response(JSON.stringify({ detail: { error_type: "authentication_error", message: "Cannot authenticate" } }), { status: 401 });
+      if (mode === "403") return new Response(JSON.stringify({ detail: "forbidden" }), { status: 403 });
+      if (mode === "503") return new Response("unavailable", { status: 503 });
+      return new Response(JSON.stringify({ models: [{ name: "jev-latest" }] }), { status: 200 });
+    }) as unknown as typeof fetch;
+    try {
+      expect(await checkKey("   ")).toEqual({ status: "refused" });
+      expect(seen).toEqual([]);
+
+      mode = "ok";
+      expect(await checkKey("jev_good")).toEqual({ status: "ok" });
+      expect(seen.at(-1)).toEqual({ url: "https://api.typesafe.ai/v1/models", method: "GET", auth: "Bearer jev_good" });
+
+      mode = "401";
+      expect(await checkKey("jev_bad")).toEqual({ status: "refused" });
+      const refused = await ask(catalog, "a quote", "post", "jev_bad");
+      expect(refused.resolution).toMatchObject({ outcome: "error", kind: "refused" });
+
+      mode = "403";
+      expect(await checkKey("jev_revoked")).toEqual({ status: "refused" });
+
+      mode = "503";
+      expect(await checkKey("jev_good")).toMatchObject({ status: "unreachable" });
+      const down = await ask(catalog, "a quote", "post", "jev_good");
+      expect(down.resolution).toMatchObject({ outcome: "error", kind: "unreachable" });
+
+      mode = "throw";
+      expect(await checkKey("jev_good")).toEqual({ status: "unreachable", message: "network down" });
+    } finally {
+      globalThis.fetch = realFetch;
     }
   });
 });

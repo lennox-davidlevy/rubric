@@ -15,10 +15,10 @@ import {
 } from "vscode-languageserver/node";
 import { TextDocument } from "vscode-languageserver-textdocument";
 import { atPlace, Cache, type Catalog, type PageKind, type ThemeChoice } from "../core/index.ts";
-import { ask, jevKeySource, rankThemes, refine, traits, warm } from "../jev.ts";
+import { ask, checkKey, jevKeySource, rankThemes, refine, traits, warm } from "../jev.ts";
 import { openSite, type Site } from "../site.ts";
-import { brief as shortName, DEFAULT_DRAFTER, describe, efforts, fastDrafter, HARNESSES, installed, modelProblem, modeFor, models, MODES, note, steps, STUB_NAME, suggested, TOOL_NAMES, toolHarness, tools, type Drafter, type HarnessName, type Mode } from "./harness.ts";
-import { stubHarness, stubRefiner, stubResolver, stubThemeRanker } from "./stub.ts";
+import { brief as shortName, DEFAULT_DRAFTER, defaultDrafter, describe, efforts, fastDrafter, HARNESSES, installed, modelProblem, modeFor, models, MODES, note, steps, STUB_NAME, suggested, TOOL_NAMES, toolHarness, tools, type Drafter, type HarnessName, type Mode } from "./harness.ts";
+import { stubCheckKey, stubHarness, stubRefiner, stubResolver, stubThemeRanker } from "./stub.ts";
 import type { ThemeRanker } from "./themes.ts";
 import { Workspace, type Refiner, type Resolver, type Severity } from "./workspace.ts";
 
@@ -33,6 +33,8 @@ export interface SiteServerOptions {
   wrote?: (rel: string, lines: number, changed: boolean) => void;
   // Said to each editor as it attaches: where the page is, or why there is none.
   serving?: () => { url?: string; problem?: string };
+  // Retries fetching/starting Hugo after an earlier failure.
+  retryHugo?: () => void;
 }
 
 export interface SiteServer {
@@ -59,7 +61,8 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
   // editor's setup, and changed for the session from the editor's lists.
   // A draft may be made by another, chosen for it alone. One for the site:
   // each editor says its own as it attaches, and the last one said stands.
-  let drafter: Drafter = opts.drafter ?? DEFAULT_DRAFTER;
+  let drafter: Drafter | undefined = opts.drafter ?? (opts.stub ? DEFAULT_DRAFTER : defaultDrafter());
+  let drafterChosen = opts.drafter !== undefined;
   let drafterAsked = 0;
   // How drafts are asked for: fast, one turn with the files in the reply,
   // unless the writer chose the tools, to compare the two.
@@ -137,7 +140,7 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
         if (existsSync(log)) {
           void appendFile(log, JSON.stringify({ t: Date.now(), pass: "second", part, ...asked }) + "\n").catch(() => {});
         }
-        return { ...(asked.refined ? { refined: asked.refined } : {}), ...(asked.error ? { error: asked.error } : {}), model: asked.model ?? "unknown" };
+        return { ...(asked.refined ? { refined: asked.refined } : {}), ...(asked.error ? { error: asked.error } : {}), ...(asked.errorKind ? { errorKind: asked.errorKind } : {}), model: asked.model ?? "unknown" };
       };
   // The theme list's order for the words on the theme line. Kept for the
   // session: the same words, the same order, and no second call.
@@ -166,9 +169,13 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
     });
   }), {
     refiner,
-    // New parts are drafted by Claude Code, or by the stub with --stub.
-    harness: opts.stub ? (dir, prompt, signal, log, use, resume, how) => stubHarness(current().catalog)(dir, prompt, signal, log, use, resume, how) : toolHarness(() => drafter),
-    mode: (use) => modeOf(use ?? drafter),
+    // New parts are drafted by the active tool, or by the stub with --stub.
+    harness: opts.stub ? (dir, prompt, signal, log, use, resume, how) => stubHarness(current().catalog)(dir, prompt, signal, log, use, resume, how) : toolHarness(() => drafter ?? DEFAULT_DRAFTER),
+    hasDrafter: () => opts.stub || drafter !== undefined,
+    mode: (use) => {
+      const chosen = use ?? drafter;
+      return chosen ? modeOf(chosen) : mode;
+    },
     // The stub has no Jev to ask, so its drafts' records go without.
     ...(opts.stub ? {} : {
       traits: async (words: string) => {
@@ -182,6 +189,7 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
     // drafter chosen for one draft reach it.
     drafter: (use) => {
       const chosen = use ?? drafter;
+      if (!chosen) return undefined;
       return opts.stub
         ? { full: use ? `${STUB_NAME}, as ${describe(use)}` : STUB_NAME, short: `${STUB_NAME}${withTools(chosen)}`, note: noteOf(chosen), drafter: chosen }
         : { full: describe(running(chosen)), short: `${shortName(chosen)}${withTools(chosen)}`, tool: TOOL_NAMES[chosen.harness], note: noteOf(chosen), drafter: chosen };
@@ -306,8 +314,24 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
     });
 
     // Where the Jev key in use comes from (`environment`, `file` or `none`), never the key:
-    // the app cannot see this process's environment.
-    connection.onRequest("rubric/jevKey", () => ({ source: jevKeySource() }));
+    // the app cannot see this process's environment. With `refresh`, clears cached Jev errors
+    // so open pages re-ask with the new key.
+    connection.onRequest("rubric/jevKey", (params?: { refresh?: boolean }) => {
+      if (params?.refresh) workspace.clearJevErrors();
+      return { source: jevKeySource() };
+    });
+
+    // Proves a Jev key before the app saves it: `ok`, `refused`, or `unreachable`.
+    connection.onRequest("rubric/checkKey", async (params?: { key?: string }): Promise<object> => {
+      const key = typeof params?.key === "string" ? params.key : "";
+      return opts.stub ? stubCheckKey(key) : checkKey(key);
+    });
+
+    // Retries fetching and starting Hugo after a fetch failure or crash.
+    connection.onRequest("rubric/retryHugo", () => {
+      opts.retryHugo?.();
+      return { ok: true };
+    });
 
     // The editor is done with this site (the app switching to another): when it is the last
     // to go, the site's process need not wait for another.
@@ -432,7 +456,13 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
     // With `harness`, that tool's models; with `model` too, the efforts that
     // model takes.
     connection.onRequest("rubric/drafter", async (params: { harness?: HarnessName; model?: string }): Promise<object> => {
-      const harness = params.harness ?? drafter.harness;
+      const harness = params.harness ?? drafter?.harness;
+      if (!harness) {
+        return {
+          harness: null, model: null, effort: null, short: null, tool: null,
+          harnesses: [...HARNESSES], models: [], steps: {}, note: null, suggested: null, efforts: [],
+        };
+      }
       // Reaching the tool: installed, and able to list its models.
       let offered: string[] = [];
       let error: string | undefined;
@@ -441,17 +471,27 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       } catch (err) {
         error = (err as Error).message;
       }
+      const pick = suggested(harness, offered);
+      if (drafter && !drafterChosen && !drafter.model && harness === drafter.harness && pick) {
+        const effs = efforts({ harness, model: pick });
+        const effort = drafter.effort && effs.includes(drafter.effort) ? drafter.effort : effs[0];
+        drafter = { harness, model: pick, ...(effort ? { effort } : {}) };
+      }
       return {
-        harness: drafter.harness, model: drafter.model ?? null, effort: drafter.effort ?? null, short: `${shortName(drafter)}${withTools(drafter)}`, tool: TOOL_NAMES[drafter.harness],
+        harness: drafter?.harness ?? null,
+        model: drafter?.model ?? null,
+        effort: drafter?.effort ?? null,
+        short: drafter ? `${shortName(drafter)}${withTools(drafter)}` : null,
+        tool: drafter ? TOOL_NAMES[drafter.harness] : null,
         harnesses: [...HARNESSES], models: offered,
         // Every listed model's efforts, least first, so a model's bars are
         // drawn the moment it is chosen; and the default drafter in parts.
-        steps: steps(harness, offered), note: noteOf(drafter),
+        steps: steps(harness, offered), note: drafter ? noteOf(drafter) : null,
         // The model to offer first, when the bench has one for this tool.
-        suggested: suggested(harness, offered) ?? null,
+        suggested: pick ?? null,
         // With a harness named, the model asked about is the request's, none
         // being the tool's default; with neither, the drafter's own.
-        efforts: efforts(params.harness ? { harness, ...(params.model ? { model: params.model } : {}) } : drafter),
+        efforts: efforts(params.harness ? { harness, ...(params.model ? { model: params.model } : {}) } : (drafter ?? { harness })),
         ...(error ? { error } : {}),
       };
     });
@@ -463,12 +503,18 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       if (!HARNESSES.includes(params.harness)) return { error: `no harness "${params.harness}"` };
       const next: Drafter = { harness: params.harness, ...(params.model ? { model: params.model } : {}), ...(params.effort ? { effort: params.effort } : {}) };
       // Every editor says its drafter as it attaches; the site's own needs no check.
-      if (next.harness === drafter.harness && next.model === drafter.model && next.effort === drafter.effort) return { drafter: describe(next), short: shortName(next), tool: TOOL_NAMES[next.harness], note: noteOf(next) };
+      if (drafter && next.harness === drafter.harness && next.model === drafter.model && next.effort === drafter.effort) {
+        drafterChosen = true;
+        return { drafter: describe(next), short: shortName(next), tool: TOOL_NAMES[next.harness], note: noteOf(next) };
+      }
       // Checking a model can wait on the tool; a choice made meanwhile stands.
       const asked = ++drafterAsked;
       const problem = await modelProblem(next);
       if (problem) return { error: problem };
-      if (asked === drafterAsked) drafter = next;
+      if (asked === drafterAsked) {
+        drafter = next;
+        drafterChosen = true;
+      }
       return { drafter: describe(next), short: shortName(next), tool: TOOL_NAMES[next.harness], note: noteOf(next) };
     });
 

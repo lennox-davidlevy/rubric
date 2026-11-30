@@ -470,3 +470,62 @@ describe("page deletion and rename", () => {
     expect(existsSync(out)).toBe(false);
   });
 });
+
+describe("first-run diagnostics", () => {
+  test("a new: line reports no drafting tool and suppresses draft ghost text when no tool is installed", async () => {
+    const published = new Map<string, Note[]>();
+    const noToolWs = new Workspace(
+      ws.site,
+      new Cache(),
+      async () => ({ resolution: { outcome: "nothing-fits", fits: 0.1, parts: {}, candidates: [] }, model: "test" }),
+      (f, notes) => published.set(f, notes),
+      { idleMs: 10, drawMs: 10, waitMs: 200, harness: async () => ({ error: "should not run" }), hasDrafter: () => false },
+    );
+    try {
+      const file = join(dir, "pages/posts/no-tool.md");
+      const text = "---\ntitle: Test\n---\n\n::: new: a weather strip\n:::\n\n::: unknown widget\n:::\n";
+      await noToolWs.open(file, text);
+      await noToolWs.settle();
+      const notes = published.get(file) ?? [];
+      const newNote = notes.find((n) => n.code === "new-part");
+      expect(newNote).toBeDefined();
+      expect(newNote!.message).toBe("no drafting tool");
+      expect(newNote!.data?.noTool).toBe(true);
+      expect(noToolWs.draft(file, 4)?.noTool).toBe(true);
+      expect(await noToolWs.ghost(file, 7)).toEqual([]);
+    } finally {
+      noToolWs.dispose();
+    }
+  });
+
+  test("jev-error distinguishes refused from unreachable and clearJevErrors re-asks open documents", async () => {
+    const published = new Map<string, Note[]>();
+    let calls = 0;
+    const keyWs = new Workspace(
+      ws.site,
+      new Cache(),
+      async () => {
+        calls++;
+        if (calls === 1) return { resolution: { outcome: "error", message: "Jev refused the key", kind: "refused" }, model: "test" };
+        return { resolution: { outcome: "placed", fits: 0.9, parts: { quote: 0.9 }, candidates: [{ part: "quote", probability: 0.9, plain: "quote", unsettled: [] }] }, model: "test" };
+      },
+      (f, notes) => published.set(f, notes),
+      { idleMs: 10, drawMs: 10, waitMs: 200 },
+    );
+    try {
+      const file = join(dir, "pages/posts/key-err.md");
+      await keyWs.open(file, "---\ntitle: Key\n---\n\n::: a big quote\n:::\n");
+      await keyWs.settle();
+      const errNote = (published.get(file) ?? []).find((n) => n.code === "jev-error");
+      expect(errNote?.data?.kind).toBe("refused");
+      expect(errNote?.message).toBe("Jev refused the key");
+
+      keyWs.clearJevErrors();
+      await keyWs.settle();
+      expect((published.get(file) ?? []).some((n) => n.code === "jev-error")).toBe(false);
+      expect(calls).toBe(2);
+    } finally {
+      keyWs.dispose();
+    }
+  });
+});

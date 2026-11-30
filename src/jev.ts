@@ -10,11 +10,39 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   buildQuestions, buildState, detailQuestions, SHOWN, shownQuestion, THEME_CHOICE, themeQuestion, traitQuestions, TRAITS, lookQuestions, MODEL, PART, partQuestion, refineQuestions, refineState, resolve, resolveRefine,
-  type Answers, type Catalog, type PageKind, type Question, type Refined, type Resolution,
+  type Answers, type Catalog, type JevErrorKind, type PageKind, type Question, type Refined, type Resolution,
 } from "./core/index.ts";
 
 const ENDPOINT = "https://api.typesafe.ai/v1/systemone";
+const MODELS_ENDPOINT = "https://api.typesafe.ai/v1/models";
 const TIMEOUT_MS = 10_000;
+
+export type KeyCheck =
+  | { status: "ok" }
+  | { status: "refused" }
+  | { status: "unreachable"; message: string };
+
+// Checks a Jev key against GET /v1/models: proves the key against the same auth layer
+// without running inference (HTTP 200 -> ok, 401/403 -> refused, anything else -> unreachable).
+export async function checkKey(key: string): Promise<KeyCheck> {
+  const trimmed = key.trim();
+  if (!trimmed) return { status: "refused" };
+  let res: Response;
+  try {
+    res = await fetch(MODELS_ENDPOINT, {
+      method: "GET",
+      headers: { authorization: `Bearer ${trimmed}` },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch (err) {
+    return { status: "unreachable", message: (err as Error).message };
+  }
+  // Drain the body so Bun can reuse the connection cleanly.
+  const text = await res.text().catch(() => "");
+  if (res.ok) return { status: "ok" };
+  if (res.status === 401 || res.status === 403) return { status: "refused" };
+  return { status: "unreachable", message: `HTTP ${res.status}${text ? ` ${text.slice(0, 120)}` : ""}` };
+}
 
 // Where the app keeps a Jev key written in Settings: `$XDG_CONFIG_HOME/rubric/jev.key`
 // (or `~/.config/rubric/jev.key`).
@@ -59,7 +87,9 @@ export interface Asked {
   ms: number;
 }
 
-type Called = { ok: true; answers: Answers; model: string; body: unknown; ms: number } | { ok: false; message: string; body?: unknown; ms: number };
+type Called =
+  | { ok: true; answers: Answers; model: string; body: unknown; ms: number }
+  | { ok: false; message: string; kind: JevErrorKind; body?: unknown; ms: number };
 
 // When Rubric last spoke to Jev's host. A connection left idle is closed,
 // and opening one again costs about 130 ms on the next call.
@@ -90,7 +120,7 @@ async function call(request: Request, key: string): Promise<Called> {
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch (err) {
-    return { ok: false, message: `could not reach Jev: ${(err as Error).message}`, ms: performance.now() - started };
+    return { ok: false, kind: "unreachable", message: `could not reach Jev: ${(err as Error).message}`, ms: performance.now() - started };
   }
   const text = await res.text();
   let body: unknown = text;
@@ -106,7 +136,10 @@ async function call(request: Request, key: string): Promise<Called> {
       : typeof d === "object" && d !== null && typeof (d as { message?: unknown }).message === "string" ? (d as { message: string }).message
       : d !== undefined ? JSON.stringify(d)
       : text.slice(0, 200);
-    return { ok: false, message: `could not reach Jev: HTTP ${res.status} ${detail}`, body, ms };
+    if (res.status === 401 || res.status === 403) {
+      return { ok: false, kind: "refused", message: "Jev refused the key", body, ms };
+    }
+    return { ok: false, kind: "unreachable", message: `could not reach Jev: HTTP ${res.status} ${detail}`, body, ms };
   }
   const { answers, model } = body as { answers: Answers; model: string };
   return { ok: true, answers, model, body, ms };
@@ -121,11 +154,13 @@ export async function ask(
 ): Promise<Asked> {
   const state = buildState(directive, page);
   const request: Request = { model: MODEL, state, questions: steps === 1 ? buildQuestions(catalog) : partQuestion(catalog) };
-  const error = (message: string, ms: number, extra: Partial<Asked> = {}): Asked => ({ resolution: { outcome: "error", message }, request, ms, ...extra });
-  if (!key) return error("could not reach Jev: TYPESAFE_API_KEY is not set", 0);
+  const error = (message: string, ms: number, extra: Partial<Asked> = {}, kind: JevErrorKind = "unreachable"): Asked => ({
+    resolution: { outcome: "error", message, kind }, request, ms, ...extra,
+  });
+  if (!key) return error("could not reach Jev: TYPESAFE_API_KEY is not set", 0, {}, "missing");
 
   const first = await call(request, key);
-  if (!first.ok) return error(first.message, first.ms, first.body === undefined ? {} : { response: first.body });
+  if (!first.ok) return error(first.message, first.ms, first.body === undefined ? {} : { response: first.body }, first.kind);
   let answers = first.answers;
   let ms = first.ms;
   let then: Asked["then"];
@@ -140,7 +175,7 @@ export async function ask(
     const next = await call(second, key);
     ms += next.ms;
     then = { request: second, ...(next.body === undefined ? {} : { response: next.body }), ms: next.ms };
-    if (!next.ok) return error(next.message, ms, { response: first.body, then });
+    if (!next.ok) return error(next.message, ms, { response: first.body, then }, next.kind);
     answers = { ...answers, ...next.answers };
   }
 
@@ -154,6 +189,7 @@ export async function ask(
 export interface Refining {
   refined?: Refined;
   error?: string;
+  errorKind?: JevErrorKind;
   request: Request;
   response?: unknown;
   model?: string;
@@ -170,13 +206,13 @@ export async function refine(
     state: refineState(words, page, part, catalog.parts[part]!.description),
     questions: refineQuestions(catalog, part),
   };
-  if (!key) return { error: "could not reach Jev: TYPESAFE_API_KEY is not set", request, ms: 0 };
+  if (!key) return { error: "could not reach Jev: TYPESAFE_API_KEY is not set", errorKind: "missing", request, ms: 0 };
   const res = await call(request, key);
-  if (!res.ok) return { error: res.message, request, ...(res.body === undefined ? {} : { response: res.body }), ms: res.ms };
+  if (!res.ok) return { error: res.message, errorKind: res.kind, request, ...(res.body === undefined ? {} : { response: res.body }), ms: res.ms };
   try {
     return { refined: resolveRefine(res.answers, catalog, part), request, response: res.body, model: res.model, ms: res.ms };
   } catch (err) {
-    return { error: `could not read Jev's answers: ${(err as Error).message}`, request, response: res.body, ms: res.ms };
+    return { error: `could not read Jev's answers: ${(err as Error).message}`, errorKind: "unreachable", request, response: res.body, ms: res.ms };
   }
 }
 

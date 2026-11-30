@@ -21,6 +21,8 @@ export interface Candidate {
   unsettled: string[];
 }
 
+export type JevErrorKind = "missing" | "refused" | "unreachable";
+
 export type Resolution =
   // The first candidate is placed. A second is offered when it is close.
   | { outcome: "placed"; fits: number; parts: Record<string, number>; candidates: Candidate[] }
@@ -29,7 +31,7 @@ export type Resolution =
   // Nothing in the catalog fits. The line stays plain; the slow path is offered.
   | { outcome: "nothing-fits"; fits: number; parts: Record<string, number>; candidates: [] }
   // The request failed. Never read as "no" or "nothing fits".
-  | { outcome: "error"; message: string };
+  | { outcome: "error"; message: string; kind?: JevErrorKind };
 
 export class AnswerError extends Error {}
 

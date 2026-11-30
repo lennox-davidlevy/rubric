@@ -10,7 +10,7 @@ import { join, relative } from "node:path";
 import {
   applyRefine, atPlace, Cache, frontMatterProblem, liveContent, settingsOf, formatPlain, frame, FRAME_PAGE, framePage, parsePlain, preprocess, refineWords, scan, lines as splitLines,
   formatThemeLine, PIECES, THEME, THRESHOLDS, writeWhole, type Piece, drawnForm, PLAIN, VARIANT, type DrawAs,
-  type Catalog, type Diagnostic, type Directive, type Entry, type PageKind, type Part, type Place, type Refined, type Resolution, type Resolve, type Setting, type ThemeChoice,
+  type Catalog, type Code, type Diagnostic, type Directive, type Entry, type JevErrorKind, type PageKind, type Part, type Place, type Refined, type Resolution, type Resolve, type Setting, type ThemeChoice,
 } from "../core/index.ts";
 import { catalogFiles, changeable, DRAFT_INDEX, DRAFT_LOGS, draftKey, DRAFTS, keepLocal, keepTake, makeGlobal, ownKey, putAway, readDrafts, setEverywhere, shownTake, takesFor, variantKey, variantsOf, writeHugoTree, type DraftState } from "../parts.ts";
 import { openSite, pageKind, pagePath, type Site } from "../site.ts";
@@ -24,14 +24,18 @@ import { listSitePages, type SitePages } from "./pages.ts";
 export type Resolver = (directive: string, page: PageKind) => Promise<{ resolution: Resolution; model: string }>;
 
 // The second pass: words after a pinned part's ":", asked only about that part.
-export type Refiner = (words: string, part: string, page: PageKind) => Promise<{ refined?: Refined; error?: string; model: string }>;
+export type Refiner = (words: string, part: string, page: PageKind) => Promise<{ refined?: Refined; error?: string; errorKind?: JevErrorKind; model: string }>;
 
 export type Severity = "warning" | "information" | "hint";
-export interface Note extends Omit<Diagnostic, "code"> {
-  code: string;
+export interface Note extends Diagnostic {
+  code: Code;
   severity: Severity;
-  // For the editor to draw: a `new:` line's draft, where it is.
-  data?: { status: string; name?: string; by?: string; started?: number; shown?: string; take?: number; takes?: number; earlier?: number; close?: number; of?: string; variant?: true };
+  // For the editor to draw: a `new:` line's draft state, or a `jev-error` kind.
+  data?: {
+    status?: string; name?: string; by?: string; started?: number; shown?: string;
+    take?: number; takes?: number; earlier?: number; close?: number; of?: string; variant?: true;
+    noTool?: true; kind?: JevErrorKind;
+  };
 }
 
 export interface Ghost {
@@ -106,6 +110,21 @@ export interface DraftView {
   // The same in parts, for the app's note: tool, model, effort and the
   // model's efforts least first; or the stand-in, which has none of them.
   drafterNote?: DrafterNote | { standIn: true };
+  // True when no drafting tool is installed.
+  noTool?: true;
+}
+
+function jevErrorKind(message: string, kind?: JevErrorKind): JevErrorKind {
+  if (kind) return kind;
+  if (message.includes("TYPESAFE_API_KEY is not set")) return "missing";
+  if (/\b401\b|\b403\b|refused the key/i.test(message)) return "refused";
+  return "unreachable";
+}
+
+function jevErrorMessage(error: { message: string; kind: JevErrorKind }): string {
+  if (error.kind === "refused") return "Jev refused the key";
+  if (error.kind === "missing") return error.message;
+  return `could not reach Jev: ${error.message.replace(/^could not reach Jev: /, "")}`;
 }
 
 // What the editor puts in place of the `new:` line once the writer chose.
@@ -221,7 +240,9 @@ export interface Options {
   // The drafter, the writer's default or the one chosen for a draft, in
   // full, for the record, and in a few words, for the menu ("sonnet, low"),
   // plus the resolved drafter so the draft keeps it if the default changes.
-  drafter?: (use?: Drafter) => { full: string; short: string; tool?: string; note?: DrafterNote | { standIn: true }; drafter?: Drafter };
+  drafter?: (use?: Drafter) => { full: string; short: string; tool?: string; note?: DrafterNote | { standIn: true }; drafter?: Drafter } | undefined;
+  // Whether any drafting tool is installed and available to draft new parts.
+  hasDrafter?: () => boolean;
   // How drafts are asked for, when each starts: with tools unless "fast",
   // one turn with the files in the reply; by the drafter, whose tool may
   // draft one way only.
@@ -243,7 +264,7 @@ export class Workspace {
   #docs = new Map<string, Doc>();
   #written = new Map<string, string>();
   #inflight = new Map<string, Promise<void>>();
-  #errors = new Map<string, string>();
+  #errors = new Map<string, { message: string; kind: JevErrorKind }>();
   #timers = new Map<string, ReturnType<typeof setTimeout>>();
   #draws = new Map<string, ReturnType<typeof setTimeout>>();
   #idleMs: number;
@@ -262,6 +283,7 @@ export class Workspace {
   #onWrote: Options["onWrote"];
   #starters = new Map<string, string>();
   #drafter: Options["drafter"];
+  #hasDrafter: Options["hasDrafter"];
   #mode: Options["mode"];
   #traits: Options["traits"];
   // Every draft on disk, by id, and the runs in flight, by words.
@@ -287,11 +309,26 @@ export class Workspace {
     this.#onStarters = opts.onStarters;
     this.#onWrote = opts.onWrote;
     this.#drafter = opts.drafter;
+    this.#hasDrafter = opts.hasDrafter;
     this.#mode = opts.mode;
     this.#traits = opts.traits;
     // A draft left half made by a server that stopped will never finish.
     for (const d of readDrafts(site.root)) {
       this.#drafts.set(d.id, d.status === "drafting" ? { ...d, status: "failed", message: "the editor closed while it was being drafted" } : d);
+    }
+  }
+
+  #canDraft(): boolean {
+    return Boolean(this.#harness) && (this.#hasDrafter ? this.#hasDrafter() : true);
+  }
+
+  // Drops cached Jev errors (after a key change) and re-asks open documents.
+  clearJevErrors(): void {
+    if (this.#errors.size === 0) return;
+    this.#errors.clear();
+    for (const file of this.#docs.keys()) {
+      this.#drawSoon(file);
+      this.#askAll(file);
     }
   }
 
@@ -595,7 +632,7 @@ export class Workspace {
     // Nothing in the catalog fits: offer to draft a part for the words. Only
     // in a page, and only with a harness to draft it.
     if (hit.outcome === "nothing-fits") {
-      if (doc.page === "site" || !this.#harness) return [];
+      if (doc.page === "site" || !this.#canDraft()) return [];
       return [{ text: `${sep}draft a new part`, line, character: end, replace: `${lead} new: ${asked}`, build: true }];
     }
     // An empty block gets the part's starter body with the pin, so the writer
@@ -650,7 +687,7 @@ export class Workspace {
     // opens its menu; nothing is drafted until Change… is chosen.
     if (Object.keys(hit.settings).length === 0 && (hit.unsettled.length === 0 || hit.beyond > THRESHOLDS.yes)) {
       const sep = lineText.endsWith(" ") ? "" : " ";
-      const drafts = this.#harness && this.#ownPart(now.doc, now.d);
+      const drafts = this.#canDraft() && this.#ownPart(now.doc, now.d);
       return [drafts
         ? { text: `${sep}⇒ change ${part}`, line, character: lineText.length, replace: lineText, change: true }
         : { text: `${sep}⇒ nothing ${part} can set`, line, character: lineText.length, replace: lineText }];
@@ -863,11 +900,13 @@ export class Workspace {
     const { words, key } = at;
     const latest = this.#draftsFor(key)[0];
     const shown = this.#shown(key);
+    const dinfo = this.#drafter?.();
     return {
       words,
       ...(at.of !== undefined ? { of: at.of, ...this.#kind(at.of) } : {}),
       ...(at.variant !== undefined ? { newVariant: at.variant } : {}),
-      ...(this.#drafter ? (({ short, tool, note }) => ({ drafter: short, ...(tool ? { drafterTool: tool } : {}), ...(note ? { drafterNote: note } : {}) }))(this.#drafter()) : {}),
+      ...(dinfo ? { drafter: dinfo.short, ...(dinfo.tool ? { drafterTool: dinfo.tool } : {}), ...(dinfo.note ? { drafterNote: dinfo.note } : {}) } : {}),
+      ...(!this.#canDraft() ? { noTool: true as const } : {}),
       ...(at.of !== undefined && at.d.refine && refineWords(at.d.refine.words) !== "" ? { change: { words: refineWords(at.d.refine.words), colon: at.d.refine.colon } } : {}),
       // A ready line names the take on screen, which is the one Keep keeps.
       ...(latest ? { status: latest.status, ...((latest.status === "ready" ? shown?.name : latest.name) ? { name: latest.status === "ready" ? shown!.name : latest.name } : {}), ...(latest.message ? { message: latest.message } : {}) } : {}),
@@ -1011,7 +1050,7 @@ export class Workspace {
     }
     await this.#ask(page, wanted);
     const hit = this.#cache.get(this.site.catalog, page, wanted);
-    if (!hit) return { error: this.#errors.get(this.#key(page, wanted)) ?? "no answer for the words" };
+    if (!hit) return { error: this.#errors.get(this.#key(page, wanted))?.message ?? "no answer for the words" };
     const ranked = Object.entries(hit.parts)
       .filter(([name, p]) => p >= THRESHOLDS.near && Object.hasOwn(catalog.parts, name))
       .sort((a, b) => b[1] - a[1])
@@ -1088,6 +1127,7 @@ export class Workspace {
   async build(file: string, line: number, opts: { change?: string; drafter?: Drafter; variant?: boolean } = {}): Promise<DraftView | undefined> {
     const at = this.#draftLine(file, line);
     if (!at || !this.#harness) return this.draft(file, line);
+    if (!opts.drafter && !this.#canDraft()) return this.draft(file, line);
     let { words, key, variant } = at;
     const { of } = at;
     let change = opts.change;
@@ -1491,7 +1531,7 @@ export class Workspace {
       const near = part && this.site.catalog.parts[part] && this.site.catalog.parts[part]!.origin !== "draft" && part !== latest?.name
         ? `. Similar in the catalog: ${part}` : "";
       if (words === "") notes.push({ ...here, code: "new-part", severity: "information", message: "new: needs words after it" });
-      else if (!this.#harness) notes.push({ ...here, code: "new-part", severity: "information", message: "new part: no harness to draft it" });
+      else if (!this.#canDraft()) notes.push({ ...at, data: { ...here.data, noTool: true }, code: "new-part", severity: "information", message: "no drafting tool" });
       else if (!latest) notes.push({ ...here, code: "new-part", severity: "information", message: `new part: the accept key drafts it${near}` });
       else if (latest.status === "drafting") notes.push({ ...here, code: "drafting", severity: "information", message: `drafting${showing}${near}` });
       else if (latest.status === "ready") notes.push({ ...here, code: "draft-ready", severity: "information", message: `${latest.name} drafted, in the preview: the accept key keeps, rerolls or cancels${sets}${near}` });
@@ -1657,7 +1697,7 @@ export class Workspace {
     const hit = this.#cache.get(this.site.catalog, doc.page, d.words);
     if (!hit) {
       const error = this.#errors.get(this.#key(doc.page, d.words));
-      return error ? `**Could not reach Jev.** ${error}` : "Waiting for Jev.";
+      return error ? (error.kind === "refused" ? "**Jev key refused.**" : `**Could not reach Jev.** ${error.message}`) : "Waiting for Jev.";
     }
     const ranked = Object.entries(hit.parts).sort((a, b) => b[1] - a[1]).map(([p, v]) => `${p} ${v.toFixed(2)}`).join(", ");
     const head =
@@ -1755,16 +1795,18 @@ export class Workspace {
     if (running) return running;
     const done = (async () => {
       try {
-        const { refined, error, model } = await this.#refiner!(refineWords(words), part, page);
+        const { refined, error, errorKind, model } = await this.#refiner!(refineWords(words), part, page);
         if (!refined) {
-          this.#errors.set(key, error ?? "no answer");
+          const message = error ?? "no answer";
+          this.#errors.set(key, { message, kind: jevErrorKind(message, errorKind) });
         } else {
           this.#errors.delete(key);
           this.#cache.setRefine(this.site.catalog, part, words, refined, model);
           await this.#cache.save(this.site.cache);
         }
       } catch (err) {
-        this.#errors.set(key, (err as Error).message);
+        const message = (err as Error).message;
+        this.#errors.set(key, { message, kind: jevErrorKind(message) });
       } finally {
         this.#inflight.delete(key);
       }
@@ -1784,14 +1826,15 @@ export class Workspace {
       try {
         const { resolution, model } = await this.#resolver(words, page);
         if (resolution.outcome === "error") {
-          this.#errors.set(key, resolution.message);
+          this.#errors.set(key, { message: resolution.message, kind: jevErrorKind(resolution.message, resolution.kind) });
         } else {
           this.#errors.delete(key);
           this.#cache.set(this.site.catalog, page, words, resolution, model);
           await this.#cache.save(this.site.cache);
         }
       } catch (err) {
-        this.#errors.set(key, (err as Error).message);
+        const message = (err as Error).message;
+        this.#errors.set(key, { message, kind: jevErrorKind(message) });
       } finally {
         this.#inflight.delete(key);
       }
@@ -2144,7 +2187,7 @@ export class Workspace {
       const hit = this.#cache.getRefine(this.site.catalog, part, d.refine.words);
       const error = this.#errors.get(this.#rkey(part, d.refine.words));
       if (error && !hit) {
-        notes.push({ ...at, code: "jev-error", severity: "warning", message: `could not reach Jev: ${error.replace(/^could not reach Jev: /, "")}` });
+        notes.push({ ...at, code: "jev-error", severity: "warning", message: jevErrorMessage(error), data: { kind: error.kind } });
         continue;
       }
       if (!hit) continue;
@@ -2163,7 +2206,7 @@ export class Workspace {
       const at = { line: e.line, start: 0, end: src[e.line]!.length };
       const error = this.#errors.get(this.#key(doc.page, e.words));
       const hit = this.#cache.get(this.site.catalog, doc.page, e.words);
-      if (error && !hit) notes.push({ ...at, code: "jev-error", severity: "warning", message: `could not reach Jev: ${error.replace(/^could not reach Jev: /, "")}` });
+      if (error && !hit) notes.push({ ...at, code: "jev-error", severity: "warning", message: jevErrorMessage(error), data: { kind: error.kind } });
       else if (hit?.outcome === "nothing-fits") {
         // rubric.md is asked only about the frame, so a line for the writing
         // fits nothing there; say where it would go.

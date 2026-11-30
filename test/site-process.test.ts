@@ -623,3 +623,20 @@ test("a notice to every editor still reaches the rest when one's connection has 
   process.kill(pid, "SIGTERM");
   expect(await until(() => !alive(pid))).toBe(true);
 }, 20_000);
+
+test("rubric/checkKey answers ok, refused, and unreachable against the stub", async () => {
+  const root = join(tmp, "check-key");
+  newSite(root);
+  const e = await editor(root, ["--stub"]);
+  const pid = readServing(root)!.pid!;
+  pids.push(pid);
+  try {
+    expect(await e.conn.sendRequest("rubric/checkKey", { key: "jev_valid_stub_key" })).toEqual({ status: "ok" });
+    expect(await e.conn.sendRequest("rubric/checkKey", { key: "bad-key" })).toEqual({ status: "refused" });
+    expect(await e.conn.sendRequest("rubric/checkKey", { key: "" })).toEqual({ status: "refused" });
+    expect(await e.conn.sendRequest("rubric/checkKey", { key: "offline-key" })).toMatchObject({ status: "unreachable" });
+  } finally {
+    await leave(e);
+    expect(await until(() => !alive(pid))).toBe(true);
+  }
+}, 20_000);

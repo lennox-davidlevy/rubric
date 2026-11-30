@@ -475,7 +475,10 @@ pub fn leave(s: &mut State, tx: &mut Tx) {
     if let Some(split) = s.site_theme.split_before.take() {
         toolbar::set_panes(s, if split <= 0.0 { toolbar::Panes::Page } else { toolbar::Panes::Write }, tx);
     }
-    if s.split > 0.0 {
+    if state::maybe_open_key_sheet(s) {
+        tx.focus("key-sheet-input", false);
+        state::page_laid_out(s, s.page_pane, tx.scale());
+    } else if s.split > 0.0 {
         tx.focus(if s.site_theme.title_had_focus && s.post.is_managed() { "post-title" } else { "editor" }, false);
     }
 }

@@ -1001,6 +1001,8 @@ pub fn switch_to_site(s: &mut State, target_site: PathBuf, tx: &mut Tx) -> bool 
     s.pages_req = None;
     s.site_pages = None;
     s.page_url = None;
+    s.page_problem = None;
+    s.hugo_retrying = false;
     s.page_path = None;
     if let Some(page) = &s.page {
         page.send(crate::page::PageCmd::Load("about:blank".into()));

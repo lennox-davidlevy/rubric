@@ -211,8 +211,50 @@ fn main() {
     let mut app = App::new(AppSpec::<State> {
         fonts: rubric_app::fonts::FONTS,
         families: rubric_app::fonts::FAMILIES,
-        // For `--snap out.png --scene themes` in a debug build: the list of themes, drawn headless.
-        scenes: &[("themes", rubric_app::look::show_themes)],
+        // For `--snap out.png --scene <name>` in a debug build: drawn headless.
+        scenes: &[
+            ("themes", rubric_app::look::show_themes),
+            ("key-sheet", |s: &mut State| {
+                s.jev_key_source = Some("none".into());
+                s.jev_key_sheet = Some(state::KeySheet {
+                    edit: rune::TextEdit::new(""),
+                    revealed: false,
+                    checking: false,
+                    pending: None,
+                    error: None,
+                });
+            }),
+            ("key-sheet-refused", |s: &mut State| {
+                s.jev_key_source = Some("none".into());
+                s.jev_key_sheet = Some(state::KeySheet {
+                    edit: rune::TextEdit::new("ts_invalid_example_key"),
+                    revealed: false,
+                    checking: false,
+                    pending: None,
+                    error: Some("Key refused".into()),
+                });
+            }),
+            ("status-no-key", |s: &mut State| {
+                s.jev_key_source = Some("none".into());
+                s.jev_key_later = true;
+            }),
+            ("status-refused", |s: &mut State| {
+                s.jev_refused = true;
+            }),
+            ("status-no-tool", |s: &mut State| {
+                s.edit = rune::TextEdit::new("::: new: a tide clock\n:::\n");
+                s.edit.set_caret(10);
+                s.harnesses_loaded = true;
+                for t in &mut s.settings_tools {
+                    t.installed = false;
+                }
+                s.draft_marks = rubric_app::draft::marks(s);
+                s.spans = state::spans(s);
+            }),
+            ("hugo-error", |s: &mut State| {
+                s.page_problem = Some("Hugo 0.169.0 not downloaded: offline".into());
+            }),
+        ],
         // Insert part…'s list pause and autosave deadline.
         poll: Some(rubric_app::state::poll),
         // Window-wide shortcuts and panel keys when the writing pane is hidden (page-only view).
@@ -290,6 +332,12 @@ fn main() {
                     sh.update_if(move |st, tx| st.apply_snapshot(snap, tx));
                 }
             }));
+            let kh = sync_h.clone();
+            s.on_settings_key_check = Some(Box::new(move |res| {
+                kh.update(move |st, tx| {
+                    rubric_app::settings::apply_key_check(st, res, tx);
+                });
+            }));
         });
         let main_h = app.handle();
         settings_handle.update(move |st, _| {
@@ -330,8 +378,14 @@ fn main() {
             }));
             let h6 = main_h.clone();
             st.on_key_changed = Some(Box::new(move || {
-                h6.update_if(|s, _| {
-                    state::ask_jev_key_source(s);
+                h6.update(move |s, _| {
+                    state::jev_key_changed(s);
+                });
+            }));
+            let h9 = main_h.clone();
+            st.on_check_key = Some(Box::new(move |key| {
+                h9.update_if(move |s, _| {
+                    state::check_settings_key(s, key);
                     false
                 });
             }));

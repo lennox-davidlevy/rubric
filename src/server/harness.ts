@@ -59,6 +59,27 @@ export interface RunStats {
 // alone.
 export const DEFAULT_DRAFTER: Drafter = { harness: "claude", model: "opus", effort: "low" };
 
+// Order in which the default drafter picks the first installed tool when the
+// writer has not chosen one.
+export const DEFAULT_ORDER: readonly HarnessName[] = ["claude", "codex", "opencode", "antigravity", "pi"];
+
+// Each tool's safe default before its live model list is read. Tools whose
+// available models depend on the writer's signed-in provider (OpenCode,
+// Antigravity, Pi) omit `model` until their list fills `suggested`.
+const TOOL_DEFAULTS: Record<HarnessName, Drafter> = {
+  claude: DEFAULT_DRAFTER,
+  codex: { harness: "codex", model: "gpt-6.1-terra", effort: "low" },
+  opencode: { harness: "opencode", effort: "low" },
+  antigravity: { harness: "antigravity", effort: "low" },
+  pi: { harness: "pi", effort: "low" },
+};
+
+// First installed drafting tool in DEFAULT_ORDER, or undefined when none is installed.
+export function defaultDrafter(has: (h: HarnessName) => boolean = (h) => Boolean(Bun.which(TOOLS[h].bin ?? h))): Drafter | undefined {
+  const found = DEFAULT_ORDER.find(has);
+  return found ? { ...TOOL_DEFAULTS[found] } : undefined;
+}
+
 // How a draft is asked for. "tools": the tool reads the brief in its folder
 // and writes the files there, a turn a step. "fast": one turn with no tools,
 // the brief in the prompt and the files in the reply, which we write.
@@ -150,6 +171,27 @@ function toolEnv(): Record<string, string | undefined> {
 // Claude Code's short names for its latest models; it also takes full names.
 const CLAUDE_ALIASES = ["opus", "sonnet", "haiku", "fable"];
 
+// Reads `claude auth status --json` output: returns an error only when it says signed out.
+export function readClaudeAuth(out: string, code: number): string | undefined {
+  try {
+    const parsed = JSON.parse(out) as { loggedIn?: unknown };
+    if (parsed && typeof parsed.loggedIn === "boolean") {
+      return parsed.loggedIn ? undefined : "Claude Code is not signed in";
+    }
+  } catch {}
+  return code === 0 ? undefined : "Claude Code is not signed in";
+}
+
+// Reads `opencode --standalone auth list --format json` output: returns an error when empty.
+export function readOpenCodeAuth(out: string, code: number): string | undefined {
+  if (code !== 0) return undefined;
+  try {
+    const parsed = JSON.parse(out) as unknown;
+    if (Array.isArray(parsed)) return parsed.length === 0 ? "OpenCode is not signed in" : undefined;
+  } catch {}
+  return undefined;
+}
+
 const claude: Tool = {
   label: "Claude Code",
   modes: ["fast", "tools"],
@@ -213,6 +255,15 @@ const claude: Tool = {
       env,
     };
   },
+  async ready() {
+    try {
+      const proc = Bun.spawn(["claude", "auth", "status", "--json"], { cwd: tmpdir(), env: toolEnv(), stdout: "pipe", stderr: "ignore", stdin: "ignore", signal: AbortSignal.timeout(10_000) });
+      const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+      return readClaudeAuth(out, code);
+    } catch {
+      return undefined;
+    }
+  },
   readable(e) {
     if (e.type === "system" && e.subtype === "init") return e.model ? `model ${e.model}` : undefined;
     if (e.type === "assistant") {
@@ -233,7 +284,11 @@ const claude: Tool = {
   // The result is the last event.
   failure(events) {
     const r = events.findLast((e) => e.type === "result");
-    return r?.is_error ? (r.result ?? "Claude Code said it failed") : undefined;
+    if (!r?.is_error) return undefined;
+    const said = typeof r.result === "string" ? r.result : "";
+    return /not logged in|not authenticated|unauthenticated|invalid api key|please run \/login|\b401\b/i.test(said)
+      ? "Claude Code is not signed in"
+      : said || "Claude Code said it failed";
   },
   // Its result event.
   measure(events) {
@@ -327,7 +382,8 @@ const opencode: Tool = {
     return out.split("\n").map((l) => l.trim()).filter((l) => /^[\w.-]+\/\S+$/.test(l));
   },
   listFirst: true,
-  noModel: (model, listed) => (!listed || listed.includes(model) ? undefined : `opencode has no model "${model}"; opencode models lists them`),
+  // When signed out, `opencode models` returns no models; let `ready()` report that.
+  noModel: (model, listed) => (!listed || listed.length === 0 || listed.includes(model) ? undefined : `opencode has no model "${model}"; opencode models lists them`),
   // OpenCode reads the writer's global config folder (~/.config/opencode:
   // its AGENTS.md, agents, skills and MCP servers) whatever else is set; an
   // empty one of the draft's own keeps them out. Sign-in and sessions are
@@ -369,6 +425,17 @@ const opencode: Tool = {
       return false;
     }
   },
+  async ready() {
+    try {
+      const [out, code] = await withOpenCodeAlone(async (env) => {
+        const proc = Bun.spawn(["opencode", "--standalone", "auth", "list", "--format", "json"], { cwd: tmpdir(), env, stdout: "pipe", stderr: "ignore", stdin: "ignore", signal: AbortSignal.timeout(10_000) });
+        return Promise.all([new Response(proc.stdout).text(), proc.exited]);
+      });
+      return readOpenCodeAuth(out, code);
+    } catch {
+      return undefined;
+    }
+  },
   readable(e) {
     const part: Event = e.part ?? {};
     if (e.type === "tool_use") {
@@ -387,7 +454,11 @@ const opencode: Tool = {
   // It writes one event a line.
   failure(events) {
     const e = events.find((e) => e.type === "error");
-    return e ? (e.error?.data?.message ?? e.error?.message ?? "opencode reported an error") : undefined;
+    if (!e) return undefined;
+    const said = String(e.error?.data?.message ?? e.error?.message ?? "");
+    return /not logged in|not authenticated|unauthenticated|no api key|\b401\b|unauthorized/i.test(said)
+      ? "OpenCode is not signed in"
+      : said || "opencode reported an error";
   },
   // The sum of its steps.
   measure(events) {
