@@ -11,14 +11,14 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Readable, Writable } from "node:stream";
 import { createConnection as connectionFor, type Connection } from "vscode-languageserver";
 import {
-  CompletionItemKind, createProtocolConnection, DiagnosticSeverity, type Logger, MarkupKind, ProposedFeatures, StreamMessageReader, StreamMessageWriter, TextDocuments, TextDocumentSyncKind,
+  CodeActionKind, CompletionItemKind, createProtocolConnection, DiagnosticSeverity, type Logger, MarkupKind, ProposedFeatures, StreamMessageReader, StreamMessageWriter, TextDocuments, TextDocumentSyncKind,
 } from "vscode-languageserver/node";
 import { TextDocument } from "vscode-languageserver-textdocument";
 import { atPlace, Cache, type Catalog, type PageKind, type ThemeChoice } from "../core/index.ts";
-import { ask, jevKeySource, rankThemes, refine, traits, warm } from "../jev.ts";
+import { ask, checkKey, jevKeySource, rankThemes, refine, traits, warm } from "../jev.ts";
 import { openSite, type Site } from "../site.ts";
-import { brief as shortName, DEFAULT_DRAFTER, describe, efforts, fastDrafter, HARNESSES, installed, modelProblem, models, MODES, note, steps, STUB_NAME, suggested, TOOL_NAMES, toolHarness, tools, type Drafter, type HarnessName, type Mode } from "./harness.ts";
-import { stubHarness, stubRefiner, stubResolver, stubThemeRanker } from "./stub.ts";
+import { brief as shortName, DEFAULT_DRAFTER, defaultDrafter, describe, efforts, fastDrafter, HARNESSES, installed, modelProblem, modeFor, models, MODES, note, steps, STUB_NAME, suggested, TOOL_NAMES, toolHarness, tools, type Drafter, type HarnessName, type Mode } from "./harness.ts";
+import { stubCheckKey, stubHarness, stubRefiner, stubResolver, stubThemeRanker } from "./stub.ts";
 import type { ThemeRanker } from "./themes.ts";
 import { Workspace, type Refiner, type Resolver, type Severity } from "./workspace.ts";
 
@@ -33,6 +33,8 @@ export interface SiteServerOptions {
   wrote?: (rel: string, lines: number, changed: boolean) => void;
   // Said to each editor as it attaches: where the page is, or why there is none.
   serving?: () => { url?: string; problem?: string };
+  // Retries fetching/starting Hugo after an earlier failure.
+  retryHugo?: () => void;
 }
 
 export interface SiteServer {
@@ -59,15 +61,19 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
   // editor's setup, and changed for the session from the editor's lists.
   // A draft may be made by another, chosen for it alone. One for the site:
   // each editor says its own as it attaches, and the last one said stands.
-  let drafter: Drafter = opts.drafter ?? DEFAULT_DRAFTER;
+  let drafter: Drafter | undefined = opts.drafter ?? (opts.stub ? DEFAULT_DRAFTER : defaultDrafter());
+  let drafterChosen = opts.drafter !== undefined;
   let drafterAsked = 0;
   // How drafts are asked for: fast, one turn with the files in the reply,
   // unless the writer chose the tools, to compare the two.
   let mode: Mode = opts.mode ?? "fast";
+  // A tool that can't be held to the rules with tools drafts fast whatever
+  // is chosen.
+  const modeOf = (d: Drafter) => modeFor(d, mode);
   // Said beside the drafter wherever a menu names it: tools make a draft slower.
-  const withTools = () => (mode === "tools" ? ", tools" : "");
+  const withTools = (d: Drafter) => (modeOf(d) === "tools" ? ", tools" : "");
   // The drafter as a draft started now would run it.
-  const running = (d: Drafter) => (mode === "fast" ? fastDrafter(d) : d);
+  const running = (d: Drafter) => (modeOf(d) === "fast" ? fastDrafter(d) : d);
   // A drafter in parts for the app's note; with --stub the stand-in drafts whatever is set.
   const noteOf = (d: Drafter) => (opts.stub ? { standIn: true as const } : note(d));
   const shared = { lastCursor: "" };
@@ -134,7 +140,7 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
         if (existsSync(log)) {
           void appendFile(log, JSON.stringify({ t: Date.now(), pass: "second", part, ...asked }) + "\n").catch(() => {});
         }
-        return { ...(asked.refined ? { refined: asked.refined } : {}), ...(asked.error ? { error: asked.error } : {}), model: asked.model ?? "unknown" };
+        return { ...(asked.refined ? { refined: asked.refined } : {}), ...(asked.error ? { error: asked.error } : {}), ...(asked.errorKind ? { errorKind: asked.errorKind } : {}), model: asked.model ?? "unknown" };
       };
   // The theme list's order for the words on the theme line. Kept for the
   // session: the same words, the same order, and no second call.
@@ -149,9 +155,10 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
     ranked.set(key, asked.order);
     return asked.order;
   };
-  workspace = new Workspace(first, cache, resolver, (f, notes) => toOpen(f, (connection) => {
+  workspace = new Workspace(first, cache, resolver, (f, notes, version) => toOpen(f, (connection) => {
     void connection.sendDiagnostics({
       uri: pathToFileURL(f).href,
+      ...(version === undefined ? {} : { version }),
       diagnostics: notes.map((n) => ({
         range: { start: { line: n.line, character: n.start }, end: { line: n.line, character: n.end } },
         severity: severity[n.severity],
@@ -163,9 +170,13 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
     });
   }), {
     refiner,
-    // New parts are drafted by Claude Code, or by the stub with --stub.
-    harness: opts.stub ? (dir, prompt, signal, log, use, resume, how) => stubHarness(current().catalog)(dir, prompt, signal, log, use, resume, how) : toolHarness(() => drafter),
-    mode: () => mode,
+    // New parts are drafted by the active tool, or by the stub with --stub.
+    harness: opts.stub ? (dir, prompt, signal, log, use, resume, how) => stubHarness(current().catalog)(dir, prompt, signal, log, use, resume, how) : toolHarness(() => drafter ?? DEFAULT_DRAFTER),
+    hasDrafter: () => opts.stub || drafter !== undefined,
+    mode: (use) => {
+      const chosen = use ?? drafter;
+      return chosen ? modeOf(chosen) : mode;
+    },
     // The stub has no Jev to ask, so its drafts' records go without.
     ...(opts.stub ? {} : {
       traits: async (words: string) => {
@@ -177,9 +188,13 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
     }),
     // The stub says which drafter it stands in for, so a test can see a
     // drafter chosen for one draft reach it.
-    drafter: (use) => (opts.stub
-      ? { full: use ? `${STUB_NAME}, as ${describe(use)}` : STUB_NAME, short: `${STUB_NAME}${withTools()}`, note: noteOf(use ?? drafter) }
-      : { full: describe(running(use ?? drafter)), short: `${shortName(use ?? drafter)}${withTools()}`, tool: TOOL_NAMES[(use ?? drafter).harness], note: noteOf(use ?? drafter) }),
+    drafter: (use) => {
+      const chosen = use ?? drafter;
+      if (!chosen) return undefined;
+      return opts.stub
+        ? { full: use ? `${STUB_NAME}, as ${describe(use)}` : STUB_NAME, short: `${STUB_NAME}${withTools(chosen)}`, note: noteOf(chosen), drafter: chosen }
+        : { full: describe(running(chosen)), short: `${shortName(chosen)}${withTools(chosen)}`, tool: TOOL_NAMES[chosen.harness], note: noteOf(chosen), drafter: chosen };
+    },
     onDraft: (state) => toAll((c) => void c.sendNotification("rubric/drafted", state)),
     ...(opts.wrote ? { onWrote: opts.wrote } : {}),
     onStarters: (f, starters, own) => toOpen(f, (c) => void c.sendNotification("rubric/starters", { uri: pathToFileURL(f).href, starters, own })),
@@ -248,6 +263,7 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       capabilities: {
         textDocumentSync: TextDocumentSyncKind.Incremental,
         completionProvider: { triggerCharacters: [" ", "=", "/", "(", '"'] },
+        codeActionProvider: true,
         hoverProvider: true,
         inlineCompletionProvider: true,
         // The parts that take nothing inside, so have no closing ":::": the
@@ -281,13 +297,13 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
         me.open.add(f);
         opens.set(f, (opens.get(f) ?? 0) + 1);
       }
-      void (elsewhere ? workspace.change(f, document.getText()) : workspace.open(f, document.getText()));
+      void (elsewhere ? workspace.change(f, document.getText(), document.version) : workspace.open(f, document.getText(), document.version));
       tellPage(document.uri, f);
     });
     documents.onDidChangeContent(({ document }) => {
       const f = file(document.uri);
       if (f) {
-        void workspace.change(f, document.getText());
+        void workspace.change(f, document.getText(), document.version);
         tellPage(document.uri, f);
       }
       // RUBRIC_TRACE=<file> appends every text the server holds, to compare with the editor.
@@ -300,8 +316,24 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
     });
 
     // Where the Jev key in use comes from (`environment`, `file` or `none`), never the key:
-    // the app cannot see this process's environment.
-    connection.onRequest("rubric/jevKey", () => ({ source: jevKeySource() }));
+    // the app cannot see this process's environment. With `refresh`, clears cached Jev errors
+    // so open pages re-ask with the new key.
+    connection.onRequest("rubric/jevKey", (params?: { refresh?: boolean }) => {
+      if (params?.refresh) workspace.clearJevErrors();
+      return { source: jevKeySource() };
+    });
+
+    // Proves a Jev key before the app saves it: `ok`, `refused`, or `unreachable`.
+    connection.onRequest("rubric/checkKey", async (params?: { key?: string }): Promise<object> => {
+      const key = typeof params?.key === "string" ? params.key : "";
+      return opts.stub ? stubCheckKey(key) : checkKey(key);
+    });
+
+    // Retries fetching and starting Hugo after a fetch failure or crash.
+    connection.onRequest("rubric/retryHugo", () => {
+      opts.retryHugo?.();
+      return { ok: true };
+    });
 
     // The editor is done with this site (the app switching to another): when it is the last
     // to go, the site's process need not wait for another.
@@ -426,7 +458,13 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
     // With `harness`, that tool's models; with `model` too, the efforts that
     // model takes.
     connection.onRequest("rubric/drafter", async (params: { harness?: HarnessName; model?: string }): Promise<object> => {
-      const harness = params.harness ?? drafter.harness;
+      const harness = params.harness ?? drafter?.harness;
+      if (!harness) {
+        return {
+          harness: null, model: null, effort: null, short: null, tool: null,
+          harnesses: [...HARNESSES], models: [], steps: {}, note: null, suggested: null, efforts: [],
+        };
+      }
       // Reaching the tool: installed, and able to list its models.
       let offered: string[] = [];
       let error: string | undefined;
@@ -435,17 +473,27 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       } catch (err) {
         error = (err as Error).message;
       }
+      const pick = suggested(harness, offered);
+      if (drafter && !drafterChosen && !drafter.model && harness === drafter.harness && pick) {
+        const effs = efforts({ harness, model: pick });
+        const effort = drafter.effort && effs.includes(drafter.effort) ? drafter.effort : effs[0];
+        drafter = { harness, model: pick, ...(effort ? { effort } : {}) };
+      }
       return {
-        harness: drafter.harness, model: drafter.model ?? null, effort: drafter.effort ?? null, short: `${shortName(drafter)}${withTools()}`, tool: TOOL_NAMES[drafter.harness],
+        harness: drafter?.harness ?? null,
+        model: drafter?.model ?? null,
+        effort: drafter?.effort ?? null,
+        short: drafter ? `${shortName(drafter)}${withTools(drafter)}` : null,
+        tool: drafter ? TOOL_NAMES[drafter.harness] : null,
         harnesses: [...HARNESSES], models: offered,
         // Every listed model's efforts, least first, so a model's bars are
         // drawn the moment it is chosen; and the default drafter in parts.
-        steps: steps(harness, offered), note: noteOf(drafter),
+        steps: steps(harness, offered), note: drafter ? noteOf(drafter) : null,
         // The model to offer first, when the bench has one for this tool.
-        suggested: suggested(harness, offered) ?? null,
+        suggested: pick ?? null,
         // With a harness named, the model asked about is the request's, none
         // being the tool's default; with neither, the drafter's own.
-        efforts: efforts(params.harness ? { harness, ...(params.model ? { model: params.model } : {}) } : drafter),
+        efforts: efforts(params.harness ? { harness, ...(params.model ? { model: params.model } : {}) } : (drafter ?? { harness })),
         ...(error ? { error } : {}),
       };
     });
@@ -457,12 +505,18 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       if (!HARNESSES.includes(params.harness)) return { error: `no harness "${params.harness}"` };
       const next: Drafter = { harness: params.harness, ...(params.model ? { model: params.model } : {}), ...(params.effort ? { effort: params.effort } : {}) };
       // Every editor says its drafter as it attaches; the site's own needs no check.
-      if (next.harness === drafter.harness && next.model === drafter.model && next.effort === drafter.effort) return { drafter: describe(next), short: shortName(next), tool: TOOL_NAMES[next.harness], note: noteOf(next) };
+      if (drafter && next.harness === drafter.harness && next.model === drafter.model && next.effort === drafter.effort) {
+        drafterChosen = true;
+        return { drafter: describe(next), short: shortName(next), tool: TOOL_NAMES[next.harness], note: noteOf(next) };
+      }
       // Checking a model can wait on the tool; a choice made meanwhile stands.
       const asked = ++drafterAsked;
       const problem = await modelProblem(next);
       if (problem) return { error: problem };
-      if (asked === drafterAsked) drafter = next;
+      if (asked === drafterAsked) {
+        drafter = next;
+        drafterChosen = true;
+      }
       return { drafter: describe(next), short: shortName(next), tool: TOOL_NAMES[next.harness], note: noteOf(next) };
     });
 
@@ -501,6 +555,27 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
         detail: c.detail,
         ...(c.filterText === undefined ? {} : { filterText: c.filterText }),
         textEdit: { range: { start: { line, character: c.start }, end: { line, character: c.end } }, newText: c.newText },
+      }));
+    });
+
+    connection.onCodeAction((params) => {
+      const f = file(params.textDocument.uri);
+      if (!f || !workspace) return [];
+      return workspace.codeActions(f, params.range).map((fix) => ({
+        title: fix.title,
+        kind: CodeActionKind.QuickFix,
+        ...(fix.preferred ? { isPreferred: true } : {}),
+        edit: {
+          changes: {
+            [params.textDocument.uri]: [{
+              range: {
+                start: { line: fix.edit.startLine, character: fix.edit.startChar },
+                end: { line: fix.edit.endLine, character: fix.edit.endChar },
+              },
+              newText: fix.edit.newText,
+            }],
+          },
+        },
       }));
     });
 

@@ -70,6 +70,13 @@ fn x11_id(window: &rune::WindowHandle) -> Option<u32> {
     }).ok().flatten()
 }
 
+/// Whether the server is the stand-in, which never calls Jev: `--stub` among the app's
+/// arguments, or `RUBRIC_STUB` set in its environment to anything but empty or `0`. The real
+/// server otherwise. `--live`, the old way to the real one, is accepted and changes nothing.
+fn stand_in(args: &[String], env: Option<&std::ffi::OsStr>) -> bool {
+    args.iter().any(|a| a == "--stub") || env.is_some_and(|v| !v.is_empty() && v != "0")
+}
+
 /// The nearest folder above the file that holds `rubric.md`.
 fn site_of(file: &Path) -> Option<PathBuf> {
     file.ancestors().skip(1).find(|d| d.join("rubric.md").is_file()).map(Path::to_path_buf)
@@ -77,10 +84,10 @@ fn site_of(file: &Path) -> Option<PathBuf> {
 
 /// Starts `site`'s server from a thread of its own. The site left behind is not stopped here: its
 /// client said `rubric/leave` as it went, and its process stops only if no other editor is on it.
-fn spawn_site_server(handle: rune::AppHandle<State>, repo: PathBuf, site: PathBuf, live: bool, site_gen: u64) {
+fn spawn_site_server(handle: rune::AppHandle<State>, repo: PathBuf, site: PathBuf, stub: bool, site_gen: u64) {
     std::thread::spawn(move || {
         let to_ui = handle.clone();
-        let started = Client::start(&repo, &site, !live, move |m| to_ui.update_if(move |s, tx| {
+        let started = Client::start(&repo, &site, stub, move |m| to_ui.update_if(move |s, tx| {
             if s.site_gen != site_gen {
                 return false;
             }
@@ -158,7 +165,7 @@ fn quit_on_signals(handle: rune::AppHandle<State>) {
 fn main() {
     let begun = std::time::Instant::now();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let live = args.iter().any(|a| a == "--live");
+    let stub = stand_in(&args, std::env::var_os("RUBRIC_STUB").as_deref());
     x11_session();
 
     let mut known_sites = rubric_app::sites::load_list(None);
@@ -204,8 +211,93 @@ fn main() {
     let mut app = App::new(AppSpec::<State> {
         fonts: rubric_app::fonts::FONTS,
         families: rubric_app::fonts::FAMILIES,
-        // For `--snap out.png --scene themes` in a debug build: the list of themes, drawn headless.
-        scenes: &[("themes", rubric_app::look::show_themes)],
+        // For `--snap out.png --scene <name>` in a debug build: drawn headless.
+        scenes: &[
+            ("themes", rubric_app::look::show_themes),
+            ("key-sheet", |s: &mut State| {
+                s.jev_key_source = Some("none".into());
+                s.jev_key_sheet = Some(state::KeySheet {
+                    edit: rune::TextEdit::new(""),
+                    revealed: false,
+                    checking: false,
+                    pending: None,
+                    error: None,
+                });
+            }),
+            ("key-sheet-refused", |s: &mut State| {
+                s.jev_key_source = Some("none".into());
+                s.jev_key_sheet = Some(state::KeySheet {
+                    edit: rune::TextEdit::new("ts_invalid_example_key"),
+                    revealed: false,
+                    checking: false,
+                    pending: None,
+                    error: Some("Key refused".into()),
+                });
+            }),
+            ("status-no-key", |s: &mut State| {
+                s.jev_key_source = Some("none".into());
+                s.jev_key_later = true;
+            }),
+            ("status-refused", |s: &mut State| {
+                s.jev_refused = true;
+            }),
+            ("status-no-tool", |s: &mut State| {
+                s.edit = rune::TextEdit::new("::: new: a tide clock\n:::\n");
+                s.edit.set_caret(10);
+                s.harnesses_loaded = true;
+                for t in &mut s.settings_tools {
+                    t.installed = false;
+                }
+                s.draft_marks = rubric_app::draft::marks(s);
+                s.spans = state::spans(s);
+            }),
+            ("hugo-error", |s: &mut State| {
+                s.page_problem = Some("Hugo 0.169.0 not downloaded: offline".into());
+            }),
+            ("problems", |s: &mut State| {
+                s.site_failed = false;
+                let body = "::: quote color=red size=huge\nWords on the page.\n:::\n\n::: callout kind=note\nThis block is never closed.\n";
+                s.edit = rune::TextEdit::new(body);
+                s.edit.set_caret(12);
+                s.problems_len = s.edit.text.len();
+                let uri = s.uri.clone();
+                let shift = s.post.line_offset(&s.edit.text);
+                let params = serde_json::json!({
+                    "uri": uri,
+                    "version": s.version,
+                    "diagnostics": [
+                        {
+                            "range": { "start": { "line": shift, "character": 10 }, "end": { "line": shift, "character": 15 } },
+                            "severity": 2,
+                            "code": "unknown-setting",
+                            "source": "rubric",
+                            "message": "quote has no setting \"color\"",
+                            "data": { "fix": { "title": "Remove color", "range": { "start": { "line": shift, "character": 9 }, "end": { "line": shift, "character": 19 } }, "newText": "" } }
+                        },
+                        {
+                            "range": { "start": { "line": shift, "character": 25 }, "end": { "line": shift, "character": 29 } },
+                            "severity": 2,
+                            "code": "value-not-allowed",
+                            "source": "rubric",
+                            "message": "size takes normal, large",
+                            "data": { "fix": { "title": "Use normal", "range": { "start": { "line": shift, "character": 25 }, "end": { "line": shift, "character": 29 } }, "newText": "normal" } }
+                        },
+                        {
+                            "range": { "start": { "line": shift + 4, "character": 0 }, "end": { "line": shift + 4, "character": 21 } },
+                            "severity": 2,
+                            "code": "unclosed-block",
+                            "source": "rubric",
+                            "message": "No closing :::",
+                            "data": { "fix": { "title": "Add :::", "range": { "start": { "line": shift + 5, "character": 27 }, "end": { "line": shift + 5, "character": 27 } }, "newText": "\n:::" } }
+                        }
+                    ]
+                });
+                if let Some(shifted) = rubric_app::post::incoming_notification_from_file("textDocument/publishDiagnostics", params, shift) {
+                    rubric_app::problems::update(s, &shifted);
+                }
+                s.spans = state::spans(s);
+            }),
+        ],
         // Insert part…'s list pause and autosave deadline.
         poll: Some(rubric_app::state::poll),
         // Window-wide shortcuts and panel keys when the writing pane is hidden (page-only view).
@@ -283,6 +375,12 @@ fn main() {
                     sh.update_if(move |st, tx| st.apply_snapshot(snap, tx));
                 }
             }));
+            let kh = sync_h.clone();
+            s.on_settings_key_check = Some(Box::new(move |res| {
+                kh.update(move |st, tx| {
+                    rubric_app::settings::apply_key_check(st, res, tx);
+                });
+            }));
         });
         let main_h = app.handle();
         settings_handle.update(move |st, _| {
@@ -323,8 +421,14 @@ fn main() {
             }));
             let h6 = main_h.clone();
             st.on_key_changed = Some(Box::new(move || {
-                h6.update_if(|s, _| {
-                    state::ask_jev_key_source(s);
+                h6.update(move |s, _| {
+                    state::jev_key_changed(s);
+                });
+            }));
+            let h9 = main_h.clone();
+            st.on_check_key = Some(Box::new(move |key| {
+                h9.update_if(move |s, _| {
+                    state::check_settings_key(s, key);
                     false
                 });
             }));
@@ -351,7 +455,7 @@ fn main() {
             let h = switch_handle.clone();
             let r = switch_repo.clone();
             s.on_switch_site = Some(Box::new(move |_old_site, new_site, site_gen| {
-                spawn_site_server(h.clone(), r.clone(), new_site, live, site_gen);
+                spawn_site_server(h.clone(), r.clone(), new_site, stub, site_gen);
             }));
         });
     }
@@ -361,7 +465,7 @@ fn main() {
     // The server, from a thread of its own, so the first frame never waits on it.
     match site {
         Some(site) => {
-            spawn_site_server(app.handle(), repo, site, live, 0);
+            spawn_site_server(app.handle(), repo, site, stub, 0);
         }
         None => {}
     }
@@ -494,4 +598,30 @@ fn main() {
     .on_close(|s, _| state::shut(s))
     .on_quit(|s, _| state::shut(s))
     .run();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stand_in;
+    use std::ffi::OsStr;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn the_real_server_is_the_default_and_live_changes_nothing() {
+        assert!(!stand_in(&args(&["post.md"]), None));
+        assert!(!stand_in(&args(&["post.md", "--live"]), None));
+        assert!(!stand_in(&args(&[]), Some(OsStr::new(""))));
+        assert!(!stand_in(&args(&[]), Some(OsStr::new("0"))));
+    }
+
+    #[test]
+    fn the_flag_or_the_variable_starts_the_stand_in_either_winning() {
+        assert!(stand_in(&args(&["--stub", "post.md"]), None));
+        assert!(stand_in(&args(&["post.md"]), Some(OsStr::new("1"))));
+        assert!(stand_in(&args(&["--live", "--stub"]), Some(OsStr::new("0"))));
+        assert!(stand_in(&args(&["--live"]), Some(OsStr::new("1"))));
+    }
 }

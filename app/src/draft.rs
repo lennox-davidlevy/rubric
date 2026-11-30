@@ -24,7 +24,7 @@ pub const NOTES: &str = "notes";
 /// Where a `new:` line's draft is, from the server's diagnostics.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
-    None { earlier: u32 },
+    None { earlier: u32, no_tool: bool },
     Drafting { started_ms: u64, shown: Option<String> },
     Ready { name: String, settings: Vec<String> },
     Failed { message: Option<String> },
@@ -43,6 +43,7 @@ pub enum Tone {
 impl Status {
     pub fn tone(&self) -> Tone {
         match self {
+            Status::None { no_tool: true, .. } => Tone::Warn,
             Status::None { .. } => Tone::Dim,
             Status::Drafting { .. } | Status::Ready { .. } => Tone::Accent,
             Status::Failed { .. } => Tone::Warn,
@@ -62,8 +63,12 @@ pub fn statuses(params: &Value) -> Vec<(u32, Status)> {
         let data = d.get("data");
         let text = |k: &str| data.and_then(|v| v.get(k)).and_then(Value::as_str).map(str::to_string);
         let num = |k: &str| data.and_then(|v| v.get(k)).and_then(Value::as_u64);
+        let flag = |k: &str| data.and_then(|v| v.get(k)).and_then(Value::as_bool).unwrap_or(false);
         let status = match d.get("code")?.as_str()? {
-            "new-part" => Status::None { earlier: num("earlier").unwrap_or(0) as u32 },
+            "new-part" => Status::None {
+                earlier: num("earlier").unwrap_or(0) as u32,
+                no_tool: flag("noTool"),
+            },
             "drafting" => Status::Drafting { started_ms: num("started").unwrap_or(0), shown: text("shown") },
             "draft-ready" => Status::Ready {
                 name: text("name")?,
@@ -78,8 +83,9 @@ pub fn statuses(params: &Value) -> Vec<(u32, Status)> {
     }).collect()
 }
 
-/// Parses `jev-error` diagnostics from `textDocument/publishDiagnostics`, returning `(line, message)`.
-pub fn jev_errors(params: &Value) -> Vec<(u32, String)> {
+/// Parses `jev-error` diagnostics from `textDocument/publishDiagnostics`, returning
+/// `(line, kind, message)`.
+pub fn jev_errors(params: &Value) -> Vec<(u32, state::JevErrorKind, String)> {
     let Some(list) = params.get("diagnostics").and_then(Value::as_array) else { return Vec::new() };
     list.iter().filter_map(|d| {
         if d.get("source").and_then(Value::as_str) != Some("rubric") {
@@ -90,7 +96,15 @@ pub fn jev_errors(params: &Value) -> Vec<(u32, String)> {
         }
         let line = d.get("range")?.get("start")?.get("line")?.as_u64()? as u32;
         let msg = d.get("message")?.as_str()?.to_string();
-        Some((line, msg))
+        let kind = match d.get("data").and_then(|v| v.get("kind")).and_then(Value::as_str) {
+            Some("missing") => state::JevErrorKind::Missing,
+            Some("refused") => state::JevErrorKind::Refused,
+            Some("unreachable") => state::JevErrorKind::Unreachable,
+            _ if msg.contains("TYPESAFE_API_KEY is not set") => state::JevErrorKind::Missing,
+            _ if msg.contains("refused the key") || msg.contains("HTTP 401") || msg.contains("HTTP 403") => state::JevErrorKind::Refused,
+            _ => state::JevErrorKind::Unreachable,
+        };
+        Some((line, kind, msg))
     }).collect()
 }
 
@@ -150,6 +164,17 @@ pub fn says(status: &Status, words: &str, now_ms: u64) -> (Said, &'static str) {
 
 /// What the status of a draft of `name` says, with `fact` while it is not failed.
 fn said(status: &Status, name: &str, fact: String, now_ms: u64) -> (Said, &'static str) {
+    if matches!(status, Status::None { no_tool: true, .. }) {
+        return (
+            Said {
+                label: "No drafting tool".into(),
+                tone: Tone::Warn,
+                fact: String::new(),
+                actions: vec![("Settings".into(), Some(crate::toolbar::chord(crate::toolbar::Shortcut::Settings)))],
+            },
+            "settings",
+        );
+    }
     let (label, fact, id) = match status {
         Status::None { .. } => ("Not started".to_string(), fact, "build"),
         Status::Drafting { started_ms, .. } => (format!("Drafting {}", clock(now_ms.saturating_sub(*started_ms))), fact, "stop"),
@@ -205,6 +230,8 @@ pub struct View {
     pub new_variant: Option<String>,
     /// The words after the line's `:`.
     pub change: Option<String>,
+    /// True when no drafting tool is installed.
+    pub no_tool: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -250,6 +277,7 @@ impl View {
             of: text("of"),
             new_variant: text("newVariant"),
             change: v.get("change").and_then(|c| c.get("words")).and_then(Value::as_str).map(str::to_string),
+            no_tool: v.get("noTool").and_then(Value::as_bool).unwrap_or(false),
         })
     }
 }
@@ -396,6 +424,9 @@ fn tool_name(harness: &str) -> &str {
     match harness {
         "claude" => "Claude Code",
         "opencode" => "OpenCode",
+        "codex" => "Codex",
+        "antigravity" => "Antigravity",
+        "pi" => "Pi",
         other => other,
     }
 }
@@ -635,7 +666,14 @@ pub fn caret_line(s: &State) -> (u32, &str) {
 
 /// The status of the `new:` line at `line`, as the server last said.
 pub fn status_of(s: &State, line: u32) -> Status {
-    s.drafts.iter().find(|(l, _)| *l == line).map_or(Status::None { earlier: 0 }, |(_, st)| st.clone())
+    let base = s.drafts.iter().find(|(l, _)| *l == line).map_or(
+        Status::None { earlier: 0, no_tool: false },
+        |(_, st)| st.clone(),
+    );
+    match base {
+        Status::None { earlier, no_tool } => Status::None { earlier, no_tool: no_tool || state::no_drafting_tool(s) },
+        other => other,
+    }
 }
 
 /// The caret's `new:` line with words, or its placed part with a take or a new variant on
@@ -695,29 +733,79 @@ pub fn line(s: &State) -> Option<Said> {
     if let Some(said) = caret_jev_error(s) {
         return Some(said);
     }
-    caret_status(s).map(|(_, _, said, _)| said)
+    if let Some((_, _, said, _)) = caret_status(s) {
+        return Some(said);
+    }
+    if let Some(said) = crate::problems::caret_status(s) {
+        return Some(said);
+    }
+    persistent_jev_status(s)
 }
 
-/// What a `jev-error` diagnostic on the caret's line says in the status line: `"No Jev key"`
-/// when no key is set (with Settings action), or `"Could not reach Jev"` with the server's error.
-fn caret_jev_error(s: &State) -> Option<Said> {
-    let (line, _) = caret_line(s);
-    let (_, msg) = s.jev_errors.iter().find(|(l, _)| *l == line)?;
-    if msg.contains("TYPESAFE_API_KEY is not set") {
-        Some(Said {
+/// True when the status line is currently showing a writing problem with a one-edit fix.
+pub fn problem_status_active(s: &State) -> bool {
+    if s.site_failed
+        || s.save_error.is_some()
+        || s.disk_conflict
+        || s.unsaved_kept.is_some()
+        || s.flash.is_some()
+        || s.page_life.stopped
+        || caret_jev_error(s).is_some()
+        || caret_status(s).is_some()
+    {
+        return false;
+    }
+    crate::problems::caret_problem(s).is_some_and(|p| p.fix.is_some())
+}
+
+/// Persistent Jev status shown on every line when the key was refused or dismissed with `Later`.
+fn persistent_jev_status(s: &State) -> Option<Said> {
+    if s.jev_refused {
+        return Some(Said {
+            label: "Jev key refused".into(),
+            tone: Tone::Warn,
+            fact: String::new(),
+            actions: vec![("Settings".into(), Some(crate::toolbar::chord(crate::toolbar::Shortcut::Settings)))],
+        });
+    }
+    if s.jev_key_source.as_deref() == Some("none") && s.jev_key_sheet.is_none() {
+        return Some(Said {
             label: "No Jev key".into(),
             tone: Tone::Warn,
-            fact: "No parts are suggested without it.".into(),
+            fact: "Parts are not suggested.".into(),
             actions: vec![("Settings".into(), Some(crate::toolbar::chord(crate::toolbar::Shortcut::Settings)))],
-        })
-    } else {
-        let detail = msg.strip_prefix("could not reach Jev: ").unwrap_or(msg).trim();
-        Some(Said {
-            label: "Could not reach Jev".into(),
+        });
+    }
+    None
+}
+
+/// What a `jev-error` diagnostic on the caret's line says in the status line: `"No Jev key"`,
+/// `"Jev key refused"`, or `"Could not reach Jev"`.
+fn caret_jev_error(s: &State) -> Option<Said> {
+    let (line, _) = caret_line(s);
+    let (_, kind, msg) = s.jev_errors.iter().find(|(l, _, _)| *l == line)?;
+    match kind {
+        state::JevErrorKind::Missing => Some(Said {
+            label: "No Jev key".into(),
             tone: Tone::Warn,
-            fact: readable(detail),
-            actions: Vec::new(),
-        })
+            fact: "Parts are not suggested.".into(),
+            actions: vec![("Settings".into(), Some(crate::toolbar::chord(crate::toolbar::Shortcut::Settings)))],
+        }),
+        state::JevErrorKind::Refused => Some(Said {
+            label: "Jev key refused".into(),
+            tone: Tone::Warn,
+            fact: String::new(),
+            actions: vec![("Settings".into(), Some(crate::toolbar::chord(crate::toolbar::Shortcut::Settings)))],
+        }),
+        state::JevErrorKind::Unreachable => {
+            let detail = msg.strip_prefix("could not reach Jev: ").unwrap_or(msg).trim();
+            Some(Said {
+                label: "Could not reach Jev".into(),
+                tone: Tone::Warn,
+                fact: readable(detail),
+                actions: Vec::new(),
+            })
+        }
     }
 }
 
@@ -826,6 +914,7 @@ fn fence_of(rest: &str) -> Option<(u8, usize)> {
 /// The state word at the right end of a draft's line: shares the status line's clock.
 pub fn mark_label(status: &Status, now_ms: u64) -> String {
     match status {
+        Status::None { no_tool: true, .. } => "No drafting tool".into(),
         Status::None { .. } => "Not started".into(),
         Status::Drafting { started_ms, .. } => format!("Drafting {}", clock(now_ms.saturating_sub(*started_ms))),
         Status::Ready { .. } => "Ready".into(),
@@ -836,6 +925,7 @@ pub fn mark_label(status: &Status, now_ms: u64) -> String {
 /// The color of a draft line's edge bar and right-end label.
 pub fn mark_color(status: &Status, p: &crate::theme::Palette) -> rune::Color {
     match status {
+        Status::None { no_tool: true, .. } => p.fail,
         Status::None { .. } => p.ink3,
         Status::Drafting { .. } | Status::Ready { .. } => p.accent,
         Status::Failed { .. } => p.fail,
@@ -901,6 +991,9 @@ pub fn diagnostics(s: &mut State, params: &Value) {
     }
     s.drafts = statuses(params);
     s.jev_errors = jev_errors(params);
+    if s.jev_errors.iter().any(|(_, k, _)| *k == state::JevErrorKind::Refused) {
+        s.jev_refused = true;
+    }
     s.now_ms = now_ms();
     s.spans = state::spans(s);
     s.draft_marks = marks(s);
@@ -1029,7 +1122,11 @@ pub fn menu_rows(view: &View, chip: Option<&Note>) -> (Vec<Row>, f32) {
             (vec![Row::Title(format!("{name} failed")), Row::Text(why), reroll(), notes(), Row::Sep, cancel()], 270.0)
         }
         _ => {
-            let mut rows = vec![Row::Item(with_chip(Item::new("build", "Draft").key(Key::Enter)))];
+            let mut rows = if view.no_tool {
+                vec![Row::Item(Item::new("settings", "Settings").note("No drafting tool"))]
+            } else {
+                vec![Row::Item(with_chip(Item::new("build", "Draft").key(Key::Enter)))]
+            };
             if !view.near.is_empty() {
                 rows.push(Row::Item(Item::new("near", format!("Similar parts ({})", view.near.len())).more()));
             }
@@ -1295,7 +1392,11 @@ pub fn status_key(s: &mut State, ev: &KeyEvent) -> bool {
     if s.flash.is_some() || !said.actions.first().and_then(|(_, k)| k.as_ref()).is_some_and(|k| k.matches(ev)) {
         return false;
     }
-    perform(s, id, line, text);
+    if id == "settings" {
+        state::open_settings(s);
+    } else {
+        perform(s, id, line, text);
+    }
     true
 }
 
@@ -1359,7 +1460,22 @@ pub fn status_pressed(s: &mut State, idx: usize, tx: &mut Tx) {
     if idx == 0
         && let Some((line, text, _, id)) = caret_status(s)
     {
-        perform(s, id, line, text);
+        if id == "settings" {
+            state::open_settings(s);
+        } else {
+            perform(s, id, line, text);
+        }
+        return;
+    }
+    if idx == 0 && crate::problems::caret_problem(s).is_some() {
+        if crate::problems::apply_fix(s) {
+            state::schedule_save(s, tx);
+            state::sync_draft_boxes(s, tx);
+        }
+        return;
+    }
+    if idx == 0 && persistent_jev_status(s).is_some() {
+        state::open_settings(s);
     }
 }
 
@@ -1427,6 +1543,10 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
                 if let Some(n) = shown {
                     s.panels[1].focus(&format!("take-{n}"));
                 }
+            }
+            "settings" => {
+                done(s);
+                state::open_settings(s);
             }
             other => {
                 perform(s, other, line, text);
@@ -1799,7 +1919,7 @@ mod tests {
             { "source": "other", "code": "drafting", "range": { "start": { "line": 12, "character": 0 } }, "message": "m" },
         ] });
         assert_eq!(statuses(&params), vec![
-            (1, Status::None { earlier: 2 }),
+            (1, Status::None { earlier: 2, no_tool: false }),
             (4, Status::Drafting { started_ms: 1000, shown: Some("tide-clock".into()) }),
             (7, Status::Ready { name: "tide-clock".into(), settings: vec!["pace".into()] }),
             (9, Status::Failed { message: Some("no part".into()) }),
@@ -1822,12 +1942,12 @@ mod tests {
         let (drafting, id) = says(&Status::Drafting { started_ms: 1_000, shown: None }, "a clock", 75_400);
         assert!(drafting.label.contains("1:14"), "{drafting:?}");
         assert_eq!(id, "stop");
-        let ids: Vec<_> = [Status::None { earlier: 0 }, Status::Ready { name: "x".into(), settings: vec![] }, Status::Failed { message: Some("no part".into()) }]
+        let ids: Vec<_> = [Status::None { earlier: 0, no_tool: false }, Status::Ready { name: "x".into(), settings: vec![] }, Status::Failed { message: Some("no part".into()) }]
             .iter().map(|st| says(st, "a clock", 0).1).collect();
         assert_eq!(ids, ["build", "keep", "reroll"]);
         let (failed, _) = says(&Status::Failed { message: Some("no part".into()) }, "a clock", 0);
         assert_eq!((failed.tone, failed.fact.as_str()), (Tone::Warn, "No part"), "the reason is the fact");
-        assert_eq!(says(&Status::None { earlier: 0 }, "a clock", 0).0.tone, Tone::Dim);
+        assert_eq!(says(&Status::None { earlier: 0, no_tool: false }, "a clock", 0).0.tone, Tone::Dim);
     }
 
     fn view(v: Value) -> View {

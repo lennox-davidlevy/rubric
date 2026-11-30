@@ -33,6 +33,6 @@ export function frontMatterProblem(text: string): Diagnostic | undefined {
     start: 0,
     end: src[at]?.length ?? 0,
     code: "bad-front-matter",
-    message: `the front matter does not parse yet, so the page shows its last good version: ${reason}`,
+    message: `Invalid front matter: ${reason}`,
   };
 }

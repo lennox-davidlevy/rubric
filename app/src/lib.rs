@@ -20,6 +20,7 @@ pub mod part;
 pub mod position;
 pub mod post;
 pub mod posts;
+pub mod problems;
 pub mod settings;
 pub mod site_theme;
 pub mod sites;
@@ -159,7 +160,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let wide_status = s.split <= 0.0 && draft::wide_status(s);
     let page_h = (s.height - TITLE - if wide_status { STATUS } else { 0.0 }).max(0.0);
     let sheet = state::page_sheet(s, [page_x, TITLE, page_w, page_h]);
-    let page_bg = if sheet.on_ground || s.page_life.stopped {
+    let page_bg = if sheet.on_ground || s.page_life.stopped || s.page_problem.is_some() {
         p.ground
     } else if slide.is_some() {
         p.bg.alpha(0.0)
@@ -171,6 +172,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .on_layout(move |s: &mut State, rect| {
             state::page_laid_out(s, rect, scale);
         });
+    if let Some(problem) = &s.page_problem
+        && page_w >= 1.0
+    {
+        page = page.child(page_problem_view(problem, s.hugo_retrying, &p));
+    }
     let band_label = band::label(s);
     // The Draft strip over the page's top, at the pane's width whatever the page's zoom.
     if let Some((label, glyph)) = band_label
@@ -399,6 +405,19 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             layer.push(panel_view(s, p, first + n, *rect, back));
         }
     }
+    if let Some(sheet) = &s.jev_key_sheet {
+        layer.push(
+            el().key("key-sheet-scrim")
+                .role("none")
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .fill(rune::Color::from_oklab([0.0, 0.0, 0.0, 0.24]))
+                .preserve_focus_on_press(true)
+                .on_press(|_: &mut State| {}),
+        );
+        layer.push(key_sheet_view(s, sheet, &p));
+    }
     layer.extend(settings_scrim(s));
     layer.extend(tip::layer::<State>(toolbar::tip_shown(s), &p));
     at_once(rune_kit::root(sync_sys(window), layer))
@@ -415,6 +434,200 @@ fn settings_scrim(s: &State) -> Option<El> {
         .preserve_focus_on_press(true)
         .wheel_scrolls("writing")
     })
+}
+
+/// Page pane notice when Hugo could not be downloaded or stopped, with a Retry button.
+fn page_problem_view(problem: &str, retrying: bool, p: &Palette) -> El {
+    let (title, detail) = if let Some((_, why)) = problem.split_once("not downloaded:") {
+        ("Hugo not downloaded", draft::readable(why.trim()))
+    } else if problem.contains("not downloaded") {
+        ("Hugo not downloaded", String::new())
+    } else {
+        ("Page unavailable", draft::readable(problem))
+    };
+    let btn_label = if retrying { "Retrying…" } else { "Retry" };
+    let mut btn = row()
+        .key("hugo-retry")
+        .h(BUTTON)
+        .px(12.0)
+        .center_y()
+        .radius(6.0)
+        .role("button")
+        .label(btn_label)
+        .border(1.0, p.line)
+        .fill(if retrying { p.hover } else { p.pop })
+        .child(text(btn_label).font(fonts::caption(400.0)).color(if retrying { p.ink3 } else { p.ink }));
+    btn = if retrying {
+        btn.disabled(true)
+    } else {
+        btn.cursor(Cursor::Pointer).on_press(|s: &mut State| {
+            state::retry_hugo(s);
+        })
+    };
+    let mut body = col()
+        .key("page-problem")
+        .max_w(320.0)
+        .items_center()
+        .gap(8.0)
+        .child(text(title).key("page-problem-title").font(fonts::ui(500.0)).color(p.ink));
+    if !detail.is_empty() {
+        body = body.child(text(detail).key("page-problem-detail").font(fonts::caption(400.0)).color(p.ink2).wrap());
+    }
+    body = body.child(row().pt(4.0).child(btn));
+    col().w_full().h_full().center().px(24.0).child(body)
+}
+
+/// First-run Jev key sheet shown over a site opened with no key.
+fn key_sheet_view(s: &State, sheet: &state::KeySheet, p: &Palette) -> El {
+    let kit = kit(p);
+    let w = 400.0f32.min((s.width - 32.0).max(280.0));
+    let x = ((s.width - w) * 0.5).max(16.0).round();
+    let y = (TITLE + 110.0).min((s.height - 260.0).max(TITLE + 16.0));
+    let mono_125 = rune::TextStyle { family: rune::Family::Mono, ..rune::TextStyle::new(12.5, 400.0) };
+
+    let input = text_input(&sheet.edit, mono_125)
+        .key("key-sheet-input")
+        .label("Jev key")
+        .single_line()
+        .disabled(sheet.checking)
+        .w_full()
+        .color(p.ink)
+        .caret(p.accent, p.accent.alpha(0.25))
+        .placeholder("Jev key", p.ink3)
+        .secure()
+        .revealed(sheet.revealed)
+        .on_edit(|s: &mut State| match &mut s.jev_key_sheet {
+            Some(sh) => &mut sh.edit,
+            None => &mut s.field,
+        })
+        .on_input_change(|s: &mut State, _| {
+            if let Some(sh) = &mut s.jev_key_sheet {
+                sh.error = None;
+            }
+        })
+        .on_submit(|s: &mut State, tx| state::key_sheet_save(s, tx))
+        .on_input_key(|s: &mut State, ev, tx| {
+            if ev.key == rune::Key::Escape {
+                state::key_sheet_later(s, tx);
+                true
+            } else {
+                false
+            }
+        });
+    let show_btn = row()
+        .key("key-sheet-show")
+        .w(28.0)
+        .h(BUTTON)
+        .radius(5.0)
+        .center()
+        .role("button")
+        .label(if sheet.revealed { "Hide key" } else { "Show key" })
+        .fill(if sheet.revealed { p.hover } else { p.pop.alpha(0.0) })
+        .border(1.0, p.line)
+        .cursor(Cursor::Pointer)
+        .preserve_focus_on_press(true)
+        .on_press(|s: &mut State| {
+            if let Some(sh) = &mut s.jev_key_sheet {
+                sh.revealed = !sh.revealed;
+            }
+        })
+        .child(rune::icon(&icons::EYE, icons::SETTINGS_WINDOW).color(p.ink));
+    let field_row = row()
+        .w_full()
+        .gap(6.0)
+        .center_y()
+        .child(
+            row()
+                .key("key-sheet-field")
+                .grow(1.0)
+                .min_w(0.0)
+                .h(BUTTON)
+                .px(9.0)
+                .center_y()
+                .radius(6.0)
+                .fill(p.pane)
+                .border(1.0, p.line)
+                .child(input),
+        )
+        .child(show_btn);
+
+    let get_btn = row()
+        .key("key-sheet-get")
+        .h(BUTTON)
+        .px(10.0)
+        .center_y()
+        .radius(6.0)
+        .role("button")
+        .label("Get a key")
+        .border(1.0, p.line)
+        .cursor(Cursor::Pointer)
+        .preserve_focus_on_press(true)
+        .on_press_tx(|_: &mut State, tx| {
+            let _ = tx.open_url(settings::GET_KEY_URL);
+        })
+        .child(text("Get a key").font(fonts::caption(400.0)).color(p.ink));
+
+    let later_btn = row()
+        .key("key-sheet-later")
+        .h(BUTTON)
+        .px(10.0)
+        .center_y()
+        .radius(6.0)
+        .role("button")
+        .label("Later")
+        .border(1.0, p.line)
+        .cursor(Cursor::Pointer)
+        .on_press_tx(|s: &mut State, tx| state::key_sheet_later(s, tx))
+        .child(text("Later").font(fonts::caption(400.0)).color(p.ink));
+
+    let can_save = !sheet.edit.text.trim().is_empty() && !sheet.checking;
+    let save_label = if sheet.checking { "Checking…" } else { "Save" };
+    let mut save_btn = row()
+        .key("key-sheet-save")
+        .h(BUTTON)
+        .px(12.0)
+        .center_y()
+        .radius(6.0)
+        .role("button")
+        .label(save_label)
+        .fill(if can_save { p.ink } else { p.hover })
+        .preserve_focus_on_press(true)
+        .child(text(save_label).font(fonts::caption(400.0)).color(if can_save { p.ground } else { p.ink3 }));
+    save_btn = if can_save {
+        save_btn.cursor(Cursor::Pointer).on_press_tx(|s: &mut State, tx| state::key_sheet_save(s, tx))
+    } else {
+        save_btn.disabled(true).on_press(|_: &mut State| {})
+    };
+
+    let foot = row()
+        .w_full()
+        .pt(4.0)
+        .gap(8.0)
+        .center_y()
+        .child(get_btn)
+        .child(el().grow(1.0))
+        .child(later_btn)
+        .child(save_btn);
+
+    let mut inner = col()
+        .w_full()
+        .padding(16.0)
+        .gap(10.0)
+        .child(text("Jev key").key("key-sheet-title").font(fonts::ui(500.0)).color(p.ink))
+        .child(text("Picks parts from ::: lines.").key("key-sheet-desc").font(fonts::caption(400.0)).color(p.ink2))
+        .child(field_row);
+    if let Some(err) = &sheet.error {
+        inner = inner.child(text(err.clone()).key("key-sheet-error").font(fonts::caption(400.0)).color(p.fail));
+    }
+    inner = inner.child(foot);
+
+    popover::raised(&kit, col().key("key-sheet").w_full().child(inner), 10.0)
+        .fill(p.pop)
+        .border(1.0, p.line)
+        .absolute(x, y)
+        .w(w)
+        .transition(Transition::none())
+        .on_press(|_: &mut State| {})
 }
 
 /// A window whose every change lands in the frame that makes it: nothing fades, scales or
@@ -900,9 +1113,13 @@ fn status(s: &State) -> Option<El> {
         draft::Tone::Accent => p.accent,
         draft::Tone::Warn => p.fail,
     };
+    let label_el = {
+        let t = text(said.label).key("status-label").font(fonts::caption(400.0)).color(color);
+        if said.fact.is_empty() { t.shrink().truncate() } else { t }
+    };
     let mut line = row().key("status").w_full().h(STATUS).gap(10.0).center_y().pl(22.0).pr(12.0)
         .fill(p.pane).border_sides([1.0, 0.0, 0.0, 0.0], p.line)
-        .child(text(said.label).key("status-label").font(fonts::caption(400.0)).color(color))
+        .child(label_el)
         .child(text(said.fact).key("status-words").font(fonts::caption(400.0)).color(p.ink2).shrink().truncate())
         .child(el().grow(1.0));
     if !said.actions.is_empty() {
@@ -937,9 +1154,9 @@ fn writing(s: &State, show_status: bool) -> El {
         .key("editor")
         .on_layout_tx(|s: &mut State, rect, tx| state::editor_laid_out(s, rect, tx))
         .label("Writing")
-        // Until a page is open there is nothing to save writing into; under the theme picker it
-        // takes no keys.
-        .disabled(s.waiting_for_page || s.site_theme.open)
+        // Until a page is open there is nothing to save writing into; under the theme picker or
+        // key sheet it takes no keys.
+        .disabled(s.waiting_for_page || s.site_theme.open || s.jev_key_sheet.is_some())
         .w_full()
         .color(p.ink)
         .caret(p.accent, p.accent.alpha(0.25))
@@ -976,7 +1193,7 @@ fn writing(s: &State, show_status: bool) -> El {
         let title_field = text_input(&s.title_edit, fonts::title_at(z))
             .key("post-title")
             .label("Title")
-            .disabled(s.waiting_for_page || s.site_theme.open)
+            .disabled(s.waiting_for_page || s.site_theme.open || s.jev_key_sheet.is_some())
             .w_full()
             .color(p.ink)
             .caret(p.accent, p.accent.alpha(0.25))
@@ -1073,7 +1290,7 @@ fn writing(s: &State, show_status: bool) -> El {
         .on_layout(|s: &mut State, rect| s.pane = rect)
         .child(scroll);
     if show_status && let Some(line) = status(s) {
-        pane = pane.child(line);
+        pane = pane.child(line.on_mount(|s: &mut State, tx| state::status_shown(tx, s.edit.range().1)));
     }
     // The theme picker takes the pane's place over the writing, which stays as it was under it.
     // In page-only view it is a column of the window's instead.

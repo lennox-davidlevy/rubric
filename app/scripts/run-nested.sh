@@ -2,24 +2,30 @@
 # Runs the release app in a private Xvfb display, drawing in software (Mesa's lavapipe for
 # Vulkan, Mesa's software GL for WebKit), without touching the host's display or GPU driver.
 #
-# Usage, from anywhere: app/scripts/run-nested.sh [post.md | site-folder]
+# Usage, from anywhere: app/scripts/run-nested.sh [--real] [post.md | site-folder]
 #   SIZE       the virtual screen, WIDTHxHEIGHT (default 1400x900).
-#   LIVE=1     the real server in place of the stub: Jev picks, and a draft is a real one, which
+#   --real     the real server in place of the stub: Jev picks, and a draft is a real one, which
 #              costs a few cents. It reads the key from the repo's .env, as Neovim's does.
+#              LIVE=1, the old way, does the same.
 #
-# The app starts the site's process itself (the stub, through `rubric lsp`, unless LIVE=1),
+# The app starts the site's process itself (the stub, through `rubric lsp`, unless --real),
 # as it does outside. Closing the app or Ctrl+C stops everything this started: the app, Xvfb,
 # and the site's process if it was not running before.
 set -u
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-target=${1:-$repo/sites/app-slice/pages/posts/long.md}
+target=
+server=(--stub)
+for a in "$@"; do
+  case $a in
+    --real) server=() ;;
+    *) target=$a ;;
+  esac
+done
+[ "${LIVE:-}" = 1 ] && server=()
+target=${target:-$repo/sites/app-slice/pages/posts/long.md}
 size=${SIZE:-1400x900}
-live=()
-if [ "${LIVE:-}" = 1 ]; then
-  live=(--live)
-  echo "run-nested: LIVE: real picks and real drafts, which cost money" >&2
-fi
+[ ${#server[@]} = 0 ] && echo "run-nested: real picks and real drafts, which cost money" >&2
 
 # Arch uses lvp_icd.json; Fedora uses lvp_icd.x86_64.json.
 lvp=/usr/share/vulkan/icd.d/lvp_icd.json
@@ -83,6 +89,6 @@ export __GLX_VENDOR_LIBRARY_NAME=mesa __EGL_VENDOR_LIBRARY_FILENAMES=$mesa_egl L
 export WEBKIT_DISABLE_DMABUF_RENDERER=1
 
 echo "run-nested: Xvfb on $nested ($size), the app's output in $log" >&2
-"$repo/app/target/release/rubric-app" "$target" "${live[@]}" > "$log" 2>&1 &
+"$repo/app/target/release/rubric-app" "$target" "${server[@]}" > "$log" 2>&1 &
 app=$!
 wait "$app"

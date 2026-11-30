@@ -182,12 +182,13 @@ Read in the source, not run, unless it says so.
 
 ### Rules for every sitting
 
-- No call to Jev, no real drafts, nothing that costs money. Never pass `--live` or set `LIVE`. Never read `.env`.
+- No real drafts, nothing that costs money. The app runs the real server by default: always start it with `--stub` or `RUBRIC_STUB=1`, and `run-nested.sh` without `--real`, but for one live check a sitting on a private display: Jev's picks only, twenty calls at most, counted in the report. Never read `.env`.
 - No window on David's display: the nested window only (`app/scripts/run-nested.sh`). Do not touch a site process the session did not start, nor `testing/` but `testing/TESTING.md`; tests copy the site to a temp folder.
 - Change nothing outside `app/`, the server files a sitting names with their tests, this file, `docs/app-slice-findings.md`, `testing/TESTING.md` and `CLAUDE.md`. Do not change the Rune pin; `app/Cargo.toml` changes only if a sitting cannot be built without it, said in the report.
 - Text the writer sees states the action or the fact, in American English. Tests assert what was sent, saved and opened, never a row's wording.
 - `cargo test` in `app/` and `bun test` pass at the end of each sitting, each under 30 seconds; `cargo test -- --ignored` when a sitting adds one.
 - Do not commit. Stop every process the session starts and check that it is gone.
+- Every run of the app by a session has an `XDG_CONFIG_HOME` of its own, in a temp folder, so nothing is written to David's `~/.config/rubric/` (his sites list, settings and key). Seven temp sites were left in his list on 2026-11-29.
 
 ### Decisions the build made
 
@@ -526,7 +527,7 @@ The rule both sittings serve, David's, and a failed review when broken: **an ico
 - `drawer.rs:684` to `727` draws the header as the site's name, the word `Sites` and its key, then a `New post` row with its key; `drawer.rs:760` draws the foot as one row, `Site settings`. `post_sub` already gives `12 June · Draft`, and the open post is weight alone.
 - Tips exist only in the toolbar (`.help(…)` with `.help_side(…)`, seven uses in `toolbar.rs`). Whether a tip can be drawn in the drawer, a panel or the status line without leaving the app's own window is not known.
 - Settings is a second Rune window (`main.rs:181`: borderless on Linux, not resizable, `min_size` only). It changes height for the key's Remove step (`settings.rs:23`, `25`, `1054`). On David's Hyprland it opened tiled at the top left. Rune's `WindowOptions` at the pin has `position`, `min_size` and `max_size`, and no window type or parent.
-- The server's stand-in names itself `the stub` (`src/server/main.ts:160`); the app runs the stand-in unless started with `--live`. A real drafter's short name is its model and effort (`brief` in `src/server/harness.ts`).
+- The server's stand-in names itself `the stub` (`src/server/main.ts:160`); the app ran the stand-in unless started with `--live` (since 2026-11-30 the real server unless `--stub` or `RUBRIC_STUB=1`: [app-real.md](app-real.md)). A real drafter's short name is its model and effort (`brief` in `src/server/harness.ts`).
 - The drafting tools are a fixed pair (`HARNESSES` in `src/server/harness.ts:15`), and Settings draws them as two segments (`settings.rs:1280`). The Draft menu's drafter panel already lists them as rows.
 - There is no Theme screen and no Parts screen in the app, and the page draws nothing for a draft.
 

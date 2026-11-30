@@ -102,6 +102,16 @@ pub fn field_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
 /// Window-wide key handler (`AppSpec::on_key`): handles Sites, the open drawer, open panels, and window
 /// shortcuts even when the writing pane is hidden (page-only view) and no field has focus.
 pub fn window_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.jev_key_sheet.is_some() {
+        if ev.key == Key::Escape {
+            crate::state::key_sheet_later(s, tx);
+            return true;
+        }
+        if crate::toolbar::shortcut(ev) == Some(crate::toolbar::Shortcut::CloseWindow) {
+            return crate::toolbar::key(s, ev, tx);
+        }
+        return false;
+    }
     if crate::site_theme::key(s, ev, tx) {
         return true;
     }

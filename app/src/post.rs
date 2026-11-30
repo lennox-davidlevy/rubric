@@ -1032,6 +1032,22 @@ pub fn incoming_notification_from_file(method: &str, mut params: Value, shift: u
                     if let Some(end_line) = d.get("range").and_then(|r| r.get("end")).and_then(|e| e.get("line")).and_then(Value::as_u64) {
                         d["range"]["end"]["line"] = Value::from(to_body_line(shift, end_line as u32).unwrap_or(body_start));
                     }
+                    if let Some(fix) = d.get_mut("data").and_then(|x| x.get_mut("fix")) {
+                        let ok = (|| -> Option<()> {
+                            let r = fix.get_mut("range")?;
+                            let sl = r.get("start")?.get("line")?.as_u64()? as u32;
+                            let el = r.get("end")?.get("line")?.as_u64()? as u32;
+                            let bsl = to_body_line(shift, sl)?;
+                            let bel = to_body_line(shift, el)?;
+                            r["start"]["line"] = Value::from(bsl);
+                            r["end"]["line"] = Value::from(bel);
+                            Some(())
+                        })()
+                        .is_some();
+                        if !ok && let Some(obj) = d.get_mut("data").and_then(Value::as_object_mut) {
+                            obj.remove("fix");
+                        }
+                    }
                     true
                 });
             }

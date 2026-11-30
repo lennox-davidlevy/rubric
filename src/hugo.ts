@@ -92,7 +92,7 @@ export async function ensureHugo(o: HugoOptions = {}): Promise<{ path: string } 
     if (existsSync(dest)) return { path: dest };
     let body: ArrayBuffer;
     try {
-      const res = await fetch(`${o.releases ?? RELEASES}/${asset.file}`, { redirect: "follow" });
+      const res = await fetch(`${o.releases ?? RELEASES}/${asset.file}`, { redirect: "follow", signal: AbortSignal.timeout(120_000) });
       if (!res.ok) return { error: `Hugo ${HUGO_VERSION} not downloaded: ${res.status} ${res.statusText}`.trim() };
       body = await res.arrayBuffer();
     } catch {

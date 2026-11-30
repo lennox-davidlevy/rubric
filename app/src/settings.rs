@@ -14,6 +14,9 @@ use crate::state::{self, State};
 use crate::theme::{Look, Palette};
 use crate::{TITLE, fonts};
 
+/// Placeholder URL opened by `Get a key` in the Jev key sheet.
+pub const GET_KEY_URL: &str = "https://typesafe.ai/keys";
+
 /// Width of the Settings window, matching pictures 103–108.
 pub const WINDOW_WIDTH: f32 = 540.0;
 /// The Settings window's one height, for every state: the Remove step's confirmation fits in it
@@ -98,12 +101,33 @@ pub struct SavedDrafter {
     pub effort: Option<String>,
 }
 
+/// Answer from `rubric/checkKey`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeyCheckResult {
+    Ok,
+    Refused,
+    Unreachable(String),
+}
+
+impl KeyCheckResult {
+    pub fn parse(v: &Value) -> Self {
+        match v.get("status").and_then(Value::as_str) {
+            Some("ok") => KeyCheckResult::Ok,
+            Some("refused") => KeyCheckResult::Refused,
+            _ => KeyCheckResult::Unreachable(
+                v.get("message").and_then(Value::as_str).unwrap_or("no answer").to_string(),
+            ),
+        }
+    }
+}
+
 /// App-level settings persisted in `$XDG_CONFIG_HOME/rubric/app.json` (beside theme and zooms).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppSettings {
     pub markdown: MarkdownMode,
     pub new_sites_in: PathBuf,
     pub drafter: Option<SavedDrafter>,
+    pub jev_key_later: bool,
 }
 
 impl Default for AppSettings {
@@ -112,11 +136,12 @@ impl Default for AppSettings {
             markdown: MarkdownMode::Styled,
             new_sites_in: crate::sites::default_sites_dir(),
             drafter: None,
+            jev_key_later: false,
         }
     }
 }
 
-/// Reads `markdown`, `newSitesIn`, and `drafter` from `<config>/app.json`.
+/// Reads `markdown`, `newSitesIn`, `drafter`, and `jevKeyLater` from `<config>/app.json`.
 pub fn load_app_settings(config: &Path) -> AppSettings {
     let mut out = AppSettings::default();
     let Some(v) = std::fs::read_to_string(config.join("app.json"))
@@ -138,11 +163,20 @@ pub fn load_app_settings(config: &Path) -> AppSettings {
     {
         out.drafter = Some(d);
     }
+    if let Some(later) = v.get("jevKeyLater").and_then(Value::as_bool) {
+        out.jev_key_later = later;
+    }
     out
 }
 
 fn update_app_json(config: &Path, edit: impl FnOnce(&mut serde_json::Map<String, Value>)) -> io::Result<()> {
     crate::theme::edit_app_json(config, edit)
+}
+
+pub fn save_jev_key_later(config: &Path, later: bool) -> io::Result<()> {
+    update_app_json(config, |m| {
+        m.insert("jevKeyLater".into(), Value::Bool(later));
+    })
 }
 
 pub fn save_markdown_mode(config: &Path, mode: MarkdownMode) -> io::Result<()> {
@@ -786,6 +820,7 @@ pub struct Snapshot {
     pub new_sites_in: PathBuf,
     pub config_dir: Option<PathBuf>,
     pub has_server: bool,
+    pub harnesses_loaded: bool,
     pub tools: Vec<crate::draft::Tool>,
     pub harness: String,
     pub model: Option<String>,
@@ -817,9 +852,15 @@ pub struct SettingsState {
     pub key_source: Option<String>,
     /// Asks the main window to ask the server again where its key comes from.
     pub on_key_changed: Option<Box<dyn Fn()>>,
+    /// Asks the main window to check a candidate Jev key via `rubric/checkKey`.
+    pub on_check_key: Option<Box<dyn Fn(String)>>,
     pub key_revealed: bool,
     pub key_editing: bool,
     pub key_edit: TextEdit,
+    pub key_checking: bool,
+    pub key_pending: Option<String>,
+    pub key_error: Option<String>,
+    pub key_notice: Option<String>,
     pub key_removing: bool,
     pub new_sites_in: PathBuf,
     pub folder_editing: bool,
@@ -827,6 +868,7 @@ pub struct SettingsState {
     /// Why the typed folder was refused (not absolute), shown under the field.
     pub folder_error: Option<String>,
     pub has_server: bool,
+    pub harnesses_loaded: bool,
     /// The drafting tools from `rubric/harnesses`.
     pub tools: Vec<crate::draft::Tool>,
     pub harness: String,
@@ -883,15 +925,21 @@ impl Default for SettingsState {
             key_file,
             key_source: None,
             on_key_changed: None,
+            on_check_key: None,
             key_revealed: false,
             key_editing: false,
             key_edit: TextEdit::new(""),
+            key_checking: false,
+            key_pending: None,
+            key_error: None,
+            key_notice: None,
             key_removing: false,
             new_sites_in: app_cfg.new_sites_in,
             folder_editing: false,
             folder_edit: TextEdit::new(""),
             folder_error: None,
             has_server: false,
+            harnesses_loaded: false,
             tools: crate::draft::Tool::known(),
             harness: app_cfg.drafter.as_ref().map(|d| d.harness.clone()).unwrap_or_else(|| "claude".into()),
             model: app_cfg.drafter.as_ref().and_then(|d| d.model.clone()),
@@ -936,15 +984,21 @@ impl SettingsState {
             key_file,
             key_source: None,
             on_key_changed: None,
+            on_check_key: None,
             key_revealed: false,
             key_editing: false,
             key_edit: TextEdit::new(""),
+            key_checking: false,
+            key_pending: None,
+            key_error: None,
+            key_notice: None,
             key_removing: false,
             new_sites_in: app_cfg.new_sites_in,
             folder_editing: false,
             folder_edit: TextEdit::new(""),
             folder_error: None,
             has_server: true,
+            harnesses_loaded: false,
             tools: crate::draft::Tool::known(),
             harness: app_cfg.drafter.as_ref().map(|d| d.harness.clone()).unwrap_or_else(|| "claude".into()),
             model: app_cfg.drafter.as_ref().and_then(|d| d.model.clone()),
@@ -975,8 +1029,8 @@ impl SettingsState {
 
     /// What the window draws from a snapshot, to tell whether one changed anything.
     fn drawn(&self) -> String {
-        format!("{:?} {:?}", (&self.look.palette, &self.look.name, self.look.follow_system, self.markdown, &self.new_sites_in, self.has_server, &self.tools, &self.harness, &self.model),
-            (&self.effort, &self.models, self.models_loading, &self.efforts, &self.drafter_error, &self.key_file, &self.key_source, self.key_revealed, &self.tool_errors))
+        format!("{:?} {:?}", (&self.look.palette, &self.look.name, self.look.follow_system, self.markdown, &self.new_sites_in, self.has_server, self.harnesses_loaded, &self.tools, &self.harness, &self.model),
+            (&self.effort, &self.models, self.models_loading, &self.efforts, &self.drafter_error, &self.key_file, &self.key_source, self.key_revealed, self.key_checking, &self.key_error, &self.key_notice, &self.tool_errors))
     }
 
     /// Applies a snapshot pushed from the main window and refreshes the Jev key file from disk.
@@ -991,6 +1045,7 @@ impl SettingsState {
         self.new_sites_in = snap.new_sites_in;
         self.config_dir = snap.config_dir;
         self.has_server = snap.has_server;
+        self.harnesses_loaded = snap.harnesses_loaded;
         if !snap.tools.is_empty() {
             self.tools = snap.tools;
         }
@@ -1093,6 +1148,10 @@ impl SettingsState {
         }
         self.key_revealed = false;
         self.key_editing = false;
+        self.key_checking = false;
+        self.key_pending = None;
+        self.key_error = None;
+        self.key_notice = None;
         self.key_removing = false;
         self.folder_editing = false;
         self.close_hover = false;
@@ -1235,6 +1294,10 @@ pub fn start_change_key(s: &mut SettingsState, tx: &mut Tx) {
     s.key_removing = false;
     s.key_revealed = false;
     s.key_editing = true;
+    s.key_checking = false;
+    s.key_pending = None;
+    s.key_error = None;
+    s.key_notice = None;
     s.key_edit = TextEdit::new("");
     tx.focus("settings-jev-input", false);
 }
@@ -1243,26 +1306,72 @@ pub fn start_change_key(s: &mut SettingsState, tx: &mut Tx) {
 pub fn cancel_change_key(s: &mut SettingsState, tx: &mut Tx) {
     tx.color_motion(Spring::NONE);
     s.key_editing = false;
+    s.key_checking = false;
+    s.key_pending = None;
+    s.key_error = None;
     s.key_edit = TextEdit::new("");
     tx.blur();
 }
 
-/// Saves the typed Jev key to `<config>/jev.key` at mode 0600.
+/// Checks the typed Jev key with the server when connected, or keeps it unchecked with no server.
 pub fn commit_change_key(s: &mut SettingsState, tx: &mut Tx) {
     tx.color_motion(Spring::NONE);
+    if s.key_checking {
+        return;
+    }
     let val = crate::post::sanitize_single_line(&s.key_edit.text).trim().to_string();
     if val.is_empty() {
         return;
     }
+    if s.has_server
+        && let Some(cb) = &s.on_check_key
+    {
+        s.key_checking = true;
+        s.key_pending = Some(val.clone());
+        s.key_error = None;
+        s.key_notice = None;
+        cb(val);
+        return;
+    }
+    finish_save_key(s, val, None, tx);
+}
+
+/// Handles `rubric/checkKey` answering for a key submitted in Settings.
+pub fn apply_key_check(s: &mut SettingsState, result: KeyCheckResult, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    s.key_checking = false;
+    let Some(val) = s.key_pending.take() else {
+        return;
+    };
+    if !s.key_editing {
+        return;
+    }
+    match result {
+        KeyCheckResult::Ok => finish_save_key(s, val, None, tx),
+        KeyCheckResult::Refused => {
+            s.key_error = Some("Key refused".into());
+            tx.focus("settings-jev-input", false);
+        }
+        KeyCheckResult::Unreachable(_) => {
+            finish_save_key(s, val, Some("Saved; could not reach Jev.".into()), tx);
+        }
+    }
+}
+
+fn finish_save_key(s: &mut SettingsState, val: String, notice: Option<String>, tx: &mut Tx) {
     if let Some(cfg) = &s.config_dir {
         if let Err(e) = write_jev_key_file(cfg, &val) {
             eprintln!("jev key not saved: {e}");
+            s.key_error = Some("Key could not be saved".into());
             return;
         }
     }
     s.key_file = Some(val);
     s.key_revealed = false;
     s.key_editing = false;
+    s.key_checking = false;
+    s.key_error = None;
+    s.key_notice = notice;
     s.key_edit = TextEdit::new("");
     tx.blur();
     if let Some(cb) = &s.on_key_changed {
@@ -1306,6 +1415,8 @@ pub fn confirm_remove_key(s: &mut SettingsState, tx: &mut Tx) {
     s.key_file = None;
     s.key_revealed = false;
     s.key_removing = false;
+    s.key_notice = None;
+    s.key_error = None;
     if let Some(cb) = &s.on_key_changed {
         cb();
     }
@@ -1610,24 +1721,41 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
         .child(md_seg);
 
     // 3. Drafting: the drafter's chooser, the same element as at the caret.
+    let no_tools = s.has_server && s.harnesses_loaded && !s.tools.is_empty() && s.tools.iter().all(|t| !t.installed);
+    let mut drafting_head = row().w_full().gap(8.0).center_y()
+        .child(text("Drafting").font(fonts::caption(400.0)).color(p.ink2));
+    if no_tools {
+        drafting_head = drafting_head.child(
+            text("None installed: Claude Code, Codex, OpenCode, Antigravity or Pi.")
+                .key("settings-drafting-none")
+                .font(fonts::caption(400.0))
+                .color(p.ink3)
+                .truncate()
+                .shrink(),
+        );
+    }
     let drafting = col().key("settings-drafting").w_full().gap(8.0)
-        .child(text("Drafting").font(fonts::caption(400.0)).color(p.ink2))
+        .child(drafting_head)
         .child(
             col().w_full().h(crate::chooser::BODY + 2.0).radius(7.0).border(1.0, p.line).fill(p.pop)
                 .child(crate::chooser::view::<SettingsState>(&s.chooser(), &p, &s.filter, crate::chooser::BODY, CHOOSER)),
         );
 
     // 6. Jev key row (pictures 103, 106, 107, 108).
-    let mut key_col = col().grow(1.0).min_w(0.0).gap(8.0);
+    let mut key_col = col().grow(1.0).min_w(0.0).gap(6.0);
     if s.key_editing {
         let mut key_input = text_input(&s.key_edit, mono_125)
             .key("settings-jev-input")
             .label("New Jev key")
             .single_line()
+            .disabled(s.key_checking)
             .w_full()
             .color(p.ink)
             .caret(p.accent, p.accent.alpha(0.25))
             .on_edit(|s: &mut SettingsState| &mut s.key_edit)
+            .on_input_change(|s: &mut SettingsState, _| {
+                s.key_error = None;
+            })
             .on_submit(|s: &mut SettingsState, tx| commit_change_key(s, tx))
             .on_input_key(key);
         // Hidden as typed until Show.
@@ -1646,19 +1774,23 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
             .on_press_tx(|s: &mut SettingsState, tx| cancel_change_key(s, tx))
             .child(text("Cancel").font(fonts::caption(400.0)).color(p.ink));
         // Lit once something is typed; the same height either way, as Cancel and the field are.
-        let typed = !s.key_edit.text.trim().is_empty();
+        let typed = !s.key_edit.text.trim().is_empty() && !s.key_checking;
+        let save_label = if s.key_checking { "Checking…" } else { "Save" };
         let save_btn = row().key("settings-jev-save").h(crate::BUTTON).px(12.0).center_y().radius(6.0)
             .role("button")
-            .label("Save")
+            .label(save_label)
             .fill(if typed { p.ink } else { p.hover })
             .preserve_focus_on_press(true)
-            .child(text("Save").font(fonts::caption(400.0)).color(if typed { p.ground } else { p.ink3 }));
+            .child(text(save_label).font(fonts::caption(400.0)).color(if typed { p.ground } else { p.ink3 }));
         let save_btn = if typed {
             save_btn.cursor(Cursor::Pointer).on_press_tx(|s: &mut SettingsState, tx| commit_change_key(s, tx))
         } else {
             save_btn.disabled(true).on_press(|_: &mut SettingsState| {})
         };
         key_col = key_col.child(row().w_full().gap(6.0).center_y().child(input_box).child(show_btn).child(cancel_btn).child(save_btn));
+        if let Some(err) = &s.key_error {
+            key_col = key_col.child(text(err.clone()).key("settings-jev-error").font(fonts::caption(400.0)).color(p.fail));
+        }
     } else if let Some(key) = s.key_file.as_ref().filter(|_| !key_outside(s)) {
         let shown = if s.key_revealed { key.clone() } else { mask_jev_key(key) };
         let mut key_line = row().w_full().gap(6.0).center_y()
@@ -1685,6 +1817,9 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
             key_line = key_line.child(show_btn).child(change_btn).child(remove_btn);
         }
         key_col = key_col.child(key_line);
+        if let Some(note) = &s.key_notice {
+            key_col = key_col.child(text(note.clone()).key("settings-jev-notice").font(fonts::caption(400.0)).color(p.ink2));
+        }
     } else if key_outside(s) {
         // No Change: a key saved here would not be the one in use while the environment's is.
         key_col = key_col.child(

@@ -24,7 +24,19 @@ export type Code =
   // A second `::: theme` line in rubric.md; the first is the one used.
   | "second-theme"
   // Front matter that does not parse, as while a line of it is half typed.
-  | "bad-front-matter";
+  | "bad-front-matter"
+  // Workspace diagnostics: drafting lines, missing files/settings, and Jev answers.
+  | "new-part"
+  | "drafting"
+  | "draft-ready"
+  | "draft-failed"
+  | "missing-file"
+  | "needs-setting"
+  | "jev-error"
+  | "left-at-default"
+  | "beyond-part"
+  | "nothing-fits"
+  | "unsettled";
 
 export interface Diagnostic {
   line: number;

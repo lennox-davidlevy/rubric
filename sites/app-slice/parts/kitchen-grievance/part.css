@@ -1,0 +1,70 @@
+.part-kitchen-grievance {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding-block: var(--space-3);
+  border-block-end: var(--border) solid var(--rule);
+  color: var(--ink);
+  min-inline-size: 0;
+}
+.part-kitchen-grievance .kitchen-grievance-setting {
+  flex: 0 0 var(--space-5);
+  color: var(--accent);
+}
+.part-kitchen-grievance.placement-right .kitchen-grievance-setting {
+  order: 2;
+}
+.part-kitchen-grievance .kitchen-grievance-setting svg {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  overflow: visible;
+}
+.part-kitchen-grievance .plate-edge {
+  fill: var(--raised);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+.part-kitchen-grievance .plate-well {
+  fill: var(--paper);
+  stroke: var(--rule);
+  stroke-width: 1;
+}
+.part-kitchen-grievance .utensil {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.part-kitchen-grievance .kitchen-grievance-copy {
+  min-inline-size: 0;
+  flex: 1;
+  font-family: var(--font-body);
+  font-size: var(--step-0);
+  line-height: var(--leading-body);
+  overflow-wrap: anywhere;
+}
+.part-kitchen-grievance .kitchen-grievance-copy > * {
+  margin: 0;
+}
+.part-kitchen-grievance .kitchen-grievance-copy > * + * {
+  margin-block-start: var(--space-1);
+}
+.part-kitchen-grievance .kitchen-grievance-copy > :is(h1, h2, h3, h4, h5, h6) {
+  color: var(--heading);
+  font-family: var(--font-display);
+  font-size: var(--step-2);
+  font-weight: var(--weight-display);
+  line-height: var(--leading-heading);
+  letter-spacing: var(--tracking-display);
+  text-transform: var(--heading-case);
+  text-wrap: balance;
+}
+.part-kitchen-grievance .kitchen-grievance-copy > p {
+  color: var(--muted);
+}
+.part-kitchen-grievance .kitchen-grievance-copy img {
+  max-inline-size: 100%;
+  block-size: auto;
+}

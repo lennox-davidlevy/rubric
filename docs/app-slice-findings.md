@@ -1408,3 +1408,32 @@ Built on `theme`, ending at commit `1d4d7c0`; the plan, the decisions and David'
 - **Left.** Esc with the View menu open over the picker closes the picker. The sample has no picture. The named colors and the `Type`, `Size` and `Pieces` lines of Neovim's picker are not shown. The themes' names and sentences need their pass ("The themes' names" in the plan). A writer's page made at the sample's address after the sample was drawn keeps the sample's picture beside it.
 - **Measured.** `cargo test` 438 (186 unit, 252 headless), ignored 13 of 13; `bun test` 364 in 24 s; typing `type_mid` 0.41 ms median before and after, a Down in the picker 0.61 ms and 1 frame.
 - **Seen:** David ran each sitting natively and keeps it. **Not seen:** ordering by the real Jev, a failed write, dark themes' blocks beside the design.
+
+### Sittings 22 and 23: Codex, Antigravity and Pi (2026-11-30)
+
+Commit `2387814`; the plan, the find-outs and what was built are in [app-tools.md](app-tools.md).
+
+- **One record a tool** in `src/server/harness.ts` (`TOOLS`); no function branches on a name, and the tests that existed passed before a third tool went in.
+- **What holds each.** Codex: no tool features, a model catalog with tools removed. Pi: `--no-tools`. Antigravity: a `PreToolUse` hook in the draft's folder, which fails closed when its command cannot run. Codex and Pi draft fast only, since neither can be held to a folder with tools.
+- **Found on the way.** A summary of five tools tried was taken for "web search is the one gap" when the tool listed 60; a second review caught it and the find-outs were redone. A copy of Pi's `auth.json` lost a renewed token and signed the writer out. Pi lists models a sign-in cannot use.
+- **Measured.** `bun test` 388 in 24 s; `cargo test` 444 (186, 2, 256). A fast draft: Codex 15.8 s, Pi 30.8 s, Antigravity 26.0 s, each on its cheapest model.
+- **Seen:** David tried it in the app and keeps it. **Not seen:** Antigravity with tools through the server; any of it on a Mac.
+
+### Sitting 24: first run, what is missing is said (2026-11-30)
+
+Commit `666bb5d`; what was built is in [app-first-run.md](app-first-run.md), "Sitting 24, as built".
+
+- **A key is proved without a question.** `GET /v1/models` with the key tells ok from refused (401 or 403) from unreachable, and asks Jev no question. A refused key met while writing is now told apart from an unreachable Jev, so the fix (`Settings`) is offered only where it helps.
+- **Hugo no longer holds the server's start.** Before, the site's process fetched Hugo before it took an editor, so a slow fetch could outlast the app's 30 s wait and the page stayed empty with the reason in the terminal. Editors attach first now; Hugo comes after and every editor is told.
+- **The default drafter follows what is installed.** A writer with only Codex no longer meets `claude is not installed`. With `--stub` the default stays Claude Code, so the stub never says `No drafting tool` from the server; the app's own check of the tools still does.
+- **Seen:** David tried it in the app and keeps it. **Not recorded:** the test counts, the typing measure and how many live key checks ran (the plan allowed six). **Not seen:** what the live `/v1/models` answers to a made-up key (the tests use a stand-in server); the sheet at HiDPI.
+
+### Sitting 25: problems in the writing (2026-11-30)
+
+What was built is in [app-first-run.md](app-first-run.md), "Sitting 25, as built". Step 4 is done with it.
+
+- **Neovim had no fixes before.** The server offered no code actions, so a fix existed nowhere; one function now serves the app's Tab and Neovim's code actions.
+- **A version on every answer, and the right one.** The server read the text, waited on its write, then labeled the answer with the newest version. A key typed in that wait made old ranges look current, and a Tab fix could land on the wrong bytes. The label is now read with the text; `test/workspace.test.ts` fails on the old code. Found in review, not by the builder's tests.
+- **The underline is solid.** Rune at the pin has no dotted one; a fake one drawn over the text would lag scrolling and wrapping.
+- **Measured** (the builder): `type_mid` 0.235 ms median before, 0.232 after; a problem line 0.205. `bun test` 398 in 25 to 28 s; `test:slow` 11 of 11; `cargo test` 191 unit and 264 headless. `tests/server.rs` fails one test on every branch since `2387814`, which tracked `sites/app-slice/parts/`.
+- **Seen:** David tried it natively and keeps it; the reviewer drew it in Paper and Ink. **Not seen:** problems in `rubric.md` in the app, HiDPI, the real Jev.

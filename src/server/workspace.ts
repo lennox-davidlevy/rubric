@@ -8,9 +8,9 @@ import { existsSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { appendFile, copyFile, mkdir, readFile, readdir, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import {
-  applyRefine, atPlace, Cache, frontMatterProblem, liveContent, settingsOf, formatPlain, frame, FRAME_PAGE, framePage, parsePlain, preprocess, refineWords, scan, lines as splitLines,
-  formatThemeLine, PIECES, THEME, THRESHOLDS, writeWhole, type Piece, drawnForm, PLAIN, VARIANT, type DrawAs,
-  type Catalog, type Diagnostic, type Directive, type Entry, type PageKind, type Part, type Place, type Refined, type Resolution, type Resolve, type Setting, type ThemeChoice,
+  applyRefine, atPlace, Cache, fixesFor, frontMatterProblem, liveContent, settingsOf, formatPlain, frame, FRAME_PAGE, framePage, parsePlain, preprocess, refineWords, scan, lines as splitLines,
+  formatThemeLine, PIECES, THEME, THRESHOLDS, writeWhole, type Fix, type Piece, drawnForm, PLAIN, VARIANT, type DrawAs,
+  type Catalog, type Code, type Diagnostic, type Directive, type Entry, type JevErrorKind, type PageKind, type Part, type Place, type Refined, type Resolution, type Resolve, type Setting, type ThemeChoice,
 } from "../core/index.ts";
 import { catalogFiles, changeable, DRAFT_INDEX, DRAFT_LOGS, draftKey, DRAFTS, keepLocal, keepTake, makeGlobal, ownKey, putAway, readDrafts, setEverywhere, shownTake, takesFor, variantKey, variantsOf, writeHugoTree, type DraftState } from "../parts.ts";
 import { openSite, pageKind, pagePath, type Site } from "../site.ts";
@@ -24,14 +24,24 @@ import { listSitePages, type SitePages } from "./pages.ts";
 export type Resolver = (directive: string, page: PageKind) => Promise<{ resolution: Resolution; model: string }>;
 
 // The second pass: words after a pinned part's ":", asked only about that part.
-export type Refiner = (words: string, part: string, page: PageKind) => Promise<{ refined?: Refined; error?: string; model: string }>;
+export type Refiner = (words: string, part: string, page: PageKind) => Promise<{ refined?: Refined; error?: string; errorKind?: JevErrorKind; model: string }>;
 
 export type Severity = "warning" | "information" | "hint";
-export interface Note extends Omit<Diagnostic, "code"> {
-  code: string;
+export interface NoteFix {
+  title: string;
+  range: { start: { line: number; character: number }; end: { line: number; character: number } };
+  newText: string;
+}
+
+export interface Note extends Diagnostic {
+  code: Code;
   severity: Severity;
-  // For the editor to draw: a `new:` line's draft, where it is.
-  data?: { status: string; name?: string; by?: string; started?: number; shown?: string; take?: number; takes?: number; earlier?: number; close?: number; of?: string; variant?: true };
+  // For the editor to draw: a `new:` line's draft state, a `jev-error` kind, or a one-edit fix.
+  data?: {
+    status?: string; name?: string; by?: string; started?: number; shown?: string;
+    take?: number; takes?: number; earlier?: number; close?: number; of?: string; variant?: true;
+    noTool?: true; kind?: JevErrorKind; fix?: NoteFix;
+  };
 }
 
 export interface Ghost {
@@ -106,6 +116,21 @@ export interface DraftView {
   // The same in parts, for the app's note: tool, model, effort and the
   // model's efforts least first; or the stand-in, which has none of them.
   drafterNote?: DrafterNote | { standIn: true };
+  // True when no drafting tool is installed.
+  noTool?: true;
+}
+
+function jevErrorKind(message: string, kind?: JevErrorKind): JevErrorKind {
+  if (kind) return kind;
+  if (message.includes("TYPESAFE_API_KEY is not set")) return "missing";
+  if (/\b401\b|\b403\b|refused the key/i.test(message)) return "refused";
+  return "unreachable";
+}
+
+function jevErrorMessage(error: { message: string; kind: JevErrorKind }): string {
+  if (error.kind === "refused") return "Jev refused the key";
+  if (error.kind === "missing") return error.message;
+  return `could not reach Jev: ${error.message.replace(/^could not reach Jev: /, "")}`;
 }
 
 // What the editor puts in place of the `new:` line once the writer chose.
@@ -171,6 +196,7 @@ interface Doc {
   text: string;
   rel: string;
   page: PageKind;
+  version?: number;
   // The line the last edit was on, which is asked about only after a pause.
   editing?: number;
   // The pick the writer has moved to with the next-pick key, drawn in place
@@ -219,11 +245,15 @@ export interface Options {
   onWrote?: (rel: string, lines: number, changed: boolean) => void;
   // Which tool and model draft, recorded with each draft.
   // The drafter, the writer's default or the one chosen for a draft, in
-  // full, for the record, and in a few words, for the menu ("sonnet, low").
-  drafter?: (use?: Drafter) => { full: string; short: string; tool?: string; note?: DrafterNote | { standIn: true } };
+  // full, for the record, and in a few words, for the menu ("sonnet, low"),
+  // plus the resolved drafter so the draft keeps it if the default changes.
+  drafter?: (use?: Drafter) => { full: string; short: string; tool?: string; note?: DrafterNote | { standIn: true }; drafter?: Drafter } | undefined;
+  // Whether any drafting tool is installed and available to draft new parts.
+  hasDrafter?: () => boolean;
   // How drafts are asked for, when each starts: with tools unless "fast",
-  // one turn with the files in the reply.
-  mode?: () => Mode;
+  // one turn with the files in the reply; by the drafter, whose tool may
+  // draft one way only.
+  mode?: (use?: Drafter) => Mode;
   // What a request for a new part needs, asked of Jev beside its first
   // draft, for the record only.
   traits?: (words: string) => Promise<Record<string, number>>;
@@ -237,11 +267,11 @@ export class Workspace {
   site: Site;
   #cache: Cache;
   #resolver: Resolver;
-  #publish: (file: string, notes: Note[]) => void;
+  #publish: (file: string, notes: Note[], version?: number) => void;
   #docs = new Map<string, Doc>();
   #written = new Map<string, string>();
   #inflight = new Map<string, Promise<void>>();
-  #errors = new Map<string, string>();
+  #errors = new Map<string, { message: string; kind: JevErrorKind }>();
   #timers = new Map<string, ReturnType<typeof setTimeout>>();
   #draws = new Map<string, ReturnType<typeof setTimeout>>();
   #idleMs: number;
@@ -260,6 +290,7 @@ export class Workspace {
   #onWrote: Options["onWrote"];
   #starters = new Map<string, string>();
   #drafter: Options["drafter"];
+  #hasDrafter: Options["hasDrafter"];
   #mode: Options["mode"];
   #traits: Options["traits"];
   // Every draft on disk, by id, and the runs in flight, by words.
@@ -268,7 +299,7 @@ export class Workspace {
   // This server's list of open pages in .rubric/open/, for the others.
   #claim = `${process.pid}-${randomUUID().slice(0, 8)}.json`;
 
-  constructor(site: Site, cache: Cache, resolver: Resolver, publish: (file: string, notes: Note[]) => void, opts: Options = {}) {
+  constructor(site: Site, cache: Cache, resolver: Resolver, publish: (file: string, notes: Note[], version?: number) => void, opts: Options = {}) {
     this.site = site;
     this.#cache = cache;
     this.#resolver = resolver;
@@ -285,11 +316,26 @@ export class Workspace {
     this.#onStarters = opts.onStarters;
     this.#onWrote = opts.onWrote;
     this.#drafter = opts.drafter;
+    this.#hasDrafter = opts.hasDrafter;
     this.#mode = opts.mode;
     this.#traits = opts.traits;
     // A draft left half made by a server that stopped will never finish.
     for (const d of readDrafts(site.root)) {
       this.#drafts.set(d.id, d.status === "drafting" ? { ...d, status: "failed", message: "the editor closed while it was being drafted" } : d);
+    }
+  }
+
+  #canDraft(): boolean {
+    return Boolean(this.#harness) && (this.#hasDrafter ? this.#hasDrafter() : true);
+  }
+
+  // Drops cached Jev errors (after a key change) and re-asks open documents.
+  clearJevErrors(): void {
+    if (this.#errors.size === 0) return;
+    this.#errors.clear();
+    for (const file of this.#docs.keys()) {
+      this.#drawSoon(file);
+      this.#askAll(file);
     }
   }
 
@@ -423,21 +469,22 @@ export class Workspace {
     return pagePath(this.site, file) !== undefined;
   }
 
-  async open(file: string, text: string): Promise<void> {
+  async open(file: string, text: string, version?: number): Promise<void> {
     const rel = pagePath(this.site, file);
     if (rel === undefined) return;
-    this.#docs.set(file, { text, rel, page: pageKind(rel) });
+    this.#docs.set(file, { text, rel, page: pageKind(rel), ...(version === undefined ? {} : { version }) });
     await this.#claimOpen();
     await this.#render(file);
     // Lines on disk are finished; ask about them now.
     this.#askAll(file);
   }
 
-  async change(file: string, text: string): Promise<void> {
+  async change(file: string, text: string, version?: number): Promise<void> {
     const doc = this.#docs.get(file);
-    if (!doc) return this.open(file, text);
+    if (!doc) return this.open(file, text, version);
     doc.editing = firstChangedLine(doc.text, text);
     doc.text = text;
+    if (version !== undefined) doc.version = version;
     // A part looked at on a line was for the text as it was.
     if (this.#lineAs?.file === file) this.#lineAs = undefined;
     // Accepted or reworded: the line no longer holds the words it was for.
@@ -531,7 +578,7 @@ export class Workspace {
         await rm(target, { force: true });
       }
     }
-    this.#publish(file, []);
+    this.#publish(file, [], doc.version);
   }
 
   // Asks, waits for every answer in flight, and draws every pending page.
@@ -593,7 +640,7 @@ export class Workspace {
     // Nothing in the catalog fits: offer to draft a part for the words. Only
     // in a page, and only with a harness to draft it.
     if (hit.outcome === "nothing-fits") {
-      if (doc.page === "site" || !this.#harness) return [];
+      if (doc.page === "site" || !this.#canDraft()) return [];
       return [{ text: `${sep}draft a new part`, line, character: end, replace: `${lead} new: ${asked}`, build: true }];
     }
     // An empty block gets the part's starter body with the pin, so the writer
@@ -648,7 +695,7 @@ export class Workspace {
     // opens its menu; nothing is drafted until Change… is chosen.
     if (Object.keys(hit.settings).length === 0 && (hit.unsettled.length === 0 || hit.beyond > THRESHOLDS.yes)) {
       const sep = lineText.endsWith(" ") ? "" : " ";
-      const drafts = this.#harness && this.#ownPart(now.doc, now.d);
+      const drafts = this.#canDraft() && this.#ownPart(now.doc, now.d);
       return [drafts
         ? { text: `${sep}⇒ change ${part}`, line, character: lineText.length, replace: lineText, change: true }
         : { text: `${sep}⇒ nothing ${part} can set`, line, character: lineText.length, replace: lineText }];
@@ -861,11 +908,13 @@ export class Workspace {
     const { words, key } = at;
     const latest = this.#draftsFor(key)[0];
     const shown = this.#shown(key);
+    const dinfo = this.#drafter?.();
     return {
       words,
       ...(at.of !== undefined ? { of: at.of, ...this.#kind(at.of) } : {}),
       ...(at.variant !== undefined ? { newVariant: at.variant } : {}),
-      ...(this.#drafter ? (({ short, tool, note }) => ({ drafter: short, ...(tool ? { drafterTool: tool } : {}), ...(note ? { drafterNote: note } : {}) }))(this.#drafter()) : {}),
+      ...(dinfo ? { drafter: dinfo.short, ...(dinfo.tool ? { drafterTool: dinfo.tool } : {}), ...(dinfo.note ? { drafterNote: dinfo.note } : {}) } : {}),
+      ...(!this.#canDraft() ? { noTool: true as const } : {}),
       ...(at.of !== undefined && at.d.refine && refineWords(at.d.refine.words) !== "" ? { change: { words: refineWords(at.d.refine.words), colon: at.d.refine.colon } } : {}),
       // A ready line names the take on screen, which is the one Keep keeps.
       ...(latest ? { status: latest.status, ...((latest.status === "ready" ? shown?.name : latest.name) ? { name: latest.status === "ready" ? shown!.name : latest.name } : {}), ...(latest.message ? { message: latest.message } : {}) } : {}),
@@ -1009,7 +1058,7 @@ export class Workspace {
     }
     await this.#ask(page, wanted);
     const hit = this.#cache.get(this.site.catalog, page, wanted);
-    if (!hit) return { error: this.#errors.get(this.#key(page, wanted)) ?? "no answer for the words" };
+    if (!hit) return { error: this.#errors.get(this.#key(page, wanted))?.message ?? "no answer for the words" };
     const ranked = Object.entries(hit.parts)
       .filter(([name, p]) => p >= THRESHOLDS.near && Object.hasOwn(catalog.parts, name))
       .sort((a, b) => b[1] - a[1])
@@ -1086,6 +1135,7 @@ export class Workspace {
   async build(file: string, line: number, opts: { change?: string; drafter?: Drafter; variant?: boolean } = {}): Promise<DraftView | undefined> {
     const at = this.#draftLine(file, line);
     if (!at || !this.#harness) return this.draft(file, line);
+    if (!opts.drafter && !this.#canDraft()) return this.draft(file, line);
     let { words, key, variant } = at;
     const { of } = at;
     let change = opts.change;
@@ -1121,12 +1171,16 @@ export class Workspace {
     const inside = at.d.close === undefined ? "" : src.slice(at.d.line + 1, at.d.close).join("\n");
     let made: Awaited<ReturnType<typeof newDraft>>;
     let previous: DraftState | undefined;
+    // Snapshot the resolved drafter with its mode before any await, so a
+    // default change while the draft starts never mismatches mode and tool.
+    const resolved = this.#drafter?.(opts.drafter);
+    const use = opts.drafter ?? resolved?.drafter;
     try {
       // Another take of a site's part starts from the take on screen, the
       // part as kept at first; a new variant, from the line's part as drawn.
       if (of !== undefined) await this.#original(key, of, words, variant);
       previous = change !== undefined || of !== undefined ? this.#shown(key) : undefined;
-      made = await newDraft(this.site.root, words, this.#drafter?.(opts.drafter).full, variant === undefined ? of : undefined, variant);
+      made = await newDraft(this.site.root, words, resolved?.full, variant === undefined ? of : undefined, variant);
     } catch (err) {
       this.#running.delete(runKey);
       started();
@@ -1139,7 +1193,7 @@ export class Workspace {
     this.#drafts.set(state.id, state);
     this.#onDraft?.(state);
     const site = this.site;
-    const mode = this.#mode?.() ?? "tools";
+    const mode = this.#mode?.(use) ?? "tools";
     // A fast draft never stops to ask whether the catalog has the part; the
     // small model is asked beside it, for the line's note to say so if it
     // does. Words typed before `new:` were asked already.
@@ -1157,7 +1211,7 @@ export class Workspace {
           ...(previous ? { previous: { dir: join(this.site.root, DRAFTS, previous.id), change: change ?? "", ...(previous.original ? { original: true } : {}) } } : {}),
           ...(variant !== undefined ? { variant } : of !== undefined ? { of } : {}),
           ...(previous?.session ? { resume: previous.session } : {}),
-          ...(opts.drafter ? { use: opts.drafter } : {}),
+          ...(use ? { use } : {}),
           mode,
         }, this.#harness!, stop.signal, save);
       } catch (err) {
@@ -1485,7 +1539,7 @@ export class Workspace {
       const near = part && this.site.catalog.parts[part] && this.site.catalog.parts[part]!.origin !== "draft" && part !== latest?.name
         ? `. Similar in the catalog: ${part}` : "";
       if (words === "") notes.push({ ...here, code: "new-part", severity: "information", message: "new: needs words after it" });
-      else if (!this.#harness) notes.push({ ...here, code: "new-part", severity: "information", message: "new part: no harness to draft it" });
+      else if (!this.#canDraft()) notes.push({ ...at, data: { ...here.data, noTool: true }, code: "new-part", severity: "information", message: "no drafting tool" });
       else if (!latest) notes.push({ ...here, code: "new-part", severity: "information", message: `new part: the accept key drafts it${near}` });
       else if (latest.status === "drafting") notes.push({ ...here, code: "drafting", severity: "information", message: `drafting${showing}${near}` });
       else if (latest.status === "ready") notes.push({ ...here, code: "draft-ready", severity: "information", message: `${latest.name} drafted, in the preview: the accept key keeps, rerolls or cancels${sets}${near}` });
@@ -1651,7 +1705,7 @@ export class Workspace {
     const hit = this.#cache.get(this.site.catalog, doc.page, d.words);
     if (!hit) {
       const error = this.#errors.get(this.#key(doc.page, d.words));
-      return error ? `**Could not reach Jev.** ${error}` : "Waiting for Jev.";
+      return error ? (error.kind === "refused" ? "**Jev key refused.**" : `**Could not reach Jev.** ${error.message}`) : "Waiting for Jev.";
     }
     const ranked = Object.entries(hit.parts).sort((a, b) => b[1] - a[1]).map(([p, v]) => `${p} ${v.toFixed(2)}`).join(", ");
     const head =
@@ -1749,16 +1803,18 @@ export class Workspace {
     if (running) return running;
     const done = (async () => {
       try {
-        const { refined, error, model } = await this.#refiner!(refineWords(words), part, page);
+        const { refined, error, errorKind, model } = await this.#refiner!(refineWords(words), part, page);
         if (!refined) {
-          this.#errors.set(key, error ?? "no answer");
+          const message = error ?? "no answer";
+          this.#errors.set(key, { message, kind: jevErrorKind(message, errorKind) });
         } else {
           this.#errors.delete(key);
           this.#cache.setRefine(this.site.catalog, part, words, refined, model);
           await this.#cache.save(this.site.cache);
         }
       } catch (err) {
-        this.#errors.set(key, (err as Error).message);
+        const message = (err as Error).message;
+        this.#errors.set(key, { message, kind: jevErrorKind(message) });
       } finally {
         this.#inflight.delete(key);
       }
@@ -1778,14 +1834,15 @@ export class Workspace {
       try {
         const { resolution, model } = await this.#resolver(words, page);
         if (resolution.outcome === "error") {
-          this.#errors.set(key, resolution.message);
+          this.#errors.set(key, { message: resolution.message, kind: jevErrorKind(resolution.message, resolution.kind) });
         } else {
           this.#errors.delete(key);
           this.#cache.set(this.site.catalog, page, words, resolution, model);
           await this.#cache.save(this.site.cache);
         }
       } catch (err) {
-        this.#errors.set(key, (err as Error).message);
+        const message = (err as Error).message;
+        this.#errors.set(key, { message, kind: jevErrorKind(message) });
       } finally {
         this.#inflight.delete(key);
       }
@@ -1811,6 +1868,8 @@ export class Workspace {
     // The text drawn, which the starters are read against: the writer may
     // type on while it's written.
     const text = doc.text;
+    // Its version, which the notes are published under.
+    const version = doc.version;
     // A part looked at on an empty line or a line of words: drawn there, its
     // closer added, while the notes and starters stay those of the text.
     const as = this.#lineAs?.file === file ? this.#lineAs : undefined;
@@ -1829,15 +1888,41 @@ export class Workspace {
       }
     }
     const { entries, diagnostics } = await this.#write(doc.rel, doc.page, text, doc.chosen, doc.cancelled);
+    const place = this.#place(doc.page);
     this.#sendStarters(file, { ...doc, text }, entries);
     this.#publish(file, [
-      ...diagnostics.map((d): Note => ({ ...d, severity: d.code === "other-skin" || d.code === "theme-unpicked" ? "information" : "warning" })),
+      ...diagnostics.map((d): Note => {
+        const fix = fixesFor(text, this.site.catalog, place, d).find((f) => f.preferred);
+        return {
+          ...d,
+          severity: d.code === "other-skin" || d.code === "theme-unpicked" ? "information" : "warning",
+          ...(fix ? { data: { fix: toNoteFix(fix) } } : {}),
+        };
+      }),
       ...this.#wordsNotes(doc, entries),
       ...this.#neededNotes(doc, entries),
       ...this.#refineNotes(doc),
       ...this.#fileNotes(doc),
       ...this.#newNotes(doc),
-    ].sort((a, b) => a.line - b.line || a.start - b.start));
+    ].sort((a, b) => a.line - b.line || a.start - b.start), version);
+  }
+
+  // One-edit fixes for core diagnostics intersecting `range` (LSP codeAction).
+  codeActions(file: string, range: { start: { line: number; character: number }; end: { line: number; character: number } }): Fix[] {
+    const doc = this.#docs.get(file);
+    if (!doc) return [];
+    const place = this.#place(doc.page);
+    const out = doc.page === "site"
+      ? frame(doc.text, this.site.catalog, this.#resolve("site", doc.chosen)).output
+      : preprocess(doc.text, this.site.catalog, this.#resolve(doc.page, doc.chosen, doc.cancelled), "writing", this.#drawAs);
+    const actions: Fix[] = [];
+    for (const d of out.diagnostics) {
+      if (d.line < range.start.line || d.line > range.end.line) continue;
+      if (d.line === range.start.line && d.end < range.start.character) continue;
+      if (d.line === range.end.line && d.start > range.end.character) continue;
+      actions.push(...fixesFor(doc.text, this.site.catalog, place, d));
+    }
+    return actions;
   }
 
   // The empty blocks of a page whose parts have a starter.
@@ -2138,7 +2223,7 @@ export class Workspace {
       const hit = this.#cache.getRefine(this.site.catalog, part, d.refine.words);
       const error = this.#errors.get(this.#rkey(part, d.refine.words));
       if (error && !hit) {
-        notes.push({ ...at, code: "jev-error", severity: "warning", message: `could not reach Jev: ${error.replace(/^could not reach Jev: /, "")}` });
+        notes.push({ ...at, code: "jev-error", severity: "warning", message: jevErrorMessage(error), data: { kind: error.kind } });
         continue;
       }
       if (!hit) continue;
@@ -2157,7 +2242,7 @@ export class Workspace {
       const at = { line: e.line, start: 0, end: src[e.line]!.length };
       const error = this.#errors.get(this.#key(doc.page, e.words));
       const hit = this.#cache.get(this.site.catalog, doc.page, e.words);
-      if (error && !hit) notes.push({ ...at, code: "jev-error", severity: "warning", message: `could not reach Jev: ${error.replace(/^could not reach Jev: /, "")}` });
+      if (error && !hit) notes.push({ ...at, code: "jev-error", severity: "warning", message: jevErrorMessage(error), data: { kind: error.kind } });
       else if (hit?.outcome === "nothing-fits") {
         // rubric.md is asked only about the frame, so a line for the writing
         // fits nothing there; say where it would go.
@@ -2182,6 +2267,17 @@ export class Workspace {
 // and the colons, which may be more than three in a nested block.
 function opener(line: string): string {
   return /^\s*:{3,}/.exec(line)?.[0] ?? ":::";
+}
+
+function toNoteFix(f: Fix): NoteFix {
+  return {
+    title: f.title,
+    range: {
+      start: { line: f.edit.startLine, character: f.edit.startChar },
+      end: { line: f.edit.endLine, character: f.edit.endChar },
+    },
+    newText: f.edit.newText,
+  };
 }
 
 function firstChangedLine(before: string, after: string): number {

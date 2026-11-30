@@ -50,11 +50,11 @@ export function parseThemeLine(text: string, col: number, line: number, themes: 
     }
     const key = eq < 0 ? token : token.slice(0, eq), value = eq < 0 ? "" : token.slice(eq + 1);
     if (!(PIECES as readonly string[]).includes(key)) {
-      problems.push({ ...at, code: "unknown-setting", message: `a theme swaps only its ${PIECES.join(", ")}` });
+      problems.push({ ...at, code: "unknown-setting", message: `Theme takes ${PIECES.join(", ")}` });
     } else if (choice[key as Piece] !== undefined) {
-      problems.push({ ...at, code: "duplicate-setting", message: `${key} is given twice` });
+      problems.push({ ...at, code: "duplicate-setting", message: `${key} given twice` });
     } else if (!themes[key as Piece].includes(value)) {
-      problems.push({ ...at, code: "value-not-allowed", message: value === "" ? `which ${key}? the list opens on this line` : `there is no ${key} called ${value}` });
+      problems.push({ ...at, code: "value-not-allowed", message: value === "" ? `Missing ${key}` : `Unknown ${key} "${value}"` });
     } else {
       choice[key as Piece] = value;
     }

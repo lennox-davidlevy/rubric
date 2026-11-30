@@ -145,8 +145,16 @@ function RubricTest.answer(...)
 end
 -- How many menus have opened.
 RubricTest.menus = 0
+-- The last menu's labels, by value.
+RubricTest.shown = {}
 vim.ui.select = function(items, _, on_choice)
   RubricTest.menus = RubricTest.menus + 1
+  RubricTest.shown = {}
+  for _, item in ipairs(items) do
+    if type(item.value) == "string" then
+      RubricTest.shown[item.value] = item.label
+    end
+  end
   local want = table.remove(RubricTest.answers, 1)
   for _, item in ipairs(items) do
     if item.value == want then

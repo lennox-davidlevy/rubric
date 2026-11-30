@@ -166,6 +166,31 @@ pub fn pick_initial(pages: &[PageEntry]) -> Option<&PageEntry> {
         .or_else(|| pages.first())
 }
 
+/// Why a `jev-error` diagnostic failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JevErrorKind {
+    Missing,
+    Refused,
+    Unreachable,
+}
+
+/// Which UI submitted an in-flight `rubric/checkKey` request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyCheckTarget {
+    Sheet,
+    Settings,
+}
+
+/// State of the first-run Jev key sheet shown over a site opened with no key.
+#[derive(Clone, Debug)]
+pub struct KeySheet {
+    pub edit: TextEdit,
+    pub revealed: bool,
+    pub checking: bool,
+    pub pending: Option<String>,
+    pub error: Option<String>,
+}
+
 pub struct State {
     /// The Markdown file (or the site folder while `waiting_for_page` is true).
     pub path: PathBuf,
@@ -242,6 +267,10 @@ pub struct State {
     pub cursor_line: Option<u32>,
     /// The page's address from rubric/serving, loaded once.
     pub page_url: Option<String>,
+    /// Why Hugo did not start or stopped, shown in the page pane with Retry.
+    pub page_problem: Option<String>,
+    /// Whether a `rubric/retryHugo` request is in flight.
+    pub hugo_retrying: bool,
     /// The open post's URL path from rubric/page (e.g. "/posts/long/").
     pub page_path: Option<String>,
     /// The pick shown after the caret (task 4).
@@ -256,8 +285,14 @@ pub struct State {
     pub choice: Option<(String, draft::Choice)>,
     /// Each `new:` line's status, from the server's diagnostics: line, status.
     pub drafts: Vec<(u32, draft::Status)>,
-    /// `jev-error` diagnostics from the server: `(body_line, message)`.
-    pub jev_errors: Vec<(u32, String)>,
+    /// `jev-error` diagnostics from the server: `(body_line, kind, message)`.
+    pub jev_errors: Vec<(u32, JevErrorKind, String)>,
+    /// Writing problems from `textDocument/publishDiagnostics`, tracked through local edits.
+    pub problems: Vec<crate::problems::Problem>,
+    /// Length of `edit.text` when `problems` were last synchronized.
+    pub problems_len: usize,
+    /// True once Jev refuses the active key, until the key changes.
+    pub jev_refused: bool,
     /// Something that just happened, said at the bottom of the writing until the time in ms.
     pub flash: Option<(draft::Said, u64)>,
     /// The time the status line counts from, in ms; set by what changes it and by the ticker.
@@ -434,6 +469,22 @@ pub struct State {
     /// Where the server's Jev key comes from (`rubric/jevKey`: `environment`, `file`, `none`).
     pub jev_key_source: Option<String>,
     pub jev_key_req: Option<i64>,
+    /// Remembered in `app.json` (`jevKeyLater`): suppresses the first-run key sheet.
+    pub jev_key_later: bool,
+    /// Open first-run Jev key sheet, if any.
+    pub jev_key_sheet: Option<KeySheet>,
+    /// The server reported no key and the sheet should open once the site finishes loading / theme picker closes.
+    pub jev_key_sheet_pending: bool,
+    /// The sheet has already opened once in this session.
+    pub jev_key_sheet_seen: bool,
+    /// Focus `"key-sheet-input"` on the next follow_up.
+    pub focus_key_sheet: bool,
+    /// In-flight `rubric/checkKey` request id and its caller.
+    pub check_key_req: Option<(i64, KeyCheckTarget)>,
+    /// Delivers a `rubric/checkKey` answer to the Settings window.
+    pub on_settings_key_check: Option<Box<dyn Fn(crate::settings::KeyCheckResult)>>,
+    /// True once `rubric/harnesses` has answered at least once for this site.
+    pub harnesses_loaded: bool,
 }
 
 /// The line a panel hangs from, taken when it opens: which line, where it starts in the text,
@@ -510,18 +561,19 @@ impl State {
         let spans = markdown::spans(&edit.text, &marks(&look.palette), &[]);
         let title = display_title_for(&path, &post, &edit.text);
         let current_site = site_of(&path);
+        let problems_len = edit.text.len();
         let mut s = State {
             path, post, title_edit, edit, quiet_rect: [0.0; 4], quiet_hover: false, req_shift: HashMap::new(),
             version: 1, saved: text, disk, disk_conflict: false, unsaved_kept, unsaved_remove_on_save: None, split: 0.5, left_cover: 0.0, last_range: (0, 0), uri, spans,
             save_error: None, save_arm: false, save_due: None, shut_done: false, waiting_for_page: false, pages_req: None, site_pages: None,
             drawer: crate::drawer::Drawer::default(), site_theme: crate::site_theme::Picker::default(), switched: std::cell::Cell::new(None),
             page: None, width: 0.0,
-            bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_url: None, page_path: None, ghost: None, asked: None, height: 0.0,
-            view: None, choice: None, drafts: Vec::new(), jev_errors: Vec::new(), flash: None, now_ms: draft::now_ms(),
+            bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_url: None, page_problem: None, hugo_retrying: false, page_path: None, ghost: None, asked: None, height: 0.0,
+            view: None, choice: None, drafts: Vec::new(), jev_errors: Vec::new(), problems: Vec::new(), problems_len, jev_refused: false, flash: None, now_ms: draft::now_ms(),
             pending: HashMap::new(), looked: std::cell::Cell::new(None), looked_sent: None, looked_server_ms: 0.0, sent_at: HashMap::new(), ticker: None, look, title, pane: [0.0; 4],
             panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, setting: false, insert: None, drafter: None, drafter_tool: None, drafter_note: None, chooser_filter: TextEdit::new(""), chooser_filter_live: false, chooser_reveal: false, focus_field: false, focus_editor: false, reveal_caret: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, band_synced: false, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), page_frame_sent: std::cell::Cell::new((0.0, 1.0)), page_free: None, page_colors_sent: std::cell::RefCell::new(None), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_models_loading: false, tool_models: HashMap::new(), tool_models_reqs: HashMap::new(), tool_errors: HashMap::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_close_settings: None, settings_open: false, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
             view_btn_rect: [0.0; 4], toolbar_hover: None, tips: crate::tip::Tips::default(),
-            current_site, site_gen: 0, sites: crate::sites::Sites::default(), cover_fallback: false, on_switch_site: None, site_failed: false, date_typed: None, date_picker: None, jev_key_source: None, jev_key_req: None,
+            current_site, site_gen: 0, sites: crate::sites::Sites::default(), cover_fallback: false, on_switch_site: None, site_failed: false, date_typed: None, date_picker: None, jev_key_source: None, jev_key_req: None, jev_key_later: false, jev_key_sheet: None, jev_key_sheet_pending: false, jev_key_sheet_seen: false, focus_key_sheet: false, check_key_req: None, on_settings_key_check: None, harnesses_loaded: false,
         };
         s.draft_marks = draft::marks(&s);
         s
@@ -581,12 +633,13 @@ pub fn load_saved_zooms(s: &mut State, config: Option<&std::path::Path>) {
     s.page_width = crate::toolbar::PageWidth::Desktop;
 }
 
-/// Loads saved app settings (`markdown`, `newSitesIn`, `drafter`) from `<config>/app.json`.
+/// Loads saved app settings (`markdown`, `newSitesIn`, `drafter`, `jevKeyLater`) from `<config>/app.json`.
 pub fn load_saved_settings(s: &mut State, config: Option<&std::path::Path>) {
     let Some(dir) = config else { return };
     let cfg = crate::settings::load_app_settings(dir);
     s.markdown_mode = cfg.markdown;
     s.sites.default_parent = cfg.new_sites_in;
+    s.jev_key_later = cfg.jev_key_later;
     if let Some(d) = cfg.drafter {
         s.settings_drafter = d;
         s.has_saved_drafter = true;
@@ -631,6 +684,7 @@ pub fn settings_snapshot(s: &State) -> crate::settings::Snapshot {
         new_sites_in: s.sites.default_parent.clone(),
         config_dir: s.look.config.clone(),
         has_server: s.client.is_some(),
+        harnesses_loaded: s.harnesses_loaded,
         tools: s.settings_tools.clone(),
         harness: s.settings_drafter.harness.clone(),
         model: s.settings_drafter.model.clone(),
@@ -645,11 +699,168 @@ pub fn settings_snapshot(s: &State) -> crate::settings::Snapshot {
     }
 }
 
-/// Asks the server where its Jev key comes from (Settings opening, a key saved or removed).
+/// Asks the server where its Jev key comes from (on connect, Settings opening, key saved or removed).
 pub fn ask_jev_key_source(s: &mut State) {
     if s.client.is_some() {
         s.jev_key_req = request(s, "rubric/jevKey", json!({}));
     }
+}
+
+/// Called after a Jev key is saved or removed: clears stale Jev errors and asks the server to
+/// re-check its key source and re-ask open documents.
+pub fn jev_key_changed(s: &mut State) {
+    s.jev_refused = false;
+    s.jev_errors.clear();
+    s.jev_key_sheet = None;
+    s.jev_key_sheet_pending = false;
+    if s.client.is_some() {
+        s.jev_key_req = request(s, "rubric/jevKey", json!({ "refresh": true }));
+    }
+}
+
+/// True when `rubric/harnesses` has answered and none of the five drafting tools is installed.
+pub fn no_drafting_tool(s: &State) -> bool {
+    s.harnesses_loaded && !s.settings_tools.is_empty() && s.settings_tools.iter().all(|t| !t.installed)
+}
+
+/// Sends `rubric/checkKey` on behalf of the Settings window.
+pub fn check_settings_key(s: &mut State, key: String) {
+    if let Some(id) = request(s, "rubric/checkKey", json!({ "key": key })) {
+        s.check_key_req = Some((id, KeyCheckTarget::Settings));
+    }
+}
+
+/// Opens the first-run Jev key sheet if the server reported no key and the site is ready (not on
+/// the Sites screen, not loading its first page, and not picking a theme).
+pub fn maybe_open_key_sheet(s: &mut State) -> bool {
+    if !s.jev_key_sheet_pending
+        || s.jev_key_sheet.is_some()
+        || s.jev_key_later
+        || s.jev_key_sheet_seen
+        || s.sites.open
+        || s.site_theme.open
+        || s.waiting_for_page
+        || s.settings_open
+        || s.jev_key_source.as_deref() != Some("none")
+    {
+        return false;
+    }
+    s.jev_key_sheet_pending = false;
+    s.jev_key_sheet_seen = true;
+    s.jev_key_sheet = Some(KeySheet {
+        edit: TextEdit::new(""),
+        revealed: false,
+        checking: false,
+        pending: None,
+        error: None,
+    });
+    s.focus_key_sheet = true;
+    true
+}
+
+/// Dismisses the first-run Jev key sheet via `Later` (or Esc) and remembers it in `app.json`.
+pub fn key_sheet_later(s: &mut State, tx: &mut Tx) {
+    tx.color_motion(rune::Spring::NONE);
+    s.jev_key_later = true;
+    s.jev_key_sheet = None;
+    s.jev_key_sheet_pending = false;
+    s.jev_key_sheet_seen = true;
+    if let Some(cfg) = &s.look.config {
+        let _ = crate::settings::save_jev_key_later(cfg, true);
+    }
+    page_laid_out(s, s.page_pane, tx.scale());
+    if s.split > 0.0 && !s.sites.open && !s.site_theme.open {
+        tx.focus("editor", false);
+    }
+}
+
+/// Submits the Jev key typed in the first-run sheet, checking it with the server before keeping it.
+pub fn key_sheet_save(s: &mut State, tx: &mut Tx) {
+    tx.color_motion(rune::Spring::NONE);
+    let val = {
+        let Some(sheet) = &mut s.jev_key_sheet else { return };
+        if sheet.checking {
+            return;
+        }
+        let val = crate::post::sanitize_single_line(&sheet.edit.text).trim().to_string();
+        if val.is_empty() {
+            return;
+        }
+        sheet.error = None;
+        val
+    };
+    if let Some(id) = request(s, "rubric/checkKey", json!({ "key": val })) {
+        if let Some(sheet) = &mut s.jev_key_sheet {
+            sheet.checking = true;
+            sheet.pending = Some(val);
+        }
+        s.check_key_req = Some((id, KeyCheckTarget::Sheet));
+        return;
+    }
+    // No server attached: save without checking and say so.
+    finish_key_sheet_save(s, &val, Some("Not checked."), Some(tx));
+}
+
+/// Applies the `rubric/checkKey` response for the first-run key sheet.
+pub fn apply_key_sheet_check(s: &mut State, res: crate::settings::KeyCheckResult) {
+    let val = match &mut s.jev_key_sheet {
+        Some(sheet) => {
+            sheet.checking = false;
+            sheet.pending.take()
+        }
+        None => return,
+    };
+    let Some(val) = val else { return };
+    match res {
+        crate::settings::KeyCheckResult::Ok => {
+            finish_key_sheet_save(s, &val, None, None);
+        }
+        crate::settings::KeyCheckResult::Refused => {
+            if let Some(sheet) = &mut s.jev_key_sheet {
+                sheet.error = Some("Key refused".into());
+            }
+            s.focus_key_sheet = true;
+        }
+        crate::settings::KeyCheckResult::Unreachable(_) => {
+            finish_key_sheet_save(s, &val, Some("Could not reach Jev."), None);
+        }
+    }
+}
+
+fn finish_key_sheet_save(s: &mut State, val: &str, notice: Option<&str>, tx: Option<&mut Tx>) {
+    if let Some(cfg) = &s.look.config {
+        if let Err(e) = crate::settings::write_jev_key_file(cfg, val) {
+            eprintln!("jev key not saved: {e}");
+            if let Some(sheet) = &mut s.jev_key_sheet {
+                sheet.error = Some("Key could not be saved".into());
+            }
+            return;
+        }
+    }
+    s.jev_key_source = Some("file".into());
+    jev_key_changed(s);
+    sync_settings(s);
+    if let Some(fact) = notice {
+        draft::flash(s, "Key saved", draft::Tone::Ink, fact);
+    }
+    if let Some(tx) = tx {
+        page_laid_out(s, s.page_pane, tx.scale());
+        if s.split > 0.0 && !s.sites.open && !s.site_theme.open {
+            tx.focus("editor", false);
+        }
+    } else {
+        s.focus_editor = true;
+    }
+}
+
+/// Retries fetching and starting Hugo after a fetch failure or crash.
+pub fn retry_hugo(s: &mut State) -> bool {
+    if s.page_problem.is_none() || s.hugo_retrying || s.client.is_none() {
+        return false;
+    }
+    s.hugo_retrying = true;
+    request(s, "rubric/retryHugo", json!({}));
+    true
 }
 
 /// Pushes current state to an open Settings window, if wired.
@@ -663,11 +874,15 @@ pub fn sync_settings(s: &State) {
 pub fn open_settings(s: &mut State) {
     if s.client.is_some() {
         s.settings_harnesses_req = request(s, "rubric/harnesses", json!({}));
-        let mut p = json!({ "harness": s.settings_drafter.harness });
-        if let Some(m) = &s.settings_drafter.model {
-            p["model"] = json!(m);
-        }
-        let asked_model = s.settings_drafter.model.is_some();
+        let (p, asked_model) = if s.has_saved_drafter {
+            let mut p = json!({ "harness": s.settings_drafter.harness });
+            if let Some(m) = &s.settings_drafter.model {
+                p["model"] = json!(m);
+            }
+            (p, s.settings_drafter.model.is_some())
+        } else {
+            (json!({}), false)
+        };
         s.settings_drafter_req = request(s, "rubric/drafter", p).map(|id| (id, asked_model));
         show_tool_models(s);
     }
@@ -833,6 +1048,8 @@ pub fn open_document(s: &mut State, path: PathBuf, text: String) {
     s.choice = None;
     s.drafts.clear();
     s.jev_errors.clear();
+    s.problems.clear();
+    s.problems_len = s.edit.text.len();
     s.flash = None;
     s.pending.clear();
     s.looked.set(None);
@@ -929,6 +1146,8 @@ pub fn open_unsaved_kept(s: &mut State, tx: &mut Tx) -> bool {
     s.post = post;
     s.title_edit = title_edit;
     s.edit = edit;
+    s.problems.clear();
+    s.problems_len = s.edit.text.len();
     s.unsaved_kept = None;
     s.unsaved_remove_on_save = Some(kept);
     s.disk_conflict = false;
@@ -992,6 +1211,8 @@ fn apply_disk_text(s: &mut State, text: String, stamp: Option<DiskStamp>, keep_l
     s.post = post;
     s.title_edit = title_edit;
     s.edit = edit;
+    s.problems.clear();
+    s.problems_len = s.edit.text.len();
     s.saved = text;
     s.disk = stamp.or_else(|| DiskStamp::of(&s.path));
     s.disk_conflict = false;
@@ -1095,7 +1316,9 @@ pub fn marks(p: &crate::theme::Palette) -> markdown::Theme {
 /// their drafts, honoring `s.markdown_mode` (`Styled` or `Plain`).
 pub fn spans(s: &State) -> Vec<Span> {
     let tones: Vec<(u32, draft::Tone)> = s.drafts.iter().map(|(l, st)| (*l, st.tone())).collect();
-    markdown::spans_with_mode(&s.edit.text, &marks(&s.look.palette), &tones, s.writing_scale(), s.markdown_mode)
+    let mut out = markdown::spans_with_mode(&s.edit.text, &marks(&s.look.palette), &tones, s.writing_scale(), s.markdown_mode);
+    crate::problems::underline_spans(&s.problems, &s.edit.text, s.look.palette.ink.alpha(0.55), &mut out);
+    out
 }
 
 /// Sets writing zoom to `pct` (must be in `WRITING_STEPS`), updates spans, invalidates cached
@@ -1414,6 +1637,7 @@ pub fn notify_full_text(s: &State) {
 fn sent(s: &mut State) {
     s.version += 1;
     s.ghost = None;
+    crate::problems::on_edit(s);
     s.spans = spans(s);
     s.draft_marks = draft::marks(s);
     s.title = display_title(s);
@@ -1505,10 +1729,23 @@ pub fn follow_up(s: &mut State, tx: &mut Tx) {
     if std::mem::take(&mut s.reveal_caret) {
         reveal_caret(tx, s.edit.range().1);
     }
-    if std::mem::take(&mut s.focus_field) {
+    if std::mem::take(&mut s.focus_key_sheet) && s.jev_key_sheet.is_some() {
+        tx.focus("key-sheet-input", false);
+    } else if std::mem::take(&mut s.focus_field) {
         crate::look::give_field(s, tx);
-    } else if std::mem::take(&mut s.focus_editor) && s.split > 0.0 && !s.drawer.open && !s.sites.open && !s.site_settings.open {
+    } else if std::mem::take(&mut s.focus_editor)
+        && s.split > 0.0
+        && !s.drawer.open
+        && !s.sites.open
+        && !s.site_settings.open
+        && s.jev_key_sheet.is_none()
+    {
         tx.focus("editor", false);
+    }
+    // Keep native X11 web view parked while the key sheet or Hugo error view is shown, and restore
+    // it when they close.
+    if s.page_pane[2] > 0.0 && s.view_slide.get().is_none() {
+        page_laid_out(s, s.page_pane, tx.scale());
     }
     schedule_save(s, tx);
     sync_draft_boxes(s, tx);
@@ -1531,6 +1768,27 @@ fn reveal_caret(tx: &mut Tx, caret: usize) {
         }
         let scrolled = (view[1] - body[1]).max(0.0);
         tx.scroll_to_y("writing", (scrolled + top - view[1] - view[3] / 3.0).max(0.0));
+    });
+}
+
+/// The status line came up under the writing, taking `crate::STATUS` points off its bottom:
+/// a caret line that was wholly in view and is now under it scrolls up just far enough to show.
+/// A line the writer scrolled away from stays put.
+pub fn status_shown(tx: &mut Tx, caret: usize) {
+    use std::{cell::Cell, rc::Rc};
+    let view = Rc::new(Cell::new(None::<[f32; 4]>));
+    let body = Rc::new(Cell::new(None::<[f32; 4]>));
+    let (v, b) = (view.clone(), body.clone());
+    tx.read_layout("writing", move |_: &mut State, rect, _| v.set(rect));
+    tx.read_layout("writing-body", move |_: &mut State, rect, _| b.set(rect));
+    tx.text_line("editor", caret, move |_: &mut State, line, tx| {
+        let (Some(line), Some(view), Some(body)) = (line, view.get(), body.get()) else { return };
+        let (top, bottom, view_bottom) = (line.rect[1], line.rect[1] + line.rect[3], view[1] + view[3]);
+        if top < view[1] || bottom <= view_bottom + 0.5 || bottom > view_bottom + crate::STATUS + 0.5 {
+            return;
+        }
+        let scrolled = (view[1] - body[1]).max(0.0);
+        tx.scroll_to_y("writing", scrolled + bottom - view_bottom);
     });
 }
 
@@ -1613,6 +1871,19 @@ pub fn showing(s: &State) -> Option<&ghost::Ghost> {
 pub fn connected(s: &mut State, client: crate::lsp::Client) {
     s.site_failed = false;
     s.client = Some(client);
+    if s.waiting_for_page {
+        s.pages_req = request(s, "rubric/pages", json!({}));
+    } else {
+        let full = full_text(s);
+        notify(s, "textDocument/didOpen", json!({
+            "textDocument": { "uri": s.uri, "languageId": "markdown", "version": s.version, "text": full },
+        }));
+        let line = position::line_char(&s.edit.text, s.edit.focus).0;
+        notify(s, "rubric/cursor", json!({ "uri": s.uri, "line": line }));
+        s.cursor_line = Some(line);
+        s.last_range = s.edit.range();
+        ask(s);
+    }
     if s.has_saved_drafter {
         let d = s.settings_drafter.clone();
         let mut p = json!({ "harness": d.harness });
@@ -1623,21 +1894,12 @@ pub fn connected(s: &mut State, client: crate::lsp::Client) {
             p["effort"] = json!(e);
         }
         s.settings_set_drafter_req = request(s, "rubric/setDrafter", p);
+    } else {
+        s.settings_drafter_req = request(s, "rubric/drafter", json!({})).map(|id| (id, false));
     }
+    s.settings_harnesses_req = request(s, "rubric/harnesses", json!({}));
+    ask_jev_key_source(s);
     sync_settings(s);
-    if s.waiting_for_page {
-        s.pages_req = request(s, "rubric/pages", json!({}));
-        return;
-    }
-    let full = full_text(s);
-    notify(s, "textDocument/didOpen", json!({
-        "textDocument": { "uri": s.uri, "languageId": "markdown", "version": s.version, "text": full },
-    }));
-    let line = position::line_char(&s.edit.text, s.edit.focus).0;
-    notify(s, "rubric/cursor", json!({ "uri": s.uri, "line": line }));
-    s.cursor_line = Some(line);
-    s.last_range = s.edit.range();
-    ask(s);
 }
 
 /// A started client for `site` (site generation `site_gen`) is ready: it connects when that is
@@ -1689,17 +1951,58 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
             if crate::site_theme::answered(s, id, &result) {
                 return true;
             }
+            if let Some((req_id, target)) = s.check_key_req
+                && req_id == id
+            {
+                s.check_key_req = None;
+                let res = match result {
+                    Ok(v) => crate::settings::KeyCheckResult::parse(&v),
+                    Err(e) => crate::settings::KeyCheckResult::Unreachable(e),
+                };
+                match target {
+                    KeyCheckTarget::Sheet => {
+                        apply_key_sheet_check(s, res);
+                        return true;
+                    }
+                    KeyCheckTarget::Settings => {
+                        if let Some(cb) = &s.on_settings_key_check {
+                            cb(res);
+                        }
+                        return false;
+                    }
+                }
+            }
             if s.jev_key_req == Some(id) {
                 s.jev_key_req = None;
+                let prev = s.jev_key_source.clone();
                 s.jev_key_source = result.ok().and_then(|v| v.get("source").and_then(serde_json::Value::as_str).map(str::to_string));
+                let mut opened = false;
+                match s.jev_key_source.as_deref() {
+                    Some("none") => {
+                        s.jev_refused = false;
+                        if !s.jev_key_later && !s.jev_key_sheet_seen {
+                            s.jev_key_sheet_pending = true;
+                            opened = maybe_open_key_sheet(s);
+                        }
+                    }
+                    Some(_) => {
+                        s.jev_key_sheet_pending = false;
+                        if s.jev_key_sheet.is_some() {
+                            s.jev_key_sheet = None;
+                            opened = true;
+                        }
+                    }
+                    None => {}
+                }
                 sync_settings(s);
-                return false;
+                return opened || s.jev_key_source != prev;
             }
             if s.settings_harnesses_req == Some(id) {
                 s.settings_harnesses_req = None;
                 if let Ok(v) = result
                     && let Some(arr) = v.as_array()
                 {
+                    s.harnesses_loaded = true;
                     s.settings_tools = crate::draft::Tool::list(&serde_json::Value::Array(arr.clone()));
                     // Every other installed tool's models, so choosing one shows them at once.
                     let others: Vec<String> = s.settings_tools.iter()
@@ -1712,6 +2015,7 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
                         }
                     }
                     sync_settings(s);
+                    return true;
                 }
                 return false;
             }
@@ -1746,15 +2050,20 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
                 s.settings_drafter_req = None;
                 s.settings_models_loading = false;
                 if let Ok(v) = result {
+                    let text = |k: &str| v.get(k).and_then(serde_json::Value::as_str).map(str::to_string);
+                    if let Some(h) = text("harness") && (!s.has_saved_drafter || s.settings_drafter.harness.is_empty()) {
+                        s.settings_drafter.harness = h;
+                    }
                     let asked = s.settings_drafter.harness.clone();
-                    keep_tool_models(s, &asked, &v, asked_model);
+                    if !asked.is_empty() {
+                        keep_tool_models(s, &asked, &v, asked_model);
+                    }
                     let list = |k: &str| {
                         v.get(k)
                             .and_then(serde_json::Value::as_array)
                             .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect::<Vec<_>>())
                             .unwrap_or_default()
                     };
-                    let text = |k: &str| v.get(k).and_then(serde_json::Value::as_str).map(str::to_string);
                     s.settings_models = list("models");
                     s.settings_efforts = list("efforts");
                     s.settings_drafter_error = text("error");
@@ -1763,10 +2072,11 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
                         s.drafter_tool = text("tool");
                         s.drafter_note = v.get("note").and_then(crate::draft::Drafter::parse);
                     }
-                    if let Some(h) = text("harness") && s.settings_drafter.harness.is_empty() {
-                        s.settings_drafter.harness = h;
-                    }
-                    if s.settings_drafter.model.is_none() {
+                    if !s.has_saved_drafter {
+                        s.settings_drafter.model = text("model")
+                            .or_else(|| text("suggested"))
+                            .or_else(|| s.settings_models.first().cloned());
+                    } else if s.settings_drafter.model.is_none() {
                         s.settings_drafter.model = text("model")
                             .or_else(|| text("suggested"))
                             .or_else(|| s.settings_models.first().cloned());
@@ -1824,6 +2134,7 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
                                 }
                             }
                             crate::drawer::sync_selection(s);
+                            maybe_open_key_sheet(s);
                             return true;
                         }
                     }
@@ -1868,8 +2179,13 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
         }
         Incoming::Notification { method, params } if method == "rubric/serving" => {
             if let Some(url) = params.get("url").and_then(|u| u.as_str()) {
+                s.page_problem = None;
+                s.hugo_retrying = false;
                 serving(s, url.to_string());
             } else if let Some(p) = params.get("problem").and_then(|p| p.as_str()) {
+                s.page_url = None;
+                s.page_problem = Some(p.to_string());
+                s.hugo_retrying = false;
                 eprintln!("page: {p}");
             }
             true
@@ -1898,6 +2214,7 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
                 return false;
             }
             if let Some(shifted) = crate::post::incoming_notification_from_file(&method, params, line_shift(s)) {
+                crate::problems::update(s, &shifted);
                 draft::diagnostics(s, &shifted);
                 return true;
             }
@@ -2092,6 +2409,9 @@ pub fn tab(s: &mut State, tx: &mut Tx) {
                 return;
             }
         }
+    }
+    if draft::problem_status_active(s) && crate::problems::apply_fix(s) {
+        return;
     }
     open_line_menu(s, false, tx);
 }
@@ -2766,7 +3086,7 @@ pub fn page_laid_out(s: &mut State, rect: [f32; 4], scale: f32) -> Option<crate:
         return None;
     }
     let px = |v: f32| (v * scale).round();
-    let hidden = s.sites.open || s.split >= 1.0 || rect[2] < 1.0 || rect[3] < 1.0;
+    let hidden = s.sites.open || s.jev_key_sheet.is_some() || s.page_problem.is_some() || s.split >= 1.0 || rect[2] < 1.0 || rect[3] < 1.0;
 
     let (b, view) = if hidden {
         let (w, h) = s.bounds.get().map_or((1, 1), |(_, _, w, h)| (w.max(1), h.max(1)));
@@ -2901,7 +3221,7 @@ pub fn attached_bounds(s: &State, scale: f32) -> Option<(i32, i32, u32, u32)> {
 /// the drawer, its post menu or the site's form. The page swallows its press then. The site's
 /// theme picker too, though a press in the page leaves it open: the page is its preview.
 pub fn covered(s: &State) -> bool {
-    s.settings_open || !s.panels.is_empty() || s.drawer.open || s.sites.sheet.is_some() || s.site_theme.open
+    s.settings_open || s.jev_key_sheet.is_some() || !s.panels.is_empty() || s.drawer.open || s.sites.sheet.is_some() || s.site_theme.open
 }
 
 /// A press outside what is open: it closes, as its Esc closes it, and the press goes no further.

@@ -7,15 +7,26 @@
 
 import { settingsOf, type Catalog, type Resolution } from "../core/index.ts";
 import { join } from "node:path";
+import type { KeyCheck } from "../jev.ts";
 import type { Harness } from "./draft.ts";
 import type { Refiner, Resolver } from "./workspace.ts";
+
+// Stand-in key check for `--stub`: empty or "refused"/"bad-*"/"invalid-*" is refused,
+// "unreachable"/"offline"/"offline-*" is unreachable, anything else is ok.
+export async function stubCheckKey(key: string): Promise<KeyCheck> {
+  const k = key.trim();
+  if (!k || k === "refused" || k.startsWith("bad-") || k.startsWith("invalid-")) return { status: "refused" };
+  if (k === "unreachable" || k === "offline" || k.startsWith("offline-")) return { status: "unreachable", message: "offline (stub)" };
+  return { status: "ok" };
+}
 
 export function stubResolver(catalog: Catalog, delayMs = 50): Resolver {
   return async (directive) => {
     // A hyphen stays in a word, so a line can name a part such as tide-clock.
     const words = directive.toLowerCase().split(/[^a-z0-9-]+/);
     await new Promise((r) => setTimeout(r, words.includes("slow") ? delayMs * 10 : delayMs));
-    if (words.includes("offline")) return { resolution: { outcome: "error", message: "could not reach Jev: offline (stub)" }, model: "stub" };
+    if (words.includes("offline")) return { resolution: { outcome: "error", message: "could not reach Jev: offline (stub)", kind: "unreachable" }, model: "stub" };
+    if (words.includes("refused")) return { resolution: { outcome: "error", message: "Jev refused the key (stub)", kind: "refused" }, model: "stub" };
 
     const names = Object.keys(catalog.parts);
     // In the order the line names them.
@@ -47,7 +58,8 @@ export function stubRefiner(catalog: Catalog, delayMs = 50): Refiner {
   return async (words, part) => {
     const said = words.toLowerCase().split(/[^a-z0-9-]+/);
     await new Promise((r) => setTimeout(r, said.includes("slow") ? delayMs * 10 : delayMs));
-    if (said.includes("offline")) return { error: "could not reach Jev: offline (stub)", model: "stub" };
+    if (said.includes("offline")) return { error: "could not reach Jev: offline (stub)", errorKind: "unreachable", model: "stub" };
+    if (said.includes("refused")) return { error: "Jev refused the key (stub)", errorKind: "refused", model: "stub" };
     const settings: Record<string, string> = {};
     for (const [name, def] of Object.entries(settingsOf(catalog, part))) {
       const values = def.type === "choice" ? Object.keys(def.values) : def.type === "level" ? Object.keys(def.levels) : [];

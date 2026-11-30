@@ -17,7 +17,7 @@ i3=(i3-msg)
 mkdir -p "$out/ready"
 for i in $(seq "$runs"); do
   rm -f "$out/ready"/*
-  RUNE_READY_DIR="$out/ready" "$repo/app/target/release/rubric-app" "$repo/sites/app-slice/pages/posts/long.md" > "$out/run$i.log" 2>&1 &
+  RUNE_READY_DIR="$out/ready" "$repo/app/target/release/rubric-app" "$repo/sites/app-slice/pages/posts/long.md" --stub > "$out/run$i.log" 2>&1 &
   pid=$!
   win=
   if [ -n "${WORKSPACE:-}" ]; then

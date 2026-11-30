@@ -652,9 +652,10 @@ end
 --
 -- The writer's default drafts every new part and reroll unless another is
 -- chosen for one draft alone, in the setup list a draft or reroll offers.
--- A drafter is a tool ("claude" or "opencode"), a model in the tool's own
--- form, and how hard it thinks: Claude Code's effort, or an OpenCode
--- variant. No model or effort is the tool's default.
+-- A drafter is a tool, by the name the server lists it under ("claude",
+-- "opencode", "codex", ...), a model in the tool's own form, and how hard
+-- it thinks: Claude Code's effort, or an OpenCode variant. No model or
+-- effort is the tool's default.
 
 -- The default chosen with :Rubric harness or :Rubric model, and the
 -- drafters used lately, kept in Neovim's data folder so they last across
@@ -662,8 +663,10 @@ end
 local saved_file = vim.fn.stdpath("data") .. "/rubric/draft.json"
 local RECENT = 4
 
+-- Any tool name is kept: the server lists the tools and refuses one it
+-- does not have.
 local function valid(d)
-  if type(d) ~= "table" or (d.harness ~= "claude" and d.harness ~= "opencode") then
+  if type(d) ~= "table" or type(d.harness) ~= "string" or d.harness == "" then
     return nil
   end
   return {
@@ -917,12 +920,14 @@ local function pick_tool(client, bufnr, prompt, extra, done, other, back)
       vim.notify("rubric: " .. (err and err.message or "no answer from the server"), vim.log.levels.WARN)
       return
     end
-    local labels = { claude = "Claude Code", opencode = "OpenCode" }
+    -- Each tool's name for the writer, as the server gives it.
+    local labels = {}
     local versions = {}
     local items = vim.tbl_map(function(h)
       local version = h.version ~= vim.NIL and h.version or nil
       versions[h.name] = version
-      return { value = h.name, label = ("%s  %s"):format(labels[h.name] or h.name, version or "(not installed)") }
+      labels[h.name] = type(h.label) == "string" and h.label or h.name
+      return { value = h.name, label = ("%s  %s"):format(labels[h.name], version or "(not installed)") }
     end, list)
     vim.list_extend(items, extra or {})
     choose(items, prompt, function(v)

@@ -1,0 +1,265 @@
+/* bedside-chart: a personal account on a chart, under a slow heartbeat line, with an IV drip down its side. */
+.part-bedside-chart {
+  --k: 1;
+  --u: calc(var(--step-0) * var(--k));
+  --beat: 7s;
+  --drip: 2.6s;
+  --flow: 1.8s;
+  color: var(--ink);
+  font-family: var(--font-body);
+  min-inline-size: 0;
+}
+.part-bedside-chart.size-small { --k: 0.85; }
+.part-bedside-chart.size-large { --k: 1.15; }
+.part-bedside-chart.pulse-quick { --beat: 2.6s; --drip: 1.1s; --flow: 0.8s; }
+
+/* The chart sheet. */
+.part-bedside-chart .bedside-chart-sheet {
+  container: bedside-chart / inline-size;
+  box-sizing: border-box;
+  min-inline-size: 0;
+  overflow: hidden;
+  background: var(--raised);
+  border: var(--border) solid var(--rule);
+  border-radius: var(--radius);
+  font-size: var(--u);
+  line-height: var(--leading-body);
+}
+
+/* The monitor strip: graph paper with the heartbeat running across it. */
+.part-bedside-chart .bedside-chart-trace {
+  position: relative;
+  overflow: hidden;
+  block-size: calc(var(--u) * 3.5);
+  background-color: var(--tint);
+  background-image:
+    repeating-linear-gradient(to right, var(--rule) 0 var(--border), transparent var(--border) calc(var(--u) * 0.75)),
+    repeating-linear-gradient(to bottom, var(--rule) 0 var(--border), transparent var(--border) calc(var(--u) * 0.75));
+  border-block-end: var(--border) solid var(--rule);
+  -webkit-mask-image: linear-gradient(to right, transparent, var(--ink) 18%, var(--ink) 100%);
+  mask-image: linear-gradient(to right, transparent, var(--ink) 18%, var(--ink) 100%);
+}
+.part-bedside-chart .bedside-chart-line {
+  position: absolute;
+  inset-block: calc(var(--u) * 0.4);
+  inset-inline-start: 0;
+  inline-size: 200%;
+  animation: bedside-chart-run var(--beat) linear infinite;
+}
+.part-bedside-chart.pulse-still .bedside-chart-line { animation: none; }
+.part-bedside-chart .bedside-chart-line svg {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  overflow: visible;
+}
+.part-bedside-chart .bedside-chart-line path {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: calc(var(--border) * 1.5);
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+/* The ward: the IV down the side, the writing beside it. */
+.part-bedside-chart .bedside-chart-ward {
+  display: grid;
+  grid-template-columns: calc(var(--u) * 2.75) minmax(0, 1fr);
+  min-inline-size: 0;
+}
+.part-bedside-chart .bedside-chart-main { min-inline-size: 0; }
+
+/* The IV: a bag, a drip chamber with a falling drop, and the line going down. */
+.part-bedside-chart .bedside-chart-iv {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-block: calc(var(--u) * 1.6) calc(var(--u) * 1.25);
+  min-block-size: calc(var(--u) * 8);
+}
+.part-bedside-chart .bedside-chart-iv > span { display: block; flex: none; }
+.part-bedside-chart .bedside-chart-bag {
+  position: relative;
+  box-sizing: border-box;
+  inline-size: calc(var(--u) * 1.25);
+  block-size: calc(var(--u) * 1.9);
+  border: var(--border) solid var(--muted);
+  border-radius: calc(var(--u) * 0.12) calc(var(--u) * 0.12) calc(var(--u) * 0.4) calc(var(--u) * 0.4);
+  background: linear-gradient(to top,
+    color-mix(in srgb, var(--accent) 22%, var(--raised)) 62%,
+    var(--raised) 62%);
+}
+/* The hanger above the bag. */
+.part-bedside-chart .bedside-chart-bag::before {
+  content: "";
+  position: absolute;
+  inset-block-end: 100%;
+  inset-inline-start: 50%;
+  box-sizing: border-box;
+  inline-size: calc(var(--u) * 0.45);
+  block-size: calc(var(--u) * 0.35);
+  transform: translateX(-50%);
+  border: var(--border) solid var(--muted);
+  border-block-end: 0;
+  border-radius: calc(var(--u) * 0.25) calc(var(--u) * 0.25) 0 0;
+}
+.part-bedside-chart .bedside-chart-chamber {
+  position: relative;
+  box-sizing: border-box;
+  inline-size: calc(var(--u) * 0.55);
+  block-size: calc(var(--u) * 1.15);
+  margin-block-start: calc(var(--u) * 0.3);
+  overflow: hidden;
+  border: var(--border) solid var(--muted);
+  border-radius: calc(var(--u) * 0.12);
+  background: linear-gradient(to top,
+    color-mix(in srgb, var(--accent) 30%, var(--raised)) 28%,
+    var(--raised) 28%);
+}
+/* The short neck from the bag to the chamber. */
+.part-bedside-chart .bedside-chart-chamber::before {
+  content: "";
+  position: absolute;
+  inset-block-end: 100%;
+}
+.part-bedside-chart .bedside-chart-bag::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-start: 50%;
+  inline-size: var(--border);
+  block-size: calc(var(--u) * 0.3);
+  transform: translateX(-50%);
+  background: var(--muted);
+}
+.part-bedside-chart .bedside-chart-drop {
+  position: absolute;
+  inset-block-start: calc(var(--u) * 0.08);
+  inset-inline-start: 50%;
+  inline-size: calc(var(--u) * 0.2);
+  block-size: calc(var(--u) * 0.28);
+  margin-inline-start: calc(var(--u) * -0.1);
+  border-radius: 50% 50% 50% 50% / 60% 60% 40% 40%;
+  background: var(--accent);
+  animation: bedside-chart-drip var(--drip) ease-in infinite;
+}
+/* The line down to the arm, the medicine running in and fading, like going under. */
+.part-bedside-chart .bedside-chart-tube {
+  flex: 1 1 auto !important;
+  inline-size: calc(var(--border) * 2);
+  min-block-size: calc(var(--u) * 3);
+  background-color: color-mix(in srgb, var(--accent) 25%, var(--raised));
+  background-image: repeating-linear-gradient(to bottom,
+    var(--accent) 0 calc(var(--u) * 0.45),
+    transparent calc(var(--u) * 0.45) calc(var(--u) * 1.1));
+  background-size: 100% calc(var(--u) * 1.1);
+  border-radius: var(--border);
+  -webkit-mask-image: linear-gradient(to bottom, var(--ink) 0%, var(--ink) 35%, transparent 100%);
+  mask-image: linear-gradient(to bottom, var(--ink) 0%, var(--ink) 35%, transparent 100%);
+  animation: bedside-chart-flow var(--flow) linear infinite;
+}
+.part-bedside-chart.pulse-still :is(.bedside-chart-drop, .bedside-chart-tube) { animation: none; }
+.part-bedside-chart.pulse-still .bedside-chart-drop { opacity: 0.85; }
+
+/* The opening lines. */
+.part-bedside-chart .bedside-chart-intro {
+  padding: calc(var(--u) * 1.5) calc(var(--u) * 1.25) 0 0;
+  overflow-wrap: anywhere;
+}
+
+/* Each entry on the chart. */
+.part-bedside-chart .bedside-chart-entries {
+  list-style: none;
+  margin: 0;
+  padding: calc(var(--u) * 0.5) calc(var(--u) * 1.25) calc(var(--u) * 1.25) 0;
+}
+.part-bedside-chart .bedside-chart-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: calc(var(--u) * 0.5);
+  min-inline-size: 0;
+  margin: 0;
+  padding-block: calc(var(--u) * 1.1);
+}
+.part-bedside-chart .bedside-chart-entry + .bedside-chart-entry {
+  border-block-start: var(--border) var(--rule-style) var(--rule);
+}
+.part-bedside-chart .bedside-chart-entry h3 {
+  position: relative;
+  margin: 0;
+  padding-inline-start: calc(var(--u) * 1);
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: calc(var(--step--1) * var(--k));
+  font-weight: var(--weight-body);
+  line-height: var(--leading-heading);
+  letter-spacing: var(--tracking-label);
+  text-transform: var(--label-case);
+  overflow-wrap: anywhere;
+}
+/* A small square mark, like a reading taken. */
+.part-bedside-chart .bedside-chart-entry h3::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: calc(var(--u) * 0.45);
+  inline-size: calc(var(--u) * 0.4);
+  block-size: calc(var(--u) * 0.4);
+  background: var(--accent);
+}
+.part-bedside-chart .bedside-chart-body {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+@container bedside-chart (min-width: 36rem) {
+  .part-bedside-chart .bedside-chart-entry.has-title {
+    grid-template-columns: minmax(0, 10em) minmax(0, 1fr);
+    gap: calc(var(--u) * 1.5);
+  }
+  .part-bedside-chart .bedside-chart-entry.has-title h3 {
+    padding-block-start: calc(var(--u) * 0.2);
+  }
+}
+
+/* The writer's words. */
+.part-bedside-chart :is(.bedside-chart-intro, .bedside-chart-body) > * { margin: 0; }
+.part-bedside-chart :is(.bedside-chart-intro, .bedside-chart-body) > * + * { margin-block-start: calc(var(--u) * 0.9); }
+.part-bedside-chart :is(.bedside-chart-intro, .bedside-chart-body) :is(h1, h2, h4, h5, h6) {
+  color: var(--heading);
+  font-family: var(--font-display);
+  font-size: calc(var(--step-1) * var(--k));
+  font-weight: var(--weight-heading);
+  line-height: var(--leading-heading);
+  text-transform: var(--heading-case);
+}
+.part-bedside-chart strong { color: var(--heading); font-weight: var(--weight-strong); }
+.part-bedside-chart a { color: var(--link); }
+.part-bedside-chart blockquote {
+  padding-inline-start: calc(var(--u) * 1);
+  border-inline-start: calc(var(--border) * 2) solid var(--accent);
+  color: var(--muted);
+  font-style: var(--quote-style);
+}
+.part-bedside-chart img { max-inline-size: 100%; block-size: auto; }
+
+@keyframes bedside-chart-run {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+@keyframes bedside-chart-drip {
+  0% { transform: translateY(0) scale(0.4); opacity: 0; }
+  30% { transform: translateY(0) scale(1); opacity: 1; }
+  80% { transform: translateY(calc(var(--u) * 0.6)); opacity: 1; }
+  100% { transform: translateY(calc(var(--u) * 0.7)); opacity: 0; }
+}
+@keyframes bedside-chart-flow {
+  from { background-position: 0 0; }
+  to { background-position: 0 calc(var(--u) * 1.1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .part-bedside-chart :is(.bedside-chart-line, .bedside-chart-drop, .bedside-chart-tube) { animation: none; }
+  .part-bedside-chart .bedside-chart-drop { opacity: 0.85; }
+}

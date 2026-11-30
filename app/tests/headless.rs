@@ -125,6 +125,7 @@ fn a_typed_character_sends_the_whole_text_with_the_next_version() {
     assert_eq!(open["params"]["textDocument"]["text"], "ab\ncd");
     let cursor = sent.try_recv().unwrap();
     assert_eq!((cursor["method"].as_str(), cursor["params"]["line"].as_u64()), (Some("rubric/cursor"), Some(1)));
+    while sent.try_recv().is_ok() {}
 
     rt.ime(Ime::Commit("x".into()));
     rt.frame(1.0 / 60.0);
@@ -5886,8 +5887,34 @@ fn jev_error_diagnostic_surfaces_no_jev_key_and_server_errors_in_status_line() {
     rt.update(|s, tx| rubric_app::draft::status_pressed(s, 0, tx));
     assert_eq!(opened.get(), 1);
 
-    // Refused key diagnostic -> "Could not reach Jev" with server error detail.
+    // Refused key diagnostic -> distinct refused status with Settings action.
+    let uri2 = uri.clone();
     rt.update(move |s, _| {
+        rubric_app::state::incoming(s, Incoming::Notification {
+            method: "textDocument/publishDiagnostics".into(),
+            params: json!({
+                "uri": uri2,
+                "diagnostics": [{
+                    "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 11 } },
+                    "severity": 2,
+                    "code": "jev-error",
+                    "source": "rubric",
+                    "message": "Jev refused the key",
+                    "data": { "kind": "refused" }
+                }]
+            }),
+        });
+    });
+    rt.frame(1.0 / 60.0);
+    let refused = rubric_app::draft::line(&rt.state).expect("status shown");
+    assert_ne!(refused.label, no_key.label, "a refused key is not a missing one");
+    assert_eq!(refused.actions.len(), 1, "refused key offers Settings");
+    rt.update(|s, tx| rubric_app::draft::status_pressed(s, 0, tx));
+    assert_eq!(opened.get(), 2, "Settings opens on refused key action");
+
+    // Unreachable Jev diagnostic -> no action, server error detail passed on.
+    rt.update(move |s, _| {
+        s.jev_refused = false;
         rubric_app::state::incoming(s, Incoming::Notification {
             method: "textDocument/publishDiagnostics".into(),
             params: json!({
@@ -5897,16 +5924,18 @@ fn jev_error_diagnostic_surfaces_no_jev_key_and_server_errors_in_status_line() {
                     "severity": 2,
                     "code": "jev-error",
                     "source": "rubric",
-                    "message": "could not reach Jev: HTTP 401 Invalid API key"
+                    "message": "could not reach Jev: HTTP 503 Service Unavailable",
+                    "data": { "kind": "unreachable" }
                 }]
             }),
         });
     });
     rt.frame(1.0 / 60.0);
     let said = rubric_app::draft::line(&rt.state).expect("status shown");
-    assert_ne!(said.label, no_key.label, "a refused key is not a missing one");
+    assert_ne!(said.label, no_key.label);
+    assert_ne!(said.label, refused.label);
     assert!(said.actions.is_empty());
-    assert!(said.fact.contains("401"), "the server's error is passed on: {}", said.fact);
+    assert!(said.fact.contains("503"), "the server's error is passed on: {}", said.fact);
 }
 
 /// Opens `path` in a fresh runtime of the same site, with a recording client.
@@ -8766,4 +8795,769 @@ fn leaving_for_the_drawer_or_a_hidden_writing_puts_the_page_back() {
     settle(&mut rt);
     assert_eq!(rt.state.split, 1.0);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+
+// The caret's line and the status line under the writing.
+
+/// The caret's line lies wholly inside the writing's viewport, and above the status line when
+/// one is drawn.
+fn caret_line_shows(rt: &Runtime<State>) -> bool {
+    let view = rect_of(rt, "writing");
+    let line = rt.text_line("editor", rt.state.edit.range().1).expect("caret line").rect;
+    let floor = rt.find("status").map_or(view[1] + view[3], |_| rect_of(rt, "status")[1]);
+    line[1] >= view[1] && line[1] + line[3] <= (view[1] + view[3]).min(floor) + 0.5
+}
+
+/// A long post with the caret on its last, empty line, the writing scrolled to it.
+fn at_the_bottom() -> (Runtime<State>, std::sync::mpsc::Receiver<Value>) {
+    let text = long_post();
+    let (mut rt, sent) = on_line(&text, text.split('\n').count() as u32 - 1);
+    settle(&mut rt);
+    assert!(rt.find("status").is_none());
+    assert!(caret_line_shows(&rt));
+    (rt, sent)
+}
+
+fn type_text(rt: &mut Runtime<State>, words: &str) {
+    for c in words.chars() {
+        rt.ime(Ime::Commit(c.to_string()));
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+/// The server says no Jev key is set, about the post's last line (the file's, front matter in).
+fn no_jev_key(rt: &mut Runtime<State>) {
+    let line = long_post().split('\n').count() as u32 - 1;
+    diagnostics(rt, json!([{ "range": { "start": { "line": line, "character": 0 }, "end": { "line": line, "character": 3 } },
+        "severity": 2, "code": "jev-error", "source": "rubric", "message": "could not reach Jev: TYPESAFE_API_KEY is not set" }]));
+}
+
+#[test]
+fn a_status_line_coming_up_after_a_line_typed_at_the_bottom_scrolls_the_line_above_it_in_that_frame() {
+    let (mut rt, _sent) = at_the_bottom();
+    type_text(&mut rt, "::: three days");
+    assert!(caret_line_shows(&rt));
+    // The server says something about the line a moment later: the status line comes up.
+    no_jev_key(&mut rt);
+    assert!(rt.find("status").is_some(), "the status line is drawn");
+    assert!(caret_line_shows(&rt), "the line shows above the status line in the frame it came up");
+}
+
+#[test]
+fn a_status_line_coming_up_moves_nothing_when_the_caret_line_already_shows_above_it() {
+    let (mut rt, _sent) = at_the_bottom();
+    type_text(&mut rt, "::: three days");
+    // Room under the line: the writing scrolled down a little past it.
+    let body = rect_of(&rt, "writing-body");
+    let offset = rect_of(&rt, "writing")[1] - body[1];
+    rt.update(move |_, tx| tx.scroll_to_y("writing", offset + 40.0));
+    settle(&mut rt);
+    let body_top = rect_of(&rt, "writing-body")[1];
+    assert!((body[1] - body_top - 40.0).abs() < 0.5, "scrolled 40 points: {} to {body_top}", body[1]);
+    no_jev_key(&mut rt);
+    assert!(rt.find("status").is_some());
+    assert!(caret_line_shows(&rt));
+    assert_eq!(rect_of(&rt, "writing-body")[1], body_top, "nothing scrolled");
+}
+
+#[test]
+fn a_status_line_coming_up_leaves_a_writing_scrolled_away_from_the_caret_where_it_is() {
+    let (mut rt, _sent) = at_the_bottom();
+    type_text(&mut rt, "::: three days");
+    rt.update(|_, tx| tx.scroll_to_y("writing", 0.0));
+    settle(&mut rt);
+    let body_top = rect_of(&rt, "writing-body")[1];
+    no_jev_key(&mut rt);
+    assert!(rt.find("status").is_some());
+    assert_eq!(rect_of(&rt, "writing-body")[1], body_top, "nothing scrolled");
+}
+
+#[test]
+fn a_line_made_at_the_bottom_shows_above_a_status_line_already_up() {
+    let (mut rt, _sent) = at_the_bottom();
+    // A line that brings the status line up with its own keystroke.
+    type_text(&mut rt, "::: new: a tide clock");
+    assert!(rt.find("status").is_some(), "a new: line has its status");
+    assert!(caret_line_shows(&rt));
+    // Return under a status that stays.
+    rt.update(|s, _| rubric_app::draft::flash(s, "Failed", rubric_app::draft::Tone::Warn, "x"));
+    rt.frame(1.0 / 60.0);
+    for _ in 0..3 {
+        press(&mut rt, Key::Enter);
+        assert!(rt.find("status").is_some());
+        assert!(caret_line_shows(&rt), "the new line shows above the status line");
+    }
+}
+
+fn first_run_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("rubric-first-run-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn key_sheet_opens_once_when_missing_remembers_later_and_skips_when_key_present() {
+    let dir = first_run_dir("key-sheet-later");
+    let cfg = dir.join("cfg");
+    std::fs::create_dir_all(&cfg).unwrap();
+    let post = dir.join("pages/posts/a.md");
+    std::fs::create_dir_all(post.parent().unwrap()).unwrap();
+    std::fs::write(&post, "---\ntitle: First\n---\n\nHello world.\n").unwrap();
+
+    let (client, sent) = rubric_app::lsp::Client::recording();
+    let mut s = State::open(post.clone(), std::fs::read_to_string(&post).unwrap());
+    s.width = 1000.0;
+    s.height = 700.0;
+    rubric_app::state::set_look(&mut s, rubric_app::theme::Look::load(Some(cfg.clone()), None, None));
+    rubric_app::state::load_saved_settings(&mut s, Some(&cfg));
+    rubric_app::state::connected(&mut s, client);
+    let mut rt = Runtime::with_text(s, rubric_app::view, (1000.0, 700.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.frame(0.0);
+
+    // Server reports no Jev key -> sheet opens and parks the page.
+    let mut jev_id = None;
+    while let Ok(m) = sent.try_recv() {
+        if m["method"] == "rubric/jevKey" {
+            jev_id = m["id"].as_i64();
+        }
+    }
+    let id = jev_id.expect("rubric/jevKey requested on connect");
+    rt.update(move |s, tx| {
+        rubric_app::state::incoming(s, Incoming::Response { id, result: Ok(json!({ "source": "none" })) });
+        rubric_app::state::follow_up(s, tx);
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.jev_key_sheet.is_some(), "key sheet opens when no key is set");
+    assert!(rt.find("key-sheet").is_some(), "key sheet drawn");
+    assert!(rt.find("key-sheet-get").is_some(), "Get a key button drawn");
+    assert!(rt.find("key-sheet-later").is_some(), "Later button drawn");
+    assert!(rt.find("key-sheet-save").is_some(), "Save button drawn");
+    let parked = rt.state.bounds.get().expect("page bounds updated");
+    assert!(parked.0 > 1000, "page parked off-window while key sheet is open: {parked:?}");
+
+    // Pressing Later remembers it in app.json, closes the sheet, restores the page, and shows No Jev key on every line.
+    click(&mut rt, "key-sheet-later");
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.jev_key_sheet.is_none());
+    assert!(rt.state.jev_key_later);
+    let loaded = rubric_app::settings::load_app_settings(&cfg);
+    assert!(loaded.jev_key_later, "jevKeyLater persisted to app.json");
+    let status = rubric_app::draft::line(&rt.state).expect("No Jev key status shown on prose line after Later");
+    assert_eq!(status.actions.len(), 1, "Settings action shown");
+
+    // Reopening with the same config dir does not show the sheet again.
+    let (client2, sent2) = rubric_app::lsp::Client::recording();
+    let mut s2 = State::open(post.clone(), std::fs::read_to_string(&post).unwrap());
+    s2.width = 1000.0;
+    s2.height = 700.0;
+    rubric_app::state::set_look(&mut s2, rubric_app::theme::Look::load(Some(cfg.clone()), None, None));
+    rubric_app::state::load_saved_settings(&mut s2, Some(&cfg));
+    rubric_app::state::connected(&mut s2, client2);
+    let mut jev_id2 = None;
+    while let Ok(m) = sent2.try_recv() {
+        if m["method"] == "rubric/jevKey" {
+            jev_id2 = m["id"].as_i64();
+        }
+    }
+    rubric_app::state::incoming(&mut s2, Incoming::Response { id: jev_id2.unwrap(), result: Ok(json!({ "source": "none" })) });
+    assert!(s2.jev_key_sheet.is_none(), "sheet does not reopen after Later");
+    assert!(rubric_app::draft::line(&s2).is_some(), "No Jev key status persists across sessions");
+
+    // Fresh config where server reports a key ("file" or "environment") never opens the sheet.
+    let cfg_with_key = dir.join("cfg-with-key");
+    std::fs::create_dir_all(&cfg_with_key).unwrap();
+    let (client3, sent3) = rubric_app::lsp::Client::recording();
+    let mut s3 = State::open(post, "Hello.".into());
+    rubric_app::state::set_look(&mut s3, rubric_app::theme::Look::load(Some(cfg_with_key.clone()), None, None));
+    rubric_app::state::load_saved_settings(&mut s3, Some(&cfg_with_key));
+    rubric_app::state::connected(&mut s3, client3);
+    let mut jev_id3 = None;
+    while let Ok(m) = sent3.try_recv() {
+        if m["method"] == "rubric/jevKey" {
+            jev_id3 = m["id"].as_i64();
+        }
+    }
+    rubric_app::state::incoming(&mut s3, Incoming::Response { id: jev_id3.unwrap(), result: Ok(json!({ "source": "file" })) });
+    assert!(s3.jev_key_sheet.is_none(), "sheet stays closed when key exists");
+    assert!(rubric_app::draft::line(&s3).is_none());
+}
+
+#[test]
+fn key_sheet_waits_for_theme_picker_and_checks_key_before_saving() {
+    let dir = first_run_dir("key-sheet-check");
+    let cfg = dir.join("cfg");
+    std::fs::create_dir_all(&cfg).unwrap();
+    let post = dir.join("pages/posts/a.md");
+    std::fs::create_dir_all(post.parent().unwrap()).unwrap();
+    std::fs::write(&post, "---\ntitle: First\n---\n\nHello.\n").unwrap();
+
+    let (client, sent) = rubric_app::lsp::Client::recording();
+    let mut s = State::open(post.clone(), std::fs::read_to_string(&post).unwrap());
+    s.width = 1000.0;
+    s.height = 700.0;
+    s.site_theme.open = true;
+    rubric_app::state::set_look(&mut s, rubric_app::theme::Look::load(Some(cfg.clone()), None, None));
+    rubric_app::state::connected(&mut s, client);
+    let mut rt = Runtime::with_text(s, rubric_app::view, (1000.0, 700.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.frame(0.0);
+
+    let mut jev_id = None;
+    while let Ok(m) = sent.try_recv() {
+        if m["method"] == "rubric/jevKey" {
+            jev_id = m["id"].as_i64();
+        }
+    }
+    rt.update(move |s, tx| {
+        rubric_app::state::incoming(s, Incoming::Response { id: jev_id.unwrap(), result: Ok(json!({ "source": "none" })) });
+        rubric_app::state::follow_up(s, tx);
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.jev_key_sheet.is_none(), "sheet waits while theme picker is open");
+
+    // Closing the theme picker opens the pending key sheet.
+    rt.update(|s, tx| rubric_app::site_theme::leave(s, tx));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.jev_key_sheet.is_some(), "sheet opens once theme picker closes");
+
+    // Refused key stays in the sheet, shows error, and writes no file.
+    rt.update(|s, _| {
+        s.jev_key_sheet.as_mut().unwrap().edit = rune::TextEdit::new("bad-key");
+    });
+    rt.frame(1.0 / 60.0);
+    click(&mut rt, "key-sheet-save");
+    rt.frame(1.0 / 60.0);
+    let mut check_id = None;
+    while let Ok(m) = sent.try_recv() {
+        if m["method"] == "rubric/checkKey" {
+            assert_eq!(m["params"]["key"], "bad-key");
+            check_id = m["id"].as_i64();
+        }
+    }
+    let cid = check_id.expect("rubric/checkKey sent");
+    rt.update(move |s, tx| {
+        rubric_app::state::incoming(s, Incoming::Response { id: cid, result: Ok(json!({ "status": "refused" })) });
+        rubric_app::state::follow_up(s, tx);
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.jev_key_sheet.is_some(), "sheet stays open on refused key");
+    assert!(rt.find("key-sheet-error").is_some(), "refused error shown");
+    assert_eq!(rubric_app::settings::read_jev_key_file(&cfg), None, "refused key is never written");
+
+    // Unreachable key is saved and reported in a flash.
+    rt.update(|s, _| {
+        s.jev_key_sheet.as_mut().unwrap().edit = rune::TextEdit::new("offline-key");
+    });
+    rt.frame(1.0 / 60.0);
+    click(&mut rt, "key-sheet-save");
+    rt.frame(1.0 / 60.0);
+    let mut check_id2 = None;
+    while let Ok(m) = sent.try_recv() {
+        if m["method"] == "rubric/checkKey" {
+            check_id2 = m["id"].as_i64();
+        }
+    }
+    let cid2 = check_id2.expect("second rubric/checkKey sent");
+    rt.update(move |s, tx| {
+        rubric_app::state::incoming(s, Incoming::Response { id: cid2, result: Ok(json!({ "status": "unreachable", "message": "offline" })) });
+        rubric_app::state::follow_up(s, tx);
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.jev_key_sheet.is_none(), "sheet closes when saved offline");
+    assert_eq!(rubric_app::settings::read_jev_key_file(&cfg).as_deref(), Some("offline-key"));
+    assert!(rt.state.flash.is_some(), "offline save reported");
+    let mut refreshed = false;
+    while let Ok(m) = sent.try_recv() {
+        if m["method"] == "rubric/jevKey" && m["params"]["refresh"] == true {
+            refreshed = true;
+        }
+    }
+    assert!(refreshed, "saving key asks server to refresh Jev errors");
+}
+
+#[test]
+fn settings_key_save_checks_before_writing_and_handles_refused_and_unreachable() {
+    let dir = first_run_dir("settings-key-check");
+    let cfg = dir.join("cfg");
+    std::fs::create_dir_all(&cfg).unwrap();
+    let checked = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let c = checked.clone();
+    let mut st = rubric_app::settings::SettingsState::for_config(Some(cfg.clone()), false);
+    st.on_check_key = Some(Box::new(move |k| c.borrow_mut().push(k)));
+    let mut rt = Runtime::with_text(
+        st,
+        rubric_app::settings::view,
+        (rubric_app::settings::WINDOW_WIDTH, rubric_app::settings::WINDOW_HEIGHT),
+        Env::new(false, 1.0),
+        rubric_app::fonts::text_system(),
+    );
+    rt.frame(0.0);
+
+    rt.update(|s, tx| rubric_app::settings::start_change_key(s, tx));
+    rt.update(|s, _| s.key_edit = rune::TextEdit::new("bad-key"));
+    rt.frame(1.0 / 60.0);
+    rt.update(|s, tx| rubric_app::settings::commit_change_key(s, tx));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(*checked.borrow(), vec!["bad-key"]);
+    assert!(rt.state.key_checking);
+    assert_eq!(rubric_app::settings::read_jev_key_file(&cfg), None);
+
+    // Refused keeps field open with error and writes nothing.
+    rt.update(|s, tx| rubric_app::settings::apply_key_check(s, rubric_app::settings::KeyCheckResult::Refused, tx));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.key_editing);
+    assert!(rt.find("settings-jev-error").is_some());
+    assert_eq!(rubric_app::settings::read_jev_key_file(&cfg), None);
+
+    // Unreachable saves and shows notice.
+    rt.update(|s, _| s.key_edit = rune::TextEdit::new("offline-key"));
+    rt.update(|s, tx| rubric_app::settings::commit_change_key(s, tx));
+    rt.update(|s, tx| rubric_app::settings::apply_key_check(s, rubric_app::settings::KeyCheckResult::Unreachable("offline".into()), tx));
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.key_editing);
+    assert_eq!(rubric_app::settings::read_jev_key_file(&cfg).as_deref(), Some("offline-key"));
+    assert!(rt.find("settings-jev-notice").is_some());
+
+    // Ok saves cleanly with no notice.
+    rt.update(|s, tx| rubric_app::settings::start_change_key(s, tx));
+    rt.update(|s, _| s.key_edit = rune::TextEdit::new("good-key-1234"));
+    rt.update(|s, tx| rubric_app::settings::commit_change_key(s, tx));
+    rt.update(|s, tx| rubric_app::settings::apply_key_check(s, rubric_app::settings::KeyCheckResult::Ok, tx));
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.key_editing);
+    assert_eq!(rubric_app::settings::read_jev_key_file(&cfg).as_deref(), Some("good-key-1234"));
+    assert!(rt.find("settings-jev-notice").is_none());
+}
+
+#[test]
+fn no_drafting_tool_surfaces_on_new_line_and_in_settings() {
+    let mut rt = runtime("::: new: a tide clock\n:::\n", 5);
+    let (client, sent) = rubric_app::lsp::Client::recording();
+    rubric_app::state::connected(&mut rt.state, client);
+    let mut h_id = None;
+    while let Ok(m) = sent.try_recv() {
+        if m["method"] == "rubric/harnesses" {
+            h_id = m["id"].as_i64();
+        }
+    }
+    rt.update(move |s, _| {
+        rubric_app::state::incoming(s, Incoming::Response {
+            id: h_id.unwrap(),
+            result: Ok(json!([
+                { "name": "claude", "label": "Claude Code", "version": null },
+                { "name": "opencode", "label": "OpenCode", "version": null },
+                { "name": "codex", "label": "Codex", "version": null },
+                { "name": "antigravity", "label": "Antigravity", "version": null },
+                { "name": "pi", "label": "Pi", "version": null }
+            ])),
+        });
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rubric_app::state::no_drafting_tool(&rt.state));
+    let said = rubric_app::draft::line(&rt.state).expect("status shown on new: line");
+    assert_eq!(said.actions.len(), 1, "Settings action offered");
+    let opened = std::rc::Rc::new(std::cell::Cell::new(0));
+    let o = opened.clone();
+    rt.update(move |s, _| s.on_open_settings = Some(Box::new(move |_| o.set(o.get() + 1))));
+    rt.update(|s, tx| rubric_app::draft::status_pressed(s, 0, tx));
+    assert_eq!(opened.get(), 1, "Settings opens from No drafting tool status");
+
+    // Settings Drafting section notes the five supported tools when none is installed.
+    let snap = rubric_app::state::settings_snapshot(&rt.state);
+    let mut srt = Runtime::with_text(
+        rubric_app::settings::SettingsState::for_config(None, false),
+        rubric_app::settings::view,
+        (rubric_app::settings::WINDOW_WIDTH, rubric_app::settings::WINDOW_HEIGHT),
+        Env::new(false, 1.0),
+        rubric_app::fonts::text_system(),
+    );
+    srt.update(move |s, tx| { s.apply_snapshot(snap, tx); });
+    srt.frame(1.0 / 60.0);
+    assert!(srt.find("settings-drafting-none").is_some(), "Settings lists the five drafting tools when none installed");
+}
+
+#[test]
+fn hugo_not_fetched_shows_in_page_pane_with_retry_and_clears_when_serving() {
+    let mut rt = runtime("Hello.\n", 0);
+    let (client, sent) = rubric_app::lsp::Client::recording();
+    rubric_app::state::connected(&mut rt.state, client);
+    while sent.try_recv().is_ok() {}
+    rt.frame(1.0 / 60.0);
+
+    rt.update(|s, tx| {
+        rubric_app::state::incoming(s, Incoming::Notification {
+            method: "rubric/serving".into(),
+            params: json!({ "problem": "Hugo 0.169.0 not downloaded: offline" }),
+        });
+        rubric_app::state::follow_up(s, tx);
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("page-problem").is_some(), "Hugo problem drawn in page pane");
+    assert!(rt.find("hugo-retry").is_some(), "Retry button drawn in page pane");
+    let parked = rt.state.bounds.get().expect("page bounds updated");
+    assert!(parked.0 > 1000, "web view parked while Hugo problem shows: {parked:?}");
+
+    click(&mut rt, "hugo-retry");
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.hugo_retrying);
+    let msg = sent.try_recv().expect("rubric/retryHugo sent");
+    assert_eq!(msg["method"], "rubric/retryHugo");
+
+    rt.update(|s, tx| {
+        rubric_app::state::incoming(s, Incoming::Notification {
+            method: "rubric/serving".into(),
+            params: json!({ "url": "http://127.0.0.1:1415/" }),
+        });
+        rubric_app::state::follow_up(s, tx);
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("page-problem").is_none(), "Hugo problem clears once serving");
+    assert!(!rt.state.hugo_retrying);
+    let restored = rt.state.bounds.get().expect("page bounds restored");
+    assert!(restored.0 < 1000, "web view restored once Hugo serves: {restored:?}");
+}
+
+#[test]
+fn every_core_problem_code_is_underlined_at_its_range_in_ink() {
+    let lines = [
+        "hide: [comments",
+        "::: tide-clock",
+        "::: quot",
+        "::: quote size=",
+        "::: quote color=red",
+        "::: quote size=large size=normal",
+        "::: quote size=huge",
+        "::: callout kind=note",
+        ":::",
+        "::: quote",
+        "::: header",
+        "::: sash",
+        "::: quote variant=missing",
+        "::: theme",
+        "::: theme papermod",
+    ];
+    let text = format!("{}\n", lines.join("\n"));
+    let specs: [(&str, usize, usize, usize); 15] = [
+        ("bad-front-matter", 0, 0, 15),
+        ("unknown-part", 1, 4, 14),
+        ("unfinished-part", 2, 4, 8),
+        ("unfinished-setting", 3, 4, 15),
+        ("unknown-setting", 4, 10, 15),
+        ("duplicate-setting", 5, 21, 25),
+        ("value-not-allowed", 6, 15, 19),
+        ("unclosed-block", 7, 0, 21),
+        ("stray-closer", 8, 0, 3),
+        ("no-children", 9, 0, 9),
+        ("wrong-place", 10, 4, 10),
+        ("other-skin", 11, 4, 8),
+        ("gone-variant", 12, 18, 25),
+        ("theme-unpicked", 13, 0, 9),
+        ("second-theme", 14, 0, 18),
+    ];
+
+    let mut rt = runtime(&text, 0);
+    let uri = rt.state.uri.clone();
+    let diags: Vec<serde_json::Value> = specs
+        .iter()
+        .map(|(code, line, sc, ec)| {
+            json!({
+                "range": { "start": { "line": line, "character": sc }, "end": { "line": line, "character": ec } },
+                "severity": 2,
+                "code": code,
+                "source": "rubric",
+                "message": format!("problem {code}"),
+            })
+        })
+        .collect();
+    rt.update(move |s, _| {
+        rubric_app::state::incoming(
+            s,
+            Incoming::Notification {
+                method: "textDocument/publishDiagnostics".into(),
+                params: json!({ "uri": uri, "version": s.version, "diagnostics": diags }),
+            },
+        );
+    });
+    rt.frame(1.0 / 60.0);
+
+    let ink = rt.state.look.palette.ink.alpha(0.55);
+    assert_eq!(rt.state.problems.len(), 15, "all fifteen core codes stored");
+    for (code, line, sc, ec) in specs {
+        let a = rubric_app::position::byte_at(&rt.state.edit.text, line as u32, sc as u32);
+        let b = rubric_app::position::byte_at(&rt.state.edit.text, line as u32, ec as u32);
+        let found = rt.state.spans.iter().any(|sp| sp.start as usize == a && sp.end as usize == b && sp.underline == Some(ink));
+        assert!(found, "{code} missing ink underline at {a}..{b}");
+    }
+
+    // Plain Markdown mode still draws every problem underline.
+    rt.update(|s, _| {
+        s.markdown_mode = rubric_app::markdown::MarkdownMode::Plain;
+        s.spans = rubric_app::state::spans(s);
+    });
+    rt.frame(1.0 / 60.0);
+    let underlined = rt.state.spans.iter().filter(|sp| sp.underline == Some(ink)).count();
+    assert_eq!(underlined, 15, "all fifteen underlines stay in Plain mode");
+}
+
+#[test]
+fn problem_status_applies_fix_on_tab_and_click_and_advances_across_two_problems() {
+    let text = "---\ntitle: Post\n---\n\n::: quote color=red size=huge\nWords.\n:::\n";
+    let mut rt = runtime(text, 4);
+    let (client, sent) = rubric_app::lsp::Client::recording();
+    rubric_app::state::connected(&mut rt.state, client);
+    while sent.try_recv().is_ok() {}
+    let shift = rt.state.post.line_offset(&rt.state.edit.text);
+    assert!(shift > 0, "front matter shifts body lines");
+
+    let uri = rt.state.uri.clone();
+    let v1 = rt.state.version;
+    rt.update(move |s, _| {
+        rubric_app::state::incoming(
+            s,
+            Incoming::Notification {
+                method: "textDocument/publishDiagnostics".into(),
+                params: json!({
+                    "uri": uri,
+                    "version": v1,
+                    "diagnostics": [
+                        {
+                            "range": { "start": { "line": shift, "character": 10 }, "end": { "line": shift, "character": 15 } },
+                            "severity": 2,
+                            "code": "unknown-setting",
+                            "source": "rubric",
+                            "message": "quote has no setting \"color\"",
+                            "data": { "fix": { "title": "Remove color", "range": { "start": { "line": shift, "character": 9 }, "end": { "line": shift, "character": 19 } }, "newText": "" } }
+                        },
+                        {
+                            "range": { "start": { "line": shift, "character": 25 }, "end": { "line": shift, "character": 29 } },
+                            "severity": 2,
+                            "code": "value-not-allowed",
+                            "source": "rubric",
+                            "message": "size takes normal, large",
+                            "data": { "fix": { "title": "Use normal", "range": { "start": { "line": shift, "character": 25 }, "end": { "line": shift, "character": 29 } }, "newText": "normal" } }
+                        }
+                    ]
+                }),
+            },
+        );
+    });
+    rt.frame(1.0 / 60.0);
+
+    let said = rubric_app::draft::line(&rt.state).expect("first problem shown in status line");
+    assert_eq!(said.label, "quote has no setting \"color\"");
+    assert_eq!(said.actions.len(), 1);
+    assert_eq!(said.actions[0].0, "Remove color");
+    assert!(rt.find("status-action").is_some());
+
+    // Accept key (Tab) applies the first fix.
+    press(&mut rt, Key::Tab);
+    assert_eq!(rt.state.edit.text, "::: quote size=huge\nWords.\n:::\n");
+    assert!(rubric_app::draft::line(&rt.state).is_none(), "status quiet until server replies");
+    let did_change = std::iter::from_fn(|| sent.try_recv().ok()).any(|m| m["method"] == "textDocument/didChange");
+    assert!(did_change, "fix sends didChange");
+
+    // Server sends updated diagnostics with only the second problem remaining.
+    let uri = rt.state.uri.clone();
+    let v2 = rt.state.version;
+    rt.update(move |s, _| {
+        rubric_app::state::incoming(
+            s,
+            Incoming::Notification {
+                method: "textDocument/publishDiagnostics".into(),
+                params: json!({
+                    "uri": uri,
+                    "version": v2,
+                    "diagnostics": [{
+                        "range": { "start": { "line": shift, "character": 15 }, "end": { "line": shift, "character": 19 } },
+                        "severity": 2,
+                        "code": "value-not-allowed",
+                        "source": "rubric",
+                        "message": "size takes normal, large",
+                        "data": { "fix": { "title": "Use normal", "range": { "start": { "line": shift, "character": 15 }, "end": { "line": shift, "character": 19 } }, "newText": "normal" } }
+                    }]
+                }),
+            },
+        );
+    });
+    rt.frame(1.0 / 60.0);
+
+    let said2 = rubric_app::draft::line(&rt.state).expect("second problem shown after first is fixed");
+    assert_eq!(said2.label, "size takes normal, large");
+    assert_eq!(said2.actions[0].0, "Use normal");
+
+    // Clicking the status action applies the second fix.
+    click(&mut rt, "status-action");
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.edit.text, "::: quote size=normal\nWords.\n:::\n");
+
+    // Server sends empty diagnostics: underlines and status are gone.
+    let uri = rt.state.uri.clone();
+    let v3 = rt.state.version;
+    rt.update(move |s, _| {
+        rubric_app::state::incoming(
+            s,
+            Incoming::Notification {
+                method: "textDocument/publishDiagnostics".into(),
+                params: json!({ "uri": uri, "version": v3, "diagnostics": [] }),
+            },
+        );
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.problems.is_empty());
+    assert!(rubric_app::draft::line(&rt.state).is_none());
+    assert!(!rt.state.spans.iter().any(|sp| sp.underline.is_some()));
+}
+
+#[test]
+fn typing_on_a_problem_line_clears_underline_until_fresh_answer_and_edits_above_shift_it() {
+    let text = "Intro.\n::: quote size=huge\nWords.\n:::\n";
+    let mut rt = runtime(text, 0);
+    let uri = rt.state.uri.clone();
+    let v1 = rt.state.version;
+    rt.update(move |s, _| {
+        rubric_app::state::incoming(
+            s,
+            Incoming::Notification {
+                method: "textDocument/publishDiagnostics".into(),
+                params: json!({
+                    "uri": uri,
+                    "version": v1,
+                    "diagnostics": [{
+                        "range": { "start": { "line": 1, "character": 15 }, "end": { "line": 1, "character": 19 } },
+                        "severity": 2,
+                        "code": "value-not-allowed",
+                        "source": "rubric",
+                        "message": "size takes normal, large"
+                    }]
+                }),
+            },
+        );
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.spans.iter().filter(|sp| sp.underline.is_some()).count(), 1);
+
+    // Typing on line 0 shifts line 1's underline forward without clearing it.
+    rt.ime(rune::Ime::Commit("New ".into()));
+    rt.frame(1.0 / 60.0);
+    let ul = rt.state.spans.iter().find(|sp| sp.underline.is_some()).expect("underline kept and shifted");
+    assert_eq!(&rt.state.edit.text[ul.start as usize..ul.end as usize], "huge");
+
+    // Moving to line 1 and typing suppresses its underline and status until a fresh answer arrives.
+    let line1_end = rt.state.edit.line_range(1).end;
+    rt.update(move |s, _| {
+        s.edit.set_caret(line1_end);
+        rubric_app::state::moved(s);
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rubric_app::draft::line(&rt.state).is_some(), "status shows before typing");
+
+    rt.ime(rune::Ime::Commit("r".into()));
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.spans.iter().any(|sp| sp.underline.is_some()), "no underline on line being typed");
+    assert!(rubric_app::draft::line(&rt.state).is_none(), "no status on line being typed");
+
+    // A stale notification for an earlier version must not bring the underline back.
+    let uri = rt.state.uri.clone();
+    let stale_v = rt.state.version - 1;
+    rt.update(move |s, _| {
+        rubric_app::state::incoming(
+            s,
+            Incoming::Notification {
+                method: "textDocument/publishDiagnostics".into(),
+                params: json!({
+                    "uri": uri,
+                    "version": stale_v,
+                    "diagnostics": [{
+                        "range": { "start": { "line": 1, "character": 15 }, "end": { "line": 1, "character": 19 } },
+                        "severity": 2,
+                        "code": "value-not-allowed",
+                        "source": "rubric",
+                        "message": "size takes normal, large"
+                    }]
+                }),
+            },
+        );
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.spans.iter().any(|sp| sp.underline.is_some()), "stale answer dropped");
+}
+
+#[test]
+#[ignore]
+fn real_stub_server_underlines_and_fixes_problems_end_to_end() {
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
+    let site = std::env::temp_dir().join(format!("rubric-s25-e2e-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&site);
+    std::fs::create_dir_all(site.join("pages/posts")).unwrap();
+    for f in ["rubric.md", "hugo.toml"] {
+        std::fs::copy(repo.join("sites/app-slice").join(f), site.join(f)).unwrap();
+    }
+    let body = "---\ntitle: Problems\n---\n\n::: quote color=red size=huge\nWords.\n:::\n\n::: callout kind=note\nUnclosed.\n";
+    let post = site.join("pages/posts/problems.md");
+    std::fs::write(&post, body).unwrap();
+
+    let (tx, rx) = std::sync::mpsc::channel::<Incoming>();
+    let client = rubric_app::lsp::Client::start(&repo, &site, true, move |m| {
+        let _ = tx.send(m);
+    })
+    .expect("stub server starts");
+
+    let mut s = State::open(post.clone(), body.to_string());
+    s.edit.set_caret(4);
+    s.width = 1280.0;
+    let mut rt = Runtime::with_text(s, rubric_app::view, (1280.0, 820.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rubric_app::state::connected(&mut rt.state, client);
+    rt.frame(1.0 / 60.0);
+
+    let drain_until = |rt: &mut Runtime<State>, pred: &dyn Fn(&State) -> bool| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !pred(&rt.state) && std::time::Instant::now() < deadline {
+            if let Ok(msg) = rx.recv_timeout(std::time::Duration::from_millis(50)) {
+                rt.update(move |s, tx| {
+                    rubric_app::state::incoming(s, msg);
+                    rubric_app::state::follow_up(s, tx);
+                });
+                rt.frame(1.0 / 60.0);
+            }
+        }
+        assert!(pred(&rt.state), "timed out waiting for server diagnostics: {:?}", rt.state.problems);
+    };
+
+    // Wait for initial 3 problems (unknown-setting, value-not-allowed, unclosed-block).
+    drain_until(&mut rt, &|s| s.problems.len() == 3);
+    assert_eq!(rt.state.spans.iter().filter(|sp| sp.underline.is_some()).count(), 3);
+    assert_eq!(rubric_app::draft::line(&rt.state).unwrap().actions[0].0, "Remove color");
+
+    // Tab 1: removes `color=red`.
+    press(&mut rt, Key::Tab);
+    drain_until(&mut rt, &|s| s.problems.len() == 2 && !s.problems[0].suppressed);
+    assert_eq!(rt.state.edit.text.lines().next().unwrap(), "::: quote size=huge");
+    assert_eq!(rubric_app::draft::line(&rt.state).unwrap().actions[0].0, "Use normal");
+
+    // Tab 2: replaces `huge` with `normal`.
+    press(&mut rt, Key::Tab);
+    drain_until(&mut rt, &|s| s.problems.len() == 1 && s.problems[0].code == "unclosed-block");
+    assert_eq!(rt.state.edit.text.lines().next().unwrap(), "::: quote size=normal");
+
+    // Move caret to `::: callout kind=note` and press Tab 3: adds closing `:::`.
+    let callout_at = rt.state.edit.text.find("::: callout").unwrap() + 4;
+    rt.update(move |s, _| {
+        s.edit.set_caret(callout_at);
+        rubric_app::state::moved(s);
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rubric_app::draft::line(&rt.state).unwrap().actions[0].0, "Add :::");
+    press(&mut rt, Key::Tab);
+    drain_until(&mut rt, &|s| s.problems.is_empty());
+    assert!(rt.state.edit.text.contains("Unclosed.\n:::"));
+    assert!(!rt.state.spans.iter().any(|sp| sp.underline.is_some()));
+
+    if let Some(c) = rt.state.client.take() {
+        c.stop();
+    }
+    let _ = std::process::Command::new("bun").arg(repo.join("src/cli.ts")).arg("stop").arg(&site).current_dir(&repo).output();
+    let _ = std::fs::remove_dir_all(&site);
 }
