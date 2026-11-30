@@ -769,6 +769,22 @@ As section X. David tried the drawer, the right-click, the scroll bar and a hidd
 | Z2 | Open the drawer, open a post's `···` menu, click in the page | The drawer closes. The caret and the page do not move. |
 | Z3 | Kill the page's web process (`pkill -f WebKitWebProcess` with only the app open) | The page comes back at the same step and width, with a line in the status. |
 
+## AA. The site's theme picker, sittings 18 to 21 (branch `theme`)
+
+Release app, the stub. David tried walking, choosing, `Colors`, the narrow rows, a new site and page only on 2026-11-30; these are what is left.
+
+| # | Do | Expect |
+|---|---|---|
+| AA1 | Walk to a theme without choosing, then Esc | The page is back in the site's theme. `rubric.md` is unchanged. |
+| AA2 | Put notes, a code fence holding `::: theme x`, and front matter in `rubric.md`; choose a theme | Only the real theme line changes. Every other byte is as it was. |
+| AA3 | Choose a palette, then the theme's own palette (top row) | `palette=` appears on the line, then goes. |
+| AA4 | With a palette swapped, choose another theme | The line names the new theme alone. |
+| AA5 | Type words that match no name and pause (`warm and bookish`) | The whole list reorders and the field's icon changes. |
+| AA6 | On a post with real writing, press the `file-text` icon, walk, press it again | The sample shows with `Sample` above it and restyles; then the post is back. |
+| AA7 | With the picker open, click a link in the page, then press Esc | The link is not followed. Esc closes the picker. |
+| AA8 | Open the same site in Neovim, open the picker in the app on the sample, move Neovim's cursor | The sample stays. |
+| AA9 | Close the app on a site, then `rubric build` it | No `rubric-sample` in `public/`. |
+
 ## Notes
 App starts well
 A2 - so there is a bit of a delay in the typing, and if we can get it instant or as close to that woudl be a priority.

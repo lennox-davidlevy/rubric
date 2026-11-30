@@ -16,7 +16,8 @@ import { catalogFiles, changeable, DRAFT_INDEX, DRAFT_LOGS, draftKey, DRAFTS, ke
 import { openSite, pageKind, pagePath, type Site } from "../site.ts";
 import { LOG, newDraft, runDraft, saveState, type Harness } from "./draft.ts";
 import { brief as shortDrafter, type Drafter, type HarnessName, type Mode, type DrafterNote } from "./harness.ts";
-import { themeList, type ThemeList, type ThemeRanker } from "./themes.ts";
+import { themeList, type SiteThemeList, type ThemeList, type ThemeRanker } from "./themes.ts";
+import { removeSample, SAMPLE_URL, writeSample } from "./sample.ts";
 import { fileExists, isSiteAddress, pictures } from "./files.ts";
 import { listSitePages, type SitePages } from "./pages.ts";
 
@@ -356,10 +357,15 @@ export class Workspace {
     return open;
   }
 
-  // The server is stopping: its pages are no longer open anywhere, and its
-  // drafts stop.
+  // The server is stopping: its pages are no longer open anywhere, its
+  // drafts stop, and the sample post goes with it.
   dispose(): void {
     for (const r of this.#running.values()) r.stop.abort();
+    if (this.#sampleWrite) {
+      const open = [...this.#docs.keys()];
+      removeSample(this.site, open);
+      void this.#sampleWrite.finally(() => removeSample(this.site, open));
+    }
     try {
       unlinkSync(join(this.#claims, this.#claim));
     } catch {}
@@ -1995,7 +2001,19 @@ export class Workspace {
   // list (undefined).
   async previewTheme(choice: ThemeChoice | undefined | null): Promise<void> {
     this.#themePreview = choice ?? undefined;
+    // The list closed. An editor with no hold on rubric.md (the app) may have
+    // just written its choice there, faster than the watcher passes it on:
+    // read the file now, or the old theme is drawn for a moment between the
+    // one looked at and the one chosen.
+    if (!choice && this.#frame && !this.#docs.has(this.#rubric)) {
+      const text = await readFile(this.#rubric, "utf8").catch(() => undefined);
+      if (text !== undefined && !(await this.#openElsewhere()).has(this.#rubric)) this.#frame = { text };
+    }
     if (this.#frame) await this.#writeFrame(this.#frame.text, this.#frame.chosen);
+  }
+
+  get #rubric(): string {
+    return join(this.site.root, "rubric.md");
   }
 
   // Everything the editor's list shows, and the order to show it in: the
@@ -2003,18 +2021,46 @@ export class Workspace {
   async themes(file: string, line?: number, rank?: ThemeRanker): Promise<ThemeList | undefined> {
     const doc = this.#docs.get(file);
     const d = doc && line !== undefined ? this.#directiveAt(doc, line) : undefined;
-    const words = d?.kind === "theme" ? d.theme?.words : undefined;
-    const list = themeList(this.site);
-    if (words && rank) {
-      try {
-        const order = await rank(words, list.themes);
-        list.themes.sort((a, b) => (order[b.name] ?? 0) - (order[a.name] ?? 0));
-        list.ranked = words;
-      } catch (err) {
-        list.error = (err as Error).message;
-      }
-    }
+    const list = await this.#ordered(themeList(this.site), d?.kind === "theme" ? d.theme?.words : undefined, rank);
     if (d?.kind === "theme") list.current = d.theme!.choice;
+    return list;
+  }
+
+  // The same list for an editor with no rubric.md open (the app): the
+  // site's theme as drawn, the order by `words`, whether the site has a
+  // post, and the sample post's address, drawn into content/ for the page.
+  async siteThemes(words?: string, rank?: ThemeRanker): Promise<SiteThemeList> {
+    const text = this.#docs.get(this.#rubric)?.text ?? (await readFile(this.#rubric, "utf8").catch(() => ""));
+    const line = scan(text, this.site.catalog).directives.find((d) => d.kind === "theme")?.theme?.choice;
+    const own = typeof this.site.params.theme === "string" ? this.site.params.theme : "paper";
+    const list = await this.#ordered(themeList(this.site), words?.trim() || undefined, rank);
+    const post = await this.#hasPost();
+    // Drawn on every request, so one a crashed server left is made current.
+    await this.#sampleWrite;
+    await (this.#sampleWrite = writeSample(this.site, this.#docs.keys()));
+    return { ...list, current: { ...line, name: line?.name ?? own }, post, sample: SAMPLE_URL };
+  }
+
+  // Whether the site has a post: a page under pages/posts/, on disk or open.
+  async #hasPost(): Promise<boolean> {
+    const posts = join(this.site.pages, "posts");
+    for (const file of this.#docs.keys()) if (!relative(posts, file).startsWith("..") && file.endsWith(".md") && !file.endsWith("_index.md")) return true;
+    const files = await readdir(posts, { recursive: true }).catch(() => [] as string[]);
+    return files.some((f) => f.endsWith(".md") && !f.endsWith("_index.md"));
+  }
+
+  // The sample's last write, finished before it is taken away.
+  #sampleWrite: Promise<void> | undefined;
+
+  async #ordered(list: ThemeList, words: string | undefined, rank?: ThemeRanker): Promise<ThemeList> {
+    if (!words || !rank) return list;
+    try {
+      const order = await rank(words, list.themes);
+      list.themes.sort((a, b) => (order[b.name] ?? 0) - (order[a.name] ?? 0));
+      list.ranked = words;
+    } catch (err) {
+      list.error = (err as Error).message;
+    }
     return list;
   }
 

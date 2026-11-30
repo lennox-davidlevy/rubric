@@ -158,6 +158,8 @@ pub enum Shortcut {
     Drawer,
     Save,
     Themes,
+    /// The site's theme picker (`site_theme.rs`), not the app's own themes.
+    SiteTheme,
     Settings,
     ReloadPage,
     PostDetails,
@@ -182,6 +184,7 @@ pub const SHORTCUTS: &[(Shortcut, char, bool, bool)] = &[
     (Shortcut::Drawer, 'o', false, false),
     (Shortcut::Save, 's', false, false),
     (Shortcut::Themes, 't', false, false),
+    (Shortcut::SiteTheme, 't', true, false),
     (Shortcut::Settings, ',', false, false),
     (Shortcut::ReloadPage, 'r', true, false),
     (Shortcut::PostDetails, 'i', true, false),
@@ -247,8 +250,18 @@ pub fn panes(s: &State) -> Panes {
 /// Switches panes; `Both` always puts the divider at half and half, whatever the split was.
 /// Starts a smooth view-switch slide so writing and page move together without resizing the
 /// web view per frame. The View popover stays open, its chosen pane redrawn; any other menu
-/// closes.
+/// closes. The theme picker stays open: in the writing pane's place with both panes, the page's
+/// column in page only; writing only does nothing while it is open, the page being what is chosen.
 pub fn set_panes(s: &mut State, mode: Panes, tx: &mut Tx) {
+    let picker = s.site_theme.open;
+    if picker {
+        if mode == Panes::Write {
+            refresh_view_panel(s);
+            return;
+        }
+        // The view chosen now is the one kept when the picker closes.
+        s.site_theme.split_before = None;
+    }
     let old_split = s.split;
     let prev_cover = s.left_cover;
     let keep_view = view_open(s);
@@ -266,9 +279,10 @@ pub fn set_panes(s: &mut State, mode: Panes, tx: &mut Tx) {
         // With View open the keys stay in it; closing it gives them to the writing.
         Panes::Both | Panes::Write => {
             if !s.drawer.open && !keep_view {
-                tx.focus("editor", false);
+                tx.focus(writing_keys(s), false);
             }
         }
+        Panes::Page if picker && !keep_view => tx.focus(crate::site_theme::FIELD, false),
         Panes::Page => {}
     }
     refresh_view_panel(s);
@@ -278,6 +292,12 @@ pub fn set_panes(s: &mut State, mode: Panes, tx: &mut Tx) {
     } else if (s.left_cover - prev_cover).abs() > 0.5 {
         crate::state::begin_cover_slide(s, tx.scale(), false, prev_cover);
     }
+}
+
+/// What has the keys in the writing pane's place: the theme picker's field while it is open, else
+/// the writing.
+pub fn writing_keys(s: &State) -> &'static str {
+    if s.site_theme.open { crate::site_theme::FIELD } else { "editor" }
 }
 
 /// Whether the View popover is open.
@@ -407,10 +427,12 @@ pub fn view_rect(s: &State) -> [f32; 4] {
 }
 
 /// Keeps `s.left_cover` in sync with what is open at the left (at least 300 points while the
-/// drawer or the View popover is open).
+/// drawer or the View popover is open; the theme picker's column in page-only view).
 pub fn sync_cover(s: &mut State) {
     s.left_cover = if s.drawer.open {
         crate::drawer::WIDTH
+    } else if crate::site_theme::in_column(s) {
+        crate::site_theme::COLUMN
     } else if view_open(s) {
         let r = view_rect(s);
         LEFT_COVER.max(r[0] + r[2])
@@ -431,8 +453,8 @@ pub fn toggle_view(s: &mut State, tx: &mut Tx) {
     }
     if view_open(s) {
         crate::look::close_panels(s);
-        if s.split > 0.0 {
-            tx.focus("editor", false);
+        if s.split > 0.0 || s.site_theme.open {
+            tx.focus(writing_keys(s), false);
         }
     } else {
         crate::look::close_panels(s);
@@ -466,8 +488,8 @@ pub fn act(s: &mut State, taken: Taken, tx: &mut Tx) {
                 crate::look::close_panels(s);
                 crate::state::begin_cover_slide(s, tx.scale(), false, prev_cover);
                 open_in_browser(s, tx);
-                if s.split > 0.0 {
-                    tx.focus("editor", false);
+                if s.split > 0.0 || s.site_theme.open {
+                    tx.focus(writing_keys(s), false);
                 }
             }
             _ => {}
@@ -492,8 +514,8 @@ pub fn act(s: &mut State, taken: Taken, tx: &mut Tx) {
             let prev_cover = s.left_cover;
             crate::look::close_panels(s);
             crate::state::begin_cover_slide(s, tx.scale(), false, prev_cover);
-            if s.split > 0.0 {
-                tx.focus("editor", false);
+            if s.split > 0.0 || s.site_theme.open {
+                tx.focus(writing_keys(s), false);
             }
         }
         _ => {}
@@ -605,6 +627,10 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             crate::look::open_themes(s, tx);
             true
         }
+        Some(Shortcut::SiteTheme) if !s.sites.open => {
+            crate::site_theme::toggle(s, tx);
+            true
+        }
         Some(Shortcut::Settings) => {
             crate::state::open_settings(s);
             true
@@ -631,6 +657,7 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Some(
             Shortcut::Themes
+            | Shortcut::SiteTheme
             | Shortcut::ReloadPage
             | Shortcut::PostDetails
             | Shortcut::WritingZoomOut
@@ -745,9 +772,11 @@ pub fn bar(s: &State) -> El {
         .child(view_btn);
 
     // Centered title and saved state: nothing when saved, a dot when edited, words when not saved.
+    // While the theme picker is open the title is the screen's, and says nothing of saving.
+    let title = if s.site_theme.open { "Theme".to_string() } else { s.title.clone() };
     let mut words = row().key("title-group").gap(8.0).items_end()
-        .child(text(s.title.clone()).key("title").font(fonts::ui(400.0)).color(p.ink).max_w(lay.title_max).truncate().shrink());
-    if !s.waiting_for_page {
+        .child(text(title).key("title").font(fonts::ui(400.0)).color(p.ink).max_w(lay.title_max).truncate().shrink());
+    if !s.waiting_for_page && !s.site_theme.open {
         match crate::state::save_state(s) {
             crate::state::SaveState::Saved => {}
             crate::state::SaveState::Edited => {
@@ -898,7 +927,7 @@ mod tests {
             cmd('1'), cmd('2'), cmd('3'), cmd('-'), cmd('='), cmd('+'), cmd('0'),
             cmd_alt('-'), cmd_alt('='), cmd_alt('+'), cmd_alt('0'), cmd_shift('m'),
             cmd_shift('b'), cmd('w'),
-            cmd('o'), cmd('s'), cmd('t'), cmd(','), cmd_shift('r'), cmd_shift('i'), cmd('n'), cmd_shift('o'),
+            cmd('o'), cmd('s'), cmd('t'), cmd_shift('t'), cmd(','), cmd_shift('r'), cmd_shift('i'), cmd('n'), cmd_shift('o'),
         ] {
             assert!(window_chord(&ev), "expected window_chord for {ev:?}");
         }

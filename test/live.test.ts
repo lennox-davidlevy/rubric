@@ -97,6 +97,8 @@ interface HarnessOptions {
   marks?: { line: number; y: number }[];
   // Markers as elements, for clicks (`FakeEl`); in place of `marks`.
   markers?: FakeEl[];
+  // The page is the app's sample post.
+  sample?: boolean;
 }
 
 // An element for clicks: where it is in the document, what it is inside, and
@@ -142,6 +144,7 @@ function mount(opts: HarnessOptions) {
   let drawn = 0;
   const ipcMessages: string[] = [];
   const urls: string[] = [];
+  const assigned: string[] = [];
   const doc = makeDoc(["initial"]);
   let sse: { onmessage?: (e: { data: string }) => void } | undefined;
 
@@ -165,6 +168,7 @@ function mount(opts: HarnessOptions) {
     querySelector: (sel: string) => {
       if (sel === 'meta[name="rubric-source"]') return { content: "posts/long.md" };
       if (sel === 'meta[name="rubric-relay"]') return opts.relay ? { content: opts.relay } : null;
+      if (sel === 'meta[name="rubric-sample"]') return opts.sample ? { content: "true" } : null;
       return null;
     },
     querySelectorAll: (sel: string) => sel === "link[data-rubric-line]"
@@ -189,7 +193,7 @@ function mount(opts: HarnessOptions) {
     href: "http://127.0.0.1:1415/posts/long/",
     pathname: "/posts/long/",
     reload: () => { reloads++; },
-    assign: () => {},
+    assign: (url: string) => { assigned.push(url); },
   };
 
   const scrolls: number[] = [];
@@ -232,6 +236,7 @@ function mount(opts: HarnessOptions) {
     drawn: () => drawn,
     ipcMessages,
     urls,
+    assigned,
     scrolls,
     scrollBy: (y: number) => { windowObj.scrollY = y; },
     // A press and its click at (x, y) on `target`.
@@ -428,4 +433,27 @@ test("the cursor a click sends back does not move the page when its block is in 
   h.sse()!.onmessage!({ data: JSON.stringify({ source: "posts/long.md", line: 4 }) });
   expect(h.scrolls.length).toBe(1);
   void main;
+});
+
+test("the sample post never follows a cursor to another page but is still redrawn; any other page does follow", async () => {
+  let pages = ["initial"];
+  const fetchImpl = async () => ({ ok: true, status: 200, text: async () => JSON.stringify(pages) });
+  const away = JSON.stringify({ source: "_index.md", line: 3, url: "/" });
+
+  const sample = mount({ relay: "http://127.0.0.1:1416", sample: true, fetchImpl });
+  await Bun.sleep(10);
+  sample.sse()!.onmessage!({ data: JSON.stringify({ built: 1 }) });
+  // The relay's replay of the last cursor on connecting, then a later one.
+  sample.sse()!.onmessage!({ data: away });
+  sample.sse()!.onmessage!({ data: away });
+  pages = ["restyled"];
+  sample.sse()!.onmessage!({ data: JSON.stringify({ built: 2 }) });
+  await Bun.sleep(30);
+  expect(sample.assigned).toEqual([]);
+  expect(sample.bodyText()).toEqual(["<p>restyled</p>"]);
+
+  const post = mount({ relay: "http://127.0.0.1:1416", fetchImpl });
+  await Bun.sleep(10);
+  post.sse()!.onmessage!({ data: away });
+  expect(post.assigned).toEqual(["/"]);
 });

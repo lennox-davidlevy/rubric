@@ -6,7 +6,7 @@ Writers put `::: words` directives in Markdown; Jev (TypeSafe's model) picks a p
 
 - **What it is.** Writers put `::: words` in Markdown, Jev picks a part from the catalog, Hugo draws it. `docs/plan.md` has the product and the order of work.
 - **On `main`.** Steps 0 to 8: the language server and the Neovim plugin (`docs/lsp.md`), the universal catalog (`catalogs/universal/`, 59 parts) with its themes, new parts drafted by Claude Code or OpenCode (`::: new:`), variants (`Change…`), and the `rubric` command (one process per site, the pinned Hugo). The app's slices 1 to 4 and its whole shell (`app/`, Rust on Rune, the page in a wry web view; `docs/app-shell.md`).
-- **Now.** Step 9, the app, on branch `theme`: the theme picker (`docs/app-theme.md`, sittings 18 to 20). `docs/roadmap.md` has the order from here to launch, and `docs/app-shell.md`, "How the work is done", how each sitting is worked. `docs/app-slice-findings.md` has what each sitting found and measured.
+- **Now.** Step 9, the app, on branch `theme`. `docs/roadmap.md` has the order from here to launch and what is done; `docs/app-shell.md`, "How the work is done", how each sitting is worked; `docs/app-theme.md` the theme picker (built); `docs/app-slice-findings.md` what each sitting found and measured.
 - **Testing.** `testing/TESTING.md` holds David's rows and, at the bottom, his notes. David runs the app on his own display; a session opens no window there.
 - **Costs money, ask first:** real drafts, `scripts/probe.ts`, `scripts/bench.ts`, anything `--live`.
 - The principles, in order: fast, efficient, beautiful, simple (`docs/plan.md`, Principles).

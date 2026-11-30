@@ -880,6 +880,7 @@ pub fn run_new_site(repo: &Path, folder: &Path, name: &str) -> Result<PathBuf, S
 /// Opens the Sites screen, closing the drawer and panels and parking the native web view.
 pub fn open(s: &mut State, tx: &mut Tx) {
     tx.color_motion(Spring::NONE);
+    crate::site_theme::leave(s, tx);
     crate::look::close_panels(s);
     crate::drawer::close_no_focus(s, tx);
     s.site_settings.open = false;
@@ -1213,7 +1214,10 @@ pub fn submit_new_site(s: &mut State, tx: &mut Tx) {
     match run_new_site(&repo, &target, &name_str) {
         Ok(created) => {
             s.sites.sheet = None;
-            switch_to_site(s, created, tx);
+            // A site just made: its look is chosen first.
+            if switch_to_site(s, created, tx) {
+                s.site_theme.open_when_ready = true;
+            }
         }
         Err(msg) => {
             if let Some(Sheet::NewSite { error, .. }) = &mut s.sites.sheet {
@@ -1233,7 +1237,10 @@ pub fn make_site_here(s: &mut State, tx: &mut Tx) {
     match run_new_site(&repo, &folder, "") {
         Ok(created) => {
             s.sites.sheet = None;
-            switch_to_site(s, created, tx);
+            // A site just made: its look is chosen first.
+            if switch_to_site(s, created, tx) {
+                s.site_theme.open_when_ready = true;
+            }
         }
         Err(msg) => {
             if let Some(Sheet::NotASite { error, .. }) = &mut s.sites.sheet {

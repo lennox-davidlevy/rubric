@@ -10,6 +10,7 @@ import { Cache, frame, FRAME_PAGE, framePage, preprocess } from "./core/index.ts
 import { hugoSiteArgs, readConfig } from "./hugo-config.ts";
 import { ensureHugo } from "./hugo.ts";
 import { writeHugoTree } from "./parts.ts";
+import { SAMPLE_DIR } from "./server/sample.ts";
 import { pageKind, type Site } from "./site.ts";
 
 // Where what a build finds goes: a page's mistakes, words not resolved yet.
@@ -47,6 +48,9 @@ export async function writeContent(site: Site, cache: Cache, say: Say = console.
   const keep = new Set([...files, FRAME_PAGE]);
   const existing = await readdir(site.content, { recursive: true }).catch(() => [] as string[]);
   for (const f of existing) if (f.endsWith(".md") && !keep.has(f)) await rm(join(site.content, f));
+  // The sample post a running server drew, picture and all, is never published;
+  // a page of the writer's at its address is.
+  if (![...keep].some((f) => f.startsWith(`${SAMPLE_DIR}/`))) await rm(join(site.content, SAMPLE_DIR), { recursive: true, force: true });
   return files.length;
 }
 

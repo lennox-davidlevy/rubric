@@ -336,8 +336,11 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
     });
 
     // The editor's theme list: every theme and piece, in order for the words
-    // on the theme line at `line`.
-    connection.onRequest("rubric/themes", async (params: { uri: string; line?: number }) => {
+    // on the theme line at `line`. With `site`, for an editor with no
+    // rubric.md open (the app): the site's theme, in order for `words`.
+    connection.onRequest("rubric/themes", async (params: { uri: string; line?: number } | { site: true; words?: string }) => {
+      if ("site" in params && params.site) return workspace ? await workspace.siteThemes(params.words, ranker) : null;
+      if (!("uri" in params)) return null;
       const f = file(params.uri);
       if (!f || !workspace) return null;
       return (await workspace.themes(f, params.line, ranker)) ?? null;

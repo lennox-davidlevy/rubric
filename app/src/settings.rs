@@ -310,6 +310,126 @@ pub fn write_hugo_lines(site: &Path, name: Option<&str>, address: Option<&str>) 
     Ok(())
 }
 
+/// Writes the choice made in the picker into `<site>/rubric.md`: the theme line names `name`,
+/// followed by each swapped piece in `pieces` (`palette`, `pairing` or `scale`, as
+/// `palette=moss`), and nothing else (`with_theme_line`). Whole, by rename, and not at all when
+/// nothing changes. A site with no `rubric.md` gets one holding the line. A name or piece that
+/// is not one word of letters, digits, `-`, `_` or `.` is refused and nothing is written.
+pub fn write_theme_line(site: &Path, name: &str, pieces: &[(String, String)]) -> io::Result<()> {
+    let word = |w: &str| !w.is_empty() && w.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    if !word(name) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a theme's name"));
+    }
+    let mut words = name.to_string();
+    for (key, value) in pieces {
+        if !matches!(key.as_str(), "palette" | "pairing" | "scale") || !word(value) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a theme's piece"));
+        }
+        words.push_str(&format!(" {key}={value}"));
+    }
+    let path = site.join("rubric.md");
+    let old = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
+    let new = with_theme_line(&old, &words);
+    if new != old {
+        crate::markdown::save(&path, &new)?;
+    }
+    Ok(())
+}
+
+/// `text`, a site's `rubric.md`, with its theme line reading `::: theme <name>` (`name` may carry
+/// its pieces, `lantern palette=moss`): the line the
+/// server takes as the theme line (the first, outside front matter and code fences, by the rules
+/// of `scan` in `src/core/scan.ts`) is replaced whole, its colons kept and any swapped piece or
+/// words dropped. With none, the line and a blank line go on top, under any front matter. Every
+/// other byte, line endings included, is kept.
+pub fn with_theme_line(text: &str, name: &str) -> String {
+    // Each line's byte range, without its `\n` or `\r\n`, as the server's `lines` splits.
+    let mut lines = Vec::new();
+    let mut at = 0;
+    for line in text.split('\n') {
+        let body = line.strip_suffix('\r').unwrap_or(line);
+        lines.push((at, &text[at..at + body.len()]));
+        at += line.len() + 1;
+    }
+    let body_from = front_matter_end(&lines);
+    let mut fence: Option<(u8, usize)> = None;
+    for &(start, line) in &lines[body_from..] {
+        let mark = code_fence(line);
+        if let Some((ch, n)) = fence {
+            if mark.is_some_and(|(c, m, rest)| c == ch && m >= n && rest.trim().is_empty()) {
+                fence = None;
+            }
+            continue;
+        }
+        if let Some((ch, n, rest)) = mark
+            && !(ch == b'`' && rest.contains('`'))
+        {
+            fence = Some((ch, n));
+            continue;
+        }
+        if let Some(colons) = theme_colons(line) {
+            let end = start + line.len();
+            return format!("{}{} theme {name}{}", &text[..start], &line[..colons], &text[end..]);
+        }
+    }
+    let first = text.split('\n').next().unwrap_or("");
+    let nl = if text.contains('\n') && first.ends_with('\r') { "\r\n" } else { "\n" };
+    // On top of the writing: under the front matter, if any.
+    let (head, rest) = match lines.get(body_from) {
+        Some(&(start, _)) if body_from > 0 => text.split_at(start),
+        _ if body_from > 0 => (text, ""),
+        _ => ("", text),
+    };
+    let blank = rest.split('\n').next().unwrap_or("").trim_end_matches('\r').is_empty();
+    let sep = if head.is_empty() || head.ends_with('\n') { "" } else { nl };
+    if blank {
+        format!("{head}{sep}::: theme {name}{nl}{rest}")
+    } else {
+        format!("{head}{sep}::: theme {name}{nl}{nl}{rest}")
+    }
+}
+
+/// The number of lines of front matter at the top (its closing delimiter included), as the
+/// server's `frontMatterEnd`: 0 with none, or with one that never closes.
+fn front_matter_end(lines: &[(usize, &str)]) -> usize {
+    let delim = lines.first().map_or("", |l| l.1.trim_end());
+    if delim != "---" && delim != "+++" {
+        return 0;
+    }
+    lines.iter().skip(1).position(|l| l.1.trim_end() == delim).map_or(0, |i| i + 2)
+}
+
+/// A theme line's colons (`::: theme paper` gives 3), as the server reads one: colons at the
+/// line's start, then `theme` alone or followed by white space. None for any other line.
+fn theme_colons(line: &str) -> Option<usize> {
+    let colons = line.bytes().take_while(|&b| b == b':').count();
+    if colons < 3 {
+        return None;
+    }
+    let word = line[colons..].trim_start().strip_prefix("theme")?;
+    (word.is_empty() || word.starts_with(char::is_whitespace)).then_some(colons)
+}
+
+/// A code fence as the server reads one (`CODE_FENCE`): up to three spaces, then three or more
+/// backticks or tildes. Its character, its length and the rest of the line.
+fn code_fence(line: &str) -> Option<(u8, usize, &str)> {
+    let indent = line.bytes().take_while(|&b| b == b' ').count();
+    if indent > 3 {
+        return None;
+    }
+    let t = &line[indent..];
+    let ch = *t.as_bytes().first()?;
+    if ch != b'`' && ch != b'~' {
+        return None;
+    }
+    let n = t.bytes().take_while(|&b| b == ch).count();
+    (n >= 3).then(|| (ch, n, &t[n..]))
+}
+
 /// State for the site's form (name and address), hung under the site's name in the drawer.
 #[derive(Clone, Debug)]
 pub struct SiteSettings {
@@ -1692,6 +1812,87 @@ mod tests {
         assert_eq!(format_base_url("lowtide.blog"), "https://lowtide.blog/");
     }
     use super::*;
+
+    #[test]
+    fn a_rubric_md_with_no_theme_line_gets_one_on_top_and_keeps_every_byte() {
+        let text = "::: sidebar side=left\n[Here](https://example.com)\n:::\n";
+        assert_eq!(with_theme_line(text, "lantern"), format!("::: theme lantern\n\n{text}"));
+        // A first line already blank needs no second.
+        assert_eq!(with_theme_line("\n::: banner\n:::\n", "ledger"), "::: theme ledger\n\n::: banner\n:::\n");
+        assert_eq!(with_theme_line("", "paper"), "::: theme paper\n");
+        // Windows line endings stay Windows line endings.
+        assert_eq!(with_theme_line("::: banner\r\n:::\r\n", "paper"), "::: theme paper\r\n\r\n::: banner\r\n:::\r\n");
+    }
+
+    #[test]
+    fn the_theme_line_is_replaced_and_the_lines_around_it_are_kept() {
+        let text = "# Notes, kept\n\n::: theme paper\n\n::: header\n- [Posts](/posts/)\n:::\n";
+        assert_eq!(with_theme_line(text, "lantern"), "# Notes, kept\n\n::: theme lantern\n\n::: header\n- [Posts](/posts/)\n:::\n");
+        // Its colons stay; a line with no name yet gets one.
+        assert_eq!(with_theme_line("a\n:::: theme\nb", "ledger"), "a\n:::: theme ledger\nb");
+        // An indented line is no theme line to the server, so it is not the one written.
+        assert_eq!(with_theme_line("  ::: theme lantern\n::: theme paper\n", "ledger"), "  ::: theme lantern\n::: theme ledger\n");
+        assert_eq!(with_theme_line(":::theme paper\r\nb\r\n", "ledger"), "::: theme ledger\r\nb\r\n");
+    }
+
+    #[test]
+    fn front_matter_is_never_the_theme_line_and_a_new_line_goes_under_it() {
+        assert_eq!(with_theme_line("---\nx: 1\n---\n::: banner\n:::\n", "ledger"), "---\nx: 1\n---\n::: theme ledger\n\n::: banner\n:::\n");
+        assert_eq!(with_theme_line("---\nx: ::: theme no\n---\n\n::: theme paper\n", "ledger"), "---\nx: ::: theme no\n---\n\n::: theme ledger\n");
+        assert_eq!(with_theme_line("+++\nx = 1\n+++", "ledger"), "+++\nx = 1\n+++\n::: theme ledger\n");
+    }
+
+    #[test]
+    fn a_swapped_palette_and_words_go_with_the_old_theme() {
+        assert_eq!(with_theme_line("::: theme terminal palette=gruvbox-dark\n\n::: banner\n:::\n", "paper"), "::: theme paper\n\n::: banner\n:::\n");
+        assert_eq!(with_theme_line("::: theme warm and bookish\n", "folio"), "::: theme folio\n");
+    }
+
+    #[test]
+    fn only_the_first_theme_line_outside_a_code_fence_changes() {
+        let text = "```\n::: theme fenced\n```\n~~~~\n::: theme also\n~~~\n~~~~\n::: theme paper\n::: theme second\n";
+        assert_eq!(
+            with_theme_line(text, "lantern"),
+            "```\n::: theme fenced\n```\n~~~~\n::: theme also\n~~~\n~~~~\n::: theme lantern\n::: theme second\n",
+        );
+        // Fences as the server reads them: four spaces, a tab, or a backtick in a backtick
+        // fence's info string make none, and an indented closer of four spaces closes nothing.
+        assert_eq!(with_theme_line("    ```\n::: theme paper\n", "ledger"), "    ```\n::: theme ledger\n");
+        assert_eq!(with_theme_line("\t```\n::: theme paper\n", "ledger"), "\t```\n::: theme ledger\n");
+        assert_eq!(with_theme_line("```a`b\n::: theme paper\n", "ledger"), "```a`b\n::: theme ledger\n");
+        assert_eq!(with_theme_line("```\n    ```\n::: theme lantern\n```\n::: theme paper\n", "ledger"), "```\n    ```\n::: theme lantern\n```\n::: theme ledger\n");
+        // `themes` and a part named otherwise are not the theme line.
+        assert_eq!(with_theme_line("::: themes\n::: thematic\n", "paper"), "::: theme paper\n\n::: themes\n::: thematic\n");
+    }
+
+    #[test]
+    fn the_theme_line_is_written_whole_and_a_missing_rubric_md_is_made() {
+        let d = temp("theme-line");
+        std::fs::write(d.join("rubric.md"), "::: theme paper palette=dracula\n\n::: banner\n:::\n").unwrap();
+        write_theme_line(&d, "lantern", &[]).unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("rubric.md")).unwrap(), "::: theme lantern\n\n::: banner\n:::\n");
+        // No temporary file is left beside it.
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
+        std::fs::remove_file(d.join("rubric.md")).unwrap();
+        write_theme_line(&d, "ledger", &[]).unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("rubric.md")).unwrap(), "::: theme ledger\n");
+        // A name that would break the line is refused and nothing is written.
+        assert!(write_theme_line(&d, "two words", &[]).is_err());
+        assert!(write_theme_line(&d, "a\nb", &[]).is_err());
+        let piece = |k: &str, v: &str| vec![(k.to_string(), v.to_string())];
+        assert!(write_theme_line(&d, "ledger", &piece("palette", "a b")).is_err());
+        assert!(write_theme_line(&d, "ledger", &piece("palette", "")).is_err());
+        assert!(write_theme_line(&d, "ledger", &piece("look", "x")).is_err());
+        assert!(write_theme_line(&d, "ledger", &piece("palette", "x=y")).is_err());
+        assert_eq!(std::fs::read_to_string(d.join("rubric.md")).unwrap(), "::: theme ledger\n");
+        // A palette is written after the name; the theme's own palette is no piece at all.
+        std::fs::write(d.join("rubric.md"), "# kept\n\n::: theme ledger pairing=mono\n\n::: banner\n:::\n").unwrap();
+        write_theme_line(&d, "ledger", &[("palette".into(), "moss".into()), ("pairing".into(), "mono".into())]).unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("rubric.md")).unwrap(), "# kept\n\n::: theme ledger palette=moss pairing=mono\n\n::: banner\n:::\n");
+        write_theme_line(&d, "ledger", &piece("pairing", "mono")).unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("rubric.md")).unwrap(), "# kept\n\n::: theme ledger pairing=mono\n\n::: banner\n:::\n");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     fn temp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("rubric-settings-{name}-{}", std::process::id()));

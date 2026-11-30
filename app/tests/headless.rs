@@ -3939,13 +3939,11 @@ fn the_plus_beside_posts_makes_a_new_post() {
 fn the_gears_open_settings_from_the_drawer_and_the_toolbar() {
     let (mut rt, _sent, dir) = drawer_with_rows("s10-gear");
     let opened = settings_opened(&mut rt);
-    // The drawer's foot holds one control, the gear.
+    // The drawer's foot holds the site's theme at the left and the gear at the right.
     let foot = rect_of(&rt, "drawer-foot");
-    let in_foot: Vec<Option<String>> = rt.elements().into_iter()
-        .filter(|e| !e.exiting && e.role == "button" && e.rect[1] >= foot[1] && e.rect[1] + e.rect[3] <= foot[1] + foot[3] + 0.5)
-        .map(|e| e.label)
-        .collect();
-    assert_eq!(in_foot, vec![Some("Settings".to_string())]);
+    let theme = rect_of(&rt, "drawer-theme");
+    let gear = rect_of(&rt, "drawer-gear");
+    assert!(theme[0] + theme[2] <= gear[0], "the palette sits left of the gear");
     let (gx, gy) = named_in(&rt, "Settings", foot).unwrap();
     rt.pointer_move(gx, gy);
     rt.frame(1.0 / 60.0);
@@ -3986,7 +3984,10 @@ fn up_from_the_first_row_reaches_the_sites_name_and_tab_reaches_the_gear() {
     press(&mut rt, Key::Escape);
     assert!(!rt.state.site_settings.open && rt.state.drawer.open);
 
-    // Tab goes to the gear, where Return opens Settings; Tab again goes back to the rows.
+    // Tab goes to the palette, then the gear, where Return opens Settings; Tab again goes back
+    // to the rows.
+    press(&mut rt, Key::Tab);
+    assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Palette);
     press(&mut rt, Key::Tab);
     assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Gear);
     press(&mut rt, Key::Enter);
@@ -7102,7 +7103,12 @@ fn the_drawers_keyed_controls_are_shaded_and_never_ringed() {
     assert_eq!(fill(&rt, "drawer-site"), p.hover);
     assert_ne!(fill(&rt, "drawer-row-0"), p.hover, "the row left is no longer shaded");
     no_accent(&rt);
-    // The gear.
+    // The palette, then the gear.
+    press(&mut rt, Key::Tab);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Palette);
+    assert_eq!(fill(&rt, "drawer-theme"), p.hover);
+    no_accent(&rt);
     press(&mut rt, Key::Tab);
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Gear);
@@ -8144,4 +8150,620 @@ fn a_right_click_on_the_menus_own_line_or_off_the_writing_only_closes_it() {
     rt.frame(1.0 / 60.0);
     assert!(rt.state.panels.is_empty());
     assert!(sent.try_recv().is_err(), "nothing asked");
+}
+
+// ——— The site's theme picker (sitting 19) ———
+
+fn themes_reply(current: Value) -> Value {
+    let t = |name: &str, about: &str, palette: &str| json!({ "name": name, "description": about, "palette": palette, "scheme": "light", "colors": { "paper": "#ffffff", "ink": "#111111", "accent": "#aa2222" } });
+    let c = |name: &str| json!({ "name": name, "description": "", "scheme": "light", "colors": { "paper": "#ffffff", "tint": "#eeeeee", "ink": "#111111", "muted": "#777777", "accent": "#aa2222" } });
+    json!({
+        "themes": [
+            t("paper", "Serif on warm paper, wide margins.", "paper"),
+            t("lantern", "Warm type on a dark page.", "lantern"),
+            t("ledger", "Plain sans headings over a book serif.", "ledger"),
+            t("schematic", "Monospaced headings on blueprint grey.", "blueprint"),
+        ],
+        "palette": [c("blueprint"), c("dracula"), c("lantern"), c("ledger"), c("moss"), c("paper")], "pairing": [], "scale": [],
+        "current": current,
+        "post": true,
+    })
+}
+
+/// A site's post open, its picker opened with Ctrl+Shift+T and its list answered; what was sent
+/// since is drained.
+fn picker_open(name: &str, rubric_md: &str, current: Value) -> (Runtime<State>, std::sync::mpsc::Receiver<Value>, PathBuf) {
+    let (mut rt, sent, dir, ..) = site_runtime(name);
+    std::fs::write(dir.join("rubric.md"), rubric_md).unwrap();
+    cmd_key(&mut rt, 't', true);
+    settle(&mut rt);
+    assert!(rt.state.site_theme.open);
+    let req = sent.try_recv().expect("the picker asks for the list");
+    assert_eq!(req["method"], "rubric/themes");
+    assert_eq!(req["params"], json!({ "site": true }));
+    tell(&mut rt, Incoming::Response { id: req["id"].as_i64().unwrap(), result: Ok(themes_reply(current)) });
+    settle(&mut rt);
+    while sent.try_recv().is_ok() {}
+    (rt, sent, dir)
+}
+
+fn previews(sent: &std::sync::mpsc::Receiver<Value>) -> Vec<Value> {
+    sent.try_iter().filter(|m| m["method"] == "rubric/previewTheme").map(|m| m["params"].clone()).collect()
+}
+
+fn looked_at(rt: &Runtime<State>) -> Option<String> {
+    rubric_app::site_theme::looked_at(&rt.state.site_theme).map(|t| t.name.clone())
+}
+
+fn picker_field_focused(rt: &Runtime<State>) -> bool {
+    rt.elements().into_iter().any(|e| e.key.as_deref() == Some(rubric_app::site_theme::FIELD) && e.focused)
+}
+
+#[test]
+fn the_palette_in_the_drawers_foot_opens_the_picker_in_the_writing_panes_place() {
+    let (mut rt, _sent, dir) = drawer_with_rows("s19-palette");
+    click(&mut rt, "drawer-theme");
+    settle(&mut rt);
+    assert!(rt.state.site_theme.open);
+    assert!(!rt.state.drawer.open, "the drawer goes");
+    assert!(picker_field_focused(&rt), "typing goes to the field");
+    let picker = rect_of(&rt, "site-theme");
+    let pane = rect_of(&rt, "writing-pane");
+    assert_eq!((picker[0], picker[2]), (pane[0], pane[2]), "in the writing pane's place");
+    assert_eq!(text_of(&rt, "title").as_deref(), Some("Theme"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn walking_the_list_restyles_the_page_and_the_sites_own_row_puts_it_back() {
+    let (mut rt, sent, dir) = picker_open("s19-walk", "::: theme paper palette=dracula\n", json!({ "name": "paper", "palette": "dracula" }));
+    assert_eq!(looked_at(&rt).as_deref(), Some("paper"), "opens on the site's theme");
+    assert!(previews(&sent).is_empty(), "the page already has it");
+    press(&mut rt, Key::Down);
+    press(&mut rt, Key::Down);
+    assert_eq!(looked_at(&rt).as_deref(), Some("ledger"));
+    assert_eq!(previews(&sent), vec![json!({ "theme": { "name": "lantern" } }), json!({ "theme": { "name": "ledger" } })]);
+    press(&mut rt, Key::End);
+    assert_eq!(looked_at(&rt).as_deref(), Some("schematic"));
+    press(&mut rt, Key::Down);
+    assert_eq!(looked_at(&rt).as_deref(), Some("schematic"), "the end holds");
+    // Back on the site's own row: the site as it is, its swapped palette with it.
+    press(&mut rt, Key::Home);
+    assert_eq!(previews(&sent), vec![json!({ "theme": { "name": "schematic" } }), json!({})]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn esc_puts_the_page_back_writes_nothing_and_the_writing_is_as_it_was() {
+    let rubric_md = "# kept\n\n::: theme paper\n";
+    let (mut rt, sent, dir) = picker_open("s19-esc", "", json!({ "name": "paper" }));
+    std::fs::write(dir.join("rubric.md"), rubric_md).unwrap();
+    let (text, caret) = (rt.state.edit.text.clone(), rt.state.edit.range());
+    press(&mut rt, Key::Down);
+    rt.ime(Ime::Commit("x".into()));
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, Key::Escape);
+    settle(&mut rt);
+    assert!(!rt.state.site_theme.open);
+    assert_eq!(previews(&sent).last(), Some(&json!({})), "the page goes back to the site's theme");
+    assert_eq!(std::fs::read_to_string(dir.join("rubric.md")).unwrap(), rubric_md);
+    assert_eq!((rt.state.edit.text.clone(), rt.state.edit.range()), (text, caret), "typing went to the field, not the writing");
+    assert!(editor_focused(&rt), "the writing has the keys again");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn choosing_writes_the_theme_line_moves_the_check_and_stays_open() {
+    let (mut rt, sent, dir) = picker_open("s19-choose", "", json!({ "name": "paper", "palette": "dracula" }));
+    std::fs::write(dir.join("rubric.md"), "::: theme paper palette=dracula\n\n::: banner\n:::\n").unwrap();
+    press(&mut rt, Key::Down);
+    press(&mut rt, Key::Enter);
+    settle(&mut rt);
+    assert!(rt.state.site_theme.open, "choosing does not close");
+    assert_eq!(std::fs::read_to_string(dir.join("rubric.md")).unwrap(), "::: theme lantern\n\n::: banner\n:::\n");
+    assert_eq!(rt.state.site_theme.current.as_deref(), Some("lantern"), "the check moves");
+    // The page already shows what was looked at and chosen: no second restyle.
+    assert_eq!(previews(&sent), vec![json!({ "theme": { "name": "lantern" } })]);
+    // A press on a row not looked at chooses it; the server draws it from the line just written.
+    click(&mut rt, &rubric_app::site_theme::row_key("schematic"));
+    settle(&mut rt);
+    assert!(rt.state.site_theme.open);
+    assert_eq!(std::fs::read_to_string(dir.join("rubric.md")).unwrap(), "::: theme schematic\n\n::: banner\n:::\n");
+    assert_eq!(previews(&sent), vec![json!({})]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn closing_keeps_the_last_choice_and_puts_back_a_row_only_looked_at() {
+    let (mut rt, sent, dir) = picker_open("s20-close", "", json!({ "name": "paper" }));
+    std::fs::write(dir.join("rubric.md"), "::: theme paper\n").unwrap();
+    press(&mut rt, Key::Down);
+    press(&mut rt, Key::Enter);
+    press(&mut rt, Key::Down);
+    assert_eq!(looked_at(&rt).as_deref(), Some("ledger"));
+    while sent.try_recv().is_ok() {}
+    click(&mut rt, "site-theme-close");
+    settle(&mut rt);
+    assert!(!rt.state.site_theme.open);
+    assert_eq!(previews(&sent), vec![json!({})], "the page goes back to the line, which is the choice");
+    assert_eq!(std::fs::read_to_string(dir.join("rubric.md")).unwrap(), "::: theme lantern\n");
+    assert!(editor_focused(&rt), "the writing has the keys again");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_press_in_the_page_leaves_the_picker_open_with_the_keys() {
+    let (mut rt, sent, dir) = picker_open("s20-page-press", "", json!({ "name": "paper" }));
+    press(&mut rt, Key::Down);
+    assert_eq!(looked_at(&rt).as_deref(), Some("lantern"));
+    while sent.try_recv().is_ok() {}
+    let (text, caret) = (rt.state.edit.text.clone(), rt.state.edit.range());
+    // The page's press as `main.rs` hands it on: swallowed while covered, else the page's own.
+    rt.update(|s, tx| {
+        if rubric_app::state::covered(s) {
+            rubric_app::state::page_pressed_covered(s, tx);
+        } else {
+            rubric_app::state::page_pressed_tx(s, tx);
+        }
+    });
+    settle(&mut rt);
+    assert!(rt.state.site_theme.open, "the picker stays open");
+    assert!(!rt.state.page_has_keys, "the page does not take the keys");
+    assert_eq!(looked_at(&rt).as_deref(), Some("lantern"), "the same row looked at");
+    assert_eq!(rt.state.site_theme.current.as_deref(), Some("paper"), "nothing chosen");
+    assert!(sent.try_recv().is_err(), "nothing sent");
+    assert_eq!((rt.state.edit.text.clone(), rt.state.edit.range()), (text, caret));
+    assert!(picker_field_focused(&rt));
+    press(&mut rt, Key::Down);
+    assert_eq!(looked_at(&rt).as_deref(), Some("ledger"), "the keys still walk the list");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_answer_asked_before_a_choice_does_not_put_the_old_theme_back() {
+    let (mut rt, sent, dir) = picker_open("s20-late", "", json!({ "name": "paper" }));
+    std::fs::write(dir.join("rubric.md"), "::: theme paper\n").unwrap();
+    rt.ime(Ime::Commit("warm and bookish".into()));
+    for _ in 0..4 {
+        rt.frame(0.15);
+    }
+    let req = sent.try_iter().find(|m| m["method"] == "rubric/themes").expect("the order is asked");
+    // While it is out, the field filters to a theme, which is chosen.
+    rt.update(|s, tx| {
+        s.site_theme.field = rune::TextEdit::new("lan");
+        rubric_app::site_theme::typed(s, tx);
+    });
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.state.site_theme.current.as_deref(), Some("lantern"));
+    let mut late = themes_reply(json!({ "name": "paper" }));
+    late["ranked"] = json!("warm and bookish");
+    tell(&mut rt, Incoming::Response { id: req["id"].as_i64().unwrap(), result: Ok(late) });
+    assert_eq!(rt.state.site_theme.current.as_deref(), Some("lantern"), "the check stays on the choice");
+    // A palette chosen now keeps the theme chosen.
+    press(&mut rt, Key::Tab);
+    click(&mut rt, &rubric_app::site_theme::palette_key("moss"));
+    settle(&mut rt);
+    assert_eq!(std::fs::read_to_string(dir.join("rubric.md")).unwrap(), "::: theme lantern palette=moss\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_palette_line_naming_the_themes_own_is_cleared_by_choosing_it() {
+    let (mut rt, _sent, dir) = picker_open("s20-own", "", json!({ "name": "paper", "palette": "paper" }));
+    std::fs::write(dir.join("rubric.md"), "::: theme paper palette=paper\n").unwrap();
+    press(&mut rt, Key::Tab);
+    click(&mut rt, &rubric_app::site_theme::palette_key("paper"));
+    settle(&mut rt);
+    assert_eq!(std::fs::read_to_string(dir.join("rubric.md")).unwrap(), "::: theme paper\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_theme_line_that_cannot_be_written_is_said_and_the_site_is_left_as_it_was() {
+    use std::os::unix::fs::PermissionsExt;
+    let (mut rt, _sent, dir) = picker_open("s19-fail", "", json!({ "name": "paper" }));
+    std::fs::write(dir.join("rubric.md"), "::: theme paper\n").unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    press(&mut rt, Key::Down);
+    press(&mut rt, Key::Enter);
+    settle(&mut rt);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(rt.state.site_theme.open);
+    assert_eq!(std::fs::read_to_string(dir.join("rubric.md")).unwrap(), "::: theme paper\n");
+    assert_eq!(rt.state.site_theme.current.as_deref(), Some("paper"), "the check stays");
+    assert!(rt.state.flash.as_ref().is_some_and(|(said, _)| said.tone == rubric_app::draft::Tone::Warn), "the status line says so");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn palettes_shown(rt: &Runtime<State>) -> Vec<String> {
+    rt.state.site_theme.rows.iter().map(|&i| rt.state.site_theme.palettes[i].name.clone()).collect()
+}
+
+fn palette_looked_at(rt: &Runtime<State>) -> Option<String> {
+    rubric_app::site_theme::palette_looked_at(&rt.state.site_theme).map(|c| c.name.clone())
+}
+
+#[test]
+fn colors_lists_the_themes_own_palette_first_and_walking_restyles_with_it_swapped() {
+    let (mut rt, sent, dir) = picker_open("s20-colors", "", json!({ "name": "schematic" }));
+    click(&mut rt, "site-theme-seg-colors");
+    settle(&mut rt);
+    assert_eq!(palettes_shown(&rt), vec!["blueprint", "dracula", "lantern", "ledger", "moss", "paper"], "the theme's own first, then the catalog's order");
+    assert_eq!(palette_looked_at(&rt).as_deref(), Some("blueprint"), "the site's palette is looked at");
+    assert!(rt.find("site-theme-own-rule").is_some());
+    assert!(previews(&sent).is_empty());
+    press(&mut rt, Key::Down);
+    press(&mut rt, Key::Up);
+    assert_eq!(previews(&sent), vec![json!({ "theme": { "name": "schematic", "palette": "dracula" } }), json!({})]);
+    // The field filters palettes by name, with no order by fit.
+    rt.ime(Ime::Commit("mo".into()));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(palettes_shown(&rt), vec!["moss"]);
+    // Tab goes back to the themes, the field empty again.
+    press(&mut rt, Key::Tab);
+    assert_eq!(rt.state.site_theme.mode, rubric_app::site_theme::Mode::Theme);
+    assert!(rt.state.site_theme.field.text.is_empty());
+    assert_eq!(looked_at(&rt).as_deref(), Some("schematic"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn choosing_a_palette_writes_it_and_the_themes_own_removes_it() {
+    let (mut rt, _sent, dir) = picker_open("s20-palette", "", json!({ "name": "paper", "pairing": "mono" }));
+    std::fs::write(dir.join("rubric.md"), "# kept\n\n::: theme paper pairing=mono\n").unwrap();
+    press(&mut rt, Key::Tab);
+    click(&mut rt, &rubric_app::site_theme::palette_key("moss"));
+    settle(&mut rt);
+    assert!(rt.state.site_theme.open);
+    assert_eq!(std::fs::read_to_string(dir.join("rubric.md")).unwrap(), "# kept\n\n::: theme paper palette=moss pairing=mono\n", "the other swap is kept");
+    assert_eq!(rubric_app::site_theme::current_palette(&rt.state.site_theme), Some("moss"), "the check moves");
+    click(&mut rt, &rubric_app::site_theme::palette_key("paper"));
+    settle(&mut rt);
+    assert_eq!(std::fs::read_to_string(dir.join("rubric.md")).unwrap(), "# kept\n\n::: theme paper pairing=mono\n");
+    // A theme chosen after drops every swap, and Colors starts from its own palette.
+    press(&mut rt, Key::Tab);
+    click(&mut rt, &rubric_app::site_theme::row_key("ledger"));
+    settle(&mut rt);
+    assert_eq!(std::fs::read_to_string(dir.join("rubric.md")).unwrap(), "# kept\n\n::: theme ledger\n");
+    press(&mut rt, Key::Tab);
+    assert_eq!(palettes_shown(&rt)[0], "ledger");
+    assert_eq!(rubric_app::site_theme::current_palette(&rt.state.site_theme), Some("ledger"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The picker opened on a site whose list answer gives the sample, the page's address known.
+fn picker_with_sample(rt: &mut Runtime<State>, sent: &std::sync::mpsc::Receiver<Value>) {
+    rt.state.page_url = Some("http://127.0.0.1:1415/".into());
+    cmd_key(rt, 't', true);
+    settle(rt);
+    let req = sent.try_iter().find(|m| m["method"] == "rubric/themes").expect("asked");
+    let mut reply = themes_reply(json!({ "name": "paper" }));
+    reply["sample"] = json!("/posts/rubric-sample/");
+    tell(rt, Incoming::Response { id: req["id"].as_i64().unwrap(), result: Ok(reply) });
+    settle(rt);
+    while sent.try_recv().is_ok() {}
+}
+
+#[test]
+fn a_thin_post_opens_on_the_sample_marked_sample_and_a_press_in_it_moves_nothing() {
+    let (mut rt, sent, dir, ..) = site_runtime("s21-thin");
+    let caret = rt.state.edit.range();
+    // The site has a post (`post: true`); its body is two words.
+    picker_with_sample(&mut rt, &sent);
+    assert!(rubric_app::site_theme::showing_sample(&rt.state));
+    assert_eq!(text_of(&rt, "page-band-text").as_deref(), Some("Sample"));
+    assert_eq!(fill_of(&rt, "site-theme-sample"), rt.state.look.palette.hover, "the control is shaded");
+    let uri = rt.state.uri.clone();
+    tell(&mut rt, Incoming::Notification { method: "rubric/clicked".into(), params: json!({ "uri": uri, "line": 6 }) });
+    settle(&mut rt);
+    assert_eq!(rt.state.edit.range(), caret, "the caret stays");
+    assert!(picker_field_focused(&rt), "the picker keeps the keys");
+    // Looking restyles the sample.
+    press(&mut rt, Key::Down);
+    assert_eq!(previews(&sent), vec![json!({ "theme": { "name": "lantern" } })]);
+    press(&mut rt, Key::Escape);
+    settle(&mut rt);
+    assert!(!rubric_app::site_theme::showing_sample(&rt.state));
+    // The open post is a draft: its own word is back.
+    assert_eq!(text_of(&rt, "page-band-text").as_deref(), Some("Draft"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_longer_post_opens_on_its_own_page_and_the_control_flips_to_the_sample_until_closed() {
+    let (mut rt, sent, dir, ..) = site_runtime("s21-long");
+    let long = "word ".repeat(rubric_app::site_theme::THIN);
+    rt.update(|s, _| s.edit = rune::TextEdit::new(&long));
+    picker_with_sample(&mut rt, &sent);
+    assert!(!rubric_app::site_theme::showing_sample(&rt.state), "the writer's own page");
+    assert_eq!(text_of(&rt, "page-band-text").as_deref(), Some("Draft"));
+    assert_ne!(fill_of(&rt, "site-theme-sample"), rt.state.look.palette.hover);
+    // A press flips the page and the strip in its frame, and the keys stay in the field.
+    click(&mut rt, "site-theme-sample");
+    assert!(rubric_app::site_theme::showing_sample(&rt.state));
+    assert_eq!(text_of(&rt, "page-band-text").as_deref(), Some("Sample"));
+    assert_eq!(fill_of(&rt, "site-theme-sample"), rt.state.look.palette.hover, "shaded at once");
+    assert!(picker_field_focused(&rt));
+    // It holds while the list is walked and a theme chosen; looking restyles the sample.
+    press(&mut rt, Key::Down);
+    press(&mut rt, Key::Enter);
+    settle(&mut rt);
+    assert!(rubric_app::site_theme::showing_sample(&rt.state));
+    assert_eq!(previews(&sent), vec![json!({ "theme": { "name": "lantern" } })]);
+    click(&mut rt, "site-theme-sample");
+    assert!(!rubric_app::site_theme::showing_sample(&rt.state));
+    assert_eq!(text_of(&rt, "page-band-text").as_deref(), Some("Draft"));
+    // Flipped to the sample and closed: the writer's page is back, and the next opening starts
+    // from the words again.
+    click(&mut rt, "site-theme-sample");
+    press(&mut rt, Key::Escape);
+    settle(&mut rt);
+    assert!(!rubric_app::site_theme::showing_sample(&rt.state));
+    assert_eq!(text_of(&rt, "page-band-text").as_deref(), Some("Draft"));
+    picker_with_sample(&mut rt, &sent);
+    assert!(rt.state.site_theme.open);
+    assert!(!rubric_app::site_theme::showing_sample(&rt.state));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_answer_with_no_sample_draws_no_control_and_shows_the_post() {
+    // The post's body is two words, but the answer gives no sample.
+    let (mut rt, _sent, dir) = picker_open("s21-no-sample", "", json!({ "name": "paper" }));
+    rt.update(|s, _| s.page_url = Some("http://127.0.0.1:1415/".into()));
+    settle(&mut rt);
+    assert!(rt.find("site-theme-sample").is_none());
+    assert!(rt.find("site-theme-close").is_some());
+    assert!(!rubric_app::site_theme::showing_sample(&rt.state));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_site_just_made_opens_on_the_picker_once_its_server_is_there() {
+    let (mut rt, sent, dir, ..) = site_runtime("s20-made");
+    rt.update(|s, _| {
+        s.site_theme.open_when_ready = true;
+        s.waiting_for_page = true;
+    });
+    settle(&mut rt);
+    assert!(!rt.state.site_theme.open, "not before the page is there");
+    rt.update(|s, _| s.waiting_for_page = false);
+    settle(&mut rt);
+    assert!(rt.state.site_theme.open);
+    assert!(sent.try_iter().any(|m| m["method"] == "rubric/themes"), "the list is asked");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn narrow_rows_show_the_sentence_under_the_row_looked_at_only() {
+    let (mut rt, _sent, dir) = picker_open("s20-narrow", "", json!({ "name": "paper" }));
+    let wide = rect_of(&rt, &rubric_app::site_theme::row_key("paper"));
+    assert!(rt.find("site-theme-sentence").is_none(), "wide: the sentence is in every row");
+    rt.update(|s, _| s.split = 0.35);
+    settle(&mut rt);
+    assert!(rt.state.site_theme.width < rubric_app::site_theme::NARROW);
+    let looked = rect_of(&rt, &rubric_app::site_theme::row_key("paper"));
+    let other = rect_of(&rt, &rubric_app::site_theme::row_key("lantern"));
+    assert!(rt.find("site-theme-sentence").is_some());
+    assert!(looked[3] > other[3], "the row looked at is taller by its sentence");
+    assert_eq!(other[3], wide[3]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn from_page_only_the_picker_is_a_column_the_page_gives_up() {
+    let (mut rt, _sent, dir, ..) = site_runtime("s20-page-only");
+    cmd_key(&mut rt, '3', false);
+    settle(&mut rt);
+    assert_eq!(rt.state.split, 0.0);
+    let alone = rect_of(&rt, "page")[0];
+    cmd_key(&mut rt, 't', true);
+    settle(&mut rt);
+    assert_eq!(rt.state.split, 0.0, "the writing stays hidden");
+    let picker = rect_of(&rt, "site-theme");
+    let page = rect_of(&rt, "page");
+    assert_eq!((picker[0], picker[2]), (0.0, rubric_app::site_theme::COLUMN));
+    assert_eq!(page[0], rubric_app::site_theme::COLUMN, "the page starts after it");
+    assert!(picker_field_focused(&rt));
+    press(&mut rt, Key::Escape);
+    settle(&mut rt);
+    assert_eq!(rect_of(&rt, "page")[0], alone, "the page has the window again");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn page_only_and_both_panes_keep_the_picker_and_writing_only_does_nothing() {
+    let (mut rt, sent, dir) = picker_open("s21-views", "", json!({ "name": "paper" }));
+    press(&mut rt, Key::Down);
+    assert_eq!(previews(&sent).len(), 1);
+    cmd_key(&mut rt, '3', false);
+    settle_slide(&mut rt);
+    assert!(rt.state.site_theme.open, "page only keeps it");
+    assert_eq!(rt.state.split, 0.0);
+    assert!(rubric_app::site_theme::in_column(&rt.state));
+    let picker = rect_of(&rt, "site-theme");
+    assert_eq!((picker[0], picker[2]), (0.0, rubric_app::site_theme::COLUMN));
+    assert_eq!(rect_of(&rt, "page")[0], rubric_app::site_theme::COLUMN, "the page starts after the column");
+    assert!(picker_field_focused(&rt));
+    assert_eq!(looked_at(&rt).as_deref(), Some("lantern"), "the row looked at stays");
+    assert!(previews(&sent).is_empty(), "the look stays as it was");
+    cmd_key(&mut rt, '2', false);
+    settle_slide(&mut rt);
+    assert!(rt.state.site_theme.open, "writing only does nothing");
+    assert_eq!(rt.state.split, 0.0);
+    cmd_key(&mut rt, '1', false);
+    settle_slide(&mut rt);
+    assert!(rt.state.site_theme.open, "both panes keeps it");
+    assert_eq!(rt.state.split, 0.5);
+    let picker = rect_of(&rt, "site-theme");
+    let pane = rect_of(&rt, "writing-pane");
+    assert_eq!((picker[0], picker[2]), (pane[0], pane[2]), "in the writing pane's place");
+    assert!(picker_field_focused(&rt));
+    press(&mut rt, Key::Down);
+    assert_eq!(looked_at(&rt).as_deref(), Some("ledger"), "the keys still walk the list");
+    // The View popover alike.
+    click(&mut rt, "toolbar-view");
+    click(&mut rt, "row-view-write");
+    settle_slide(&mut rt);
+    assert!(rt.state.site_theme.open);
+    assert_eq!(rt.state.split, 0.5, "writing only does nothing");
+    click(&mut rt, "row-view-page");
+    settle_slide(&mut rt);
+    assert!(rt.state.site_theme.open);
+    assert_eq!(rt.state.split, 0.0);
+    assert!(rubric_app::site_theme::in_column(&rt.state));
+    click(&mut rt, "row-view-both");
+    settle_slide(&mut rt);
+    assert!(rt.state.site_theme.open);
+    assert_eq!(rt.state.split, 0.5);
+    // The popover closed by a press outside it: the field has the keys, not the writing under
+    // the picker.
+    click(&mut rt, "toolbar-view");
+    settle(&mut rt);
+    assert!(!rubric_app::toolbar::view_open(&rt.state));
+    assert!(rt.state.site_theme.open);
+    assert!(picker_field_focused(&rt), "the field has the keys back");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn closing_restores_the_view_from_before_or_the_one_chosen_while_open() {
+    // Opened from writing only and left as it was: writing only again.
+    let (mut rt, _sent, dir, ..) = site_runtime("s21-restore");
+    cmd_key(&mut rt, '2', false);
+    settle_slide(&mut rt);
+    cmd_key(&mut rt, 't', true);
+    settle_slide(&mut rt);
+    assert_eq!(rt.state.split, 0.5);
+    cmd_key(&mut rt, '2', false);
+    settle_slide(&mut rt);
+    press(&mut rt, Key::Escape);
+    settle_slide(&mut rt);
+    assert!(!rt.state.site_theme.open);
+    assert_eq!(rt.state.split, 1.0, "a writing only pressed while open does not count as a choice");
+    assert!(editor_focused(&rt));
+    // Opened from writing only, page only chosen while open: page only stays.
+    cmd_key(&mut rt, 't', true);
+    settle_slide(&mut rt);
+    cmd_key(&mut rt, '3', false);
+    settle_slide(&mut rt);
+    press(&mut rt, Key::Escape);
+    settle_slide(&mut rt);
+    assert!(!rt.state.site_theme.open);
+    assert_eq!(rt.state.split, 0.0);
+    assert!(!rubric_app::site_theme::in_column(&rt.state));
+    assert_eq!(rect_of(&rt, "page")[0], rubric_app::DIVIDER, "the page has the window again");
+    // Opened from page only, both panes chosen while open: both stay.
+    cmd_key(&mut rt, 't', true);
+    settle_slide(&mut rt);
+    cmd_key(&mut rt, '1', false);
+    settle_slide(&mut rt);
+    press(&mut rt, Key::Escape);
+    settle_slide(&mut rt);
+    assert!(!rt.state.site_theme.open);
+    assert_eq!(rt.state.split, 0.5);
+    assert!(editor_focused(&rt), "the writing has the keys again");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn typing_filters_at_once_and_letters_that_match_nothing_ask_nothing() {
+    let (mut rt, sent, dir) = picker_open("s19-filter", "", json!({ "name": "paper" }));
+    rt.ime(Ime::Commit("MONO".into()));
+    rt.frame(1.0 / 60.0);
+    let shown: Vec<String> = rt.state.site_theme.rows.iter().map(|&i| rt.state.site_theme.themes[i].name.clone()).collect();
+    assert_eq!(shown, vec!["schematic"]);
+    assert_eq!(looked_at(&rt).as_deref(), Some("schematic"), "the first match is looked at");
+    assert_eq!(previews(&sent), vec![json!({ "theme": { "name": "schematic" } })]);
+    rt.update(|s, tx| {
+        s.site_theme.field = rune::TextEdit::new("qx");
+        rubric_app::site_theme::typed(s, tx);
+    });
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.state.site_theme.rows.is_empty());
+    assert_eq!(rubric_app::site_theme::note(&rt.state.site_theme), Some(rubric_app::site_theme::Note::NoMatch));
+    assert!(sent.try_iter().all(|m| m["method"] != "rubric/themes"), "no words: no question");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn words_are_ordered_after_a_pause_and_a_late_answer_to_older_words_is_dropped() {
+    let (mut rt, sent, dir) = picker_open("s19-order", "", json!({ "name": "paper" }));
+    let asked = |sent: &std::sync::mpsc::Receiver<Value>| sent.try_iter().filter(|m| m["method"] == "rubric/themes").collect::<Vec<_>>();
+    rt.ime(Ime::Commit("warm and".into()));
+    rt.frame(0.1);
+    assert!(asked(&sent).is_empty(), "nothing asked while typing");
+    for _ in 0..3 {
+        rt.frame(0.15);
+    }
+    let first = asked(&sent);
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0]["params"], json!({ "site": true, "words": "warm and" }));
+    rt.ime(Ime::Commit(" bookish".into()));
+    for _ in 0..4 {
+        rt.frame(0.15);
+    }
+    let second = asked(&sent);
+    assert_eq!(second.len(), 1, "one question a pause");
+    assert_eq!(second[0]["params"]["words"], "warm and bookish");
+    let ordered = |names: &[&str]| {
+        let mut v = themes_reply(json!({ "name": "paper" }));
+        let all = v["themes"].as_array().unwrap().clone();
+        v["themes"] = names.iter().map(|n| all.iter().find(|t| t["name"] == *n).unwrap().clone()).collect();
+        v["ranked"] = json!("words");
+        v
+    };
+    // The answer to the newer words, then a late one to the older: the newer stays.
+    tell(&mut rt, Incoming::Response { id: second[0]["id"].as_i64().unwrap(), result: Ok(ordered(&["lantern", "paper", "ledger", "schematic"])) });
+    tell(&mut rt, Incoming::Response { id: first[0]["id"].as_i64().unwrap(), result: Ok(ordered(&["schematic", "ledger", "paper", "lantern"])) });
+    let shown: Vec<String> = rt.state.site_theme.rows.iter().map(|&i| rt.state.site_theme.themes[i].name.clone()).collect();
+    assert_eq!(shown, vec!["lantern", "paper", "ledger", "schematic"]);
+    assert!(rubric_app::site_theme::ordered(&rt.state.site_theme));
+    assert_eq!(looked_at(&rt).as_deref(), Some("lantern"), "the best fit is looked at");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_order_that_fails_leaves_the_whole_list_and_retry_asks_again() {
+    let (mut rt, sent, dir) = picker_open("s19-retry", "", json!({ "name": "paper" }));
+    rt.ime(Ime::Commit("warm and bookish".into()));
+    for _ in 0..4 {
+        rt.frame(0.15);
+    }
+    let req = sent.try_iter().find(|m| m["method"] == "rubric/themes").expect("asked");
+    let mut failed = themes_reply(json!({ "name": "paper" }));
+    failed["error"] = json!("no key");
+    tell(&mut rt, Incoming::Response { id: req["id"].as_i64().unwrap(), result: Ok(failed) });
+    assert_eq!(rt.state.site_theme.rows.len(), 4, "every theme, unordered");
+    assert_eq!(rubric_app::site_theme::note(&rt.state.site_theme), Some(rubric_app::site_theme::Note::NotOrdered));
+    click(&mut rt, "site-theme-retry");
+    let again = sent.try_iter().find(|m| m["method"] == "rubric/themes").expect("Retry asks again");
+    assert_eq!(again["params"]["words"], "warm and bookish");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn leaving_for_the_drawer_or_a_hidden_writing_puts_the_page_back() {
+    let (mut rt, sent, dir) = picker_open("s19-away", "", json!({ "name": "paper" }));
+    press(&mut rt, Key::Down);
+    cmd_key(&mut rt, 'o', false);
+    settle(&mut rt);
+    assert!(!rt.state.site_theme.open && rt.state.drawer.open);
+    assert_eq!(previews(&sent).last(), Some(&json!({})));
+    std::fs::remove_dir_all(&dir).unwrap();
+    // Opened from writing only, the page comes back for it and goes again after.
+    let (mut rt, _sent, dir, ..) = site_runtime("s19-write-only");
+    cmd_key(&mut rt, '2', false);
+    settle(&mut rt);
+    assert_eq!(rt.state.split, 1.0);
+    cmd_key(&mut rt, 't', true);
+    settle(&mut rt);
+    assert_eq!(rt.state.split, 0.5);
+    press(&mut rt, Key::Escape);
+    settle(&mut rt);
+    assert_eq!(rt.state.split, 1.0);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
