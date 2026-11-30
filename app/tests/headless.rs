@@ -4830,21 +4830,21 @@ fn writing_and_page_zoom_step_up_down_reset_and_dim_the_ends() {
     assert_eq!(rt.state.writing_zoom, 100);
     assert_eq!(step_row(&rt, "writing-zoom"), ("100%".into(), false, true, true));
 
-    // Walk page zoom down to 50% (dimmed dec), then all the way up to 150% (dimmed inc), then reset.
+    // Walk page zoom down to 25% (dimmed dec), then all the way up to 150% (dimmed inc), then reset.
     assert_eq!(step_row(&rt, "page-zoom"), ("100%".into(), false, true, true));
-    for &expected in &[PageZoom::Fit, PageZoom::Percent(50), PageZoom::Percent(50)] {
+    for &expected in &[PageZoom::Fit, PageZoom::Percent(50), PageZoom::Percent(33), PageZoom::Percent(25), PageZoom::Percent(25)] {
         rt.key(cmd_key('-', true));
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.page_zoom, expected);
     }
-    assert_eq!(step_row(&rt, "page-zoom"), ("50%".into(), true, false, true));
+    assert_eq!(step_row(&rt, "page-zoom"), ("25%".into(), true, false, true));
 
-    // Clicking the dimmed `−` at 50% must also keep View open.
+    // Clicking the dimmed `−` at 25% must also keep View open.
     let (mx, my) = rt.find("row-view-page-zoom-dec").unwrap();
     rt.pointer_down(mx, my);
     rt.pointer_up(mx, my);
     rt.frame(1.0 / 60.0);
-    assert_eq!(rt.state.page_zoom, PageZoom::Percent(50));
+    assert_eq!(rt.state.page_zoom, PageZoom::Percent(25));
     assert!(rubric_app::toolbar::view_open(&rt.state), "clicking dimmed - must not close View");
 
     for &expected in &PAGE_STEPS[1..] {
@@ -4980,71 +4980,156 @@ fn writing_zoom_at_125_percent_keeps_same_words_per_line_and_updates_in_one_fram
 }
 
 #[test]
-fn page_bounds_for_fit_desktop_canvas_phone_width_and_zoom_steps() {
-    use rubric_app::page::PageCmd;
-    use rubric_app::state::SHEET_PAD;
-    use rubric_app::toolbar::{DESKTOP_WIDTH, PageWidth, PageZoom};
+fn page_sheet_for_every_step_and_width_in_a_narrow_and_a_wide_pane() {
+    use rubric_app::state::{SHEET_PAD, page_sheet};
+    use rubric_app::toolbar::{DESKTOP_WIDTH, PAGE_STEPS, PHONE_WIDTH, PageWidth, PageZoom};
 
     let mut s = State::open(PathBuf::from("/tmp/sheet.md"), "---\ntitle: Sheet\n---\n\nBody.\n".into());
-    s.width = 1400.0;
-    s.height = 900.0;
+    for pane in [[703.0, 40.0, 697.0, 860.0], [6.0, 40.0, 1394.0, 860.0], [503.0, 40.0, 300.0, 660.0]] {
+        for width in [PageWidth::Desktop, PageWidth::Phone] {
+            let base = if width == PageWidth::Phone { PHONE_WIDTH } else { DESKTOP_WIDTH };
+            for &zoom in PAGE_STEPS {
+                s.page_width = width;
+                s.page_zoom = zoom;
+                let sheet = page_sheet(&s, pane);
+                let at = format!("{zoom:?} {width:?} in {pane:?}");
+                assert_eq!(sheet.rect, pane, "the view is the pane at every step: {at}");
+                let pct = match zoom {
+                    PageZoom::Fit => None,
+                    PageZoom::Percent(p) => Some(p as f32 / 100.0),
+                };
+                match (width, pct) {
+                    (PageWidth::Desktop, Some(p)) if p >= 1.0 => {
+                        assert_eq!(sheet.frame, (0.0, 1.0), "Desktop at 100% and over fills the view: {at}");
+                        assert!((sheet.zoom - p as f64).abs() < 1e-6, "and zooms it: {at}");
+                    }
+                    (_, Some(p)) => {
+                        assert_eq!(sheet.frame, (base, p), "the page at its own width, scaled: {at}");
+                        assert_eq!(sheet.zoom, 1.0, "the view never zoomed: {at}");
+                    }
+                    (_, None) => {
+                        let fit = ((pane[2] - 2.0 * SHEET_PAD) / base).min(1.0);
+                        assert_eq!(sheet.frame, (base, fit), "Fit fills the pane less its pad, never over 100%: {at}");
+                        assert_eq!(sheet.zoom, 1.0, "{at}");
+                    }
+                }
+            }
+        }
+    }
+    // Fit has no 50% floor: a 300-point pane draws the desktop page at a fifth of its size.
+    s.page_width = PageWidth::Desktop;
+    s.page_zoom = PageZoom::Fit;
+    assert!(page_sheet(&s, [0.0, 40.0, 300.0, 660.0]).frame.1 < 0.25);
+}
+
+#[test]
+fn a_step_under_100_never_zooms_the_web_view_and_the_frame_goes_first() {
+    use rubric_app::page::PageCmd;
+    use rubric_app::toolbar::{PAGE_STEPS, PageWidth, PageZoom};
+
+    let mut rt = runtime("---\ntitle: Steps\n---\n\nBody.\n", 0);
+    rt.frame(1.0 / 60.0);
+    for width in [PageWidth::Desktop, PageWidth::Phone] {
+        rt.update(|s, tx| {
+            rubric_app::state::set_page_zoom(s, PageZoom::Percent(150), tx.scale());
+            rubric_app::state::set_page_width(s, width, tx.scale());
+        });
+        // Down every step and back up, each one checked against what was sent.
+        let order: Vec<PageZoom> = PAGE_STEPS.iter().rev().chain(PAGE_STEPS.iter()).copied().collect();
+        for zoom in order {
+            let bounds = rt.state.bounds.get();
+            let mut cmds = Vec::new();
+            rt.update(|s, tx| {
+                s.page_zoom = PageZoom::Percent(1); // any other, so the step is taken
+                cmds = rubric_app::state::set_page_zoom(s, zoom, tx.scale());
+            });
+            let framed = width == PageWidth::Phone || !matches!(zoom, PageZoom::Percent(p) if p >= 100);
+            for c in &cmds {
+                if let PageCmd::Zoom(z) = c {
+                    assert!(!framed || *z == 1.0, "{zoom:?} {width:?} sent Zoom({z})");
+                }
+                assert!(!matches!(c, PageCmd::Bounds { .. } | PageCmd::Move { .. }), "{zoom:?} {width:?}: a step never moves the view");
+            }
+            assert_eq!(rt.state.bounds.get(), bounds);
+            if framed {
+                assert_eq!(rt.state.page_zoom_sent.get(), 1.0, "{zoom:?} {width:?}");
+                assert!(rt.state.page_frame_sent.get().0 > 0.0, "{zoom:?} {width:?}: in the frame");
+            } else {
+                assert_eq!(rt.state.page_frame_sent.get(), (0.0, 1.0), "{zoom:?}: the frame fills the view");
+            }
+            // Into the frame from a zoomed view: the frame is set before the zoom goes to 1.
+            let frame_at = cmds.iter().position(|c| matches!(c, PageCmd::Frame { .. }));
+            let zoom_at = cmds.iter().position(|c| matches!(c, PageCmd::Zoom(_)));
+            if let (Some(f), Some(z)) = (frame_at, zoom_at) {
+                assert!(f < z, "{zoom:?} {width:?}: {cmds:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn ctrl_wheel_pulls_the_page_back_between_25_and_100_and_is_not_kept() {
+    use rubric_app::page::PageCmd;
+    use rubric_app::toolbar::PageZoom;
+
+    let dir = std::env::temp_dir().join(format!("rubric-wheel-zoom-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = State::open(PathBuf::from("/tmp/wheel.md"), "---\ntitle: Wheel\n---\n\nBody.\n".into());
+    s.look = rubric_app::theme::Look::load(Some(dir.clone()), None, None);
     let mut rt = Runtime::with_text(s, rubric_app::view, (1400.0, 900.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
     rt.on_key = Some(rubric_app::editor::window_key);
-    // Window is 1400 x 900; divider = 6 -> left = 697, page pane = [703, 40, 697, 860].
     rt.frame(0.0);
     rt.frame(1.0 / 60.0);
-    assert_eq!(rt.state.bounds.get(), Some((703, 40, 697, 860)));
-
-    // Fit in Desktop width: scales the real 1200 pt desktop layout to fit inside 697 - 2*16 = 665 pt.
-    rt.update(|s, tx| {
-        let cmds = rubric_app::state::set_page_zoom(s, PageZoom::Fit, tx.scale());
-        let expected_z = ((697.0 - 2.0 * SHEET_PAD) / DESKTOP_WIDTH) as f64;
-        assert!(cmds.iter().any(|c| matches!(c, PageCmd::Zoom(z) if (*z - expected_z).abs() < 1e-4)));
-    });
-    rt.frame(1.0 / 60.0);
-    let bfit = rt.state.bounds.get().unwrap();
-    assert_eq!(bfit.2, 665, "Fit fills pane minus 2*SHEET_PAD");
-    assert_eq!(bfit.0, 703 + 16, "Fit centered on ground");
-    assert_eq!(bfit.3, 860);
-    assert!(rt.find("page-frame").is_some(), "hairline frame drawn on ground");
-
-    // 50% in Desktop width: 1200 * 0.5 = 600 pt wide centered on ground.
-    rt.update(|s, tx| {
-        let cmds = rubric_app::state::set_page_zoom(s, PageZoom::Percent(50), tx.scale());
-        assert!(cmds.iter().any(|c| matches!(c, PageCmd::Zoom(z) if (*z - 0.5).abs() < 1e-4)));
-    });
-    rt.frame(1.0 / 60.0);
-    let b50 = rt.state.bounds.get().unwrap();
-    assert_eq!(b50.2, 600, "50% of 1200 desktop canvas is 600");
-    assert_eq!(b50.0, 703 + (697 - 600) / 2, "centered on ground");
-
-    // Fit in Page-only view (pane width = 1394): 1200 pt desktop sheet at 100% centered on ground.
-    rt.update(|s, tx| {
-        s.split = 0.0;
-        s.view_slide.set(None);
-        rubric_app::state::set_page_zoom(s, PageZoom::Fit, tx.scale());
-        rubric_app::state::page_laid_out(s, [6.0, 40.0, 1394.0, 860.0], tx.scale());
-    });
-    let bfit_wide = rt.state.bounds.get().unwrap();
-    assert_eq!(bfit_wide.2, 1200, "Fit in Page-only never exceeds 100% of 1200 desktop width");
-    assert!((rt.state.page_zoom_sent.get() - 1.0).abs() < 1e-4);
-
-    // Phone width at 100%, 50%, and 125%: 390, 195, and 488 pt wide centered without reflowing.
-    rt.update(|s, tx| {
-        rubric_app::state::set_page_zoom(s, PageZoom::Percent(100), tx.scale());
-        rubric_app::state::set_page_width(s, PageWidth::Phone, tx.scale());
-    });
-    assert_eq!(rt.state.bounds.get().unwrap().2, 390);
+    let shown = |rt: &Runtime<State>| rubric_app::state::page_zoom_shown(&rt.state);
     rt.update(|s, tx| {
         rubric_app::state::set_page_zoom(s, PageZoom::Percent(50), tx.scale());
     });
-    assert_eq!(rt.state.bounds.get().unwrap().2, 195);
-    assert!((rt.state.page_zoom_sent.get() - 0.5).abs() < 1e-4);
-    rt.update(|s, tx| {
-        rubric_app::state::set_page_zoom(s, PageZoom::Percent(125), tx.scale());
-    });
-    assert_eq!(rt.state.bounds.get().unwrap().2, 488);
-    assert!((rt.state.page_zoom_sent.get() - 1.25).abs() < 1e-4);
+    let bounds = rt.state.bounds.get();
+
+    // One notch down: a little smaller, around the pointer, the view where it was.
+    let wheel = |rt: &mut Runtime<State>, steps: f64| {
+        let mut cmds = Vec::new();
+        rt.update(|s, _| cmds = rubric_app::state::page_wheel_zoom(s, steps, (1000.0, 400.0)));
+        cmds
+    };
+    let cmds = wheel(&mut rt, 1.0);
+    let (w, scale) = rt.state.page_frame_sent.get();
+    assert_eq!(w, 1200.0);
+    assert!(scale < 0.5 && scale > 0.4, "{scale}");
+    assert!(
+        cmds.iter().any(|c| matches!(c, PageCmd::Frame { anchor: Some((x, y)), .. } if (*x - (1000.0 - 703.0)).abs() < 1e-3 && (*y - 360.0).abs() < 1e-3)),
+        "the pointer, in the view, goes with it: {cmds:?}"
+    );
+    assert_eq!(rt.state.bounds.get(), bounds, "the view does not move");
+    assert_eq!(shown(&rt), PageZoom::Percent(50), "the stepper names the nearest step");
+    assert_eq!(rt.state.page_zoom, PageZoom::Percent(50), "the step pressed is kept");
+
+    // Many notches down: it stops at 25%.
+    wheel(&mut rt, 40.0);
+    assert_eq!(rt.state.page_frame_sent.get().1, 0.25);
+    assert_eq!(shown(&rt), PageZoom::Percent(25));
+    assert!(wheel(&mut rt, 1.0).is_empty(), "nothing under 25%");
+
+    // A step pressed from there goes from the nearest step.
+    rt.update(|s, tx| { rubric_app::state::step_page_zoom(s, 1, tx.scale()); });
+    assert_eq!(rt.state.page_zoom, PageZoom::Percent(33));
+    assert_eq!(rt.state.page_free, None);
+
+    // Up past 100%: it lands on 100%, and the wheel goes no further.
+    wheel(&mut rt, -40.0);
+    assert_eq!(rt.state.page_zoom, PageZoom::Percent(100));
+    assert_eq!(rt.state.page_frame_sent.get(), (0.0, 1.0));
+    assert_eq!(rt.state.page_zoom_sent.get(), 1.0);
+    assert!(wheel(&mut rt, -1.0).is_empty(), "nothing over 100%");
+
+    // Not kept across starts: the last step pressed is.
+    wheel(&mut rt, 3.0);
+    let mut next = State::open(PathBuf::from("/tmp/wheel.md"), "x".into());
+    rubric_app::state::load_saved_zooms(&mut next, Some(&dir));
+    assert_eq!(next.page_zoom, PageZoom::Percent(33));
+    assert_eq!(next.page_free, None);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -5107,7 +5192,7 @@ fn ctrl_alt_equals_over_the_page_reaches_the_app_and_zooms_the_page() {
 
 #[test]
 fn view_and_drawer_slides_hold_in_phone_width_and_zoomed_out_page() {
-    use rubric_app::toolbar::{PageWidth, PageZoom};
+    use rubric_app::toolbar::{DESKTOP_WIDTH, PHONE_WIDTH, PageWidth, PageZoom};
 
     let mut s = State::open(PathBuf::from("/tmp/slide.md"), "---\ntitle: Slide\n---\n\nBody.\n".into());
     s.width = 1400.0;
@@ -5116,72 +5201,59 @@ fn view_and_drawer_slides_hold_in_phone_width_and_zoomed_out_page() {
     rt.on_key = Some(rubric_app::editor::window_key);
     rt.frame(0.0);
     rt.frame(1.0 / 60.0);
+    // Each frame of a slide: the view is never zoomed and the frame never changes mid-slide.
+    let slide = |rt: &mut Runtime<State>, frame: (f32, f32), check: &dyn Fn(&Runtime<State>, (i32, i32, u32, u32))| {
+        for _ in 0..120 {
+            let more = rt.frame(1.0 / 60.0);
+            if let Some((rect, _)) = rt.presented("page") {
+                rubric_app::state::page_presented(&rt.state, rect, 1.0);
+            }
+            assert_eq!(rt.state.page_zoom_sent.get(), 1.0);
+            if rt.state.view_slide.get().is_some() {
+                assert_eq!(rt.state.page_frame_sent.get(), frame, "the frame holds until rest");
+            }
+            check(rt, rt.state.bounds.get().unwrap());
+            if !more && rt.state.view_slide.get().is_none() {
+                break;
+            }
+        }
+    };
 
-    // Phone width (390 wide centered in [703..1400]): Ctrl+1 -> Ctrl+3 keeps width 390 and glides to center of [6..1400].
+    // Phone width: the 390-point page in its frame; Ctrl+1 -> Ctrl+3 glides and lands on the pane.
     rt.update(|s, tx| {
         rubric_app::state::set_page_width(s, PageWidth::Phone, tx.scale());
     });
     rt.frame(1.0 / 60.0);
-    assert_eq!(rt.state.bounds.get().unwrap().2, 390);
-
+    assert_eq!(rt.state.page_frame_sent.get(), (PHONE_WIDTH, 1.0));
     cmd_key(&mut rt, '3', false);
-    for _ in 0..120 {
-        let more = rt.frame(1.0 / 60.0);
-        if let Some((rect, _)) = rt.presented("page") {
-            rubric_app::state::page_presented(&rt.state, rect, 1.0);
-        }
-        let b = rt.state.bounds.get().unwrap();
-        assert_eq!(b.2, 390, "Phone width never changes width mid-slide");
-        if !more && rt.state.view_slide.get().is_none() {
-            break;
-        }
-    }
-    assert_eq!(rt.state.bounds.get(), Some((6 + (1394 - 390) / 2, 40, 390, 860)));
+    slide(&mut rt, (PHONE_WIDTH, 1.0), &|_, _| {});
+    assert_eq!(rt.state.bounds.get(), Some((6, 40, 1394, 860)));
 
-    // Open drawer in page-only Phone width: web view glides right of x=300 without ever overlapping [0..300].
+    // The drawer in page-only Phone width: the page slides right off it, as at 100%, never back.
     cmd_key(&mut rt, 'o', false);
-    for _ in 0..60 {
-        let more = rt.frame(1.0 / 60.0);
-        if let Some((rect, _)) = rt.presented("page") {
-            rubric_app::state::page_presented(&rt.state, rect, 1.0);
-        }
-        let b = rt.state.bounds.get().unwrap();
-        assert_eq!(b.2, 390);
-        assert!(b.0 >= 300, "Phone sheet never overlaps open drawer: x={}", b.0);
-        if !more && rt.state.view_slide.get().is_none() {
-            break;
-        }
-    }
-    assert_eq!(rt.state.bounds.get(), Some((300 + (1100 - 390) / 2, 40, 390, 860)));
+    let last = std::cell::Cell::new(6);
+    slide(&mut rt, (PHONE_WIDTH, 1.0), &|_, b| {
+        assert!(b.0 >= last.get() && b.0 <= 300, "x={} after {}", b.0, last.get());
+        last.set(b.0);
+    });
+    assert_eq!(rt.state.bounds.get(), Some((300, 40, 1100, 860)));
 
-    // Desktop Fit: Ctrl+3 (1200 @ 1.0) -> Ctrl+1 slides smoothly at 1200 @ 1.0 and settles once to 665 @ ~0.55 centered in [703..1400].
+    // Desktop Fit: page-only is the whole 1200 points; Ctrl+1 slides at that and lands once on
+    // the 697-point pane with the page at 665/1200.
     press(&mut rt, Key::Escape);
-    for _ in 0..60 {
-        rt.frame(1.0 / 60.0);
-        if let Some((rect, _)) = rt.presented("page") {
-            rubric_app::state::page_presented(&rt.state, rect, 1.0);
-        }
-    }
+    slide(&mut rt, (PHONE_WIDTH, 1.0), &|_, _| {});
     rt.update(|s, tx| {
         rubric_app::state::set_page_width(s, PageWidth::Desktop, tx.scale());
         rubric_app::state::set_page_zoom(s, PageZoom::Fit, tx.scale());
     });
     rt.frame(1.0 / 60.0);
-    assert_eq!(rt.state.bounds.get().unwrap().2, 1200);
-    assert!((rt.state.page_zoom_sent.get() - 1.0).abs() < 1e-4);
-
+    assert_eq!(rt.state.page_frame_sent.get(), (DESKTOP_WIDTH, 1.0));
     cmd_key(&mut rt, '1', false);
-    for _ in 0..120 {
-        let more = rt.frame(1.0 / 60.0);
-        if let Some((rect, _)) = rt.presented("page") {
-            rubric_app::state::page_presented(&rt.state, rect, 1.0);
-        }
-        if !more && rt.state.view_slide.get().is_none() {
-            break;
-        }
-    }
-    assert_eq!(rt.state.bounds.get(), Some((703 + 16, 40, 665, 860)));
-    assert!((rt.state.page_zoom_sent.get() - (665.0 / 1200.0)).abs() < 1e-3);
+    slide(&mut rt, (DESKTOP_WIDTH, 1.0), &|_, _| {});
+    assert_eq!(rt.state.bounds.get(), Some((703, 40, 697, 860)));
+    let (w, scale) = rt.state.page_frame_sent.get();
+    assert_eq!(w, DESKTOP_WIDTH);
+    assert!((scale - 665.0 / 1200.0).abs() < 1e-3, "{scale}");
 }
 
 // ===========================================================================
@@ -7255,18 +7327,17 @@ fn in_page_only_view_and_on_the_ground_the_page_stays_under_the_strip() {
     assert_eq!(rt.state.bounds.get(), Some((6, 40 + BAND, 994, (660 - BAND) as u32)));
     assert_eq!(rect_of(&rt, "page-band")[2], 994.0, "the strip spans the pane");
 
-    // Phone width: the sheet on the ground, its frame starting under the strip; the strip keeps
-    // the pane's width and its own height.
+    // Phone width: the sheet in its frame on the ground, the view still starting under the strip;
+    // the strip keeps the pane's width and its own height.
     rt.update(|s, tx| {
         s.page_width = rubric_app::toolbar::PageWidth::Phone;
         rubric_app::state::apply_page_view(s, tx.scale());
     });
     rt.frame(1.0 / 60.0);
     let band = rect_of(&rt, "page-band");
-    let frame = rect_of(&rt, "page-frame");
     assert_eq!((band[2], band[3]), (994.0, rubric_app::band::HEIGHT));
-    assert_eq!(frame[1], band[1] + band[3], "the sheet's frame starts under the strip");
-    assert_eq!(rt.state.bounds.get().unwrap().1, 40 + BAND);
+    assert_eq!(rt.state.bounds.get(), Some((6, 40 + BAND, 994, (660 - BAND) as u32)));
+    assert_eq!(rt.state.page_frame_sent.get(), (rubric_app::toolbar::PHONE_WIDTH, 1.0), "the phone's sheet in the frame");
 }
 
 #[test]
@@ -7786,3 +7857,4 @@ fn in_settings_a_tool_looked_at_whose_models_fail_shows_why_not_loading() {
     assert!(srt.state.chooser().empty.is_some());
     let _ = std::fs::remove_dir_all(&dir);
 }
+

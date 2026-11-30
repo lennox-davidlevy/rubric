@@ -158,20 +158,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             state::page_laid_out(s, rect, scale);
         });
     let band_label = band::label(s);
-    if sheet.on_ground && slide.is_none() && !s.page_life.stopped && page_w >= 1.0 && page_h >= 1.0 {
-        let fx = (sheet.rect[0] - page_x - 1.0).max(0.0);
-        let fw = (sheet.rect[2] + 2.0).min((page_w - fx).max(0.0));
-        let fy = sheet.rect[1] - TITLE;
-        page = page.child(
-            el().key("page-frame")
-                .absolute(fx, fy)
-                .w(fw)
-                .h(sheet.rect[3])
-                .border_sides([0.0, 1.0, 0.0, 1.0], p.line)
-                .transition(Transition::none())
-                .instant_changes(),
-        );
-    }
     // The Draft strip over the page's top, at the pane's width whatever the page's zoom.
     if let Some(label) = band_label
         && page_w >= 1.0

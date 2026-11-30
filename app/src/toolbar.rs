@@ -37,9 +37,11 @@ impl Default for PageZoom {
     }
 }
 
-/// Page zoom steps from smallest (`50%`, WebKitGTK's undistorted floor above WebCore's 9 px
-/// minimum logical font size) to largest (`150%`), with `Fit` right below `100%`.
+/// Page zoom steps from smallest to largest, with `Fit` right below `100%`. Under 100% the page is
+/// a scaled frame at its real width, so nothing rewraps at any of them.
 pub const PAGE_STEPS: &[PageZoom] = &[
+    PageZoom::Percent(25),
+    PageZoom::Percent(33),
     PageZoom::Percent(50),
     PageZoom::Fit,
     PageZoom::Percent(100),
@@ -59,7 +61,9 @@ impl PageZoom {
         if delta == 0 {
             return PageZoom::Percent(100);
         }
-        let idx = PAGE_STEPS.iter().position(|&z| z == self).unwrap_or(2);
+        let idx = PAGE_STEPS.iter().position(|&z| z == self).unwrap_or_else(|| {
+            PAGE_STEPS.iter().position(|&z| z == PageZoom::Percent(100)).unwrap_or(0)
+        });
         let next = if delta > 0 {
             (idx + 1).min(PAGE_STEPS.len() - 1)
         } else {
@@ -309,10 +313,10 @@ pub fn view_panel(s: &State) -> Panel {
         Row::Step {
             id: "page-zoom".into(),
             label: "Page".into(),
-            value: s.page_zoom.label(),
-            changed: s.page_zoom != PageZoom::Percent(100),
-            can_dec: s.page_zoom.can_dec(),
-            can_inc: s.page_zoom.can_inc(),
+            value: crate::state::page_zoom_shown(s).label(),
+            changed: s.page_zoom != PageZoom::Percent(100) || s.page_free.is_some(),
+            can_dec: s.page_free.is_some() || s.page_zoom.can_dec(),
+            can_inc: s.page_free.is_some() || s.page_zoom.can_inc(),
             key: Some(chord(Shortcut::PageZoomReset)),
             dec_key: Some(chord(Shortcut::PageZoomOut)),
             inc_key: Some(chord(Shortcut::PageZoomIn)),
@@ -714,6 +718,7 @@ pub fn bar(s: &State) -> El {
         || panes(s) != Panes::Both
         || s.writing_zoom != 100
         || s.page_zoom != PageZoom::Percent(100)
+        || s.page_free.is_some()
         || s.page_width != PageWidth::Desktop;
     let view_bg = if view_on { p.hover } else { p.bg.alpha(0.0) };
     let view_btn = row().key("toolbar-view").h(26.0).px(6.0).radius(6.0).center_y()
