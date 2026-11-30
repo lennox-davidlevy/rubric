@@ -330,6 +330,42 @@ test("a click is dropped when the page was drawn from another count of lines tha
   }
 });
 
+test("an answer still being written when its editor leaves fails quietly", async () => {
+  const root = join(tmp, "late-answer");
+  newSite(root);
+  const server = await openSiteServer(root, { stub: true });
+  const { PassThrough } = await import("node:stream");
+  const toServer = new PassThrough();
+  const toEditor = new PassThrough();
+  const rejections: unknown[] = [];
+  const caught = (err: unknown) => rejections.push(err);
+  process.on("unhandledRejection", caught);
+  const conn = createMessageConnection(new StreamMessageReader(toEditor), new StreamMessageWriter(toServer));
+  try {
+    const left = server.attach(toServer, toEditor);
+    conn.onNotification(() => {});
+    conn.listen();
+    await conn.sendRequest("initialize", { processId: null, rootUri: pathToFileURL(root).href, capabilities: {} });
+    await conn.sendNotification("initialized", {});
+    const uri = pathToFileURL(join(root, "pages/posts/first.md")).href;
+    await conn.sendNotification("textDocument/didOpen", { textDocument: { uri, languageId: "markdown", version: 1, text: "---\ntitle: First\n---\n\n::: a quote about the sea\n" } });
+    // A words line not yet asked: its ghost text is answered after the leave.
+    void conn.sendRequest("textDocument/inlineCompletion", { textDocument: { uri }, position: { line: 4, character: 25 }, context: { triggerKind: 1 } }).catch(() => {});
+    await conn.sendNotification("rubric/leave");
+    await conn.sendNotification("exit");
+    expect(await left).toBe(true);
+    // The site's process destroys the editor's socket once it has left.
+    toEditor.destroy();
+    toServer.destroy();
+    await Bun.sleep(150);
+    expect(rejections).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", caught);
+    conn.dispose();
+    server.dispose();
+  }
+});
+
 test("parseClick takes a page and a whole line, nothing else", () => {
   expect(parseClick('{"source":"posts/a.md","line":3}')).toEqual({ source: "posts/a.md", line: 3 });
   for (const bad of ['{"source":"posts/a.md","line":-1}', '{"source":"posts/a.md","line":1.5}', '{"source":"","line":1}', '{"line":1}', "[]", "null", "x"]) {

@@ -46,3 +46,68 @@ Design these:
 Not in the round: the theme builder; making a theme from words or from a site; Parts; Publish.
 
 At the end: the Menus table's rows for this screen, the words that went, the decisions David might overrule, and what could not be settled.
+
+## The round, reviewed (2026-11-30)
+
+The designer's round is in the artifact at version `1795974065-404a`; its cards are `reference/rubric-design/shots-theme/` (`labels.tsv` names each). It passes, and is built as drawn but for the changes under "Decisions".
+
+What it is: the picker takes the writing pane's place, with the page beside it as the preview. A switch at the top, `Theme` and `Colors`. Under it one field, then a list. A theme's row is three blocks of its colors (paper, ink, accent), its name and its one sentence; the site's theme has a check at the row's end; the row looked at is shaded. Walking the list restyles the page. Return or a press chooses and the screen goes; Esc leaves the site as it was. No pictures: the page is the picture. With no post written, a sample post stands in and the strip above the page reads `Sample` where a draft's reads `Draft`. `Colors` is the same list for the 72 palettes: five blocks and a name, the theme's own colors first with a rule under them. In a narrow pane a row is the blocks and the name, and the sentence shows under the row looked at only. In page-only view the list takes a column at the left and the page gives it up.
+
+### What is known, checked 2026-11-30
+
+- `rubric/themes` (`src/server/main.ts:340`) answers only for an open document, and takes the words to order by from the theme line at `line` in it. The app has no `rubric.md` open and its words are typed in a field.
+- `rubric/previewTheme` restyles every page until it is sent with no theme. It needs nothing new.
+- In Neovim the choice is an edit to the open `rubric.md`, which the editor saves. The server writes only `content/` and `.rubric/`, so the app writes `rubric.md` itself, as it writes `hugo.toml` (`app/src/settings.rs`, `write_hugo_lines`: only the lines it owns change).
+- The sample page is not built on the server (`docs/plan.md`, "Themes", last point).
+- The strip above the page is one element with its word as a parameter (`app/src/band.rs`, sitting 11's decision).
+- Ordering by words is one Jev question a query. The tests and the stand-in use the stub's ranker; nothing live runs unasked.
+
+### Decisions, made here (David may overrule any)
+
+| What | Decision | Why |
+|---|---|---|
+| A row's sentence | On every row when the pane is wide, under the highlighted row only when narrow, as drawn | Settles the question left open in `app-shell.md` |
+| Pictures | None. The 72 previews stay for Neovim | The page is the picture |
+| The key | `Ctrl+Shift+T` opens it (the Mac's `⌘⇧T`); shown nowhere | Keys are shown nowhere in the app (David, 2026-11-29) |
+| The title | The toolbar reads `Theme` while it is open | As drawn |
+| `Publish` in the toolbar | Not drawn, as today | It does nothing yet |
+| Who writes the choice | The app, into `rubric.md`: the theme line replaced or added, every other byte kept | The server never writes the writer's files |
+| A palette chosen | `palette=<name>` on the theme line; the theme's own palette removes it | The line Neovim writes |
+| Choosing a theme with a swapped palette | The swap is dropped | A new theme starts as its designer made it |
+| The field, typing | Filters by name and sentence at once. When nothing matches and there is a space or four letters, the whole list is ordered by fit after 300 ms without a key, and the field's icon changes | One Jev question a pause, never one a key |
+| `Sample` | Shown when the site has no post, in the frame the page already uses; a press in it moves nothing | Sitting 17's find-out lists what it needs |
+| Fonts and spacing | Not in the picker | They wait for the builder |
+| The themes' names | Sitting 18 lists the ones that read badly or alike; David decides; none is renamed in these sittings | A name is in writers' `rubric.md` files and in what Jev reads |
+
+### Sitting 18: the server's part (David's Opus session; full review)
+
+Find out first, and report each before building on it:
+1. Whether a change to `rubric.md` on disk, with no editor holding it open, restyles the site (`workspace.ts:205` and `:308` suggest so). If not, that is built here.
+2. What `previewTheme` does when the choice then lands in `rubric.md`: no frame in the old theme between the two.
+3. The names: read `catalogs/universal/themes.yaml` and list names that are near another, misleading for what the theme looks like, or hard to say. Report only.
+
+Build:
+4. **The list without a document.** `rubric/themes` takes `{ site: true, words?: string }` beside its present form: the list for the site, `current` read from the site's theme line, and ordered by `words` when given, with the same `ranked` and `error` fields. The present form does not change, and Neovim is not touched.
+5. **The palettes** in the same answer if they are not there already: name and the five colors, the theme's own marked.
+6. **The sample page.** A post that is never part of the site: a title, a date, a few paragraphs, a quote, a list, an image, a heading. Served at one fixed address by the site's Hugo only while a preview asks for it, restyled by `previewTheme` like any page, never written under the writer's `pages/`, never in `rubric build`'s output, never in `rubric/pages`. `rubric/themes` says whether the site has a post, and gives the sample's address when it has none.
+7. Tests: the list for a site with no document open; order by words with the stub; an order that fails leaves the list whole with `error`; the sample is served, restyled, absent from a build and from the page list; the present form of `rubric/themes` answers as before.
+
+Checks: `bun run typecheck`, `bun test`, `bun run test:slow` (the answers to an editor change). Stop and report if the sample cannot be served without writing into the writer's folders, or if step 1 needs a watcher the server does not have.
+
+### Sitting 19: the picker (app; review by risk, except the write to `rubric.md`)
+
+1. The palette icon in the drawer's foot, left of the gear; `Ctrl+Shift+T`. Its tip is `Theme`.
+2. The screen in the writing pane's place: the switch, the field, the list as drawn, the check, the shaded row. Up, Down, Page Up, Page Down, Home and End walk it; the pointer over a row does not restyle, a press chooses.
+3. Looking: the row walked to is sent with `rubric/previewTheme`, the last one wins, and the page keeps its last look until the new one is drawn. Esc, the toolbar's close or any way out sends it with no theme.
+4. Choosing: the app writes the theme line (`settings.rs`, beside `write_hugo_lines`), the screen goes, the writing and its caret are back as they were. A failed write says so in the status line and the site is left as it was.
+5. The field: the filter, the order by fit, nothing matching, the order that could not be asked with `Retry`.
+6. Tests: the line written for a site with no theme line, with one, with one that has a palette swap and with other lines around it, byte for byte; Esc sends the preview off and writes nothing; a late answer to an older query is dropped; the caret and the text are untouched by a visit.
+
+### Sitting 20: colors, the first day, the narrow forms (app; review by risk)
+
+1. `Colors`: the palettes, the theme's own first and checked until another is chosen; walking restyles; choosing writes `palette=`.
+2. The first day: with no post the page shows the sample and the strip reads `Sample`. Making a site ends in the picker.
+3. The narrow pane's rows, and page-only view's column.
+4. Tests: `palette=` written and removed; the strip's word; a press in the sample moves nothing.
+
+Each sitting: stop when it runs, say how to see each change, write no rows or records. The typing measure's numbers must not rise.

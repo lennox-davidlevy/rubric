@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Readable, Writable } from "node:stream";
 import { createConnection as connectionFor, type Connection } from "vscode-languageserver";
 import {
-  CompletionItemKind, createProtocolConnection, DiagnosticSeverity, MarkupKind, ProposedFeatures, StreamMessageReader, StreamMessageWriter, TextDocuments, TextDocumentSyncKind,
+  CompletionItemKind, createProtocolConnection, DiagnosticSeverity, type Logger, MarkupKind, ProposedFeatures, StreamMessageReader, StreamMessageWriter, TextDocuments, TextDocumentSyncKind,
 } from "vscode-languageserver/node";
 import { TextDocument } from "vscode-languageserver-textdocument";
 import { atPlace, Cache, type Catalog, type PageKind, type ThemeChoice } from "../core/index.ts";
@@ -202,8 +202,16 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
     return new Promise<boolean>((done) => {
       let shutdown = false;
       let left = false;
-      // An editor's exit, or its process gone, ends its connection only.
-      const connection = connectionFor((logger) => createProtocolConnection(new StreamMessageReader(input), new StreamMessageWriter(output), logger), {
+      // An editor's exit, or its process gone, ends its connection only. An answer still being
+      // written when it leaves fails, and telling a disposed connection so throws: once it has
+      // left, what the connection would say to it is dropped.
+      const quiet = (logger: Logger): Logger => ({
+        error: (m) => { if (!left) logger.error(m); },
+        warn: (m) => { if (!left) logger.warn(m); },
+        info: (m) => { if (!left) logger.info(m); },
+        log: (m) => { if (!left) logger.log(m); },
+      });
+      const connection = connectionFor((logger) => createProtocolConnection(new StreamMessageReader(input), new StreamMessageWriter(output), quiet(logger)), {
         initialize: () => {},
         get shutdownReceived() { return shutdown; },
         set shutdownReceived(v: boolean) { shutdown = v; },
