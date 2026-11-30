@@ -115,8 +115,21 @@ The 72 names are the imported themes' own, and many say nothing to a writer or m
 5. The field: the filter, the order by fit, nothing matching, the order that could not be asked with `Retry`.
 6. Tests: the line written for a site with no theme line, with one, with one that has a palette swap and with other lines around it, byte for byte; Esc sends the preview off and writes nothing; a late answer to an older query is dropped; the caret and the text are untouched by a visit.
 
+### Sitting 19, as built, and David's notes on it (2026-11-30)
+
+Built as planned; David ran it natively and keeps it. Decided in the build: names are shown capitalized with spaces (`Gruvbox dark`) and the filter matches either form; choosing replaces the whole theme line, dropping every swapped piece; choosing the site's own theme writes nothing; opened from writing only or page only, both panes show until it closes; no hover shade on a row; `Colors` is drawn dimmed until sitting 20; `Ctrl+T`, the post's details and the writing's zoom do nothing while it is open. The line writer (`settings::with_theme_line`) reads `rubric.md` by the server's rules in `src/core/scan.ts` (front matter, code fences, which line is the theme line) and was read against them in review.
+
+David's notes, which change the plan:
+- **Choosing does not close it.** A press on a row, or Return, chooses: the line is written, the check moves, the page stays in that theme, and the picker stays open. Esc or a close control closes it, with the last choice kept; a row only looked at and not chosen is put back to the checked one. This replaces "the screen closes" in the brief's point 5 and in sitting 19's step 4.
+- **A close control:** Lucide `x` at the right end of the switch's row, tip `Close`.
+- **A Down feels late.** The row looked at moves in the key's own handler (`walk_to`), so the frame after the key should show it. Not measured. Suspects: the page's restyle (every page rebuilt and reloaded, at 1200 points in the scaled frame) holding up the window's frames, or the page's own lag (100 ms before the server writes, Hugo's 500 ms tick) read as the list's.
+- **The real sentences are long and lowercase** and are cut off in every row. With the names, one pass over the catalog's text, later ("The themes' names").
+- A site with no post could not be tried: sitting 20.
+
 ### Sitting 20: colors, the first day, the narrow forms (app; review by risk)
 
+0. **Find out first, and report before fixing:** measure a Down in the picker from the key to the frame that shows the row moved, with the typing measure's method, three ways: the page idle; the page restyling from the Down before; Down held. The budget is one frame. If the restyle holds up the window's frames, say where the time goes (the web view's load on the shared display, the app handling `loaded`, the frame's sizing) and fix it in the app if it can be fixed there; a fix that needs the server (restyling in place without a reload) is reported, not built.
+0b. **Choosing does not close** (David's notes above): a press or Return writes, moves the check and stays; Esc and the `x` close, keeping the last choice and putting back a row only looked at. The tests that pinned closing on choose are rewritten to this.
 1. `Colors`: the palettes, the theme's own first and checked until another is chosen; walking restyles; choosing writes `palette=`.
 2. The first day: with no post the page shows the sample and the strip reads `Sample`. Making a site ends in the picker.
 3. The narrow pane's rows, and page-only view's column.
