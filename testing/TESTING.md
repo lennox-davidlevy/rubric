@@ -734,6 +734,19 @@ Start as for section O (release app, fresh `$TMP_CFG`, the stub), on a post with
 | W24 | With OpenCode the drafter, open Settings and press `Return` | Only OpenCode is shaded among the tools; `Return` changes nothing. |
 | W25 | Open a part's menu, Insert part…, View, and a failed save's status line | No key caps in any row. Each key still acts. |
 
+## X. The page pulled back, sitting 14 (branch `shell-3`)
+
+Release app on `sites/app-slice/pages/posts/long.md`, the stub. David tried the steps, scrolling and `Fit` on 2026-11-29; these are what is left.
+
+| # | Do | Expect |
+|---|---|---|
+| X1 | Page at 100%, both panes | The page's text is about the writing's size, not twice it. |
+| X2 | Hold `Ctrl` and scroll over a word in the page | The page pulls back and comes forward with that word staying under the pointer. |
+| X3 | At 33%, type in the writing, then add a line to the post's details | The page follows the caret and holds still, as at 100%. |
+| X4 | At `Fit`, go to page only and back; open and close the drawer | No frame with the page at a wrong size, no blank frame. |
+| X5 | At 50%, `Ctrl+T` through the app themes | The ground around the sheet follows the theme. |
+| X6 | Phone width at 50% and at 150% | A 390-point page, centered, scaled, not reflowed. |
+
 ## Notes
 App starts well
 A2 - so there is a bit of a delay in the typing, and if we can get it instant or as close to that woudl be a priority.
