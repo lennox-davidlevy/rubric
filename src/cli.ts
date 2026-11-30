@@ -6,7 +6,7 @@
 //   rubric build [site]        the finished site in public/, with the pinned Hugo
 //   rubric stop [site]         stops the site's process, Hugo with it
 //   rubric watch [site]        every call to Jev as it happens, a row each, and a sum at the end
-//   rubric lsp [--stub] [--harness claude|opencode] [--model <model>] [--effort <level>] [--drafting fast|tools]
+//   rubric lsp [--stub] [--harness claude|opencode|codex|antigravity|pi] [--model <model>] [--effort <level>] [--drafting fast|tools]
 //                              for editors: their stdio to the site's process,
 //                              started in the background when none is running
 //

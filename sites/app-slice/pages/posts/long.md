@@ -31,7 +31,19 @@ We left before the light came up, when the streets were still wet from the night
 keeps happening dude!
 :::
 
+::: kitchen-grievance text=smaller
+## So, she cooked some food again
+And it was actually, pretty dang good!
+:::
+
+
 This is a test for what i want to do. I want this to be faster, if possible, but who knows if it can be. It is taking these words and rendering them into an app. if there was a way for this to be instant, that would be fantastic, but who knows if that is possible. this is what i am doing. so look at it and now i am done.
+
+::: bedside-chart shadow=deep
+:::
+
+::: caffeine-crash
+:::
 
 The first mile was gravel and backyards. Dogs barked at us from behind fences, then lost interest. A man in a bathrobe watered his tomatoes and nodded as if people walked past his garden at six in the morning every day. Maybe they did. The rail line had been gone for forty years, but the town still used it as a kind of back hallway, a way to get from one end to the other without meeting anyone on the main road.
 

@@ -13,6 +13,7 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { hugoPath } from "./hugo.ts";
+import type { HarnessName } from "./server/harness.ts";
 import { copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -66,7 +67,7 @@ export interface DraftState {
   stats?: { turns?: number; cost?: number; input?: number; cached?: number; output?: number; thinking?: number; apiSeconds?: number };
   resumed?: boolean;
   // The tool's conversation, for the next take to go on with.
-  session?: { id: string; harness: "claude" | "opencode"; model?: string; cwd: string };
+  session?: { id: string; harness: HarnessName; model?: string; cwd: string };
 }
 
 // What a draft is for, which its takes share: a `new:` line's words, or the

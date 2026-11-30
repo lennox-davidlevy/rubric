@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { atPlace, Cache, scan, type PageKind } from "../src/core/index.ts";
 import { DRAFT_INDEX, DRAFT_LOGS, DRAFTS, HUGO_TREE, readDrafts, shownTake } from "../src/parts.ts";
 import { checkDraft, type Harness } from "../src/server/draft.ts";
-import type { Mode } from "../src/server/harness.ts";
+import { modeFor, type Mode } from "../src/server/harness.ts";
 import { stubHarness, stubRefiner, stubResolver } from "../src/server/stub.ts";
 import { Workspace, type Note } from "../src/server/workspace.ts";
 import { openSite } from "../src/site.ts";
@@ -59,7 +59,8 @@ async function workspace(): Promise<Workspace> {
   };
   return new Workspace(site, await Cache.load(site.cache), resolver, (f, n) => notes.set(f, n), {
     idleMs: 5, waitMs: 1000, drawMs: 5,
-    mode: () => mode,
+    // As the server says: by the drafter, whose tool may draft one way only.
+    mode: (use) => modeFor(use ?? { harness: "claude" }, mode),
     // The writer's default, named as the server names it to an editor.
     drafter: () => ({ full: "claude with opus at low effort", short: "opus, low", tool: "Claude Code", note: { harness: "claude" as const, model: "opus", effort: "low", efforts: ["low", "medium", "high"] } }),
     refiner: async (words, part, kind) => {
@@ -1165,6 +1166,49 @@ describe("a take", () => {
     expect(uses).toEqual(["opus", "haiku", "default"]);
     expect(ws.draft(page(), 4)).toMatchObject({ status: "ready", takes: 3 });
     await ws.cancel(page(), 4);
+  });
+
+  test("with tools chosen, a draft by a tool that drafts fast only is asked for fast, and the next is with tools again", async () => {
+    await write(`${front}::: new: river stones\n:::\n`);
+    modes = [];
+    await ws.build(page(), 4, { drafter: { harness: "codex", model: "gpt-6-luna" } });
+    await ws.drafted();
+    await ws.build(page(), 4, { change: "" });
+    await ws.drafted();
+    expect(modes).toEqual(["fast", "tools"]);
+    await ws.cancel(page(), 4);
+  });
+
+  test("changing the default drafter to a fast-only tool while a draft starts keeps the drafter it started with", async () => {
+    const raceSite = await openSite(dir);
+    let current: { harness: "claude" | "codex"; model: string } = { harness: "claude", model: "opus" };
+    const seen: { harness: string; mode: Mode | undefined }[] = [];
+    const raceWs = new Workspace(raceSite, await Cache.load(raceSite.cache), (d, p) => stubResolver(atPlace(raceSite.catalog, p === "site" ? "site" : "writing"), 5)(d, p), () => {}, {
+      idleMs: 5, waitMs: 1000, drawMs: 5,
+      mode: (use) => modeFor(use ?? current, "tools"),
+      drafter: (use) => {
+        const chosen = use ?? current;
+        return { full: `${chosen.harness} ${chosen.model ?? ""}`, short: chosen.model ?? chosen.harness, drafter: chosen };
+      },
+      harness: async (d, prompt, signal, log, use, resume, how) => {
+        const chosen = use ?? current;
+        seen.push({ harness: chosen.harness, mode: how });
+        if (chosen.harness === "codex" && how === "tools") return { error: "Codex drafts fast only" };
+        return stubHarness(raceSite.catalog, 5)(d, prompt, signal, log, use, resume, how);
+      },
+    });
+    const f = page();
+    await write(`${front}::: new: brass compass\n:::\n`);
+    await raceWs.open(f, readFileSync(f, "utf8"));
+    const starting = raceWs.build(f, 4);
+    // Switch default drafter to fast-only Codex before runDraft calls the harness.
+    current = { harness: "codex", model: "gpt-6-luna" };
+    await starting;
+    await raceWs.drafted();
+    expect(seen).toEqual([{ harness: "claude", mode: "tools" }]);
+    expect(raceWs.draft(f, 4)?.status).toBe("ready");
+    await raceWs.cancel(f, 4);
+    await raceWs.close(f);
   });
 });
 

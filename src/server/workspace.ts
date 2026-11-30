@@ -219,11 +219,13 @@ export interface Options {
   onWrote?: (rel: string, lines: number, changed: boolean) => void;
   // Which tool and model draft, recorded with each draft.
   // The drafter, the writer's default or the one chosen for a draft, in
-  // full, for the record, and in a few words, for the menu ("sonnet, low").
-  drafter?: (use?: Drafter) => { full: string; short: string; tool?: string; note?: DrafterNote | { standIn: true } };
+  // full, for the record, and in a few words, for the menu ("sonnet, low"),
+  // plus the resolved drafter so the draft keeps it if the default changes.
+  drafter?: (use?: Drafter) => { full: string; short: string; tool?: string; note?: DrafterNote | { standIn: true }; drafter?: Drafter };
   // How drafts are asked for, when each starts: with tools unless "fast",
-  // one turn with the files in the reply.
-  mode?: () => Mode;
+  // one turn with the files in the reply; by the drafter, whose tool may
+  // draft one way only.
+  mode?: (use?: Drafter) => Mode;
   // What a request for a new part needs, asked of Jev beside its first
   // draft, for the record only.
   traits?: (words: string) => Promise<Record<string, number>>;
@@ -1121,12 +1123,16 @@ export class Workspace {
     const inside = at.d.close === undefined ? "" : src.slice(at.d.line + 1, at.d.close).join("\n");
     let made: Awaited<ReturnType<typeof newDraft>>;
     let previous: DraftState | undefined;
+    // Snapshot the resolved drafter with its mode before any await, so a
+    // default change while the draft starts never mismatches mode and tool.
+    const resolved = this.#drafter?.(opts.drafter);
+    const use = opts.drafter ?? resolved?.drafter;
     try {
       // Another take of a site's part starts from the take on screen, the
       // part as kept at first; a new variant, from the line's part as drawn.
       if (of !== undefined) await this.#original(key, of, words, variant);
       previous = change !== undefined || of !== undefined ? this.#shown(key) : undefined;
-      made = await newDraft(this.site.root, words, this.#drafter?.(opts.drafter).full, variant === undefined ? of : undefined, variant);
+      made = await newDraft(this.site.root, words, resolved?.full, variant === undefined ? of : undefined, variant);
     } catch (err) {
       this.#running.delete(runKey);
       started();
@@ -1139,7 +1145,7 @@ export class Workspace {
     this.#drafts.set(state.id, state);
     this.#onDraft?.(state);
     const site = this.site;
-    const mode = this.#mode?.() ?? "tools";
+    const mode = this.#mode?.(use) ?? "tools";
     // A fast draft never stops to ask whether the catalog has the part; the
     // small model is asked beside it, for the line's note to say so if it
     // does. Words typed before `new:` were asked already.
@@ -1157,7 +1163,7 @@ export class Workspace {
           ...(previous ? { previous: { dir: join(this.site.root, DRAFTS, previous.id), change: change ?? "", ...(previous.original ? { original: true } : {}) } } : {}),
           ...(variant !== undefined ? { variant } : of !== undefined ? { of } : {}),
           ...(previous?.session ? { resume: previous.session } : {}),
-          ...(opts.drafter ? { use: opts.drafter } : {}),
+          ...(use ? { use } : {}),
           mode,
         }, this.#harness!, stop.signal, save);
       } catch (err) {

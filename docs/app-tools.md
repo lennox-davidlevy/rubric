@@ -56,3 +56,38 @@ The same steps 4 to 6 for each, from sitting 22's find-outs. Pi waits on David s
 ## Rules for these sittings
 
 Those of `docs/app-shell.md`, "Rules for every sitting", and: never read `.env`; a tool is run only in a temp folder outside the repository, never in it; the app is started with `--stub` except for the one draft a tool; nothing is installed or signed in by a session; a tool's own config and sign-in on this machine are read by the tool, never printed.
+
+## Sitting 22, as built (2026-11-30)
+
+- **The record.** `src/server/harness.ts` holds one record a tool (`TOOLS`); no function branches on a name. Every test that existed passed before Codex went in. `modeFor(drafter, chosen)` gives the way a tool can draft when it cannot draft the way chosen.
+- **Codex** drafts fast only: `codex exec --json`, every tool feature off, the writer's config ignored, its own instructions replaced by ours, a copy of its model catalog with each model's tools removed, in an empty folder of its own. Models and efforts come from `codex debug models`. It reports tokens and no cost. It suggests `gpt-6.1-terra`. Before a run it says `Codex is not signed in`, or names a model it does not list, or refuses when `$CODEX_HOME/AGENTS.md` exists, which Codex reads whatever it is told.
+- **A real draft through the server:** `gpt-6-luna`, low, 8,644 tokens in and 648 out, ready in 15.8 s.
+- **What the find-outs settled:**
+
+| | Codex | Antigravity | Pi |
+|---|---|---|---|
+| Held to its folder with tools | No: with the shell off it has no tool that reads; with it on it reads the disk | No: the shell, URLs and MCP can be denied, a read outside was denied, but `search_web` ran and no rule covers it | No: `--tools read,write,edit` has no path limit |
+| No tools at all | Yes | Not found | Yes (`--no-tools`) |
+| Our system prompt | Yes | Not found | Yes |
+| Cost | Tokens only | Tokens only | Tokens and cost |
+| Sign-in | Its own | Its own | Through the ChatGPT account Codex uses; only those models answer |
+
+- **Real runs:** seven (Codex three, Antigravity two, Pi two); two were meant as free failure checks and reached a model. Pi reported $0.0012 in all; the others report none. Fixtures of each tool's output are in `test/fixtures/tools/`.
+- **Left:** the Neovim plugin accepted two tools by name (fixed apart); if the default drafter changes while a draft starts, a Codex draft can fail with its fast-only message; nobody has seen Codex in the app's chooser.
+
+### Sitting 23, revised (2026-11-30, after a second review of sitting 22's find-outs)
+
+The second review found two gaps in what sitting 22 looked for, both checked against the fixture and right: Antigravity started with 60 tools (`test/fixtures/tools/antigravity-held.jsonl`, line 1: `browser_*`, `open_browser_url`, `browser_subagent`, `invoke_subagent`, `run_workflow`, `generate_image`, `schedule`, `search_marketplace`, `delete_knowledge` among them) and only five things were tried, so "web search is the one exception" was never shown; and two ways to hold the tools were not tried. No exception to the rule is granted. The planner's earlier recommendation to grant one is withdrawn.
+
+Find out first, each reported before it is built on:
+1. **Antigravity, a hook that denies.** A `.agents/hooks.json` in the draft's folder with a `PreToolUse` hook matching `*` that answers `{"decision": "deny", ...}`: whether `agy -p` loads it, and whether it stops every tool, `search_web` included. If it does, that is Antigravity's fast draft (the model answers with the files), and the rule stands with no exception. Then whether an allowlist (read and write in the folder, everything else denied) holds for a draft with tools: try at least `search_web`, one `browser_*`, `invoke_subagent`, `run_workflow`, `schedule`, `run_command`, and a read and a write outside the folder.
+2. **Antigravity, the writer's own setup.** Whether rules, skills, hooks or MCP servers under `~/.gemini/config/` reach a run, and what keeps them out (`--settings`, an environment variable, a home of its own that still has the sign-in). Put a marker rule in a temp copy of that config, never in David's own, and never print his.
+3. **Codex, `-c project_doc_max_bytes=0`:** whether it stops `$CODEX_HOME/AGENTS.md` from being read, shown with a marker file in a temp `CODEX_HOME` copy that still signs in, or by Codex's own prompt preview if it has one. Never write into David's `~/.codex`.
+
+Build, from what those find:
+4. **Pi:** fast only, as Codex is. One real draft.
+5. **Antigravity:** fast, and with tools if step 1's allowlist held, only if every tool it starts with is shown denied or held. If the hook does not load in `-p`, or any tool gets through, Antigravity is not added and the report says exactly which tool got through; whether to grant an exception is then David's, with that list in front of him.
+6. **Codex and `AGENTS.md`:** if step 3 stops the file being read, pass the setting and drop the refusal. If it does not, drop the refusal anyway (both reviews recommend it; David may overrule): the file is the writer's own instructions and the run has no tools.
+7. The fault left from sitting 22: the default drafter changing while a draft starts must not fail a Codex draft.
+
+Money: each of Antigravity and Pi has one real draft left; the find-outs in steps 1 to 3 may take up to six more small runs on the cheapest models, counted. A run meant to reach no model that reaches one is reported as such.

@@ -17,7 +17,7 @@ import { TextDocument } from "vscode-languageserver-textdocument";
 import { atPlace, Cache, type Catalog, type PageKind, type ThemeChoice } from "../core/index.ts";
 import { ask, jevKeySource, rankThemes, refine, traits, warm } from "../jev.ts";
 import { openSite, type Site } from "../site.ts";
-import { brief as shortName, DEFAULT_DRAFTER, describe, efforts, fastDrafter, HARNESSES, installed, modelProblem, models, MODES, note, steps, STUB_NAME, suggested, TOOL_NAMES, toolHarness, tools, type Drafter, type HarnessName, type Mode } from "./harness.ts";
+import { brief as shortName, DEFAULT_DRAFTER, describe, efforts, fastDrafter, HARNESSES, installed, modelProblem, modeFor, models, MODES, note, steps, STUB_NAME, suggested, TOOL_NAMES, toolHarness, tools, type Drafter, type HarnessName, type Mode } from "./harness.ts";
 import { stubHarness, stubRefiner, stubResolver, stubThemeRanker } from "./stub.ts";
 import type { ThemeRanker } from "./themes.ts";
 import { Workspace, type Refiner, type Resolver, type Severity } from "./workspace.ts";
@@ -64,10 +64,13 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
   // How drafts are asked for: fast, one turn with the files in the reply,
   // unless the writer chose the tools, to compare the two.
   let mode: Mode = opts.mode ?? "fast";
+  // A tool that can't be held to the rules with tools drafts fast whatever
+  // is chosen.
+  const modeOf = (d: Drafter) => modeFor(d, mode);
   // Said beside the drafter wherever a menu names it: tools make a draft slower.
-  const withTools = () => (mode === "tools" ? ", tools" : "");
+  const withTools = (d: Drafter) => (modeOf(d) === "tools" ? ", tools" : "");
   // The drafter as a draft started now would run it.
-  const running = (d: Drafter) => (mode === "fast" ? fastDrafter(d) : d);
+  const running = (d: Drafter) => (modeOf(d) === "fast" ? fastDrafter(d) : d);
   // A drafter in parts for the app's note; with --stub the stand-in drafts whatever is set.
   const noteOf = (d: Drafter) => (opts.stub ? { standIn: true as const } : note(d));
   const shared = { lastCursor: "" };
@@ -165,7 +168,7 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
     refiner,
     // New parts are drafted by Claude Code, or by the stub with --stub.
     harness: opts.stub ? (dir, prompt, signal, log, use, resume, how) => stubHarness(current().catalog)(dir, prompt, signal, log, use, resume, how) : toolHarness(() => drafter),
-    mode: () => mode,
+    mode: (use) => modeOf(use ?? drafter),
     // The stub has no Jev to ask, so its drafts' records go without.
     ...(opts.stub ? {} : {
       traits: async (words: string) => {
@@ -177,9 +180,12 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
     }),
     // The stub says which drafter it stands in for, so a test can see a
     // drafter chosen for one draft reach it.
-    drafter: (use) => (opts.stub
-      ? { full: use ? `${STUB_NAME}, as ${describe(use)}` : STUB_NAME, short: `${STUB_NAME}${withTools()}`, note: noteOf(use ?? drafter) }
-      : { full: describe(running(use ?? drafter)), short: `${shortName(use ?? drafter)}${withTools()}`, tool: TOOL_NAMES[(use ?? drafter).harness], note: noteOf(use ?? drafter) }),
+    drafter: (use) => {
+      const chosen = use ?? drafter;
+      return opts.stub
+        ? { full: use ? `${STUB_NAME}, as ${describe(use)}` : STUB_NAME, short: `${STUB_NAME}${withTools(chosen)}`, note: noteOf(chosen), drafter: chosen }
+        : { full: describe(running(chosen)), short: `${shortName(chosen)}${withTools(chosen)}`, tool: TOOL_NAMES[chosen.harness], note: noteOf(chosen), drafter: chosen };
+    },
     onDraft: (state) => toAll((c) => void c.sendNotification("rubric/drafted", state)),
     ...(opts.wrote ? { onWrote: opts.wrote } : {}),
     onStarters: (f, starters, own) => toOpen(f, (c) => void c.sendNotification("rubric/starters", { uri: pathToFileURL(f).href, starters, own })),
@@ -436,7 +442,7 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
         error = (err as Error).message;
       }
       return {
-        harness: drafter.harness, model: drafter.model ?? null, effort: drafter.effort ?? null, short: `${shortName(drafter)}${withTools()}`, tool: TOOL_NAMES[drafter.harness],
+        harness: drafter.harness, model: drafter.model ?? null, effort: drafter.effort ?? null, short: `${shortName(drafter)}${withTools(drafter)}`, tool: TOOL_NAMES[drafter.harness],
         harnesses: [...HARNESSES], models: offered,
         // Every listed model's efforts, least first, so a model's bars are
         // drawn the moment it is chosen; and the default drafter in parts.

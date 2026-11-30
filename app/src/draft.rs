@@ -396,6 +396,9 @@ fn tool_name(harness: &str) -> &str {
     match harness {
         "claude" => "Claude Code",
         "opencode" => "OpenCode",
+        "codex" => "Codex",
+        "antigravity" => "Antigravity",
+        "pi" => "Pi",
         other => other,
     }
 }

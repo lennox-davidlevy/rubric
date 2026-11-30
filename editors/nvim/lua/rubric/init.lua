@@ -27,7 +27,8 @@ local defaults = {
   -- Typing "::: " on an empty line adds the closing ":::" below it.
   close = true,
   -- What drafts a new part for a `::: new:` line unless another setup is
-  -- chosen for one draft: a tool, "claude" (Claude Code) or "opencode"; a
+  -- chosen for one draft: a tool the server lists ("claude" for Claude
+  -- Code, "opencode", "codex"); a
   -- model, in the tool's own form ("opus"; "openai/gpt-6.1-sol"); and an
   -- effort, Claude Code's --effort or an OpenCode variant ("low", "high").
   -- No model or effort is the tool's default. A choice made with :Rubric

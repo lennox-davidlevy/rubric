@@ -935,6 +935,18 @@ test.skipIf(!nvim)("Neovim: words nothing fits become a new part, drafted, then 
     expect(await until(() => expr("RubricTest.drafter()") === "claude default default")).toBe(true);
     expect(await until(() => JSON.parse(readFileSync(saved, "utf8")).default?.model === undefined)).toBe(true);
     expect(atStart("{ harness = 'claude', model = 'opus' }")).toBe("claude default default");
+    // The tools are the server's, under its labels; one it lists that isn't
+    // installed is not taken, and the default stays as it was. The list is
+    // answered here, so the test holds whatever is on the PATH.
+    expr(`(function() local c = vim.lsp.get_clients({ name = 'rubric' })[1] local request = c.request c.request = function(self, method, params, handler, bufnr) if method == 'rubric/harnesses' then c.request = request handler(nil, { { name = 'claude', label = 'Claude Code', version = '1.0' }, { name = 'other', label = 'Other Tool', version = vim.NIL } }) return true, 0 end return request(self, method, params, handler, bufnr) end return true end)()`);
+    const menusTool = Number(expr("RubricTest.menus"));
+    expr("RubricTest.answer('other')");
+    keys(":Rubric harness<CR>");
+    expect(await until(() => Number(expr("RubricTest.menus")) === menusTool + 1)).toBe(true);
+    expect(expr("RubricTest.shown.other or ''").startsWith("Other Tool")).toBe(true);
+    await Bun.sleep(500);
+    expect(expr("RubricTest.drafter()")).toBe("claude default default");
+    expect(JSON.parse(readFileSync(saved, "utf8")).default?.harness).toBe("claude");
     // :Rubric harness: the tool (it has to be installed), its model and
     // effort; or back to the setup's choice, forgetting this one.
     if (Bun.which("claude")) {
@@ -978,6 +990,12 @@ test.skipIf(!nvim)("Neovim: words nothing fits become a new part, drafted, then 
     expect(expr(`require('rubric.drafts').load_saved().recent[1].model`)).toBe("openai/gpt-6.1-sol");
     writeFileSync(saved, JSON.stringify({ fast: { harness: "claude", model: "haiku" }, careful: { harness: "claude", model: "opus" } }));
     expect(atStart("nil")).toBe("claude haiku default");
+    // Any tool the server lists is kept as the default for the next start,
+    // and named on its command line, not only the two the plugin once knew.
+    writeFileSync(saved, JSON.stringify({ default: { harness: "codex", model: "gpt-5" }, recent: [{ harness: "codex" }] }));
+    expect(atStart("nil")).toBe("codex gpt-5 default");
+    expect(expr(`require('rubric.drafts').load_saved().recent[1].harness`)).toBe("codex");
+    expect(expr(`table.concat(require('rubric.drafts').args(require('rubric.drafts').from_setup({ harness = 'codex' })), ' ')`)).toBe("--harness codex");
   } finally {
     keys("<Esc>:qa!<CR>");
     await Promise.race([editor.exited, Bun.sleep(2000)]);

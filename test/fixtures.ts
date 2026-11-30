@@ -10,7 +10,8 @@ const fixtures = join(import.meta.dir, "fixtures");
 const catalog = await loadCatalog(join(import.meta.dir, "../catalogs/slice/catalog.yaml"));
 
 export function fixtureNames(): string[] {
-  return readdirSync(fixtures).sort();
+  // A folder with no source.md holds something else (`tools/`: drafting tools' output).
+  return readdirSync(fixtures).filter((n) => existsSync(join(fixtures, n, "source.md"))).sort();
 }
 
 export function runFixture(name: string) {
