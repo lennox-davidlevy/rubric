@@ -51,6 +51,16 @@ export interface ThemeList {
   error?: string;
 }
 
+// The list for the site as a whole, asked with no document (the app's
+// picker): `current` is the theme the site is drawn in, its line's or
+// hugo.toml's, with the line's swapped pieces.
+export interface SiteThemeList extends ThemeList {
+  current: ThemeChoice;
+  // Whether the site has a post; without one, the sample post's address.
+  post: boolean;
+  sample?: string;
+}
+
 // How likely each theme is, by name, for the words on the line: Jev, or the
 // stub in tests.
 export type ThemeRanker = (words: string, themes: ThemeItem[]) => Promise<Record<string, number>>;
