@@ -84,12 +84,17 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> Taken {
         crate::post::close(s, tx);
         return Taken::Closed;
     }
-    // Zoom shortcuts while the View popover is open update it in place without closing it.
+    // Pane, zoom and width shortcuts while the View popover is open update it in place
+    // without closing it.
     if top == crate::toolbar::VIEW
         && let Some(sc) = crate::toolbar::shortcut(ev)
         && matches!(
             sc,
-            crate::toolbar::Shortcut::WritingZoomOut
+            crate::toolbar::Shortcut::BothPanes
+                | crate::toolbar::Shortcut::WritingOnly
+                | crate::toolbar::Shortcut::PageOnly
+                | crate::toolbar::Shortcut::TogglePageWidth
+                | crate::toolbar::Shortcut::WritingZoomOut
                 | crate::toolbar::Shortcut::WritingZoomIn
                 | crate::toolbar::Shortcut::WritingZoomReset
                 | crate::toolbar::Shortcut::PageZoomOut

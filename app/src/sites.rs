@@ -1324,8 +1324,7 @@ pub fn sheet_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt {
         match ev.key {
             Key::Escape => {
-                s.sites.sheet = None;
-                tx.blur();
+                close_sheet(s, tx);
                 return true;
             }
             Key::Enter => {
@@ -1343,6 +1342,24 @@ pub fn sheet_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
+
+/// Closes the sheet open on Sites, creating and opening nothing: Esc, and its Cancel.
+pub fn close_sheet(s: &mut State, tx: &mut Tx) {
+    s.sites.sheet = None;
+    tx.blur();
+}
+
+/// A sheet's foot: a quiet Cancel, then its primary button, at the right.
+fn sheet_foot(p: &Palette, primary: El) -> El {
+    let cancel = row().key("sites-sheet-cancel")
+        .h(crate::BUTTON).px(14.0).radius(6.0).center()
+        .border(1.0, p.line)
+        .role("button").label("Cancel")
+        .cursor(Cursor::Pointer)
+        .on_press_tx(|s: &mut State, tx| close_sheet(s, tx))
+        .child(text("Cancel").font(fonts::ui(400.0)).color(p.ink));
+    row().w_full().justify_end().gap(8.0).child(cancel).child(primary)
+}
 
 /// Handles every key while the Sites screen is open.
 pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -1445,7 +1462,7 @@ fn top_bar(s: &State) -> El {
     }
 
     let center = row().key("sites-bar-center").absolute(0.0, 0.0).w_full().h_full().justify_center().center_y()
-        .child(text("Sites").key("sites-title").font(fonts::ui(500.0)).color(p.ink));
+        .child(text("Sites").key("sites-title").font(fonts::ui(400.0)).color(p.ink));
 
     let mut right_group = row().key("sites-bar-right").gap(14.0).center_y().no_window_drag();
     if linux {
@@ -1521,11 +1538,11 @@ pub fn view(s: &State) -> (El, Vec<El>) {
 
 fn empty_body(p: &Palette) -> El {
     let new_btn = row().key("sites-empty-new")
-        .h(34.0).px(18.0).radius(7.0).center()
-        .fill(p.accent)
+        .h(crate::BUTTON).px(18.0).radius(7.0).center()
+        .fill(p.ink)
         .cursor(Cursor::Pointer)
         .on_press_tx(|s: &mut State, tx| open_new_site_sheet(s, tx))
-        .child(text("New site").font(fonts::ui(500.0)).color(rgb(1.0, 1.0, 1.0)));
+        .child(text("New site").font(fonts::ui(400.0)).color(p.ground));
 
     let open_btn = row().key("sites-open-folder")
         .h(28.0).px(12.0).radius(6.0).center()
@@ -1675,7 +1692,7 @@ fn site_tile(s: &State, tile: &TilePreview, idx: usize, p: &Palette, w: f32, car
     let mut meta_left = col().grow(1.0).min_w(0.0).gap(2.0);
     // The open site: a check after its name.
     let mut name_row = row().w_full().gap(6.0).center_y()
-        .child(text(tile.name.clone()).font(fonts::ui(500.0)).color(p.ink).truncate().shrink());
+        .child(text(tile.name.clone()).font(fonts::ui(400.0)).color(p.ink).truncate().shrink());
     if is_current {
         name_row = name_row.child(
             el().key(format!("site-current-{idx}")).role("image").label("Open").child(icon(&crate::icons::CHECK, crate::icons::STATUS).color(p.ink)),
@@ -1782,7 +1799,7 @@ fn sheet_view(s: &State, sheet: &Sheet, p: &Palette) -> El {
                     .child(p_input)
             } else {
                 let change_btn = row().key("sites-new-change")
-                    .h(24.0).px(8.0).radius(5.0).center()
+                    .h(crate::BUTTON).px(8.0).radius(5.0).center()
                     .fill(p.pop).border(1.0, p.line)
                     .cursor(Cursor::Pointer)
                     .on_press_tx(|s: &mut State, tx| change_new_site_folder(s, tx))
@@ -1798,48 +1815,48 @@ fn sheet_view(s: &State, sheet: &Sheet, p: &Palette) -> El {
                 .child(kept_box);
 
             let mut c = col().w_full().padding(16.0).gap(12.0)
-                .child(text("New site").font(fonts::ui(600.0)).color(p.ink))
+                .child(text("New site").font(fonts::ui(400.0)).color(p.ink))
                 .child(name_row)
                 .child(kept_row);
 
             if let Some(site_name) = existing {
                 let open_btn = row().key("sites-new-submit")
-                    .h(32.0).px(14.0).radius(6.0).center()
-                    .fill(p.accent).cursor(Cursor::Pointer)
+                    .h(crate::BUTTON).px(14.0).radius(6.0).center()
+                    .fill(p.ink).cursor(Cursor::Pointer)
                     .on_press_tx(|s: &mut State, tx| submit_new_site(s, tx))
-                    .child(text(format!("Open {site_name}")).key("sites-new-submit-text").font(fonts::ui(500.0)).color(rgb(1.0, 1.0, 1.0)));
+                    .child(text(format!("Open {site_name}")).key("sites-new-submit-text").font(fonts::ui(400.0)).color(p.ground));
                 c = c
                     .child(el().w_full().h(1.0).fill(p.line))
-                    .child(text("Already a site").font(fonts::ui(600.0)).color(p.ink))
+                    .child(text("Already a site").font(fonts::ui(400.0)).color(p.ink))
                     .child(text(format!("This folder holds {site_name}.")).font(fonts::caption(400.0)).color(p.ink2))
-                    .child(row().w_full().justify_end().child(open_btn));
+                    .child(sheet_foot(p, open_btn));
             } else {
                 if let Some(err) = error {
                     c = c.child(text(err.clone()).font(fonts::caption(400.0)).color(p.fail).wrap());
                 }
                 let create_btn = row().key("sites-new-submit")
-                    .h(32.0).px(14.0).radius(6.0).center()
-                    .fill(p.accent).cursor(Cursor::Pointer)
+                    .h(crate::BUTTON).px(14.0).radius(6.0).center()
+                    .fill(p.ink).cursor(Cursor::Pointer)
                     .on_press_tx(|s: &mut State, tx| submit_new_site(s, tx))
-                    .child(text("Create").key("sites-new-submit-text").font(fonts::ui(500.0)).color(rgb(1.0, 1.0, 1.0)));
-                c = c.child(row().w_full().justify_end().child(create_btn));
+                    .child(text("Create").key("sites-new-submit-text").font(fonts::ui(400.0)).color(p.ground));
+                c = c.child(sheet_foot(p, create_btn));
             }
             c
         }
         Sheet::NotASite { folder, error } => {
             let short = shorten_home(folder);
             let make_btn = row().key("sites-make-here")
-                .h(32.0).px(14.0).radius(6.0).center()
-                .fill(p.accent).cursor(Cursor::Pointer)
+                .h(crate::BUTTON).px(14.0).radius(6.0).center()
+                .fill(p.ink).cursor(Cursor::Pointer)
                 .on_press_tx(|s: &mut State, tx| make_site_here(s, tx))
-                .child(text("Make a site here").font(fonts::ui(500.0)).color(rgb(1.0, 1.0, 1.0)));
+                .child(text("Make a site here").font(fonts::ui(400.0)).color(p.ground));
             let mut c = col().w_full().padding(16.0).gap(10.0)
-                .child(text("Not a Rubric site").font(fonts::ui(600.0)).color(p.ink))
+                .child(text("Not a Rubric site").font(fonts::ui(400.0)).color(p.ink))
                 .child(text(format!("{short} holds no site.")).font(fonts::caption(400.0)).color(p.ink2).wrap());
             if let Some(err) = error {
                 c = c.child(text(err.clone()).font(fonts::caption(400.0)).color(p.fail).wrap());
             }
-            c.child(row().w_full().justify_end().pt(4.0).child(make_btn))
+            c.child(sheet_foot(p, make_btn).pt(4.0))
         }
         Sheet::ManualFolder { purpose, edit, error } => {
             let title = match purpose {
@@ -1864,16 +1881,16 @@ fn sheet_view(s: &State, sheet: &Sheet, p: &Palette) -> El {
                 })
                 .on_input_key(sheet_key);
             let open_btn = row().key("sites-manual-submit")
-                .h(32.0).px(14.0).radius(6.0).center()
-                .fill(p.accent).cursor(Cursor::Pointer)
+                .h(crate::BUTTON).px(14.0).radius(6.0).center()
+                .fill(p.ink).cursor(Cursor::Pointer)
                 .on_press_tx(|s: &mut State, tx| {
                     if let Some(Sheet::ManualFolder { purpose, edit, .. }) = s.sites.sheet.clone() {
                         submit_manual_folder(s, purpose, &edit.text, tx);
                     }
                 })
-                .child(text("Open").font(fonts::ui(500.0)).color(rgb(1.0, 1.0, 1.0)));
+                .child(text("Open").font(fonts::ui(400.0)).color(p.ground));
             let mut c = col().w_full().padding(16.0).gap(10.0)
-                .child(text(title).font(fonts::ui(600.0)).color(p.ink))
+                .child(text(title).font(fonts::ui(400.0)).color(p.ink))
                 .child(
                     row().w_full().h(32.0).px(10.0).center_y().radius(6.0)
                         .fill(p.pane).border(1.0, p.line)
@@ -1882,7 +1899,7 @@ fn sheet_view(s: &State, sheet: &Sheet, p: &Palette) -> El {
             if let Some(err) = error {
                 c = c.child(text(err.clone()).font(fonts::caption(400.0)).color(p.fail).wrap());
             }
-            c.child(row().w_full().justify_end().pt(4.0).child(open_btn))
+            c.child(sheet_foot(p, open_btn).pt(4.0))
         }
     };
 

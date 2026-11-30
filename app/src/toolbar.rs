@@ -246,11 +246,15 @@ pub fn panes(s: &State) -> Panes {
 
 /// Switches panes; `Both` always puts the divider at half and half, whatever the split was.
 /// Starts a smooth view-switch slide so writing and page move together without resizing the
-/// web view per frame.
+/// web view per frame. The View popover stays open, its chosen pane redrawn; any other menu
+/// closes.
 pub fn set_panes(s: &mut State, mode: Panes, tx: &mut Tx) {
     let old_split = s.split;
     let prev_cover = s.left_cover;
-    crate::look::close_panels(s);
+    let keep_view = view_open(s);
+    if !keep_view {
+        crate::look::close_panels(s);
+    }
     let next = match mode {
         Panes::Both => 0.5,
         Panes::Write => 1.0,
@@ -259,13 +263,15 @@ pub fn set_panes(s: &mut State, mode: Panes, tx: &mut Tx) {
     let changing = (old_split - next).abs() > 1e-4;
     s.split = next;
     match mode {
+        // With View open the keys stay in it; closing it gives them to the writing.
         Panes::Both | Panes::Write => {
-            if !s.drawer.open {
+            if !s.drawer.open && !keep_view {
                 tx.focus("editor", false);
             }
         }
         Panes::Page => {}
     }
+    refresh_view_panel(s);
     sync_cover(s);
     if changing {
         crate::state::begin_view_slide(s, old_split, tx.scale());
@@ -443,23 +449,14 @@ pub fn act(s: &mut State, taken: Taken, tx: &mut Tx) {
             "both" => set_panes(s, Panes::Both, tx),
             "write" => set_panes(s, Panes::Write, tx),
             "page" => set_panes(s, Panes::Page, tx),
+            // A width, like a pane or a step, leaves the popover open.
             "desktop" => {
                 crate::state::set_page_width(s, PageWidth::Desktop, tx.scale());
-                let prev_cover = s.left_cover;
-                crate::look::close_panels(s);
-                crate::state::begin_cover_slide(s, tx.scale(), false, prev_cover);
-                if s.split > 0.0 {
-                    tx.focus("editor", false);
-                }
+                refresh_view_panel(s);
             }
             "phone" => {
                 crate::state::set_page_width(s, PageWidth::Phone, tx.scale());
-                let prev_cover = s.left_cover;
-                crate::look::close_panels(s);
-                crate::state::begin_cover_slide(s, tx.scale(), false, prev_cover);
-                if s.split > 0.0 {
-                    tx.focus("editor", false);
-                }
+                refresh_view_panel(s);
             }
             "open" => {
                 let prev_cover = s.left_cover;
@@ -746,7 +743,7 @@ pub fn bar(s: &State) -> El {
 
     // Centered title and saved state: nothing when saved, a dot when edited, words when not saved.
     let mut words = row().key("title-group").gap(8.0).items_end()
-        .child(text(s.title.clone()).key("title").font(fonts::ui(500.0)).color(p.ink).max_w(lay.title_max).truncate().shrink());
+        .child(text(s.title.clone()).key("title").font(fonts::ui(400.0)).color(p.ink).max_w(lay.title_max).truncate().shrink());
     if !s.waiting_for_page {
         match crate::state::save_state(s) {
             crate::state::SaveState::Saved => {}
@@ -755,7 +752,7 @@ pub fn bar(s: &State) -> El {
                     .fill(p.ink3).mb(EDITED_DOT_LIFT));
             }
             crate::state::SaveState::Failed => {
-                words = words.child(text("Not saved").key("saved").font(fonts::caption(600.0)).color(p.fail));
+                words = words.child(text("Not saved").key("saved").font(fonts::caption(400.0)).color(p.fail));
             }
         }
     }

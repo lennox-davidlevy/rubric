@@ -188,7 +188,7 @@ pub enum Row {
         id: String,
         label: String,
         value: String,
-        /// True when not at its resting default (drawn bold in `ink` instead of `ink2`).
+        /// True when not at its resting default (drawn in `ink` instead of `ink2`).
         changed: bool,
         can_dec: bool,
         can_inc: bool,

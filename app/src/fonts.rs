@@ -67,11 +67,6 @@ pub fn small(weight: f32) -> TextStyle {
     TextStyle::new(11.5, weight)
 }
 
-/// A key cap's text: 10.5.
-pub fn key() -> TextStyle {
-    TextStyle::new(10.5, 500.0)
-}
-
 /// The text system the window draws with, for the headless tests.
 pub fn text_system() -> rune::text::TextSystem {
     rune::text::TextSystem::new(FONTS, FAMILIES)

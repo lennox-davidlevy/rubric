@@ -13,7 +13,7 @@ This file is long because it is the shell's whole record. A new planning and rev
 **Left in the shell, in order:**
 
 1. **The page view**: built and committed. Sitting 14, the page pulled back as a scaled frame (`d1aae74`), and sitting 15, a click in the page moving the writing there (`82b08d9`); the findings have both, and sections X and Y of `testing/TESTING.md` the rows left.
-2. **The polish pass**: every "For the polish pass" section of this file, David's nits in the notes of `testing/TESTING.md` from section N on, less bold everywhere (16 places at weight 500 or more), the scroll bar's fade, hover one frame late, the drawer closing unlike the other menus on a press in the page, a right-click on another line while a menu is open, whether Settings can show the effort from before a `rubric/setDrafter` when a `rubric/drafter` answer follows it closely (sitting 13, not settled), and `test/nvim.test.ts` moved to a slow suite so `bun test` is under 30 s (it is 50 s).
+2. **The polish pass**: every "For the polish pass" section of this file, David's nits in the notes of `testing/TESTING.md` from section N on, less bold everywhere (16 places at weight 500 or more), the scroll bar's fade, hover one frame late, the drawer closing unlike the other menus on a press in the page, a right-click on another line while a menu is open, whether Settings can show the effort from before a `rubric/setDrafter` when a `rubric/drafter` answer follows it closely (sitting 13, not settled). `test/nvim.test.ts` is moved to a slow suite (`test/nvim.slow.ts`, `bun run test:slow`), so `bun test` is 25 s.
 
 **After the shell** (David, 2026-11-29; this replaces the order in `plan.md`, step 9, from its point 3 on): a one-page roadmap is written first; then the theme picker ([app-theme.md](app-theme.md): the brief and the designer's round are done, the build plan is not written, and it starts with the server's sample page for a site with nothing written and a pass over the themes' names); real by default (the app starts the real server unless told to use the stand-in; a paid live session, asked first); Publish (build to a folder; no host); the Parts screen; the app running without the repo (the Bun server as one compiled file, the package); the Mac. The theme builder is its own slice, later. A Rust rewrite of the server and a small local model in Jev's place were discussed and are later still.
 
@@ -39,7 +39,7 @@ David decides and tests by hand in his own window. A planning session writes a p
 
 - **Planner and reviewer:** the Fable session for work that needs judgment (a slice's plan, a design round, a move of Rune). For simpler work an Opus session plans and reviews.
 - **Builder:** an Opus session since Part 2 (Neon, Gemini in Google's Antigravity, built Part 1). The prompt for a builder says to read `CLAUDE.md` first, then the plan, and to report what it built, what it could not check, any row or test that did not pass, and a one-sentence commit message.
-- **Review:** read the diff against the plan, run `cargo test` and `cargo test -- --ignored` in `app/`, `bun test` and `bun run typecheck` when a file under `src/`, `test/` or `catalogs/` changed, and the typing measure (`cargo run --release --features bench --bin typing -- --server`), check nothing is left running, and check the builder's summary against the record (one said "everything passed" when two rows had not).
+- **Review:** read the diff against the plan, run `cargo test` and `cargo test -- --ignored` in `app/`, `bun test` (and `bun run test:slow` when `editors/nvim/` or what the server answers an editor changed) and `bun run typecheck` when a file under `src/`, `test/` or `catalogs/` changed, and the typing measure (`cargo run --release --features bench --bin typing -- --server`), check nothing is left running, and check the builder's summary against the record (one said "everything passed" when two rows had not).
 - **Rows for David:** a section of `testing/TESTING.md`, ten rows at most, only what a person must judge (tests and the builder's pictures cover the rest), one action a row, what to do on the left and what to expect on the right. He writes notes at the bottom of that file.
 - **Try it first (from 2026-11-29).** A builder stops when the feature runs and its own tests pass, and says how to start it. David uses it for a few minutes. The rows, the findings and this file's record are written after that, once, for what he kept.
 - **Feel goes to the polish list.** A note about how something feels is added to the polish pass. Only something broken is fixed before the next sitting, as that sitting's first step.
@@ -832,11 +832,28 @@ Everything saved up, in three runs. Each item is checked against the code before
 11. The server's log on close: `Error: Connection is disposed` after `rubric/leave` (seen in sitting 12's review; find out whether it is new).
 
 **Small, each its own short run**
-12. `test/nvim.test.ts` moved to a slow suite so `bun test` is under 30 s.
+12. Done: `test/nvim.test.ts` is `test/nvim.slow.ts`, run by `bun run test:slow`; `bun test` is 25 s.
 13. Neovim's preview following a click in the page (sitting 15).
 14. A click inside a part that holds other parts going to the inner part's line, if the inner parts can be marked without changing a catalog's parts (find out first).
 
-**David's to decide before it is planned:** the Draft strip's icon (`pencil-line` suggested, `eye-off` the other) and the Sites icon (`layout-grid` suggested); whether the accent stays on a form's `Save` and `Create`; whether a right-click is an exception to "a press outside only closes"; whether 25% stays the smallest page step.
+**Decided (David took the planner's recommendations, 2026-11-29):** the Draft strip's icon is `pencil-line`; the Sites icon is `layout-grid`; the accent comes off a form's `Save`, `Create`, `Open` and `New site`, which are filled in ink with the ground's color for the word (the accent stays on the caret, a draft's edge bar and status, and Markdown's marks); a right-click on another line while a menu is open closes it and opens that line's menu; 25% stays the smallest page step; `Drafting` stays above its box, since the chooser needs the width.
+
+### Sitting 16: the look
+
+App only, started by the planning session as an Opus subagent. Items 1 to 5 of the list, with the decisions above.
+
+1. **Bold.** Every text at weight 500 or more in `app/src` (about 30 places: `band.rs`, `lib.rs`, `drawer.rs`, `toolbar.rs`, `sites.rs`, `settings.rs`, `fonts.rs`, and the width measured in `draft.rs`) goes to 400. Kept at 500 at most: the one current item in a list, if any place marks one that way. The writing's own headings and Markdown's bold are not interface text and stay.
+2. **The accent off the forms' buttons**, as decided; no white text on a fill that is not the accent.
+3. **The Draft strip** and **the drawer's top**, as their polish section says, with the decided icons (Lucide, copied into `icons.rs` from `lucide-static` at the pinned version, each added to `ALL`).
+4. **The chooser:** a tool looked at opens its list at the top with the keys on its first row; in the narrow row the chosen tool's mark carries a 2-point ink bar under it, the others none.
+5. **Tests** on state where one can fail (what `first` is for a tool looked at; that the chosen mark is the only one with the bar); no test of weights or colors.
+6. **Pictures**, a private Xvfb with the stub, Paper and Ink: the writing with the Draft strip, the drawer open, Sites with its new-site form, Settings, the chooser narrow. Kept and named in the report.
+
+Stop when it runs. No rows or records.
+
+### Sitting 17: the motion and the behavior
+
+App only; David's own Opus session, since items 9 to 11 are find-outs. Items 6 to 11 of the list, each find-out reported before it is fixed. The right-click as decided. Planned in full after sitting 16.
 
 ### After sitting 11: David's notes on section U (2026-11-29)
 

@@ -9,14 +9,13 @@ Writers put `::: words` directives in Markdown; Jev (TypeSafe's model) picks a p
 - **Now.** Step 9, the app, on branch `shell-3`. `docs/app-shell.md` opens with where things stand, what is next and how the work is done: read that first. `docs/app-slice-findings.md` has what each sitting found and measured.
 - **Testing.** `testing/TESTING.md` holds David's rows and, at the bottom, his notes. David runs the app on his own display; a session opens no window there.
 - **Costs money, ask first:** real drafts, `scripts/probe.ts`, `scripts/bench.ts`, anything `--live`.
-- `bun test` is 50 s, over the 30 s rule, because of `test/nvim.test.ts`.
 - The principles, in order: fast, efficient, beautiful, simple (`docs/plan.md`, Principles).
 
 History is in git and the docs above. Do not add to this section each sitting; change a line only when it stops being true.
 
 ## Commands
 
-- `bun test` runs everything, including a real headless Neovim (`test/nvim.test.ts`) with the stub resolver. `UPDATE=1 bun test test/fixtures.test.ts` rewrites fixture expectations.
+- `bun test` is the everyday run (25 s). `bun run test:slow` runs the real headless Neovim (`test/nvim.slow.ts`, 28 s, with the stub resolver) and `bun run test:all` both; run the slow one when `editors/nvim/` or the server's answers to an editor change. `UPDATE=1 bun test test/fixtures.test.ts` rewrites fixture expectations.
 - `bun run typecheck`.
 - `rubric` is on the PATH through `bun link` (the package's `bin`). Opening a page of `testing/` in Neovim starts its process, which serves it at http://127.0.0.1:1415 with the cursor relay on 1416; `rubric` in a terminal does the same in front, `rubric stop` stops it, `rubric watch` prints every call to Jev as a table, `rubric new <folder>` makes a site and `rubric build` publishes one into `public/`. `testing/README.md` has the keys. The tests run site processes with `RUBRIC_HUGO` (a stand-in), `RUBRIC_IDLE_MS` and their own `XDG_RUNTIME_DIR`.
 - `bun scripts/theme.ts build|check|look|new` builds a catalog's themes from their pieces in `themes/`, checks them, draws them in a browser at three widths (pictures in `catalogs/<catalog>/shots/index.html`; all 71 take about 10 minutes, `look <theme>…` draws fewer), and starts new pieces. `RUBRIC_CATALOG` names the catalog, universal by default. Never edit `assets/css/palettes|pairings|scales/`; they are generated. Parts and `base.css` read slots only. The plan's "How a theme is made" has the design.

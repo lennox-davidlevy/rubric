@@ -88,8 +88,7 @@ pub struct Chooser {
     pub models: Option<Vec<String>>,
     /// The chosen model, ticked only while its tool is shown.
     pub model: Option<String>,
-    /// Where the keys start in a tool looked at: the model last chosen for it in this run, else
-    /// the one it offers first.
+    /// Where the keys start in a tool looked at: its list's first row (`first_of`).
     pub first: Option<String>,
     /// The chosen model's efforts, least first; none until the tool's models and the model's
     /// steps are known, so another tool's are never drawn.
@@ -115,6 +114,12 @@ pub fn fill(steps: &[String], effort: Option<&str>) -> Option<Vec<bool>> {
     }
     let k = effort.and_then(|e| steps.iter().position(|s| s == e)).map_or(0, |i| i + 1);
     Some((0..steps.len()).map(|i| i < k).collect())
+}
+
+/// Where the keys start in a tool looked at: the top of its list, whatever it offers first or
+/// was last chosen there. None while its models load.
+pub fn first_of(models: Option<&Vec<String>>) -> Option<String> {
+    models.and_then(|l| l.first().cloned())
 }
 
 /// Efforts from least to most, as the server orders them.
@@ -457,6 +462,10 @@ pub fn view<S: Owner>(c: &Chooser, p: &Palette, filter: &TextEdit, h: f32, prefi
         let mut r = base.key(format!("{prefix}-tool-{}", t.name)).radius(5.0)
             .fill(if shown || keyed { p.hover } else { p.pop.alpha(0.0) })
             .child(mark);
+        if c.narrow && chosen {
+            // The chosen tool's mark has a 2-point ink bar under it; the others none.
+            r = r.child(el().key(format!("{prefix}-tool-bar-{}", t.name)).absolute(8.0, ROW - 5.0).w(16.0).h(2.0).radius(1.0).fill(p.ink));
+        }
         if !c.narrow {
             r = r.child(text(t.label.clone()).font(fonts::ui(400.0)).color(ink).truncate().shrink());
             if chosen {

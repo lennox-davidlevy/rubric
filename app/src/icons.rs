@@ -16,6 +16,8 @@ pub const STATUS: f32 = 14.0;
 pub const SETTINGS_WINDOW: f32 = 14.0;
 /// The New site tile on the Sites screen.
 pub const TILE: f32 = 24.0;
+/// The Draft strip above the page.
+pub const BAND: f32 = 14.0;
 
 macro_rules! lucide {
     ($(#[$doc:meta])* $name:ident, $id:literal, $body:literal) => {
@@ -36,10 +38,24 @@ lucide!(
 );
 
 lucide!(
-    /// Sites.
-    GLOBE,
-    "globe",
-    r#"<circle cx="12" cy="12" r="10" /><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" /><path d="M2 12h20" />"#
+    /// Sites: a screen of tiles.
+    LAYOUT_GRID,
+    "layout-grid",
+    r#"<rect width="7" height="7" x="3" y="3" rx="1" /><rect width="7" height="7" x="14" y="3" rx="1" /><rect width="7" height="7" x="14" y="14" rx="1" /><rect width="7" height="7" x="3" y="14" rx="1" />"#
+);
+
+lucide!(
+    /// The site's name and address, at the drawer's top.
+    SETTINGS_2,
+    "settings-2",
+    r#"<path d="M14 17H5" /><path d="M19 7h-9" /><circle cx="17" cy="17" r="3" /><circle cx="7" cy="7" r="3" />"#
+);
+
+lucide!(
+    /// The Draft strip above the page.
+    PENCIL_LINE,
+    "pencil-line",
+    r#"<path d="M13 21h8" /><path d="m15 5 4 4" /><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" />"#
 );
 
 lucide!(
@@ -238,7 +254,7 @@ pub fn named(name: &str) -> Option<&'static Icon> {
 }
 
 /// Every icon above, for the test that each draws.
-pub const ALL: &[&Icon] = &[&SETTINGS, &GLOBE, &PANEL_LEFT, &COLUMNS_2, &FILE_TEXT, &APP_WINDOW, &MONITOR, &SMARTPHONE, &CHEVRON_DOWN, &CHEVRON_LEFT, &EXTERNAL_LINK, &X, &PLUS, &MINUS, &ELLIPSIS, &FOLDER, &EYE, &PENCIL, &TRASH_2, &IMAGE, &SQUARE, &ROTATE_CW, &CHECK, &CALENDAR, &CHEVRON_RIGHT, &FLASK_CONICAL, &SQUARE_TERMINAL, &SEARCH, &SLIDERS_HORIZONTAL];
+pub const ALL: &[&Icon] = &[&SETTINGS, &LAYOUT_GRID, &SETTINGS_2, &PENCIL_LINE, &PANEL_LEFT, &COLUMNS_2, &FILE_TEXT, &APP_WINDOW, &MONITOR, &SMARTPHONE, &CHEVRON_DOWN, &CHEVRON_LEFT, &EXTERNAL_LINK, &X, &PLUS, &MINUS, &ELLIPSIS, &FOLDER, &EYE, &PENCIL, &TRASH_2, &IMAGE, &SQUARE, &ROTATE_CW, &CHECK, &CALENDAR, &CHEVRON_RIGHT, &FLASK_CONICAL, &SQUARE_TERMINAL, &SEARCH, &SLIDERS_HORIZONTAL];
 
 #[cfg(test)]
 mod tests {

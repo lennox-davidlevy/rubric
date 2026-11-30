@@ -2524,7 +2524,7 @@ fn view_switches_glide_writing_and_page_together_with_position_only_moves() {
 }
 
 #[test]
-fn views_panes_and_widths_are_icons_whose_tips_carry_their_keys() {
+fn views_panes_and_widths_are_icons_whose_tips_are_their_names() {
     use rubric_app::toolbar::{PageWidth, Shortcut, chord};
     let mut rt = runtime("# Walk\n\nBody.", 0);
     rt.frame(1.0 / 60.0);
@@ -2532,14 +2532,15 @@ fn views_panes_and_widths_are_icons_whose_tips_carry_their_keys() {
     let pop = rect_of(&rt, "panel-0");
     for (name, key) in [("Both panes", Shortcut::BothPanes), ("Writing only", Shortcut::WritingOnly), ("Page only", Shortcut::PageOnly), ("Phone width", Shortcut::TogglePageWidth)] {
         let (words, _) = tip_of(&mut rt, name, pop);
-        assert!(words.contains(&chord(key).label()), "{name}: {words:?}");
+        assert!(!words.contains(&chord(key).label()), "{name}: a tip shows no key: {words:?}");
     }
-    // The steppers: zoom and reset keys in the − and + tips, and no key drawn beside them.
+    // The steppers: no key in the − and + tips, and none drawn beside them.
     let (out, _) = tip_of(&mut rt, "Zoom out", pop);
-    assert!(out.contains(&chord(Shortcut::WritingZoomOut).label()) && out.contains(&chord(Shortcut::WritingZoomReset).label()), "{out:?}");
+    assert!(!out.contains(&chord(Shortcut::WritingZoomOut).label()) && !out.contains(&chord(Shortcut::WritingZoomReset).label()), "{out:?}");
     assert!(rt.find("row-view-writing-zoom-reset").is_none());
     press_named(&mut rt, "Phone width");
     assert_eq!(rt.state.page_width, PageWidth::Phone);
+    press(&mut rt, Key::Escape);
 
     // With the divider moved, Return on the panes' row (where View opens) puts it back at half.
     rt.update(|s, _| s.split = 0.64);
@@ -2568,15 +2569,20 @@ fn the_view_popover_opens_from_the_button_ticks_the_shown_pane_and_changes_the_s
     };
     assert!(checked(&rt, "both") && !checked(&rt, "write") && !checked(&rt, "page"));
 
-    // Choosing "Writing only" closes the popover and sets split to 1.0.
+    // Choosing "Writing only" sets split to 1.0, ticks it at once and leaves the popover open.
     let (wx, wy) = rt.find("row-view-write").unwrap();
     rt.pointer_down(wx, wy);
     rt.pointer_up(wx, wy);
     rt.frame(1.0 / 60.0);
-    assert!(!rubric_app::toolbar::view_open(&rt.state));
+    assert!(rubric_app::toolbar::view_open(&rt.state));
     assert_eq!(rt.state.split, 1.0);
+    assert!(checked(&rt, "write") && !checked(&rt, "both"));
 
-    // Reopen: "Writing only" is ticked; Esc closes it.
+    // The View button closes it; reopened, "Writing only" is ticked; Esc closes it.
+    rt.pointer_down(bx, by);
+    rt.pointer_up(bx, by);
+    rt.frame(1.0 / 60.0);
+    assert!(!rubric_app::toolbar::view_open(&rt.state));
     rt.pointer_down(bx, by);
     rt.pointer_up(bx, by);
     rt.frame(1.0 / 60.0);
@@ -2876,7 +2882,7 @@ fn autosave_writes_after_one_second_and_a_second_change_resets_the_timer() {
 }
 
 #[test]
-fn the_status_lines_retry_is_an_icon_whose_tip_has_its_key_and_stays_off_the_page() {
+fn the_status_lines_retry_is_an_icon_whose_tip_is_its_name_and_stays_off_the_page() {
     use rubric_app::state::{SaveState, save_state};
     use rubric_app::toolbar::{Shortcut, chord};
     let dir = std::env::temp_dir().join(format!("rubric-app-s10-retry-{}", std::process::id()));
@@ -2903,7 +2909,7 @@ fn the_status_lines_retry_is_an_icon_whose_tip_has_its_key_and_stays_off_the_pag
         let retry = rt.elements().into_iter().find(|e| e.role == "button" && e.label.as_deref() == Some("Retry")).expect("Retry");
         assert!(retry.rect[2] <= 30.0, "an icon, not a word: {:?}", retry.rect);
         let (words, tip) = tip_of(&mut rt, "Retry", [0.0, 0.0, 1000.0, 700.0]);
-        assert!(words.contains(&chord(Shortcut::Save).label()), "{words:?}");
+        assert!(!words.contains(&chord(Shortcut::Save).label()), "a tip shows no key: {words:?}");
         let page = rect_of(&rt, "page");
         assert!(!overlaps(tip, page), "page only {page_only}: the tip {tip:?} is clear of the page {page:?}");
     }
@@ -3116,16 +3122,15 @@ fn ctrl_o_opens_drawer_asks_pages_draws_rows_in_order_and_marks_open_row() {
     settle(&mut rt);
 
     // Rows are drawn in server order (Home, First walk, Second walk), and the open one (index 1)
-    // has the keyboard focus and its title at weight 600, with no accent bar.
+    // has the keyboard focus and its title heavier than the others', with no accent bar.
     assert_eq!(rt.state.drawer.selected, 1);
     let r0 = rect_of(&rt, "drawer-row-0");
     let r1 = rect_of(&rt, "drawer-row-1");
     let r2 = rect_of(&rt, "drawer-row-2");
     assert!(r0[1] < r1[1] && r1[1] < r2[1], "order: {r0:?} {r1:?} {r2:?}");
     let weight = |rt: &Runtime<State>, key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.text_style).map(|t| t.weight);
-    assert_eq!(weight(&rt, "drawer-title-1"), Some(600.0));
-    assert_eq!(weight(&rt, "drawer-title-0"), Some(400.0));
-    assert_eq!(weight(&rt, "drawer-title-2"), Some(400.0));
+    let (open, others) = (weight(&rt, "drawer-title-1").unwrap(), [weight(&rt, "drawer-title-0").unwrap(), weight(&rt, "drawer-title-2").unwrap()]);
+    assert!(others.iter().all(|w| *w < open), "the open post alone is told apart: {open} {others:?}");
     let accent = rt.state.look.palette.accent;
     let inside = |e: &rune::ElementInfo| e.rect[1] >= r1[1] && e.rect[1] + e.rect[3] <= r1[1] + r1[3] && e.rect[0] >= r1[0] && e.rect[0] + e.rect[2] <= r1[0] + r1[2];
     assert!(!rt.elements().iter().any(|e| inside(e) && e.fill == accent && e.key.as_deref() != Some("drawer-row-1")), "no accent bar on the open row");
@@ -4016,7 +4021,7 @@ fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
 }
 
 #[test]
-fn the_drawers_tips_carry_their_keys_and_stay_off_the_page_in_page_only_view() {
+fn the_drawers_tips_are_their_names_and_stay_off_the_page_in_page_only_view() {
     use rubric_app::toolbar::{Shortcut, chord};
     let (mut rt, _sent, dir) = drawer_with_rows("s10-tips");
     cmd_key(&mut rt, 'o', false);
@@ -4030,7 +4035,7 @@ fn the_drawers_tips_carry_their_keys_and_stay_off_the_page_in_page_only_view() {
     for (name, key) in [("Sites", Shortcut::Sites), ("New post", Shortcut::NewPost), ("Settings", Shortcut::Settings)] {
         let drawer = rect_of(&rt, "drawer");
         let (words, tip) = tip_of(&mut rt, name, drawer);
-        assert!(words.contains(&chord(key).label()), "{name}'s tip carries its key: {words:?}");
+        assert!(!words.contains(&chord(key).label()), "{name}'s tip shows no key: {words:?}");
         assert!(!overlaps(tip, page), "{name}'s tip {tip:?} is clear of the page {page:?}");
         assert!(tip[0] + tip[2] <= rubric_app::drawer::WIDTH, "{name}'s tip stays in the drawer: {tip:?}");
     }
@@ -6234,6 +6239,87 @@ fn a_new_site_folder_typed_without_a_leading_slash_or_tilde_is_refused() {
 }
 
 #[test]
+fn cancel_closes_each_sites_sheet_and_makes_or_opens_nothing() {
+    let (mut rt, root, cfg, site_a, _b) = two_sites_runtime("sheet-cancel", 1200.0);
+    let opened = rt.state.current_site.clone();
+    let folders = || std::fs::read_dir(&root).unwrap().count();
+    let before = folders();
+    rt.update(|s, tx| rubric_app::sites::open(s, tx));
+    // New site, with a name typed: Cancel makes no folder and opens nothing.
+    rt.update(|s, tx| rubric_app::sites::open_new_site_sheet(s, tx));
+    rt.ime(Ime::Commit("Harbor".into()));
+    rt.frame(1.0 / 60.0);
+    click(&mut rt, "sites-sheet-cancel");
+    assert!(rt.state.sites.sheet.is_none(), "the sheet closes");
+    assert!(rt.state.sites.open, "Sites stays open");
+    assert_eq!(folders(), before, "no folder made");
+    assert_eq!(rubric_app::sites::load_list(Some(&cfg)).len(), 2, "no site listed");
+    // Already a site (Open Low Tide): Cancel opens nothing.
+    rt.update(|s, tx| rubric_app::sites::open_new_site_sheet(s, tx));
+    rt.ime(Ime::Commit("Low Tide".into()));
+    rt.frame(1.0 / 60.0);
+    assert!(matches!(&rt.state.sites.sheet, Some(rubric_app::sites::Sheet::NewSite { name, .. }) if name.text == "Low Tide"), "the name is typed");
+    click(&mut rt, "sites-sheet-cancel");
+    assert!(rt.state.sites.sheet.is_none() && rt.state.sites.open);
+    assert_eq!(rt.state.current_site, opened, "the site there is not opened");
+    // Not a site (Make a site here): Cancel makes nothing there.
+    let bare = root.join("bare");
+    std::fs::create_dir_all(&bare).unwrap();
+    let picked = bare.clone();
+    rt.update(move |s, tx| rubric_app::sites::handle_folder_picked(s, rubric_app::sites::FolderPurpose::OpenFolder, picked, tx));
+    click(&mut rt, "sites-sheet-cancel");
+    assert!(rt.state.sites.sheet.is_none() && rt.state.sites.open);
+    assert!(!bare.join("rubric.md").exists(), "no site made in the folder");
+    // A folder typed by hand (Open): Cancel opens nothing.
+    let typed = site_a.display().to_string();
+    rt.update(|s, tx| rubric_app::sites::open_manual_folder(s, rubric_app::sites::FolderPurpose::OpenFolder, tx));
+    rt.ime(Ime::Commit(typed));
+    rt.frame(1.0 / 60.0);
+    click(&mut rt, "sites-sheet-cancel");
+    assert!(rt.state.sites.sheet.is_none() && rt.state.sites.open);
+    assert_eq!(rt.state.current_site, opened);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_width_or_pane_chosen_in_view_leaves_it_open_with_the_choice_shown() {
+    use rubric_app::toolbar::{PageWidth, view_open};
+    let mut rt = runtime("# Walk\n\nBody.", 0);
+    rt.frame(1.0 / 60.0);
+    let on = |rt: &Runtime<State>, row: &str| {
+        rt.state.panels.first().and_then(|p| p.rows.iter().find_map(|r| match r {
+            rubric_app::panel::Row::Icons { id, choices, on } if id == row => Some(choices[*on].id.clone()),
+            _ => None,
+        }))
+    };
+    click(&mut rt, "toolbar-view");
+    // By pointer: a width, then a pane.
+    click(&mut rt, "row-view-phone");
+    assert!(view_open(&rt.state), "Phone width leaves View open");
+    assert_eq!(rt.state.page_width, PageWidth::Phone);
+    assert_eq!(on(&rt, "width").as_deref(), Some("phone"));
+    click(&mut rt, "row-view-page");
+    settle_slide(&mut rt);
+    assert!(view_open(&rt.state), "Page only leaves View open");
+    assert_eq!(rt.state.split, 0.0);
+    assert_eq!(on(&rt, "panes").as_deref(), Some("page"));
+    click(&mut rt, "row-view-desktop");
+    assert!(view_open(&rt.state));
+    assert_eq!((rt.state.page_width, on(&rt, "width").as_deref()), (PageWidth::Desktop, Some("desktop")));
+    // By key while it is open.
+    cmd_key(&mut rt, 'm', true);
+    assert!(view_open(&rt.state), "its key leaves View open");
+    assert_eq!((rt.state.page_width, on(&rt, "width").as_deref()), (PageWidth::Phone, Some("phone")));
+    cmd_key(&mut rt, '1', false);
+    settle_slide(&mut rt);
+    assert!(view_open(&rt.state));
+    assert_eq!((rt.state.split, on(&rt, "panes").as_deref()), (0.5, Some("both")));
+    // Esc closes it.
+    press(&mut rt, Key::Escape);
+    assert!(!view_open(&rt.state));
+}
+
+#[test]
 fn a_click_in_the_writings_margin_places_the_caret_on_that_line_and_below_the_last_line_at_the_end() {
     let body: String = (0..12).map(|i| format!("Line {i} of the walk along the coast.\n")).collect();
     let text = format!("---\ntitle: Coast\n---\n\n{body}");
@@ -6422,14 +6508,13 @@ fn a_tip_beside_its_control_is_level_with_it_in_the_toolbar_drawer_a_panel_and_t
     let rows = rt.state.tips.over.as_ref().map(|(_, t)| t.rows.len());
     assert_eq!(rows, Some(2), "the stepper's tip has its reset row");
 
-    // A tip beside its control of two rows, an odd height: still level, on whole points.
+    // A tip beside its control of two rows: still level, on whole points.
     rt.update(|s, _| {
-        s.tips.over = Some(("toolbar-settings".into(), rubric_app::tip::Tip::new("One").key("A").row("Two").key("B").side(rune::Side::Left)));
+        s.tips.over = Some(("toolbar-settings".into(), rubric_app::tip::Tip::new("One").row("Two").side(rune::Side::Left)));
     });
     rt.frame(1.0 / 60.0);
     let (_, tip) = shown_tip(&rt).expect("the two-row tip");
     assert_eq!(rubric_app::tip::height(&rt.state.tips.over.as_ref().unwrap().1), tip[3], "height() is the laid-out height");
-    assert_eq!(tip[3] % 2.0, 1.0, "an odd height");
     let at = rect_of(&rt, "tip-at-toolbar-settings");
     assert!(((tip[1] + tip[3] / 2.0) - (at[1] + at[3] / 2.0)).abs() <= 0.5 && tip[1] == tip[1].round(), "{tip:?} {at:?}");
 
@@ -6626,15 +6711,17 @@ fn a_tool_chosen_again_in_settings_draws_its_list_whole_ticked_in_view_and_the_a
     });
     settle_any(&mut rt);
 
-    // OpenCode looked at: its kept list at once, the model it offers first in view; Claude Code
-    // stays the choice.
+    // OpenCode looked at: its kept list at once, open at its top with the keys on its first row,
+    // not at the model it offers first; Claude Code stays the choice.
     click_settings(&mut rt, "settings-tool-opencode");
     assert_eq!((rt.state.harness.as_str(), rt.state.model.as_deref(), rt.state.effort.as_deref()), ("claude", Some("opus"), Some("low")));
     assert!(rt.state.chooser().models.as_ref().is_some_and(|m| *m == many));
+    assert_eq!(rt.state.chooser().first.as_deref(), Some("openai/model-0"));
+    assert_eq!(rt.state.nav.model_at, 0);
     settle_any(&mut rt);
     let list = rect_in(&rt, "settings-models-scroll");
-    let row = rect_in(&rt, &rubric_app::chooser::model_key("settings", "opencode", "openai/model-20"));
-    assert!(row[1] >= list[1] && row[1] + row[3] <= list[1] + list[3], "chosen row {row:?} outside the list {list:?}");
+    let row = rect_in(&rt, &rubric_app::chooser::model_key("settings", "opencode", "openai/model-0"));
+    assert!(row[1] >= list[1] && row[1] + row[3] <= list[1] + list[3], "first row {row:?} outside the list {list:?}");
 
     // The main window's answer says the same: nothing drawn changes.
     let still = drawn(&rt);
@@ -7455,8 +7542,11 @@ fn a_typed_filter_narrows_the_models_that_can_be_pressed() {
     let (mut rt, sent) = chooser_open(Some("low"));
     let forty = opencode_forty(&mut rt, &sent);
     assert!(rt.find("drafter-filter").is_some(), "forty do not fit: a filter");
-    // Its list came after the press: the model the keys start on is in view.
-    let (list, row) = (rect_of(&rt, "drafter-models-scroll"), rect_of(&rt, "drafter-model-opencode-anthropic/claude-33"));
+    // Its list came after the press: open at its top with the keys on its first row, not at the
+    // model it offers first.
+    let c = chooser_of(&rt).unwrap();
+    assert_eq!((c.first.as_deref(), c.nav.model_at), (Some("openai/gpt-0"), 0));
+    let (list, row) = (rect_of(&rt, "drafter-models-scroll"), rect_of(&rt, "drafter-model-opencode-openai/gpt-0"));
     assert!(row[1] >= list[1] && row[1] + row[3] <= list[1] + list[3], "{row:?} outside {list:?}");
     for ch in "claude-1".chars() {
         press(&mut rt, Key::Text(ch.to_string()));
@@ -7511,6 +7601,27 @@ fn in_a_narrow_pane_the_tools_are_a_row_of_marks_above_the_models() {
     assert_eq!(claude[1], opencode[1], "one row");
     let opus = rect_of(&rt, "drafter-model-claude-opus");
     assert!(opus[1] > claude[1] + claude[3], "the models under the marks");
+}
+
+/// The bars under the narrow row's marks, by key.
+fn tool_bars(rt: &Runtime<State>) -> Vec<String> {
+    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.key).filter(|k| k.starts_with("drafter-tool-bar-")).collect()
+}
+
+#[test]
+fn in_the_row_of_marks_only_the_chosen_tool_has_the_bar_and_looking_does_not_move_it() {
+    let (mut rt, sent) = chooser_open_sized(NEW, 1, (760.0, 700.0), Some("low"));
+    assert!(chooser_of(&rt).unwrap().narrow);
+    assert_eq!(tool_bars(&rt), ["drafter-tool-bar-claude"]);
+    let (mark, bar) = (rect_of(&rt, "drafter-tool-claude"), rect_of(&rt, "drafter-tool-bar-claude"));
+    assert!(bar[0] >= mark[0] && bar[0] + bar[2] <= mark[0] + mark[2] && bar[1] > mark[1] + mark[3] / 2.0, "under its mark: {bar:?} {mark:?}");
+    // OpenCode looked at: the bar stays on the chosen tool.
+    look_at_opencode(&mut rt, &sent, &["openai/gpt-6"], &["low"], "low");
+    assert_eq!(tool_bars(&rt), ["drafter-tool-bar-claude"]);
+    // One of its models chosen: the bar moves with the choice.
+    click(&mut rt, "drafter-model-opencode-openai/gpt-6");
+    settle(&mut rt);
+    assert_eq!(tool_bars(&rt), ["drafter-tool-bar-opencode"]);
 }
 
 #[test]
@@ -7586,7 +7697,8 @@ fn left_from_the_tools_goes_back_to_the_menu_and_leaves_the_caret() {
 fn the_first_letter_typed_after_the_chooser_reopens_reaches_its_filter() {
     let (mut rt, sent) = chooser_open(Some("low"));
     opencode_forty(&mut rt, &sent);
-    click(&mut rt, "drafter-model-opencode-anthropic/claude-33");
+    // Its list opens at the top: a model in view there.
+    click(&mut rt, "drafter-model-opencode-anthropic/claude-3");
     press(&mut rt, Key::Text("g".into()));
     settle(&mut rt);
     click(&mut rt, "panel-back");
@@ -7707,13 +7819,14 @@ fn a_model_pressed_in_a_tool_looked_at_chooses_tool_model_and_the_nearest_effort
     let note = draft_note(&rt);
     assert_eq!((note.name.as_str(), note.bars), ("gpt-6-fast", Some(vec![true, true, true])));
 
-    // Claude Code chosen again, then OpenCode looked at: the keys start on the model last
-    // chosen there.
+    // Claude Code chosen again, then OpenCode looked at: the keys start on its first row, not on
+    // the model last chosen there.
     click(&mut rt, "drafter-tool-claude");
     click(&mut rt, "drafter-model-claude-sonnet");
     click(&mut rt, "drafter-tool-opencode");
     let c = chooser_of(&rt).unwrap();
-    assert_eq!(c.filtered()[c.nav.model_at].as_str(), "openai/gpt-6-fast");
+    assert_eq!(c.first.as_deref(), Some("openai/gpt-6"));
+    assert_eq!(c.filtered()[c.nav.model_at].as_str(), "openai/gpt-6");
     assert!(sent_to(&sent, "rubric/drafter").is_empty(), "kept: nothing asked");
     press(&mut rt, Key::Escape);
     press(&mut rt, Key::Enter);

@@ -42,8 +42,8 @@ pub struct PostMenu {
     pub row_rect: [f32; 4],
 }
 
-/// Where the drawer's keyboard focus is: a row (`Drawer::selected`), the site's name at the top
-/// (Up from the first row), or the gear at the foot (Tab).
+/// Where the drawer's keyboard focus is: a row (`Drawer::selected`), the site's form button at
+/// the top (Up from the first row), or the gear at the foot (Tab).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum At {
     #[default]
@@ -66,15 +66,15 @@ pub struct Drawer {
     pub more_hover: Option<usize>,
     /// Whether the pointer is hovering over `+` beside `Posts`.
     pub new_hover: bool,
-    /// Whether the pointer is hovering over the site's name at the top.
+    /// Whether the pointer is hovering over the site's form button at the top.
     pub site_hover: bool,
     /// Whether the pointer is hovering over the Sites icon at the top.
     pub sites_hover: bool,
     /// Whether the pointer is hovering over the gear in the drawer's foot.
     pub foot_hover: bool,
-    /// Where the keyboard focus is: a row, the site's name or the gear.
+    /// Where the keyboard focus is: a row, the site's form button or the gear.
     pub at: At,
-    /// The site's name at the top, as laid out (window points), for hanging the site's form.
+    /// The drawer's top row, as laid out (window points), for hanging the site's form.
     pub header_rect: [f32; 4],
     /// Whether the user has moved the keyboard focus since the drawer opened.
     pub moved: bool,
@@ -731,7 +731,11 @@ pub fn view(s: &State) -> Vec<El> {
 
     let site_name = s.site_pages.as_ref().map(|sp| sp.site.as_str()).unwrap_or("");
     let header_on = s.drawer.at == At::Header && s.drawer.moved;
-    let name_btn = row().key("drawer-site").grow(1.0).min_w(0.0).h(32.0).px(10.0).center_y().radius(6.0)
+    // The site's name at the left, words only; at the right the sliders, which open the site's
+    // form, a gap, and Sites.
+    let name = row().key("drawer-site-name").grow(1.0).min_w(0.0).h(32.0).px(10.0).center_y()
+        .child(text(site_name.to_string()).font(TextStyle::new(14.0, 400.0)).color(p.ink).truncate().shrink());
+    let form_btn = row().key("drawer-site").w(30.0).h(28.0).radius(6.0).center()
         .role("button")
         .label("Site name and address")
         .fill(if s.drawer.site_hover || s.site_settings.open || header_on { p.hover } else { p.pop.alpha(0.0) })
@@ -741,12 +745,6 @@ pub fn view(s: &State) -> Vec<El> {
             tx.color_motion(Spring::NONE);
             s.drawer.site_hover = on;
         })
-        .on_layout_tx(|s: &mut State, rect, tx| {
-            s.drawer.header_rect = rect;
-            if !s.site_settings.open {
-                tx.live_only();
-            }
-        })
         .on_press_tx(|s: &mut State, tx| {
             if s.site_settings.open {
                 crate::settings::close_site_settings(s, tx);
@@ -754,7 +752,8 @@ pub fn view(s: &State) -> Vec<El> {
                 crate::settings::open_site_settings(s, tx);
             }
         })
-        .child(text(site_name.to_string()).font(TextStyle::new(14.0, 600.0)).color(p.ink).truncate().shrink());
+        .child(icon(&crate::icons::SETTINGS_2, crate::icons::DRAWER).color(p.ink));
+    let form_btn = tip::with::<State>(form_btn, "drawer-site", Tip::new("Site settings").side(rune::Side::Left));
     let sites_btn = row().key("drawer-sites").w(30.0).h(28.0).radius(6.0).center()
         .role("button")
         .label("Sites")
@@ -766,10 +765,18 @@ pub fn view(s: &State) -> Vec<El> {
             s.drawer.sites_hover = on;
         })
         .on_press_tx(|s: &mut State, tx| crate::sites::open(s, tx))
-        .child(icon(&crate::icons::GLOBE, crate::icons::DRAWER).color(p.ink));
+        .child(icon(&crate::icons::LAYOUT_GRID, crate::icons::DRAWER).color(p.ink));
     let sites_btn = tip::with::<State>(sites_btn, "drawer-sites", Tip::new("Sites").key(crate::toolbar::chord(crate::toolbar::Shortcut::Sites).label()).side(rune::Side::Left));
     let header = row().key("drawer-top").w_full().h(36.0).gap(4.0).center_y()
-        .child(name_btn)
+        .on_layout_tx(|s: &mut State, rect, tx| {
+            s.drawer.header_rect = rect;
+            if !s.site_settings.open {
+                tx.live_only();
+            }
+        })
+        .child(name)
+        .child(form_btn)
+        .child(el().w(8.0))
         .child(sites_btn);
 
     let mut list = col().w_full();
@@ -909,7 +916,7 @@ fn row_el(
 
     let mut content = col().grow(1.0).min_w(0.0).gap(1.0);
     if is_renaming {
-        let input = text_input(&s.drawer.rename_edit, fonts::ui(if is_open { 600.0 } else { 400.0 }))
+        let input = text_input(&s.drawer.rename_edit, fonts::ui(if is_open { 500.0 } else { 400.0 }))
             .key("drawer-rename")
             .label("Rename post")
             .w_full()
@@ -937,7 +944,7 @@ fn row_el(
         content = content.child(
             text(row_label(entry).to_string())
                 .key(format!("drawer-title-{idx}"))
-                .font(fonts::ui(if is_open { 600.0 } else { 400.0 }))
+                .font(fonts::ui(if is_open { 500.0 } else { 400.0 }))
                 .color(p.ink)
                 .truncate()
                 .shrink(),
@@ -947,7 +954,7 @@ fn row_el(
         content = content.child(text(sub).font(fonts::caption(400.0)).color(p.ink2).truncate().shrink());
     }
 
-    // The open post is its title at weight 600, nothing else; the text keeps the inset the
+    // The open post is its title at weight 500, nothing else; the text keeps the inset the
     // old 2-point bar and its gap gave it.
     let mut left = row().grow(1.0).min_w(0.0).pl(10.0).items_stretch()
         .child(content);

@@ -59,6 +59,11 @@ pub const TITLE: f32 = 40.0;
 /// The status line's height, under the writing.
 pub const STATUS: f32 = 34.0;
 
+/// Every word button's height, on a fill or in a hairline (Create, Save, Cancel, Use <today>):
+/// the Settings window's rows and the toolbar's buttons are this tall, so a word beside an icon
+/// or a field lines up with it.
+pub const BUTTON: f32 = 26.0;
+
 /// Rune's kit, colored from the app's theme, for what the kit draws (the panels' surface).
 pub fn kit(p: &Palette) -> Kit {
     let mut k = Kit::from_palette(PaletteSeed { bg: p.pop, fg: p.ink, accent: p.accent });
@@ -159,10 +164,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         });
     let band_label = band::label(s);
     // The Draft strip over the page's top, at the pane's width whatever the page's zoom.
-    if let Some(label) = band_label
+    if let Some((label, glyph)) = band_label
         && page_w >= 1.0
     {
-        page = page.child(band::view(label, page_w, &p));
+        page = page.child(band::view(label, glyph, &p));
     }
     // The strip came or went: the web view takes its new bounds in this frame, before painting.
     let band_shown = band_label.is_some();
@@ -252,7 +257,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 let color = draft::mark_color(&m.status, &p);
                 window = window.child(
                     row().key(format!("draft-label-{}", m.line)).absolute(lx, y).h(h).center_y()
-                        .child(text(label).font(fonts::caption(500.0)).color(color)),
+                        .child(text(label).font(fonts::caption(400.0)).color(color)),
                 );
             }
         }
@@ -483,7 +488,7 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
         }
         Row::Sep => row().w_full().h(panel::SEP).center_y().child(el().w_full().h(1.0).fill(c.line)),
         Row::Head { name, note } => row().w_full().h(panel::HEAD).items_end().pb(6.0).px(10.0).gap(8.0)
-            .child(text(name.clone()).font(fonts::small(500.0)).color(c.ink2))
+            .child(text(name.clone()).font(fonts::small(400.0)).color(c.ink2))
             .child(el().grow(1.0))
             .child(text(note.clone()).font(fonts::small(400.0)).color(c.ink2)),
         Row::Seg { label, choices, on: chosen, .. } => {
@@ -495,7 +500,7 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
                     row().key(key).grow(1.0).h_full().justify_center().center_y().radius(4.0)
                         .fill(if picked { c.pop } else { c.pop.alpha(0.0) })
                         .border(1.0, if picked { c.line } else { c.line.alpha(0.0) })
-                        .child(text(choice.clone()).font(fonts::caption(if picked { 500.0 } else { 400.0 })).color(if picked { c.ink } else { c.ink2 }))
+                        .child(text(choice.clone()).font(fonts::caption(400.0)).color(if picked { c.ink } else { c.ink2 }))
                         .on_press_tx(move |s: &mut State, tx| look::pressed(s, depth, i, Some(n), tx)),
                 );
             }
@@ -556,7 +561,7 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
                 dec = dec.on_press(|_: &mut State| {});
             }
             let val = row().key(format!("{base_key}-val")).w(44.0).justify_center().center_y()
-                .child(text(value.clone()).font(fonts::ui(if *changed { 600.0 } else { 400.0 })).color(if *changed { c.ink } else { c.ink2 }));
+                .child(text(value.clone()).font(fonts::ui(400.0)).color(if *changed { c.ink } else { c.ink2 }));
             let mut inc = end(row().key(format!("{base_key}-inc")).w(24.0).h(24.0).radius(5.0).center(), *can_inc)
                 .preserve_focus_on_press(true)
                 .child(rune::icon(&icons::PLUS, icons::PANEL).color(if *can_inc { c.ink } else { c.ink3 }));
@@ -639,12 +644,12 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
             line.child(boxed)
         }
         Row::Title(t) => row().w_full().h(panel::TITLE).items_end().px(10.0).pb(2.0)
-            .child(text(t.clone()).font(fonts::ui(600.0)).color(c.ink).truncate().shrink()),
+            .child(text(t.clone()).font(fonts::ui(400.0)).color(c.ink).truncate().shrink()),
         Row::Text(t) => col().w_full().h(panel::TEXT).pt(4.0).px(10.0).pb(8.0)
             .child(text(t.clone()).font(fonts::caption(400.0)).color(c.ink2).wrap()),
         // Under a field: what is wrong, and its fix, indented to the field's left edge.
         Row::Warn { id, name, fix } => {
-            let fix_btn = row().key(format!("warn-fix-{id}")).h(24.0).px(8.0).center_y().radius(5.0)
+            let fix_btn = row().key(format!("warn-fix-{id}")).h(BUTTON).px(8.0).center_y().radius(5.0)
                 .role("button")
                 .label(fix.clone())
                 .fill(if on { c.hover } else { c.pop.alpha(0.0) })
@@ -654,7 +659,7 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
                 .on_press_tx(move |s: &mut State, tx| look::pressed(s, depth, i, None, tx))
                 .child(text(fix.clone()).font(fonts::caption(400.0)).color(c.ink));
             col().w_full().h(panel::WARN).pt(2.0).pr(6.0).pb(6.0).pl(FIELD_LEFT).gap(4.0)
-                .child(text(name.clone()).key(format!("warn-{id}")).font(fonts::caption(600.0)).color(c.fail))
+                .child(text(name.clone()).key(format!("warn-{id}")).font(fonts::caption(400.0)).color(c.fail))
                 .child(row().child(fix_btn))
                 .on_pointer_move_local(hover)
         }
@@ -718,7 +723,7 @@ fn date_picker_view(s: &State, pk: calendar::Picker, panel_rect: [f32; 4]) -> Op
         tip::with::<State>(b, key, Tip::new(name).key(cap))
     };
     let head = row().w_full().h(date_picker::HEAD).pl(6.0).pr(2.0).center_y()
-        .child(text(pk.title()).key("date-month").font(fonts::ui(600.0)).color(c.ink).grow(1.0))
+        .child(text(pk.title()).key("date-month").font(fonts::ui(400.0)).color(c.ink).grow(1.0))
         .child(arrow("date-prev", "Previous month", "Page Up", &icons::CHEVRON_LEFT, -1))
         .child(arrow("date-next", "Next month", "Page Down", &icons::CHEVRON_RIGHT, 1));
     let mut letters = row().w_full().h(date_picker::DOW);
@@ -876,7 +881,7 @@ fn status(s: &State) -> Option<El> {
     };
     let mut line = row().key("status").w_full().h(STATUS).gap(10.0).center_y().pl(22.0).pr(12.0)
         .fill(p.pane).border_sides([1.0, 0.0, 0.0, 0.0], p.line)
-        .child(text(said.label).key("status-label").font(fonts::caption(600.0)).color(color))
+        .child(text(said.label).key("status-label").font(fonts::caption(400.0)).color(color))
         .child(text(said.fact).key("status-words").font(fonts::caption(400.0)).color(p.ink2).shrink().truncate())
         .child(el().grow(1.0));
     if !said.actions.is_empty() {
@@ -885,7 +890,7 @@ fn status(s: &State) -> Option<El> {
         let mut actions = row().gap(6.0).center_y();
         for (i, (name, key)) in said.actions.into_iter().enumerate() {
             let elem_key = if i == 0 { "status-action".to_string() } else { format!("status-action-{i}") };
-            let mut btn = row().key(elem_key.clone()).h(24.0).gap(6.0).center_y().radius(5.0)
+            let mut btn = row().key(elem_key.clone()).gap(6.0).center_y().radius(5.0)
                 .role("button")
                 .label(name.clone())
                 .border(1.0, p.line)
@@ -894,8 +899,8 @@ fn status(s: &State) -> Option<El> {
                 .on_press_tx(move |s: &mut State, tx| draft::status_pressed(s, i, tx));
             let t = Tip::new(name.clone()).key_opt(key.as_ref().map(panel::Chord::label)).side(rune::Side::Left);
             btn = match draft::status_icon(&name) {
-                Some(ic) => btn.w(28.0).justify_center().child(rune::icon(ic, crate::icons::STATUS).color(p.ink)),
-                None => btn.px(8.0).child(text(name).font(fonts::caption(500.0)).color(p.ink)),
+                Some(ic) => btn.w(28.0).h(24.0).justify_center().child(rune::icon(ic, crate::icons::STATUS).color(p.ink)),
+                None => btn.h(BUTTON).px(8.0).child(text(name).font(fonts::caption(400.0)).color(p.ink)),
             };
             actions = actions.child(tip::with::<State>(btn, elem_key, t));
         }

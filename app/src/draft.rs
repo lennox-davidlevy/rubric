@@ -885,7 +885,7 @@ pub fn caption_width(label: &str) -> f32 {
         if let Some(&w) = c.1.get(label) {
             return w;
         }
-        let w = c.0.measure(label, crate::fonts::caption(500.0), 1.0).0;
+        let w = c.0.measure(label, crate::fonts::caption(400.0), 1.0).0;
         if c.1.len() < 128 {
             c.1.insert(label.to_string(), w);
         }
@@ -1536,14 +1536,8 @@ fn drafter_panel(s: &mut State) {
     let kept = s.tool_models.get(&looked);
     let models = offer.map(|o| o.models.clone()).or_else(|| kept.map(|k| k.models.clone()));
     let steps = steps_for(s, open, &c.harness, c.model.as_deref()).cloned();
-    // In a tool looked at, the keys start on the model last chosen for it, else its first.
-    let first = if shown.is_empty() {
-        None
-    } else {
-        s.last_models.get(&shown).filter(|m| models.as_ref().is_some_and(|l| l.contains(m))).cloned()
-            .or_else(|| kept.and_then(|k| k.pick(None).0))
-            .or_else(|| models.as_ref().and_then(|l| l.first().cloned()))
-    };
+    // In a tool looked at, the keys start on its list's first row.
+    let first = if shown.is_empty() { None } else { crate::chooser::first_of(models.as_ref()) };
     let narrow = narrow(s);
     let mut fresh = crate::chooser::Chooser { tools, tool: c.harness.clone(), shown, models, model: c.model.clone(), first, steps, effort: c.effort.clone(), narrow, ..Default::default() };
     // The row whose note opened it names the way back.
@@ -1752,7 +1746,6 @@ pub fn chooser_act(s: &mut State, act: crate::chooser::Act, tx: &mut Tx) {
             c.harness = tool.clone();
             c.model = Some(model.clone());
             s.choice = Some((text.clone(), c.clone()));
-            s.last_models.insert(tool, model);
             if let Some(ch) = chooser_mut(s) {
                 ch.shown.clear();
             }
@@ -1776,11 +1769,13 @@ pub fn chooser_act(s: &mut State, act: crate::chooser::Act, tx: &mut Tx) {
     reveal_chosen(s, tx);
 }
 
-/// The model the keys start on in the shown tool in view: the chosen one, or in a tool looked
-/// at the one last chosen there.
+/// The model the keys start on in the shown tool in view: the chosen one; a tool looked at
+/// opens at its list's top.
 pub fn reveal_chosen(s: &mut State, tx: &mut Tx) {
     let Some(c) = chooser_mut(s) else { return };
-    if let Some(m) = c.start_model() {
+    if c.looking() {
+        tx.scroll_to_y(crate::chooser::scroll_key(PREFIX), 0.0);
+    } else if let Some(m) = c.start_model() {
         tx.scroll_into_view(crate::chooser::model_key(PREFIX, c.shown(), m));
     }
 }

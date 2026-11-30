@@ -596,7 +596,7 @@ pub fn site_form_view(s: &State) -> Vec<El> {
     let address = field(&s.site_settings.address_edit, "site-settings-address", "Address", mono_13, |s| &mut s.site_settings.address_edit);
 
     let changed = site_settings_changed(s);
-    let cancel_btn = row().key("site-settings-cancel").h(28.0).px(10.0).center_y().radius(6.0)
+    let cancel_btn = row().key("site-settings-cancel").h(crate::BUTTON).px(10.0).center_y().radius(6.0)
         .role("button")
         .label("Cancel")
         .fill(p.pop)
@@ -605,12 +605,12 @@ pub fn site_form_view(s: &State) -> Vec<El> {
         .preserve_focus_on_press(true)
         .on_press_tx(|s: &mut State, tx| close_site_settings(s, tx))
         .child(text("Cancel").font(fonts::caption(400.0)).color(p.ink));
-    let mut save_btn = row().key("site-settings-save").h(28.0).px(12.0).center_y().radius(6.0)
+    let mut save_btn = row().key("site-settings-save").h(crate::BUTTON).px(12.0).center_y().radius(6.0)
         .role("button")
         .label("Save")
-        .fill(if changed { p.accent } else { p.accent.alpha(0.4) })
+        .fill(if changed { p.ink } else { p.ink.alpha(0.4) })
         .preserve_focus_on_press(true)
-        .child(text("Save").font(fonts::caption(500.0)).color(p.on));
+        .child(text("Save").font(fonts::caption(400.0)).color(p.ground));
     save_btn = if changed {
         save_btn.cursor(Cursor::Pointer).on_press_tx(|s: &mut State, tx| submit_site_settings(s, tx))
     } else {
@@ -729,8 +729,6 @@ pub struct SettingsState {
     /// The tool looked at in the chooser, when it is not the chosen one: its models shown,
     /// nothing chosen until a model is pressed.
     pub shown: Option<String>,
-    /// The model last chosen for each tool in this run: where the keys start in a tool looked at.
-    pub last_models: std::collections::HashMap<String, String>,
     /// The drafter's chooser: what the keys and the pointer lit, its filter, and whether a key
     /// is being handled from the filter.
     pub nav: crate::chooser::Nav,
@@ -788,7 +786,6 @@ impl Default for SettingsState {
             tips: crate::tip::Tips::default(),
             theme_hover: None,
             shown: None,
-            last_models: std::collections::HashMap::new(),
             nav: crate::chooser::Nav::default(),
             filter: TextEdit::new(""),
             in_filter: false,
@@ -842,7 +839,6 @@ impl SettingsState {
             tips: crate::tip::Tips::default(),
             theme_hover: None,
             shown: None,
-            last_models: std::collections::HashMap::new(),
             nav: crate::chooser::Nav::default(),
             filter: TextEdit::new(""),
             in_filter: false,
@@ -913,12 +909,12 @@ impl SettingsState {
         self.drawn() != before || came
     }
 
-    /// Scrolls the model list so the model the keys start on (the chosen one, or in a tool
-    /// looked at the one last chosen there) is in view, or to the list's top when there is none.
+    /// Scrolls the model list so the chosen model is in view; a tool looked at, or one with no
+    /// model to start on, opens at the list's top.
     pub fn reveal_model(&self, tx: &mut Tx) {
         let c = self.chooser();
         match c.start_model() {
-            Some(m) if c.filtered().contains(&m) => tx.scroll_into_view(crate::chooser::model_key(CHOOSER, c.shown(), m)),
+            Some(m) if !c.looking() && c.filtered().contains(&m) => tx.scroll_into_view(crate::chooser::model_key(CHOOSER, c.shown(), m)),
             _ => tx.scroll_to_y(crate::chooser::scroll_key(CHOOSER), 0.0),
         }
     }
@@ -942,12 +938,7 @@ impl SettingsState {
         } else {
             Some(self.models.clone())
         };
-        let first = looked.and_then(|t| {
-            let list = models.as_ref()?;
-            self.last_models.get(t).filter(|m| list.contains(m)).cloned()
-                .or_else(|| self.models_by_tool.get(t).and_then(|k| k.pick(None).0))
-                .or_else(|| list.first().cloned())
-        });
+        let first = looked.and_then(|_| crate::chooser::first_of(models.as_ref()));
         // The chosen model's own steps when kept, else what the last answer said; none while
         // the chosen tool's models load.
         let steps = (!self.models_loading).then_some(()).map(|_| kept.and_then(|k| k.steps_for(self.model.as_deref())).cloned().unwrap_or_else(|| self.efforts.clone()));
@@ -1073,7 +1064,6 @@ pub fn pick_model(s: &mut SettingsState, model: &str, tx: &mut Tx) {
     s.harness = tool.clone();
     s.shown = None;
     s.model = Some(model.to_string());
-    s.last_models.insert(tool, model.to_string());
     if let Some(steps) = s.models_by_tool.get(&s.harness).and_then(|k| k.steps.get(model)) {
         s.effort = crate::chooser::effort_for(steps, s.effort.as_deref());
     }
@@ -1426,7 +1416,7 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
         .window_drag()
         .child(
             row().absolute(0.0, 0.0).w_full().h_full().justify_center().center_y()
-                .child(text("Settings").font(fonts::ui(500.0)).color(p.ink)),
+                .child(text("Settings").font(fonts::ui(400.0)).color(p.ink)),
         );
     if linux {
         let close_bg = if s.close_hover { p.line } else { p.hover };
@@ -1530,19 +1520,19 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
         let input_box = row().key("settings-jev-field").grow(1.0).min_w(0.0).h(ROW).px(9.0).center_y().radius(6.0).fill(p.pane)
             .border(1.0, p.line)
             .child(key_input);
-        let cancel_btn = row().key("settings-jev-cancel").h(ROW).px(10.0).center_y().radius(6.0)
+        let cancel_btn = row().key("settings-jev-cancel").h(crate::BUTTON).px(10.0).center_y().radius(6.0)
             .border(1.0, p.line)
             .cursor(Cursor::Pointer)
             .on_press_tx(|s: &mut SettingsState, tx| cancel_change_key(s, tx))
             .child(text("Cancel").font(fonts::caption(400.0)).color(p.ink));
         // Lit once something is typed; the same height either way, as Cancel and the field are.
         let typed = !s.key_edit.text.trim().is_empty();
-        let save_btn = row().key("settings-jev-save").h(ROW).px(12.0).center_y().radius(6.0)
+        let save_btn = row().key("settings-jev-save").h(crate::BUTTON).px(12.0).center_y().radius(6.0)
             .role("button")
             .label("Save")
-            .fill(if typed { p.accent } else { p.hover })
+            .fill(if typed { p.ink } else { p.hover })
             .preserve_focus_on_press(true)
-            .child(text("Save").font(fonts::caption(500.0)).color(if typed { p.on } else { p.ink3 }));
+            .child(text("Save").font(fonts::caption(400.0)).color(if typed { p.ground } else { p.ink3 }));
         let save_btn = if typed {
             save_btn.cursor(Cursor::Pointer).on_press_tx(|s: &mut SettingsState, tx| commit_change_key(s, tx))
         } else {
@@ -1556,13 +1546,13 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
         if s.key_removing {
             // The Remove step: Keep and Remove in the icons' place, as tall as they are.
             // Return presses Keep: shaded as the default.
-            let keep_btn = row().key("settings-jev-keep").h(ROW).px(10.0).center_y().radius(6.0)
+            let keep_btn = row().key("settings-jev-keep").h(crate::BUTTON).px(10.0).center_y().radius(6.0)
                 .fill(p.hover)
                 .border(1.0, p.line)
                 .cursor(Cursor::Pointer)
                 .on_press_tx(|s: &mut SettingsState, tx| keep_key(s, tx))
                 .child(text("Keep").font(fonts::caption(400.0)).color(p.ink));
-            let confirm_btn = row().key("settings-jev-confirm-remove").h(ROW).px(10.0).center_y().radius(6.0)
+            let confirm_btn = row().key("settings-jev-confirm-remove").h(crate::BUTTON).px(10.0).center_y().radius(6.0)
                 .border(1.0, p.line)
                 .cursor(Cursor::Pointer)
                 .on_press_tx(|s: &mut SettingsState, tx| confirm_remove_key(s, tx))
@@ -1608,7 +1598,7 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
         let input_box = row().grow(1.0).min_w(0.0).h(ROW).px(9.0).center_y().radius(6.0).fill(p.pane)
             .border(1.0, p.line)
             .child(folder_input);
-        let cancel_btn = row().key("settings-folder-cancel").h(ROW).px(10.0).center_y().radius(6.0)
+        let cancel_btn = row().key("settings-folder-cancel").h(crate::BUTTON).px(10.0).center_y().radius(6.0)
             .border(1.0, p.line)
             .cursor(Cursor::Pointer)
             .on_press_tx(|s: &mut SettingsState, tx| {
@@ -1616,11 +1606,11 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
                 tx.blur();
             })
             .child(text("Cancel").font(fonts::caption(400.0)).color(p.ink));
-        let save_btn = row().key("settings-folder-save").h(ROW).px(12.0).center_y().radius(6.0)
-            .fill(p.accent)
+        let save_btn = row().key("settings-folder-save").h(crate::BUTTON).px(12.0).center_y().radius(6.0)
+            .fill(p.ink)
             .cursor(Cursor::Pointer)
             .on_press_tx(|s: &mut SettingsState, tx| commit_folder_edit(s, tx))
-            .child(text("Save").font(fonts::caption(500.0)).color(p.on));
+            .child(text("Save").font(fonts::caption(400.0)).color(p.ground));
         row().grow(1.0).min_w(0.0).gap(6.0).center_y().child(input_box).child(cancel_btn).child(save_btn)
     } else {
         let shown_dir = crate::sites::shorten_home(&s.new_sites_in);
@@ -1681,7 +1671,7 @@ fn seg_control(
         let mut cell = row().key(key).grow(1.0).h_full().justify_center().center_y().radius(4.0)
             .fill(if active { p.pop } else { p.pop.alpha(0.0) })
             .border(1.0, if active { p.line } else { p.line.alpha(0.0) })
-            .child(text(label).font(fonts::ui(if active { 500.0 } else { 400.0 }))
+            .child(text(label).font(fonts::ui(400.0))
                 .color(if !enabled { p.ink3 } else if active { p.ink } else { p.ink2 }));
         if enabled {
             cell = cell.cursor(Cursor::Pointer)
