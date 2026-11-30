@@ -188,6 +188,7 @@ Read in the source, not run, unless it says so.
 - Text the writer sees states the action or the fact, in American English. Tests assert what was sent, saved and opened, never a row's wording.
 - `cargo test` in `app/` and `bun test` pass at the end of each sitting, each under 30 seconds; `cargo test -- --ignored` when a sitting adds one.
 - Do not commit. Stop every process the session starts and check that it is gone.
+- Every run of the app by a session has an `XDG_CONFIG_HOME` of its own, in a temp folder, so nothing is written to David's `~/.config/rubric/` (his sites list, settings and key). Seven temp sites were left in his list on 2026-11-29.
 
 ### Decisions the build made
 
