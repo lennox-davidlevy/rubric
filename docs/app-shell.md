@@ -12,7 +12,7 @@ This file is long because it is the shell's whole record. A new planning and rev
 
 **Left in the shell, in order:**
 
-1. **The page view**: the page pulled back and moved about as a canvas, and a left click on a word or part in the page moving the writing there ("A behavior wanted, not yet planned"). Not planned. The plan starts with a check, headless, of whether the page scales cleanly below 50%.
+1. **The page view**: sittings 14 (the page pulled back, as a scaled frame) and 15 (a click in the page moves the writing there), planned in "The page view: sittings 14 and 15" with what was measured. Not built.
 2. **The polish pass**: every "For the polish pass" section of this file, David's nits in the notes of `testing/TESTING.md` from section N on, less bold everywhere (16 places at weight 500 or more), the scroll bar's fade, hover one frame late, the drawer closing unlike the other menus on a press in the page, a right-click on another line while a menu is open, whether Settings can show the effort from before a `rubric/setDrafter` when a `rubric/drafter` answer follows it closely (sitting 13, not settled), and `test/nvim.test.ts` moved to a slow suite so `bun test` is under 30 s (it is 50 s).
 
 **After the shell** (David, 2026-11-29; this replaces the order in `plan.md`, step 9, from its point 3 on): a one-page roadmap is written first; then the theme picker ([app-theme.md](app-theme.md): the brief and the designer's round are done, the build plan is not written, and it starts with the server's sample page for a site with nothing written and a pass over the themes' names); real by default (the app starts the real server unless told to use the stand-in; a paid live session, asked first); Publish (build to a folder; no host); the Parts screen; the app running without the repo (the Bun server as one compiled file, the package); the Mac. The theme builder is its own slice, later. A Rust rewrite of the server and a small local model in Jev's place were discussed and are later still.
@@ -750,6 +750,67 @@ David ran section W; his notes are under "W notes" in `testing/TESTING.md`. The 
 - The note's sliders are drawn in the note's second color, 14 points, after the bars. The menu's width is figured from the label and the note as measured (`Panel::drawn_width`), so it widens only for a name that needs it.
 - At the caret, an answer with a tool's models scrolls its starting model into view: before, that came from the tool press choosing a model.
 - A tool whose models cannot be listed shows the reason in the models' place when looked at in Settings (`tool_errors` in the main window, sent with the snapshot), never `Loading`.
+
+## The page view: sittings 14 and 15 (planned 2026-11-29)
+
+Two things: the page pulled back like a canvas without changing its layout, and a click in the page moving the writing there. Each is one sitting in David's own Opus session, under "Rules for every sitting" and the working rules of 2026-11-29 in "How the work is done" (stop when it runs, David tries it, the records are written after).
+
+### What was measured (the planner, 2026-11-29)
+
+WebKitGTK 2.54.1 driven from Python on a private Xvfb, a test page 1200 points wide with paragraphs at 10, 12, 14 and 17 px in a 700 px column, the line count of each read from the page:
+
+| How the page is made smaller | At 50% | At 25% |
+|---|---|---|
+| The web view's zoom (`WebView::zoom`, what the app does today for `Fit`, `50%` and Phone) | Every size computes to 9 px on screen; the 12 px paragraph goes from 2 lines to 3, the 10 px from 1 to 2 | 2 lines become 5 |
+| CSS `zoom` on the root | The same | The same |
+| CSS `transform: scale()` on the page's own root | No reflow, but the viewport is the small width, so the theme's breakpoints see a phone | The same |
+| The page in a frame 1200 px wide, the frame scaled with `transform` | No reflow; the page's viewport is 1200 and `(min-width: 1100px)` matches | The same, and at 10% |
+
+So: **the page does scale cleanly below 50%, down to any size, but only as a scaled frame.** And today's `Fit` and `50%` are not what a browser shows: WebKit will not draw text under 9 px, so small text is drawn too big and paragraphs rewrap. The findings' "50% is WebKitGTK's undistorted floor" holds only for text of 18 px and over. WebKitGTK has no setting for that floor (its font settings: `minimum-font-size`, already 0, and `zoom-text-only`).
+
+What the app hangs on the page is on the GTK widget, not in the page's script (`page.rs`: the keys, a press, a press outside), so a frame does not cut it off. The page's script reaches the server through the relay (`rubric-live.js`: `EventSource` on the relay's `/events`), from inside a frame as well.
+
+### Decisions, made here (David may overrule any)
+
+| Decision | Choice | Why |
+|---|---|---|
+| How the page is drawn under 100% | The web view loads a small page of the app's own holding one frame: the site's page at its real width (Desktop 1200, Phone 390), scaled with `transform`. `WebView::zoom` is used only at 100% and over, as now | The measurement; "what the writer sees in the app must be what the browser shows at that width" |
+| The steps | `25%`, `33%`, `50%`, `Fit`, `100%`, `125%`, `150%`; `Fit` no longer stops at 50% in a narrow pane | The design's 25 to 200 with Fit in its place, less 200 |
+| Continuous zoom | Ctrl+scroll over the page zooms between 25% and 100% around the pointer; the stepper shows the nearest step's name until a step is pressed. Not kept across starts; the last step pressed is | The design. Above 100% the page reflows, which is another thing, so the wheel stops at 100 |
+| Moving about | The wheel scrolls the page as now. When the sheet is wider than the pane, a horizontal wheel or Shift+wheel moves it sideways. No drag to pan, no space bar | A page is a column; a canvas that drifts off in two directions is not wanted until David asks |
+| A click in the page | A plain left click on anything but a link puts the caret at the start of the block's line in the writing and scrolls it into view. The writing never changes; the keys stay where they were going (the writing has the focus after). A click on a link does what it does today. A click while a menu is open only closes it, as now | "A behavior wanted", 2026-11-28 |
+| How exact | The block's first line. The word within it is not attempted | The page knows each block's line (`link[data-rubric-line]`), not each word's |
+| How the click reaches the app | The page tells the relay (a `POST` beside `/events`), and the server sends the open editors a notification with the page and the line. Not wry's IPC | It works inside the frame, in the page-only view and for Neovim's preview with no more code |
+
+### Sitting 14: the page pulled back
+
+**Files.** `app/src/page.rs`, `state.rs` (`page_sheet`, `apply_page_view`), `toolbar.rs`, `lib.rs`, `app/tests/headless.rs`; later `testing/TESTING.md`, the findings and this file.
+
+1. **Find out first, and report before building further if any fails:** the frame page loaded in wry (from a string or a file; say which) with the site's page inside it from `127.0.0.1`; that the page's load is still known (`loaded` in `page.rs` reads the main frame today), a link followed inside the frame, the restart after a crash, and the theme picker's `Sample`; that the keys and presses still reach the app; that the page still follows the caret and holds still as in section V; and the cost of a wheel scroll in a long post at 33% (frame time, against today's `50%`).
+2. **The frame** for every view under 100%, Desktop and Phone, sized so the sheet is `width × scale` wide and the frame's own height is the pane's over the scale. No frame at a wrong size and no blank frame when the step, the view or the drawer changes.
+3. **The steps and `Fit`** as decided; the keys as now.
+4. **Ctrl+scroll** around the pointer.
+5. **Sideways** when the sheet is wider than the pane.
+6. **Tests:** `page_sheet` for each step and width in a narrow and a wide pane (state, not pixels); that a step under 100% never sends `WebView::zoom` another value than 1. One picture each, on a private Xvfb with the stub, of `long.md` at `Fit`, `33%` and `25%` in Paper, and of a 12 px caption at `Fit` beside the same in a browser-width capture, kept and named in the report.
+
+**Stop when it runs** and say how to start it; David tries it before rows are written.
+
+**Stop and report** if the frame loses the caret-following, the hold, or the keys, or if scrolling at 33% is visibly slower than today's 50%.
+
+### Sitting 15: a click in the page
+
+A server change, so its review is the full one.
+
+**Files.** `catalogs/universal/assets/js/rubric-live.js`, `src/server/site-process.ts` (the relay), `src/server/main.ts` or `workspace.ts` (the notification), their tests; `app/src/state.rs`, `lsp.rs`, `app/tests/headless.rs` and `app/tests/server.rs`; `editors/nvim/` only if the notification costs it nothing to follow (say so, do not build it unasked).
+
+1. **The page:** on a plain left click (no modifier, not on a link, a button, a form control or anything that takes the press itself, and not the end of a text selection), find the block's line from the nearest `link[data-rubric-line]` at or before the click, and `POST` it to the relay with the page's path. Nothing in any catalog's parts changes.
+2. **The server:** the relay passes it on as a notification to the editors that have that page's post open: the document and the line. A line past the end of the text, or a page no editor has open, is dropped. A test at the request level.
+3. **The app:** the caret goes to the start of that line and the writing scrolls it into view, at once; a menu open closes first; the post is not changed and not marked edited. Headless tests on state: the caret's line, the scroll, the text unchanged, a line out of range ignored.
+4. **The catalog's version** is bumped only if the script's change needs it (say which rule decides).
+
+**Stop when it runs.**
+
+**Stop and report** if a click's block cannot be told for parts that hold other parts, or if the click arrives after the page has been rebuilt for newer text (say what the server should do with a stale line).
 
 ### After sitting 11: David's notes on section U (2026-11-29)
 
