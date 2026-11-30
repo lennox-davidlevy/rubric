@@ -18,6 +18,8 @@ pub const SETTINGS_WINDOW: f32 = 14.0;
 pub const TILE: f32 = 24.0;
 /// The Draft strip above the page.
 pub const BAND: f32 = 14.0;
+/// The theme picker's field, its Retry and its check.
+pub const PICKER: f32 = 14.0;
 
 macro_rules! lucide {
     ($(#[$doc:meta])* $name:ident, $id:literal, $body:literal) => {
@@ -248,13 +250,27 @@ lucide!(
     r#"<path d="M10 5H3" /><path d="M12 19H3" /><path d="M14 3v4" /><path d="M16 17v4" /><path d="M21 12h-9" /><path d="M21 19h-5" /><path d="M21 5h-7" /><path d="M8 10v4" /><path d="M8 12H3" />"#
 );
 
+lucide!(
+    /// The site's theme, in the drawer's foot.
+    PALETTE,
+    "palette",
+    r#"<path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z" /><circle cx="13.5" cy="6.5" r=".5" fill="currentColor" /><circle cx="17.5" cy="10.5" r=".5" fill="currentColor" /><circle cx="6.5" cy="12.5" r=".5" fill="currentColor" /><circle cx="8.5" cy="7.5" r=".5" fill="currentColor" />"#
+);
+
+lucide!(
+    /// The theme picker's field, while the list is ordered by fit.
+    ARROW_DOWN_WIDE_NARROW,
+    "arrow-down-wide-narrow",
+    r#"<path d="m3 16 4 4 4-4" /><path d="M7 20V4" /><path d="M11 4h10" /><path d="M11 8h7" /><path d="M11 12h4" />"#
+);
+
 /// The icon named `name` (`lucide-<name>`), for a row that names its icon.
 pub fn named(name: &str) -> Option<&'static Icon> {
     ALL.iter().copied().find(|ic| ic.name == name)
 }
 
 /// Every icon above, for the test that each draws.
-pub const ALL: &[&Icon] = &[&SETTINGS, &LAYOUT_GRID, &SETTINGS_2, &PENCIL_LINE, &PANEL_LEFT, &COLUMNS_2, &FILE_TEXT, &APP_WINDOW, &MONITOR, &SMARTPHONE, &CHEVRON_DOWN, &CHEVRON_LEFT, &EXTERNAL_LINK, &X, &PLUS, &MINUS, &ELLIPSIS, &FOLDER, &EYE, &PENCIL, &TRASH_2, &IMAGE, &SQUARE, &ROTATE_CW, &CHECK, &CALENDAR, &CHEVRON_RIGHT, &FLASK_CONICAL, &SQUARE_TERMINAL, &SEARCH, &SLIDERS_HORIZONTAL];
+pub const ALL: &[&Icon] = &[&SETTINGS, &LAYOUT_GRID, &SETTINGS_2, &PENCIL_LINE, &PANEL_LEFT, &COLUMNS_2, &FILE_TEXT, &APP_WINDOW, &MONITOR, &SMARTPHONE, &CHEVRON_DOWN, &CHEVRON_LEFT, &EXTERNAL_LINK, &X, &PLUS, &MINUS, &ELLIPSIS, &FOLDER, &EYE, &PENCIL, &TRASH_2, &IMAGE, &SQUARE, &ROTATE_CW, &CHECK, &CALENDAR, &CHEVRON_RIGHT, &FLASK_CONICAL, &SQUARE_TERMINAL, &SEARCH, &SLIDERS_HORIZONTAL, &PALETTE, &ARROW_DOWN_WIDE_NARROW];
 
 #[cfg(test)]
 mod tests {

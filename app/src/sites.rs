@@ -880,6 +880,7 @@ pub fn run_new_site(repo: &Path, folder: &Path, name: &str) -> Result<PathBuf, S
 /// Opens the Sites screen, closing the drawer and panels and parking the native web view.
 pub fn open(s: &mut State, tx: &mut Tx) {
     tx.color_motion(Spring::NONE);
+    crate::site_theme::leave(s, tx);
     crate::look::close_panels(s);
     crate::drawer::close_no_focus(s, tx);
     s.site_settings.open = false;

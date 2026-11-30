@@ -21,6 +21,7 @@ pub mod position;
 pub mod post;
 pub mod posts;
 pub mod settings;
+pub mod site_theme;
 pub mod sites;
 pub mod split;
 pub mod state;
@@ -246,7 +247,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // line's right end when the line's text does not reach it. Lines scrolled out of the writing
     // viewport draw nothing.
     let ed = s.editor_rect;
-    if ed[2] > 0.0 && s.pane[2] > 0.0 && !s.draft_marks.is_empty() {
+    if ed[2] > 0.0 && s.pane[2] > 0.0 && !s.draft_marks.is_empty() && !s.site_theme.open {
         let pane_top = s.pane[1];
         let pane_bottom = s.pane[1] + s.pane[3] - if draft::line(s).is_some() { STATUS } else { 0.0 };
         let bar_x = (ed[0] - 18.0).max(s.pane[0] + 2.0);
@@ -285,7 +286,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let wz = s.writing_scale();
     // The pick, dimmed, right after the caret; the caret is read only while there is one, so
     // the view does not re-run on every caret move.
-    if let Some(g) = state::showing(s)
+    if let Some(g) = state::showing(s).filter(|_| !s.site_theme.open)
         && let Some([x, y, w, _]) = cx.caret("editor")
     {
         window = window.child(
@@ -932,8 +933,9 @@ fn writing(s: &State, show_status: bool) -> El {
         .key("editor")
         .on_layout_tx(|s: &mut State, rect, tx| state::editor_laid_out(s, rect, tx))
         .label("Writing")
-        // Until a page is open there is nothing to save writing into.
-        .disabled(s.waiting_for_page)
+        // Until a page is open there is nothing to save writing into; under the theme picker it
+        // takes no keys.
+        .disabled(s.waiting_for_page || s.site_theme.open)
         .w_full()
         .color(p.ink)
         .caret(p.accent, p.accent.alpha(0.25))
@@ -970,7 +972,7 @@ fn writing(s: &State, show_status: bool) -> El {
         let title_field = text_input(&s.title_edit, fonts::title_at(z))
             .key("post-title")
             .label("Title")
-            .disabled(s.waiting_for_page)
+            .disabled(s.waiting_for_page || s.site_theme.open)
             .w_full()
             .color(p.ink)
             .caret(p.accent, p.accent.alpha(0.25))
@@ -1068,6 +1070,10 @@ fn writing(s: &State, show_status: bool) -> El {
         .child(scroll);
     if show_status && let Some(line) = status(s) {
         pane = pane.child(line);
+    }
+    // The theme picker takes the pane's place over the writing, which stays as it was under it.
+    if s.site_theme.open {
+        pane = pane.child(site_theme::view(s));
     }
     pane
 }

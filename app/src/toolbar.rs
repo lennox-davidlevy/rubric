@@ -158,6 +158,8 @@ pub enum Shortcut {
     Drawer,
     Save,
     Themes,
+    /// The site's theme picker (`site_theme.rs`), not the app's own themes.
+    SiteTheme,
     Settings,
     ReloadPage,
     PostDetails,
@@ -182,6 +184,7 @@ pub const SHORTCUTS: &[(Shortcut, char, bool, bool)] = &[
     (Shortcut::Drawer, 'o', false, false),
     (Shortcut::Save, 's', false, false),
     (Shortcut::Themes, 't', false, false),
+    (Shortcut::SiteTheme, 't', true, false),
     (Shortcut::Settings, ',', false, false),
     (Shortcut::ReloadPage, 'r', true, false),
     (Shortcut::PostDetails, 'i', true, false),
@@ -249,6 +252,10 @@ pub fn panes(s: &State) -> Panes {
 /// web view per frame. The View popover stays open, its chosen pane redrawn; any other menu
 /// closes.
 pub fn set_panes(s: &mut State, mode: Panes, tx: &mut Tx) {
+    // The theme picker is in the writing pane's place, with the page beside it.
+    if mode != Panes::Both {
+        crate::site_theme::leave(s, tx);
+    }
     let old_split = s.split;
     let prev_cover = s.left_cover;
     let keep_view = view_open(s);
@@ -605,6 +612,10 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             crate::look::open_themes(s, tx);
             true
         }
+        Some(Shortcut::SiteTheme) if !s.sites.open => {
+            crate::site_theme::toggle(s, tx);
+            true
+        }
         Some(Shortcut::Settings) => {
             crate::state::open_settings(s);
             true
@@ -631,6 +642,7 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Some(
             Shortcut::Themes
+            | Shortcut::SiteTheme
             | Shortcut::ReloadPage
             | Shortcut::PostDetails
             | Shortcut::WritingZoomOut
@@ -745,9 +757,11 @@ pub fn bar(s: &State) -> El {
         .child(view_btn);
 
     // Centered title and saved state: nothing when saved, a dot when edited, words when not saved.
+    // While the theme picker is open the title is the screen's, and says nothing of saving.
+    let title = if s.site_theme.open { "Theme".to_string() } else { s.title.clone() };
     let mut words = row().key("title-group").gap(8.0).items_end()
-        .child(text(s.title.clone()).key("title").font(fonts::ui(400.0)).color(p.ink).max_w(lay.title_max).truncate().shrink());
-    if !s.waiting_for_page {
+        .child(text(title).key("title").font(fonts::ui(400.0)).color(p.ink).max_w(lay.title_max).truncate().shrink());
+    if !s.waiting_for_page && !s.site_theme.open {
         match crate::state::save_state(s) {
             crate::state::SaveState::Saved => {}
             crate::state::SaveState::Edited => {
@@ -898,7 +912,7 @@ mod tests {
             cmd('1'), cmd('2'), cmd('3'), cmd('-'), cmd('='), cmd('+'), cmd('0'),
             cmd_alt('-'), cmd_alt('='), cmd_alt('+'), cmd_alt('0'), cmd_shift('m'),
             cmd_shift('b'), cmd('w'),
-            cmd('o'), cmd('s'), cmd('t'), cmd(','), cmd_shift('r'), cmd_shift('i'), cmd('n'), cmd_shift('o'),
+            cmd('o'), cmd('s'), cmd('t'), cmd_shift('t'), cmd(','), cmd_shift('r'), cmd_shift('i'), cmd('n'), cmd_shift('o'),
         ] {
             assert!(window_chord(&ev), "expected window_chord for {ev:?}");
         }
