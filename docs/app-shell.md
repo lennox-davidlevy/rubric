@@ -13,7 +13,7 @@ This file is long because it is the shell's whole record. A new planning and rev
 **Left in the shell, in order:**
 
 1. **The page view**: built and committed. Sitting 14, the page pulled back as a scaled frame (`d1aae74`), and sitting 15, a click in the page moving the writing there (`82b08d9`); the findings have both, and sections X and Y of `testing/TESTING.md` the rows left.
-2. **The polish pass**: every "For the polish pass" section of this file, David's nits in the notes of `testing/TESTING.md` from section N on, less bold everywhere (16 places at weight 500 or more), the scroll bar's fade, hover one frame late, the drawer closing unlike the other menus on a press in the page, a right-click on another line while a menu is open, whether Settings can show the effort from before a `rubric/setDrafter` when a `rubric/drafter` answer follows it closely (sitting 13, not settled). `test/nvim.test.ts` is moved to a slow suite (`test/nvim.slow.ts`, `bun run test:slow`), so `bun test` is 25 s.
+2. **The polish pass** ("The polish pass: the list"; sitting 16, the look, is built and committed in `72f5a2e`; sitting 17, the motion and the behavior, is planned and is the shell's last): every "For the polish pass" section of this file, David's nits in the notes of `testing/TESTING.md` from section N on, less bold everywhere (16 places at weight 500 or more), the scroll bar's fade, hover one frame late, the drawer closing unlike the other menus on a press in the page, a right-click on another line while a menu is open, whether Settings can show the effort from before a `rubric/setDrafter` when a `rubric/drafter` answer follows it closely (sitting 13, not settled). `test/nvim.test.ts` is moved to a slow suite (`test/nvim.slow.ts`, `bun run test:slow`), so `bun test` is 25 s.
 
 **After the shell** (David, 2026-11-29; this replaces the order in `plan.md`, step 9, from its point 3 on): a one-page roadmap is written first; then the theme picker ([app-theme.md](app-theme.md): the brief and the designer's round are done, the build plan is not written, and it starts with the server's sample page for a site with nothing written and a pass over the themes' names); real by default (the app starts the real server unless told to use the stand-in; a paid live session, asked first); Publish (build to a folder; no host); the Parts screen; the app running without the repo (the Bun server as one compiled file, the package); the Mac. The theme builder is its own slice, later. A Rust rewrite of the server and a small local model in Jev's place were discussed and are later still.
 
@@ -851,9 +851,40 @@ App only, started by the planning session as an Opus subagent. Items 1 to 5 of t
 
 Stop when it runs. No rows or records.
 
+### Decisions the build made (sitting 16 and David's notes on it, 2026-11-29)
+
+Committed in `72f5a2e`. David tried it and passed it.
+
+- Interface text is weight 400 everywhere. Left heavier: the open post's title in the drawer's list (500, the one current item), the post's title above the writing and the headings in the writing and in a Sites tile's picture (the writing's own type).
+- Form buttons are ink with the ground's color for the word; a quiet one (`Cancel`) is a hairline. Every word button is `BUTTON` (26 points) tall. Their text is still 13 points in Sites and 12 elsewhere.
+- No key is drawn anywhere, tips included (`tip.rs`); `Tip::key` is kept and does nothing, so the keys can come back in one place.
+- Sites' four sheets have `Cancel` left of the primary button (`sites::close_sheet`, what Esc does).
+- The View popover stays open on a pane or a width, by pointer or key; Esc, a press outside, the View button and `Open in browser` close it.
+- The Draft strip is `pencil-line` and the word at 13 points, 12 points from the pane's left edge. The drawer's top is the name as text, `settings-2` (tip `Site settings`) for the site's form, and `layout-grid` for Sites; the globe is gone.
+- A tool looked at in the chooser opens at its top row (`chooser::first_of`); the model last chosen for a tool is no longer kept. In the row of marks the chosen tool has a 2-point ink bar under its mark.
+- `test/nvim.test.ts` is `test/nvim.slow.ts`: `bun test` is the everyday run (23 s), `bun run test:slow` the Neovim suite.
+
 ### Sitting 17: the motion and the behavior
 
-App only; David's own Opus session, since items 9 to 11 are find-outs. Items 6 to 11 of the list, each find-out reported before it is fixed. The right-click as decided. Planned in full after sitting 16.
+The shell's last sitting. App only, in David's own Opus session, under "Rules for every sitting" and the working rules of 2026-11-29. Items 6 to 11 of the list. Steps 1 to 3 are find-outs: report each before changing code for it, in the same run, and go on.
+
+**Find out first**
+1. **The stale effort** (item 9): can Settings show the effort from before a `rubric/setDrafter` when a `rubric/drafter` answer asked earlier arrives after it? Read `state.rs` (`settings_drafter_req`, `settings_set_drafter_req`, `incoming`) and write a headless test that sends the answers in that order. If it can, the later answer for an older request is dropped; if it cannot, say why and keep the test.
+2. **The page's frame** (item 10): on a private Xvfb, kill the page's web process and see it come back in its frame at the same step and address; say what the theme picker's `Sample` needs from the frame when it is built (nothing is built for it now); read `page_attached` for the off-screen position figured in points without the scale and fix it if it is wrong at scale 2; find what logs `Gdk-CRITICAL _gdk_frame_clock_freeze` and whether it is the app's doing.
+3. **The server's log on close** (item 11): close the app against the stub and read `.rubric/logs/site.log` and the server's stderr for `Connection is disposed`. Say where it comes from and whether `git stash` of nothing, on `main`, shows it too (use `git worktree`, not a checkout). Report only; a fix in `src/server/` is another run.
+
+**Build**
+4. **Nothing waits on an animation** (item 6, and its polish section): list every transition, spring and color motion in `app/src` (about 85 calls in 13 files) and in the Rune kit pieces the app draws (the scroll bar, at least), as a table in the report: where, what moves, kept or removed. Kept: only a change of place (the drawer's slide, a pane's slide, the page's view slide). Removed: every fade, color easing and scale, the scroll bar's fade and the hover drawn a frame late among them. A key pressed during a slide acts at once.
+5. **Measured:** hover-to-drawn and key-to-drawn for a toolbar button, a menu row and a drawer row, in the typing measure's way (`--features bench`), with a budget of one frame; the numbers before and after in the report.
+6. **The drawer and a press in the page** (item 7): a press in the page while the drawer is open closes it and goes no further, as for every other thing open (`state::covered`, `pressed_outside`). A test on state.
+7. **A right-click on another line while a menu is open** (item 8, decided): the menu closes and that line's menu opens, in the one press. A right-click on the same line, or anywhere that has no menu, only closes it. A test on state for each.
+8. **Pictures** are not needed for motion; one each, Paper, for steps 6 and 7 if they can be caught.
+
+**Checks.** `cargo test` and `cargo test -- --ignored`; the typing measure, whose numbers must not rise. `bun test` only if step 3 leads into `src/`, which it should not.
+
+**Stop when it runs** and say how to see each change. No rows, findings or records.
+
+**Stop and report** if removing a motion needs a change inside Rune (the pin does not move), or if a hover cannot be drawn in the frame that asks for it.
 
 ### After sitting 11: David's notes on section U (2026-11-29)
 
