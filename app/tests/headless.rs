@@ -640,6 +640,31 @@ fn return_in_takes_stays_on_that_take() {
     assert_eq!(rt.state.view.as_ref().unwrap().view.take, Some(3));
 }
 
+#[test]
+fn moving_in_takes_leaves_the_check_on_the_take_chosen_when_it_opened() {
+    let mut third = TAKES();
+    third["take"] = json!(3);
+    let (mut rt, sent) = with_menu(NEW, 1, third.clone());
+    rt.update(|s, _| { s.panels[0].focus("takes"); });
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.state.panels[1].active_id(), Some("take-3"));
+    for to in [2, 1] {
+        press(&mut rt, Key::Up);
+        let moved = drafts(&sent);
+        assert_eq!(moved[0]["params"]["to"].as_u64(), Some(to));
+        let mut shown = third.clone();
+        shown["take"] = json!(to);
+        answer(&mut rt, &moved[0], shown);
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(rt.state.panels[1].active_id(), Some("take-1"), "the focus moved");
+    let checked: Vec<String> = rt.state.panels[1].rows.iter().filter_map(|r| match r {
+        Row::Item(i) if i.check => Some(i.id.clone()),
+        _ => None,
+    }).collect();
+    assert_eq!(checked, ["take-3"], "the check stays on the take chosen");
+}
+
 fn offer(rt: &mut Runtime<State>, sent: &std::sync::mpsc::Receiver<Value>, harness: &str, models: &[&str], efforts: &[&str]) {
     let all: Vec<Value> = std::iter::from_fn(|| sent.try_recv().ok()).collect();
     for m in &all {

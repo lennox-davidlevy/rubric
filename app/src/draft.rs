@@ -1155,11 +1155,12 @@ fn answer(s: &mut State, id: i64, asked: Asked, result: Result<Value, String>) {
             let Some(open) = s.view.as_mut().filter(|o| o.asked.text == asked.text) else { return };
             let Some(view) = View::parse(&answer) else { return };
             open.view = view;
-            let shown = open.view.take;
+            // The check stays on the take chosen when Takes opened; only the focus moves.
+            let chosen = open.take_before;
             if let Some(p) = s.panels.iter_mut().find(|p| p.id == TAKES) {
                 for (n, r) in p.rows.iter_mut().enumerate() {
                     if let Row::Item(i) = r {
-                        i.check = shown == Some(n as u32);
+                        i.check = chosen == Some(n as u32 + 1);
                     }
                 }
             }
