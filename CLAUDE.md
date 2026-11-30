@@ -6,9 +6,9 @@ Writers put `::: words` directives in Markdown; Jev (TypeSafe's model) picks a p
 
 - **What it is.** Writers put `::: words` in Markdown, Jev picks a part from the catalog, Hugo draws it. `docs/plan.md` has the product and the order of work.
 - **On `main`.** Steps 0 to 8: the language server and the Neovim plugin (`docs/lsp.md`), the universal catalog (`catalogs/universal/`, 59 parts) with its themes, new parts drafted by Claude Code or OpenCode (`::: new:`), variants (`Change…`), and the `rubric` command (one process per site, the pinned Hugo). The app's slices 1 to 4 and its whole shell (`app/`, Rust on Rune, the page in a wry web view; `docs/app-shell.md`).
-- **Now.** Step 9, the app, on branch `theme`. `docs/roadmap.md` has the order from here to launch and what is done; `docs/app-shell.md`, "How the work is done", how each sitting is worked; `docs/app-theme.md` the theme picker (built); `docs/app-slice-findings.md` what each sitting found and measured.
+- **Now.** Step 9, the app. `docs/roadmap.md` has the order from here to launch and what is done; `docs/app-shell.md`, "How the work is done", how each sitting is worked; `docs/app-theme.md` the theme picker (built); `docs/app-slice-findings.md` what each sitting found and measured.
 - **Testing.** `testing/TESTING.md` holds David's rows and, at the bottom, his notes. David runs the app on his own display; a session opens no window there.
-- **Costs money, ask first:** real drafts, `scripts/probe.ts`, `scripts/bench.ts`, anything `--live`.
+- **Costs money, ask first:** real drafts, `scripts/probe.ts`, `scripts/bench.ts`, `run-nested.sh --real`. The app runs the real server by default: a session always starts it with `--stub` or `RUBRIC_STUB=1`, but for one live check a sitting on a private display, Jev's picks only, twenty calls at most, counted in the report.
 - The principles, in order: fast, efficient, beautiful, simple (`docs/plan.md`, Principles).
 
 History is in git and the docs above. Do not add to this section each sitting; change a line only when it stops being true.

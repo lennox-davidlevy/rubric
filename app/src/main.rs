@@ -70,6 +70,13 @@ fn x11_id(window: &rune::WindowHandle) -> Option<u32> {
     }).ok().flatten()
 }
 
+/// Whether the server is the stand-in, which never calls Jev: `--stub` among the app's
+/// arguments, or `RUBRIC_STUB` set in its environment to anything but empty or `0`. The real
+/// server otherwise. `--live`, the old way to the real one, is accepted and changes nothing.
+fn stand_in(args: &[String], env: Option<&std::ffi::OsStr>) -> bool {
+    args.iter().any(|a| a == "--stub") || env.is_some_and(|v| !v.is_empty() && v != "0")
+}
+
 /// The nearest folder above the file that holds `rubric.md`.
 fn site_of(file: &Path) -> Option<PathBuf> {
     file.ancestors().skip(1).find(|d| d.join("rubric.md").is_file()).map(Path::to_path_buf)
@@ -77,10 +84,10 @@ fn site_of(file: &Path) -> Option<PathBuf> {
 
 /// Starts `site`'s server from a thread of its own. The site left behind is not stopped here: its
 /// client said `rubric/leave` as it went, and its process stops only if no other editor is on it.
-fn spawn_site_server(handle: rune::AppHandle<State>, repo: PathBuf, site: PathBuf, live: bool, site_gen: u64) {
+fn spawn_site_server(handle: rune::AppHandle<State>, repo: PathBuf, site: PathBuf, stub: bool, site_gen: u64) {
     std::thread::spawn(move || {
         let to_ui = handle.clone();
-        let started = Client::start(&repo, &site, !live, move |m| to_ui.update_if(move |s, tx| {
+        let started = Client::start(&repo, &site, stub, move |m| to_ui.update_if(move |s, tx| {
             if s.site_gen != site_gen {
                 return false;
             }
@@ -158,7 +165,7 @@ fn quit_on_signals(handle: rune::AppHandle<State>) {
 fn main() {
     let begun = std::time::Instant::now();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let live = args.iter().any(|a| a == "--live");
+    let stub = stand_in(&args, std::env::var_os("RUBRIC_STUB").as_deref());
     x11_session();
 
     let mut known_sites = rubric_app::sites::load_list(None);
@@ -351,7 +358,7 @@ fn main() {
             let h = switch_handle.clone();
             let r = switch_repo.clone();
             s.on_switch_site = Some(Box::new(move |_old_site, new_site, site_gen| {
-                spawn_site_server(h.clone(), r.clone(), new_site, live, site_gen);
+                spawn_site_server(h.clone(), r.clone(), new_site, stub, site_gen);
             }));
         });
     }
@@ -361,7 +368,7 @@ fn main() {
     // The server, from a thread of its own, so the first frame never waits on it.
     match site {
         Some(site) => {
-            spawn_site_server(app.handle(), repo, site, live, 0);
+            spawn_site_server(app.handle(), repo, site, stub, 0);
         }
         None => {}
     }
@@ -494,4 +501,30 @@ fn main() {
     .on_close(|s, _| state::shut(s))
     .on_quit(|s, _| state::shut(s))
     .run();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stand_in;
+    use std::ffi::OsStr;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn the_real_server_is_the_default_and_live_changes_nothing() {
+        assert!(!stand_in(&args(&["post.md"]), None));
+        assert!(!stand_in(&args(&["post.md", "--live"]), None));
+        assert!(!stand_in(&args(&[]), Some(OsStr::new(""))));
+        assert!(!stand_in(&args(&[]), Some(OsStr::new("0"))));
+    }
+
+    #[test]
+    fn the_flag_or_the_variable_starts_the_stand_in_either_winning() {
+        assert!(stand_in(&args(&["--stub", "post.md"]), None));
+        assert!(stand_in(&args(&["post.md"]), Some(OsStr::new("1"))));
+        assert!(stand_in(&args(&["--live", "--stub"]), Some(OsStr::new("0"))));
+        assert!(stand_in(&args(&["--live"]), Some(OsStr::new("1"))));
+    }
 }

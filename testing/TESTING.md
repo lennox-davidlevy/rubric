@@ -4,7 +4,9 @@ What changed in the plan's "Before the app" list (docs/plan.md, under step 8), i
 
 Write what you find in **Notes** at the bottom, by test number.
 
-Last updated: 2026-11-27 (section J, shell sitting 5).
+Last updated: 2026-11-30 (sections AA and AB).
+
+**Since 2026-11-30 the app runs the real server by default.** Jev picks (a fraction of a cent a call) and a draft is a real one. Add `--stub` after the file's name, or set `RUBRIC_STUB=1`, for the stand-in. Rows in sections A to AA that say "the stub" or "no key needed" were written before this and mean the app started with `--stub`; `--live` is now ignored.
 
 ## Set up
 
@@ -784,6 +786,21 @@ Release app, the stub. David tried walking, choosing, `Colors`, the narrow rows,
 | AA7 | With the picker open, click a link in the page, then press Esc | The link is not followed. Esc closes the picker. |
 | AA8 | Open the same site in Neovim, open the picker in the app on the sample, move Neovim's cursor | The sample stays. |
 | AA9 | Close the app on a site, then `rubric build` it | No `rubric-sample` in `public/`. |
+
+## AB. Real by default (branch `main`)
+
+Release app with no flag, so the real Jev; drafts on the cheapest model and effort. This is the first ordinary writing session against the real thing: write for a while and note anything that feels wrong.
+
+| # | Do | Expect |
+|---|---|---|
+| AB1 | Start the app with no flag. Open the Draft chooser | No flask, no `Test`. A real tool and model. |
+| AB2 | Type a `:::` line of plain words and wait | A pick as ghost text while still looking at the line. Tab places it. |
+| AB3 | Write ten or so `:::` lines for different parts | Note every wrong pick with its words. |
+| AB4 | Type a `:::` line as the last line of a full window | The line and its ghost text are in view, not under the status line. |
+| AB5 | Theme picker: type `warm and bookish` and pause | The list reorders by the real Jev. Note whether the top few fit. |
+| AB6 | `::: new:` with a small request, the cheapest model, lowest effort | A real draft runs and can be kept or canceled. |
+| AB7 | Start with `--stub` | The flask and `Test` are back. Nothing is spent. |
+| AB8 | Start with `RUBRIC_STUB=1` and no flag | The same. |
 
 ## Notes
 App starts well
