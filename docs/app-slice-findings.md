@@ -1408,3 +1408,13 @@ Built on `theme`, ending at commit `1d4d7c0`; the plan, the decisions and David'
 - **Left.** Esc with the View menu open over the picker closes the picker. The sample has no picture. The named colors and the `Type`, `Size` and `Pieces` lines of Neovim's picker are not shown. The themes' names and sentences need their pass ("The themes' names" in the plan). A writer's page made at the sample's address after the sample was drawn keeps the sample's picture beside it.
 - **Measured.** `cargo test` 438 (186 unit, 252 headless), ignored 13 of 13; `bun test` 364 in 24 s; typing `type_mid` 0.41 ms median before and after, a Down in the picker 0.61 ms and 1 frame.
 - **Seen:** David ran each sitting natively and keeps it. **Not seen:** ordering by the real Jev, a failed write, dark themes' blocks beside the design.
+
+### Sittings 22 and 23: Codex, Antigravity and Pi (2026-11-30)
+
+Commit `2387814`; the plan, the find-outs and what was built are in [app-tools.md](app-tools.md).
+
+- **One record a tool** in `src/server/harness.ts` (`TOOLS`); no function branches on a name, and the tests that existed passed before a third tool went in.
+- **What holds each.** Codex: no tool features, a model catalog with tools removed. Pi: `--no-tools`. Antigravity: a `PreToolUse` hook in the draft's folder, which fails closed when its command cannot run. Codex and Pi draft fast only, since neither can be held to a folder with tools.
+- **Found on the way.** A summary of five tools tried was taken for "web search is the one gap" when the tool listed 60; a second review caught it and the find-outs were redone. A copy of Pi's `auth.json` lost a renewed token and signed the writer out. Pi lists models a sign-in cannot use.
+- **Measured.** `bun test` 388 in 24 s; `cargo test` 444 (186, 2, 256). A fast draft: Codex 15.8 s, Pi 30.8 s, Antigravity 26.0 s, each on its cheapest model.
+- **Seen:** David tried it in the app and keeps it. **Not seen:** Antigravity with tools through the server; any of it on a Mac.

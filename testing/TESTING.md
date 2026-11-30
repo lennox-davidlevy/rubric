@@ -802,6 +802,22 @@ Release app with no flag, so the real Jev; drafts on the cheapest model and effo
 | AB7 | Start with `--stub` | The flask and `Test` are back. Nothing is spent. |
 | AB8 | Start with `RUBRIC_STUB=1` and no flag | The same. |
 
+## AC. More drafting tools (branch `main`)
+
+Release app with no flag. Codex, Antigravity and Pi each installed and signed in; cheapest model, lowest effort.
+
+| # | Do | Expect |
+|---|---|---|
+| AC1 | Settings, the drafter's tool list | Five tools, each with its mark; one not installed says so. |
+| AC2 | Choose Codex, then a model | Its models and efforts. No choice of tools: it drafts fast only. |
+| AC3 | `::: new:` with Codex | A draft, with tokens and no cost. |
+| AC4 | `::: new:` with Pi | A draft, with a cost. |
+| AC5 | `::: new:` with Antigravity, fast | A draft. |
+| AC6 | Antigravity with tools chosen, `::: new:` | A draft; its log shows files read and written in its own folder only. |
+| AC7 | Pi with `openai/gpt-4o` on a ChatGPT sign-in | One plain sentence; the model is gone from the list afterwards. |
+| AC8 | After a Pi draft, `pi auth check --provider openai` in a terminal | `ready`. |
+| AC9 | Neovim: choose Codex as the drafter, restart Neovim | Codex is still the drafter, under its label. |
+
 ## Notes
 App starts well
 A2 - so there is a bit of a delay in the typing, and if we can get it instant or as close to that woudl be a priority.

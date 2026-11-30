@@ -4,7 +4,7 @@ Written 2026-11-30, when the shell was finished ([app-shell.md](app-shell.md)). 
 
 ## Where it is
 
-The app opens a site, lists its posts, makes and changes them, saves by itself, shows the page beside the writing at any size, follows a click in the page, drafts new parts with Claude Code or OpenCode, and has Settings and Sites. It runs on Linux from the repo, against a stand-in for Jev unless told otherwise.
+The app opens a site, lists its posts, makes and changes them, saves by itself, shows the page beside the writing at any size, follows a click in the page, drafts new parts with Claude Code, OpenCode, Codex, Antigravity or Pi, picks a theme, and has Settings and Sites. It runs on Linux from the repo, against the real Jev unless started with `--stub`.
 
 ## What "ready to show" means
 
@@ -15,8 +15,8 @@ Someone on Linux or a Mac installs one thing, makes a site, picks how it looks, 
 | # | Step | What it is | Done when |
 |---|---|---|---|
 | 1 | Theme picker (done 2026-11-30) | The writer picks one of 72 themes, then its colors, with their own page restyled as they look ([app-theme.md](app-theme.md); the design round is done). Starts with the server's sample page for a site with nothing written, and a pass over the themes' names. | A new site gets its look without a terminal. |
-| 2 | Real by default | The app starts the real server and asks Jev unless told to use the stand-in. One paid live session, asked first. | A typed `:::` line is picked by Jev in the app. |
-| 3 | More drafting tools | Codex, Antigravity (`agy`) and Pi beside Claude Code and OpenCode: each run headless by the server (`src/server/harness.ts`), listed with its models and efforts in the chooser, shown as not installed when it is missing. One paid draft a tool, asked first. | A writer with any one of the five can draft a part. |
+| 2 | Real by default (done 2026-11-30) | The app starts the real server and asks Jev unless told to use the stand-in. One paid live session, asked first. | A typed `:::` line is picked by Jev in the app. |
+| 3 | More drafting tools (done 2026-11-30; [app-tools.md](app-tools.md)) | Codex, Antigravity (`agy`) and Pi beside Claude Code and OpenCode: each run headless by the server (`src/server/harness.ts`), listed with its models and efforts in the chooser, shown as not installed when it is missing. One paid draft a tool, asked first. | A writer with any one of the five can draft a part. |
 | 4 | First run | The Jev key and the drafting tool asked for as an introduction, not met as an error. Problems in the writing: the underline, the message, its one fix. | A stranger's first five minutes need no help. |
 | 5 | Publish | Build the site to a folder. No host built in. | The folder opens as the site from any static host. |
 | 6 | Parts | The catalog and the writer's own parts as a screen: see them, insert one, find one drafted last month. | Every part can be found without knowing its name. |

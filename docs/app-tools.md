@@ -91,3 +91,14 @@ Build, from what those find:
 7. The fault left from sitting 22: the default drafter changing while a draft starts must not fail a Codex draft.
 
 Money: each of Antigravity and Pi has one real draft left; the find-outs in steps 1 to 3 may take up to six more small runs on the cheapest models, counted. A run meant to reach no model that reaches one is reported as such.
+
+### Sitting 23, as built (2026-11-30)
+
+- **Antigravity** (`agy`) drafts fast or with tools, in an empty home folder of the draft's own, so the writer's rules, skills, hooks and MCP servers stay out; its sign-in still holds there on Linux. Fast: a `PreToolUse` hook in the draft's `.agents/hooks.json` denies every tool. With tools: a gate script outside the draft's folder allows `read_file`, `write_file` and `edit_file` inside it, never `.agents/`, and only when every path argument is inside. A fast draft in which a tool ran fails (`Antigravity ran a tool`), so a version that stops loading the hook is seen. It reports tokens and no cost, and keeps no conversation.
+- **Pi** drafts fast only, in the writer's own agent folder with every flag that keeps their setup out (`--no-tools`, `--no-mcp`, `--no-extensions`, `--no-skills`, `--no-prompt-templates`, `--no-themes`, `--no-context-files`, `--no-session`, `--append-system-prompt ""`). It is never given a copy of `auth.json`: a token renewed inside a copy was lost with it and left the writer signed out, which happened once here.
+- **Codex** drafts with a personal `AGENTS.md` present; `-c project_doc_max_bytes=0` did not stop it being read, and the run has no tools.
+- **A drafter is kept with its mode** from the moment a draft starts (`Workspace.build`).
+- **Errors.** Pi shows a provider's one sentence (`providerMessage`); a spent sign-in reads `Pi is not signed in`. A model the provider says the sign-in cannot use leaves `rubric/drafter`'s list until the server restarts; Pi cannot say which those are beforehand. Codex and Antigravity list only what the account serves.
+- **What the planner's own runs showed** (three, Antigravity's cheapest model): the deny hook loads in the empty home and refused every call made; of the 60 tools `init` lists the model has about 16; a hook whose command cannot start refuses every call.
+- **Real runs:** the builder's seven (five find-outs, a Pi draft at $0.002, an Antigravity draft), the planner's three, none for the Pi rework.
+- **Left.** Nobody has seen Antigravity draft with tools through the server. The gate is run by Bun's own binary, which a compiled server (roadmap step 7) must replace. Where Antigravity keeps its sign-in on a Mac is not known (step 8). After a model is dropped, a draft with it still saved says Pi has no such model (wording, step 4).
