@@ -1,11 +1,11 @@
 //! The toolbar row over both panes: drawer toggle, View popover, centered title and saved state,
 //! Open in browser, and (on Linux) the close button and borderless window resize strips.
 
-use rune::{Cursor, El, HelpLook, Icon, Key, KeyEvent, ResizeEdge, Side, Spring, Tx, el, icon, row, text};
+use rune::{Cursor, El, Icon, Key, KeyEvent, ResizeEdge, Side, Spring, Tx, el, icon, row, text};
 
-use crate::panel::{self, Chord, Item, Panel, Row, Taken};
+use crate::tip::{self, Tip};
+use crate::panel::{self, Chord, IconChoice, Item, Panel, Row, Taken};
 use crate::state::State;
-use crate::theme::Palette;
 use crate::{TITLE, fonts};
 
 /// The View popover's panel id.
@@ -37,9 +37,11 @@ impl Default for PageZoom {
     }
 }
 
-/// Page zoom steps from smallest (`50%`, WebKitGTK's undistorted floor above WebCore's 9 px
-/// minimum logical font size) to largest (`150%`), with `Fit` right below `100%`.
+/// Page zoom steps from smallest to largest, with `Fit` right below `100%`. Under 100% the page is
+/// a scaled frame at its real width, so nothing rewraps at any of them.
 pub const PAGE_STEPS: &[PageZoom] = &[
+    PageZoom::Percent(25),
+    PageZoom::Percent(33),
     PageZoom::Percent(50),
     PageZoom::Fit,
     PageZoom::Percent(100),
@@ -59,7 +61,9 @@ impl PageZoom {
         if delta == 0 {
             return PageZoom::Percent(100);
         }
-        let idx = PAGE_STEPS.iter().position(|&z| z == self).unwrap_or(2);
+        let idx = PAGE_STEPS.iter().position(|&z| z == self).unwrap_or_else(|| {
+            PAGE_STEPS.iter().position(|&z| z == PageZoom::Percent(100)).unwrap_or(0)
+        });
         let next = if delta > 0 {
             (idx + 1).min(PAGE_STEPS.len() - 1)
         } else {
@@ -102,40 +106,13 @@ pub enum PageWidth {
 pub const EDGE: f32 = 4.0;
 /// Window width at or below which the toolbar enters its narrow form (the design's 760 px).
 pub const NARROW: f32 = 760.0;
+/// The edited dot beside the title, and how far it sits above the title's foot so its middle is
+/// the middle of the title's lowercase letters.
+pub const EDITED_DOT: f32 = 6.0;
+pub const EDITED_DOT_LIFT: f32 = 5.0;
 /// Maximum title widths in wide and narrow windows, in points.
 pub const TITLE_MAX: f32 = 520.0;
 pub const TITLE_MIN: f32 = 300.0;
-
-// The design's SVG icons (`reference/rubric-design/RubricWindow.dc.html`).
-pub static DRAWER_ICON: Icon = Icon {
-    name: "rubric-drawer",
-    view: 16.0,
-    body: r#"<rect x="1.6" y="2.6" width="12.8" height="10.8" rx="2" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6 2.6v10.8" fill="none" stroke="currentColor" stroke-width="1.2"/>"#,
-};
-
-pub static VIEW_ICON: Icon = Icon {
-    name: "rubric-view",
-    view: 16.0,
-    body: r#"<rect x="1.6" y="2.6" width="12.8" height="10.8" rx="2" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 2.6v10.8" fill="none" stroke="currentColor" stroke-width="1.2"/>"#,
-};
-
-pub static CHEVRON_ICON: Icon = Icon {
-    name: "rubric-chevron",
-    view: 8.0,
-    body: r#"<path d="M1.5 3l2.5 2.5L6.5 3" fill="none" stroke="currentColor" stroke-width="1.2"/>"#,
-};
-
-pub static OPEN_ICON: Icon = Icon {
-    name: "rubric-open-browser",
-    view: 15.0,
-    body: r#"<path d="M8.5 2.5h4v4" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M12.5 2.5L7 8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M11 9v3.5H2.5V4H6" fill="none" stroke="currentColor" stroke-width="1.2"/>"#,
-};
-
-pub static CLOSE_ICON: Icon = Icon {
-    name: "rubric-close",
-    view: 10.0,
-    body: r#"<path d="M2 2l6 6M8 2L2 8" fill="none" stroke="currentColor" stroke-width="1.3"/>"#,
-};
 
 /// Which toolbar button the pointer is over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,6 +120,7 @@ pub enum Hover {
     Drawer,
     View,
     Open,
+    Gear,
     Close,
 }
 
@@ -240,14 +218,16 @@ pub fn shortcut(ev: &KeyEvent) -> Option<Shortcut> {
 pub fn layout(width: f32, linux: bool) -> Layout {
     // Left controls: 12 pad + 28 drawer + 4 gap + 40 view = 84; plus 12 breathing room.
     let left_clear = 96.0f32;
-    // Right controls: 12 pad + (24 close + 14 gap on Linux) + 28 open; plus 12 breathing room.
-    let right_open = if linux { 78.0 } else { 40.0 } + 12.0;
-    let right_narrow = if linux { 36.0 } else { 12.0 } + 12.0;
+    // Right controls: 12 pad + (24 close + 6 gap + 28 gear + 14 gap on Linux) + 28 open; plus 12
+    // breathing room.
+    let right_open = if linux { 112.0 } else { 40.0 } + 12.0;
     // Room reserved beside the title for the 10-point gap and the widest saved state ("Not saved").
     let saved_reserve = 74.0f32;
-    let avail_open = (width - 2.0 * left_clear.max(right_open) - saved_reserve).max(0.0);
+    // The same clearance whether Open in browser shows or not, so the title never jumps when it
+    // hides (on Linux the right side, with the gear, is the wider one).
+    let clear = left_clear.max(right_open);
+    let avail_open = (width - 2.0 * clear - saved_reserve).max(0.0);
     let show_open = width > NARROW && avail_open >= TITLE_MIN;
-    let clear = left_clear.max(if show_open { right_open } else { right_narrow });
     let avail = (width - 2.0 * clear - saved_reserve).max(0.0);
     let title_max = avail.min(TITLE_MAX);
     Layout { show_open, title_max }
@@ -266,11 +246,15 @@ pub fn panes(s: &State) -> Panes {
 
 /// Switches panes; `Both` always puts the divider at half and half, whatever the split was.
 /// Starts a smooth view-switch slide so writing and page move together without resizing the
-/// web view per frame.
+/// web view per frame. The View popover stays open, its chosen pane redrawn; any other menu
+/// closes.
 pub fn set_panes(s: &mut State, mode: Panes, tx: &mut Tx) {
     let old_split = s.split;
     let prev_cover = s.left_cover;
-    crate::look::close_panels(s);
+    let keep_view = view_open(s);
+    if !keep_view {
+        crate::look::close_panels(s);
+    }
     let next = match mode {
         Panes::Both => 0.5,
         Panes::Write => 1.0,
@@ -279,13 +263,15 @@ pub fn set_panes(s: &mut State, mode: Panes, tx: &mut Tx) {
     let changing = (old_split - next).abs() > 1e-4;
     s.split = next;
     match mode {
+        // With View open the keys stay in it; closing it gives them to the writing.
         Panes::Both | Panes::Write => {
-            if !s.drawer.open {
+            if !s.drawer.open && !keep_view {
                 tx.focus("editor", false);
             }
         }
         Panes::Page => {}
     }
+    refresh_view_panel(s);
     sync_cover(s);
     if changing {
         crate::state::begin_view_slide(s, old_split, tx.scale());
@@ -303,15 +289,21 @@ pub fn view_open(s: &State) -> bool {
 /// Desktop/Phone width choices, and (when narrow) Open in browser under a hairline.
 pub fn view_panel(s: &State) -> Panel {
     let cur = panes(s);
-    let item = |id: &str, label: &str, sc: Option<Shortcut>, on: bool| {
-        let mut i = Item::new(id, label).check(on);
-        i.key = sc.map(chord);
-        Row::Item(i)
-    };
+    let choice = |id: &str, name: &str, sc: Shortcut| IconChoice { id: id.into(), name: name.into(), key: Some(chord(sc)) };
     let mut rows = vec![
-        item("both", "Both panes", Some(Shortcut::BothPanes), cur == Panes::Both),
-        item("write", "Writing only", Some(Shortcut::WritingOnly), cur == Panes::Write),
-        item("page", "Page only", Some(Shortcut::PageOnly), cur == Panes::Page),
+        Row::Icons {
+            id: "panes".into(),
+            choices: vec![
+                choice("both", "Both panes", Shortcut::BothPanes),
+                choice("write", "Writing only", Shortcut::WritingOnly),
+                choice("page", "Page only", Shortcut::PageOnly),
+            ],
+            on: match cur {
+                Panes::Both => 0,
+                Panes::Write => 1,
+                Panes::Page => 2,
+            },
+        },
         Row::Sep,
         Row::Step {
             id: "writing-zoom".into(),
@@ -321,19 +313,29 @@ pub fn view_panel(s: &State) -> Panel {
             can_dec: s.writing_zoom > WRITING_STEPS[0],
             can_inc: s.writing_zoom < WRITING_STEPS[WRITING_STEPS.len() - 1],
             key: Some(chord(Shortcut::WritingZoomReset)),
+            dec_key: Some(chord(Shortcut::WritingZoomOut)),
+            inc_key: Some(chord(Shortcut::WritingZoomIn)),
         },
         Row::Step {
             id: "page-zoom".into(),
             label: "Page".into(),
-            value: s.page_zoom.label(),
-            changed: s.page_zoom != PageZoom::Percent(100),
-            can_dec: s.page_zoom.can_dec(),
-            can_inc: s.page_zoom.can_inc(),
+            value: crate::state::page_zoom_shown(s).label(),
+            changed: s.page_zoom != PageZoom::Percent(100) || s.page_free.is_some(),
+            can_dec: s.page_free.is_some() || s.page_zoom.can_dec(),
+            can_inc: s.page_free.is_some() || s.page_zoom.can_inc(),
             key: Some(chord(Shortcut::PageZoomReset)),
+            dec_key: Some(chord(Shortcut::PageZoomOut)),
+            inc_key: Some(chord(Shortcut::PageZoomIn)),
         },
         Row::Sep,
-        item("desktop", "Desktop width", None, s.page_width == PageWidth::Desktop),
-        item("phone", "Phone width", Some(Shortcut::TogglePageWidth), s.page_width == PageWidth::Phone),
+        Row::Icons {
+            id: "width".into(),
+            choices: vec![
+                IconChoice { id: "desktop".into(), name: "Desktop width".into(), key: None },
+                choice("phone", "Phone width", Shortcut::TogglePageWidth),
+            ],
+            on: usize::from(s.page_width == PageWidth::Phone),
+        },
     ];
     let lay = layout(s.width, cfg!(target_os = "linux"));
     if !lay.show_open {
@@ -346,12 +348,38 @@ pub fn view_panel(s: &State) -> Panel {
         rows.push(Row::Item(open));
     }
     let mut p = Panel::new(VIEW, "View", VIEW_WIDTH, rows);
-    p.focus(match cur {
-        Panes::Both => "both",
-        Panes::Write => "write",
-        Panes::Page => "page",
-    });
+    p.focus("panes");
     p
+}
+
+/// The main window's tips to draw: all but View's while its popover is open.
+pub fn tip_shown(s: &State) -> &tip::Tips {
+    static NONE: std::sync::LazyLock<tip::Tips> = std::sync::LazyLock::new(tip::Tips::default);
+    match &s.tips.over {
+        Some((at, _)) if at == "toolbar-view" && view_open(s) => &NONE,
+        _ => &s.tips,
+    }
+}
+
+/// The icon beside a View stepper: the pane it zooms, as the row above draws it.
+pub fn step_icon(id: &str) -> Option<&'static Icon> {
+    match id {
+        "writing-zoom" => view_icon("write"),
+        "page-zoom" => view_icon("page"),
+        _ => None,
+    }
+}
+
+/// The View popover's icons, by their choice's id.
+pub fn view_icon(id: &str) -> Option<&'static Icon> {
+    match id {
+        "both" => Some(&crate::icons::COLUMNS_2),
+        "write" => Some(&crate::icons::FILE_TEXT),
+        "page" => Some(&crate::icons::APP_WINDOW),
+        "desktop" => Some(&crate::icons::MONITOR),
+        "phone" => Some(&crate::icons::SMARTPHONE),
+        _ => None,
+    }
 }
 
 /// Refreshes the open View popover in place (preserving the focused row) after a zoom or width change.
@@ -412,6 +440,9 @@ pub fn toggle_view(s: &mut State, tx: &mut Tx) {
         sync_cover(s);
     }
     crate::state::begin_cover_slide(s, tx.scale(), had_drawer, prev_cover);
+    if had_drawer {
+        crate::drawer::leave(s, tx);
+    }
 }
 
 /// Handles a choice, step, or dismissal from the View popover.
@@ -421,23 +452,14 @@ pub fn act(s: &mut State, taken: Taken, tx: &mut Tx) {
             "both" => set_panes(s, Panes::Both, tx),
             "write" => set_panes(s, Panes::Write, tx),
             "page" => set_panes(s, Panes::Page, tx),
+            // A width, like a pane or a step, leaves the popover open.
             "desktop" => {
                 crate::state::set_page_width(s, PageWidth::Desktop, tx.scale());
-                let prev_cover = s.left_cover;
-                crate::look::close_panels(s);
-                crate::state::begin_cover_slide(s, tx.scale(), false, prev_cover);
-                if s.split > 0.0 {
-                    tx.focus("editor", false);
-                }
+                refresh_view_panel(s);
             }
             "phone" => {
                 crate::state::set_page_width(s, PageWidth::Phone, tx.scale());
-                let prev_cover = s.left_cover;
-                crate::look::close_panels(s);
-                crate::state::begin_cover_slide(s, tx.scale(), false, prev_cover);
-                if s.split > 0.0 {
-                    tx.focus("editor", false);
-                }
+                refresh_view_panel(s);
             }
             "open" => {
                 let prev_cover = s.left_cover;
@@ -448,6 +470,11 @@ pub fn act(s: &mut State, taken: Taken, tx: &mut Tx) {
                     tx.focus("editor", false);
                 }
             }
+            _ => {}
+        },
+        Taken::Set(id, n) => match id.as_str() {
+            "panes" => set_panes(s, [Panes::Both, Panes::Write, Panes::Page][n.min(2)], tx),
+            "width" => act(s, Taken::Chose(if n == 0 { "desktop" } else { "phone" }.into()), tx),
             _ => {}
         },
         Taken::Step(id, delta) => match id.as_str() {
@@ -618,22 +645,6 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
 }
 
-/// Tooltip look styled to the app's theme tokens: a 26-point box sitting inside the toolbar
-/// beside its control, never under it over the page.
-pub fn help_look(p: &Palette) -> HelpLook {
-    HelpLook::system(false)
-        .fill(p.pop)
-        .ink(p.ink)
-        .ring(1.0, p.line)
-        .radius(6.0)
-        .padding(9.0, 5.0)
-        .font(fonts::caption(400.0))
-        .keycaps(p.hover, p.ink2, fonts::key(), false)
-        .keycap_shape(16.0, 5.0, 4.0, 4.0, 8.0)
-        .gap(4.0)
-        .delay(0.4)
-}
-
 fn hover_handler(which: Hover) -> impl Fn(&mut State, bool, &mut Tx) + 'static {
     move |s: &mut State, on: bool, tx: &mut Tx| {
         tx.color_motion(Spring::NONE);
@@ -643,6 +654,40 @@ fn hover_handler(which: Hover) -> impl Fn(&mut State, bool, &mut Tx) + 'static {
             s.toolbar_hover = None;
         }
     }
+}
+
+/// The Linux toolbar's gear, left of close: opens Settings, with its tip to its left.
+pub fn settings_gear(s: &State) -> El {
+    let p = s.look.palette;
+    let bg = if s.toolbar_hover == Some(Hover::Gear) { p.hover } else { p.bg.alpha(0.0) };
+    let gear = row().key("toolbar-settings").w(28.0).h(26.0).radius(6.0).center()
+        .role("button")
+        .label("Settings")
+        .fill(bg)
+        .cursor(Cursor::Pointer)
+        .no_window_drag()
+        .preserve_focus_on_press(true)
+        .on_hover_change(hover_handler(Hover::Gear))
+        .on_press_tx(|s: &mut State, _| crate::state::open_settings(s))
+        .child(icon(&crate::icons::SETTINGS, crate::icons::TOOLBAR).color(p.ink));
+    tip::with::<State>(gear, "toolbar-settings", Tip::new("Settings").key(chord(Shortcut::Settings).label()).side(Side::Left))
+}
+
+/// The Linux toolbar's close circle, with its tip to its left.
+pub fn close_button(s: &State) -> El {
+    let p = s.look.palette;
+    let close_bg = if s.toolbar_hover == Some(Hover::Close) { p.line } else { p.hover };
+    let close = row().key("toolbar-close").w(24.0).h(24.0).radius(12.0).center()
+        .role("button")
+        .label("Close window")
+        .fill(close_bg)
+        .cursor(Cursor::Pointer)
+        .no_window_drag()
+        .preserve_focus_on_press(true)
+        .on_hover_change(hover_handler(Hover::Close))
+        .on_press_tx(|_: &mut State, tx| tx.close_window())
+        .child(icon(&crate::icons::X, crate::icons::TOOLBAR).color(p.ink));
+    tip::with::<State>(close, "toolbar-close", Tip::new("Close window").key(chord(Shortcut::CloseWindow).label()).side(Side::Left))
 }
 
 /// The 40-point toolbar row over both panes.
@@ -662,21 +707,21 @@ pub fn bar(s: &State) -> El {
         .preserve_focus_on_press(true)
         .on_hover_change(hover_handler(Hover::Drawer))
         .on_press_tx(|s: &mut State, tx| crate::drawer::toggle(s, tx))
-        .help("Posts and pages")
-        .help_keys([chord(Shortcut::Drawer).label()])
-        .help_side(Side::Right)
-        .child(icon(&DRAWER_ICON, 16.0).color(p.ink));
+        .child(icon(&crate::icons::PANEL_LEFT, crate::icons::TOOLBAR).color(p.ink));
+    let drawer_btn = tip::with::<State>(drawer_btn, "toolbar-drawer", Tip::new("Posts and pages").key(chord(Shortcut::Drawer).label()).side(Side::Right));
 
-    // View button (height 26, 6 horizontal padding, icon + small chevron). Filled while hovered,
+    // View button (height 26, 6 horizontal padding, icon + chevron; Lucide's chevron carries its
+    // own space either side, so no gap). Filled while hovered,
     // popover open, one pane hidden, either pane zoomed, or Phone width active.
     let view_on = s.toolbar_hover == Some(Hover::View)
         || view_open(s)
         || panes(s) != Panes::Both
         || s.writing_zoom != 100
         || s.page_zoom != PageZoom::Percent(100)
+        || s.page_free.is_some()
         || s.page_width != PageWidth::Desktop;
     let view_bg = if view_on { p.hover } else { p.bg.alpha(0.0) };
-    let mut view_btn = row().key("toolbar-view").h(26.0).px(6.0).gap(4.0).radius(6.0).center_y()
+    let view_btn = row().key("toolbar-view").h(26.0).px(6.0).radius(6.0).center_y()
         .fill(view_bg)
         .cursor(Cursor::Pointer)
         .no_window_drag()
@@ -689,26 +734,30 @@ pub fn bar(s: &State) -> El {
             }
         })
         .on_press_tx(|s: &mut State, tx| toggle_view(s, tx))
-        .child(icon(&VIEW_ICON, 16.0).color(p.ink))
-        .child(icon(&CHEVRON_ICON, 8.0).color(p.ink2));
-    if !view_open(s) {
-        view_btn = view_btn.help("View").help_side(Side::Right);
-    }
+        .child(icon(&crate::icons::COLUMNS_2, crate::icons::TOOLBAR).color(p.ink))
+        .child(icon(&crate::icons::CHEVRON_DOWN, crate::icons::TOOLBAR).color(p.ink2));
+    // Always wrapped, so opening View never moves the button; its tip is not drawn while open
+    // (`tip_shown`).
+    let view_btn = tip::with::<State>(view_btn, "toolbar-view", Tip::new("View").side(Side::Right));
 
     let left_group = row().key("toolbar-left").gap(4.0).center_y().no_window_drag()
         .child(drawer_btn)
         .child(view_btn);
 
-    // Centered title and saved state, 10 points apart.
-    let mut words = row().key("title-group").gap(10.0).items_end()
-        .child(text(s.title.clone()).key("title").font(fonts::ui(500.0)).color(p.ink).max_w(lay.title_max).truncate().shrink());
+    // Centered title and saved state: nothing when saved, a dot when edited, words when not saved.
+    let mut words = row().key("title-group").gap(8.0).items_end()
+        .child(text(s.title.clone()).key("title").font(fonts::ui(400.0)).color(p.ink).max_w(lay.title_max).truncate().shrink());
     if !s.waiting_for_page {
-        let (label, weight, color) = match crate::state::save_state(s) {
-            crate::state::SaveState::Saved => ("Saved", 400.0, p.ink2),
-            crate::state::SaveState::Edited => ("Edited", 400.0, p.ink3),
-            crate::state::SaveState::Failed => ("Not saved", 600.0, p.fail),
-        };
-        words = words.child(text(label).key("saved").font(fonts::caption(weight)).color(color));
+        match crate::state::save_state(s) {
+            crate::state::SaveState::Saved => {}
+            crate::state::SaveState::Edited => {
+                words = words.child(el().key("saved").role("img").label("Edited").w(EDITED_DOT).h(EDITED_DOT).radius(EDITED_DOT / 2.0)
+                    .fill(p.ink3).mb(EDITED_DOT_LIFT));
+            }
+            crate::state::SaveState::Failed => {
+                words = words.child(text("Not saved").key("saved").font(fonts::caption(400.0)).color(p.fail));
+            }
+        }
     }
     let center = row().key("title-center").absolute(0.0, 0.0).w_full().h_full().justify_center().center_y()
         .child(words);
@@ -723,10 +772,7 @@ pub fn bar(s: &State) -> El {
             .fill(open_bg)
             .no_window_drag()
             .preserve_focus_on_press(true)
-            .help("Open in browser")
-            .help_keys([chord(Shortcut::OpenInBrowser).label()])
-            .help_side(Side::Left)
-            .child(icon(&OPEN_ICON, 15.0).color(if ready { p.ink } else { p.ink3 }));
+            .child(icon(&crate::icons::EXTERNAL_LINK, crate::icons::TOOLBAR).color(if ready { p.ink } else { p.ink3 }));
         if ready {
             open_btn = open_btn
                 .cursor(Cursor::Pointer)
@@ -735,22 +781,10 @@ pub fn bar(s: &State) -> El {
                     open_in_browser(s, tx);
                 });
         }
-        right_group = right_group.child(open_btn);
+        right_group = right_group.child(tip::with::<State>(open_btn, "toolbar-open", Tip::new("Open in browser").key(chord(Shortcut::OpenInBrowser).label()).side(Side::Left)));
     }
     if linux {
-        let close_bg = if s.toolbar_hover == Some(Hover::Close) { p.line } else { p.hover };
-        let close_btn = row().key("toolbar-close").w(24.0).h(24.0).radius(12.0).center()
-            .fill(close_bg)
-            .cursor(Cursor::Pointer)
-            .no_window_drag()
-            .preserve_focus_on_press(true)
-            .on_hover_change(hover_handler(Hover::Close))
-            .on_press_tx(|_: &mut State, tx| tx.close_window())
-            .help("Close window")
-            .help_keys([chord(Shortcut::CloseWindow).label()])
-            .help_side(Side::Left)
-            .child(icon(&CLOSE_ICON, 10.0).color(p.ink));
-        right_group = right_group.child(close_btn);
+        right_group = right_group.child(row().gap(6.0).center_y().child(settings_gear(s)).child(close_button(s)));
     }
 
     let mut bar = row().key("title-row").w_full().h(TITLE).px(12.0).center_y().fill(p.bg)
@@ -807,12 +841,12 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    /// Each View stepper shows the icon of the pane it zooms, the one the panes' row draws.
     #[test]
-    fn icons_rasterize_non_empty_pixels() {
-        for ic in [&DRAWER_ICON, &VIEW_ICON, &CHEVRON_ICON, &OPEN_ICON, &CLOSE_ICON] {
-            let px = rune::text::icon::icon_coverage(ic, 32);
-            assert!(px.iter().any(|&a| a > 0), "{} produced empty coverage", ic.name);
-        }
+    fn a_steppers_icon_is_its_panes() {
+        assert!(std::ptr::eq(step_icon("writing-zoom").unwrap(), view_icon("write").unwrap()));
+        assert!(std::ptr::eq(step_icon("page-zoom").unwrap(), view_icon("page").unwrap()));
+        assert!(!std::ptr::eq(view_icon("write").unwrap(), view_icon("page").unwrap()));
     }
 
     #[test]

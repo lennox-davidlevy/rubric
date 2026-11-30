@@ -14,6 +14,7 @@ pub const STEP: f32 = 32.0;
 pub const FIELD: f32 = 36.0;
 pub const TITLE: f32 = 28.0;
 pub const TEXT: f32 = 40.0;
+pub const WARN: f32 = 56.0;
 /// The surface's padding and border, the gap to the line, between two panels, and what a
 /// panel keeps clear of the pane's edges.
 pub const PAD: f32 = 4.0;
@@ -93,8 +94,12 @@ pub struct Item {
     pub label: String,
     /// Words after the label, in the second color.
     pub note: Option<String>,
-    /// A small pill (the drafter, "Opus · low").
+    /// The drafter's model, quiet at the row's right ("Opus"); pressed, the drafter's panel.
     pub chip: Option<String>,
+    /// The chip drawn as this icon (a name in `icons::named`), `chip` its name and tip.
+    pub chip_icon: Option<&'static str>,
+    /// The chip drawn as a drafter's note: its tool's mark, its model and its effort's bars.
+    pub note_of: Option<crate::draft::Note>,
     pub key: Option<Chord>,
     /// The one chosen.
     pub check: bool,
@@ -114,8 +119,22 @@ impl Item {
         self.note = Some(n.into());
         self
     }
+    /// The drafter: its tool's mark, its model's name and its effort's bars at the row's right.
+    /// No tip: the row already shows it (David, R4).
+    pub fn drafter(mut self, d: &crate::draft::Note) -> Item {
+        self.chip = Some(d.name.clone());
+        self.note_of = Some(d.clone());
+        self
+    }
+
     pub fn chip(mut self, c: impl Into<String>) -> Item {
         self.chip = Some(c.into());
+        self
+    }
+    /// A chip drawn as an icon, its name in its tip.
+    pub fn chip_icon(mut self, icon: &'static str, name: impl Into<String>) -> Item {
+        self.chip = Some(name.into());
+        self.chip_icon = Some(icon);
         self
     }
     pub fn key(mut self, k: Key) -> Item {
@@ -144,6 +163,14 @@ impl Item {
     }
 }
 
+/// One icon of a `Row::Icons`: its id (which names its icon to the view), its name and key.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IconChoice {
+    pub id: String,
+    pub name: String,
+    pub key: Option<Chord>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
     Item(Item),
@@ -153,22 +180,32 @@ pub enum Row {
     Head { name: String, note: String },
     /// A choice of a few: Left and Right change it.
     Seg { id: String, label: String, choices: Vec<String>, on: usize },
+    /// A choice of a few, each an icon with its name and key in its tip; no label. Left and
+    /// Right change it, as a `Seg`.
+    Icons { id: String, choices: Vec<IconChoice>, on: usize },
     /// A numeric/named stepper (`−  100%  +` with a reset key): Left/Right step, Return resets.
     Step {
         id: String,
         label: String,
         value: String,
-        /// True when not at its resting default (drawn bold in `ink` instead of `ink2`).
+        /// True when not at its resting default (drawn in `ink` instead of `ink2`).
         changed: bool,
         can_dec: bool,
         can_inc: bool,
+        /// The reset key, in both buttons' tips.
         key: Option<Chord>,
+        /// The `−` and `+` keys, in their tips.
+        dec_key: Option<Chord>,
+        inc_key: Option<Chord>,
     },
     /// A line of text, typed in `State::field` while it has the focus; `value` is what it
     /// shows otherwise, and what the field starts with.
     Field { id: String, label: Option<String>, placeholder: String, value: String },
     Title(String),
     Text(String),
+    /// What is wrong with the row above, in the failed color, and its one fix, a button that
+    /// Return or a press takes (`Not a date`, `Use 29 November`).
+    Warn { id: String, name: String, fix: String },
 }
 
 impl Row {
@@ -177,11 +214,12 @@ impl Row {
             Row::Item(_) => ITEM,
             Row::Sep => SEP,
             Row::Head { .. } => HEAD,
-            Row::Seg { .. } => SEG,
+            Row::Seg { .. } | Row::Icons { .. } => SEG,
             Row::Step { .. } => STEP,
             Row::Field { .. } => FIELD,
             Row::Title(_) => TITLE,
             Row::Text(_) => TEXT,
+            Row::Warn { .. } => WARN,
         }
     }
 
@@ -189,7 +227,7 @@ impl Row {
     pub fn takes_focus(&self) -> bool {
         match self {
             Row::Item(i) => !i.off,
-            Row::Seg { .. } | Row::Step { .. } | Row::Field { .. } => true,
+            Row::Seg { .. } | Row::Icons { .. } | Row::Step { .. } | Row::Field { .. } | Row::Warn { .. } => true,
             _ => false,
         }
     }
@@ -197,7 +235,7 @@ impl Row {
     pub fn id(&self) -> Option<&str> {
         match self {
             Row::Item(i) => Some(&i.id),
-            Row::Seg { id, .. } | Row::Step { id, .. } | Row::Field { id, .. } => Some(id),
+            Row::Seg { id, .. } | Row::Icons { id, .. } | Row::Step { id, .. } | Row::Field { id, .. } | Row::Warn { id, .. } => Some(id),
             _ => None,
         }
     }
@@ -220,12 +258,28 @@ pub struct Panel {
     /// A list: at most `LIST_ROWS` rows tall under its leading rows (a field, a heading), the
     /// rest scrolling.
     pub list: bool,
+    /// The drafter's chooser, drawn in the menu's place under a row back to it (`name`), in
+    /// place of rows.
+    pub chooser: Option<Box<crate::chooser::Chooser>>,
 }
 
 impl Panel {
     pub fn new(id: impl Into<String>, name: impl Into<String>, width: f32, rows: Vec<Row>) -> Panel {
         let active = rows.iter().position(Row::takes_focus).unwrap_or(0);
-        Panel { id: id.into(), name: name.into(), rows, active, width, from: None, wraps: false, list: false }
+        Panel { id: id.into(), name: name.into(), rows, active, width, from: None, wraps: false, list: false, chooser: None }
+    }
+
+    /// Its drawn width: its own, widened to hold a drafter's note whole beside its row's label,
+    /// up to the chooser's width.
+    pub fn drawn_width(&self) -> f32 {
+        let need = self.rows.iter().filter_map(|r| match r {
+            Row::Item(i) => i.note_of.as_ref().map(|n| {
+                let more = if i.more { 8.0 + 6.0 } else { 0.0 };
+                2.0 * (PAD + BORDER) + 10.0 + crate::draft::ui_width(&i.label, 13.0).ceil() + 2.0 * 8.0 + n.width() + more + 8.0
+            }),
+            _ => None,
+        }).fold(0.0, f32::max);
+        self.width.max(need.min(crate::chooser::WIDTH))
     }
 
     /// A list: at most `LIST_ROWS` rows tall under its leading rows, the rest scrolling.
@@ -266,6 +320,9 @@ impl Panel {
     /// The rows' heights, the padding and the border; a list's rows under its lead at most
     /// `LIST_ROWS` items tall.
     pub fn height(&self) -> f32 {
+        if self.chooser.is_some() {
+            return ITEM + SEP + crate::chooser::BODY + 2.0 * (PAD + BORDER);
+        }
         let lead = self.lead();
         let fixed: f32 = self.rows[..lead].iter().map(Row::height).sum();
         let mut rest: f32 = self.rows[lead..].iter().map(Row::height).sum();
@@ -360,13 +417,24 @@ pub fn key(stack: &mut Vec<Panel>, ev: &KeyEvent, text: &str, live: bool) -> Tak
         }
         Key::Enter if !ev.mods.shift => match panel.row().cloned() {
             Some(Row::Item(i)) => Taken::Chose(i.id),
+            Some(Row::Warn { id, .. }) => Taken::Chose(id),
             Some(Row::Step { id, .. }) => Taken::Step(id, 0),
+            // Return takes the icon chosen again (Both panes puts the divider back at half).
+            Some(Row::Icons { id, on, .. }) => Taken::Set(id, on),
             Some(Row::Field { id, .. }) => Taken::Submitted(id, text.to_string()),
             _ => Taken::Moved,
         },
         Key::Left | Key::Right if !ev.mods.shift && !in_field => {
             let right = ev.key == Key::Right;
             match &mut panel.rows[panel.active] {
+                Row::Icons { id, choices, on } => {
+                    let next = if right { (*on + 1).min(choices.len().saturating_sub(1)) } else { on.saturating_sub(1) };
+                    if next == *on {
+                        return Taken::Moved;
+                    }
+                    *on = next;
+                    Taken::Set(id.clone(), next)
+                }
                 Row::Seg { id, choices, on, .. } => {
                     let next = if right { (*on + 1).min(choices.len().saturating_sub(1)) } else { on.saturating_sub(1) };
                     if next == *on {
@@ -432,7 +500,7 @@ pub fn place(mut line: [f32; 4], pane: [f32; 4], stack: &[Panel]) -> Placed {
     line[1] = line[1].min(pane[1] + pane[3] - line[3]).max(pane[1]);
     let fit = |w: f32| w.min(right - left).max(0.0);
     let x_at = |x: f32, w: f32| x.min(right - w).max(left);
-    let w1 = fit(first.width);
+    let w1 = fit(first.drawn_width());
     let x1 = x_at(line[0], w1);
     let (below, above) = (bottom - (line[1] + line[3] + GAP), line[1] - GAP - top);
     let h = first.height();
@@ -444,7 +512,7 @@ pub fn place(mut line: [f32; 4], pane: [f32; 4], stack: &[Panel]) -> Placed {
     };
     let mut rects = vec![[x1, y1, w1, h1]];
     let Some(second) = stack.get(1) else { return Placed { rects, replaced: false } };
-    let w2 = fit(second.width);
+    let w2 = fit(second.drawn_width());
     if x1 + w1 + GAP + w2 <= right {
         let at = second.from.map_or(0.0, |i| first.row_top(i) - BORDER - PAD);
         let h2 = second.height().min(bottom - top);
@@ -718,6 +786,8 @@ mod tests {
                 can_dec,
                 can_inc,
                 key: Some(reset.clone()),
+                dec_key: None,
+                inc_key: None,
             }])]
         };
         let mut s = make(true, true);

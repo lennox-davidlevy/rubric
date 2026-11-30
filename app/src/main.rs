@@ -100,6 +100,61 @@ fn spawn_site_server(handle: rune::AppHandle<State>, repo: PathBuf, site: PathBu
     });
 }
 
+/// SIGTERM, SIGINT and SIGHUP (`kill`, Ctrl+C in the terminal, the session ending) quit the app
+/// as its close button does: the writing saves and the site's process hears the app leave. The
+/// handler only writes a byte to a pipe; a thread of its own waits on it and asks the app to quit.
+/// A second signal ends the app at once.
+fn quit_on_signals(handle: rune::AppHandle<State>) {
+    use std::sync::atomic::{AtomicI32, Ordering};
+    static PIPE: AtomicI32 = AtomicI32::new(-1);
+    extern "C" fn on_signal(_: libc::c_int) {
+        let fd = PIPE.load(Ordering::Relaxed);
+        if fd >= 0 {
+            // SAFETY: write(2) is async-signal-safe; the byte is a constant. errno is kept for
+            // the interrupted thread.
+            unsafe {
+                #[cfg(target_os = "linux")]
+                let errno = libc::__errno_location();
+                #[cfg(target_os = "macos")]
+                let errno = libc::__error();
+                let saved = *errno;
+                libc::write(fd, [1u8].as_ptr().cast(), 1);
+                *errno = saved;
+            }
+        }
+    }
+    let mut fds = [0 as libc::c_int; 2];
+    // SAFETY: plain libc calls on a pipe this function owns, before any signal can use it.
+    unsafe {
+        if libc::pipe(fds.as_mut_ptr()) != 0 {
+            return;
+        }
+        for fd in fds {
+            libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+        }
+        // A full pipe never blocks the handler.
+        libc::fcntl(fds[1], libc::F_SETFL, libc::fcntl(fds[1], libc::F_GETFL) | libc::O_NONBLOCK);
+        PIPE.store(fds[1], Ordering::Relaxed);
+        let mut act: libc::sigaction = std::mem::zeroed();
+        act.sa_sigaction = on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
+        // The handler is reset by its first signal, so a second one ends the app.
+        act.sa_flags = libc::SA_RESTART | libc::SA_RESETHAND;
+        libc::sigemptyset(&mut act.sa_mask);
+        for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+            libc::sigaction(sig, &act, std::ptr::null_mut());
+        }
+    }
+    let read = fds[0];
+    let _ = std::thread::Builder::new().name("signals".into()).spawn(move || {
+        let mut b = [0u8; 1];
+        // SAFETY: a blocking read of one byte from the pipe's read end, owned by this thread.
+        let n = unsafe { libc::read(read, b.as_mut_ptr().cast(), 1) };
+        if n == 1 {
+            handle.quit();
+        }
+    });
+}
+
 fn main() {
     let begun = std::time::Instant::now();
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -163,6 +218,9 @@ fn main() {
         app = app.window_options(rune::WindowOptions { borderless: true, ..Default::default() });
     }
 
+    // The main window, once made, for placing Settings over it.
+    let main_window = std::sync::Arc::new(std::sync::Mutex::new(None::<rune::WindowHandle>));
+
     // Settings secondary window (Ctrl+,): starts windowless (zero startup cost), takes keys
     // independently, closes by hiding without quitting the app, and exits with the main window.
     let settings_app = App::new(AppSpec::<rubric_app::settings::SettingsState> {
@@ -178,14 +236,18 @@ fn main() {
     })
     .windowless()
     .on_close(|s, _| s.on_closed());
+    // One size for every state, the minimum and the maximum the same: a tiling desktop floats a
+    // window that cannot change size. It opens centered over the main window (`on_open_settings`).
+    let settings_size = (rubric_app::settings::WINDOW_WIDTH, rubric_app::settings::WINDOW_HEIGHT);
     let settings_opts = rune::WindowOptions {
         borderless: cfg!(target_os = "linux"),
         resizable: false,
         visible: false,
-        min_size: Some((rubric_app::settings::WINDOW_WIDTH, 420.0)),
+        min_size: Some(settings_size),
+        max_size: Some(settings_size),
         ..Default::default()
     };
-    let (settings_handle, _settings_win) = app.window(
+    let (settings_handle, settings_win) = app.window(
         rune::WindowSpec::from_app("settings", settings_app).options(settings_opts),
     );
 
@@ -193,18 +255,32 @@ fn main() {
     {
         let open_h = settings_handle.clone();
         let sync_h = settings_handle.clone();
+        let main_win = main_window.clone();
+        let settings_win = settings_win.clone();
         app.handle().update(move |s, _| {
             let oh = open_h.clone();
+            let main_win = main_win.clone();
+            let settings_win = settings_win.clone();
             s.on_open_settings = Some(Box::new(move |s: &State| {
                 let snap = state::settings_snapshot(s);
                 oh.update(move |st, tx| { st.apply_snapshot(snap, tx); st.reveal_model(tx); });
+                if let Some(pl) = main_win.lock().ok().and_then(|w| w.as_ref().and_then(rune::WindowHandle::placement)) {
+                    settings_win.set_position(rubric_app::settings::centered_over(pl.content_position, pl.content_size, pl.scale));
+                }
                 oh.open();
+            }));
+            let ch = sync_h.clone();
+            s.on_close_settings = Some(Box::new(move || {
+                ch.update(|st, tx| {
+                    st.on_closed();
+                    tx.close_window();
+                });
             }));
             let sh = sync_h.clone();
             s.on_sync_settings = Some(Box::new(move |s: &State| {
                 if sh.is_visible() {
                     let snap = state::settings_snapshot(s);
-                    sh.update(move |st, tx| st.apply_snapshot(snap, tx));
+                    sh.update_if(move |st, tx| st.apply_snapshot(snap, tx));
                 }
             }));
         });
@@ -225,9 +301,16 @@ fn main() {
                 });
             }));
             let h3 = main_h.clone();
-            st.on_drafter_query = Some(Box::new(move |harness, model, auto_apply| {
+            st.on_drafter_query = Some(Box::new(move |harness, model| {
                 h3.update_if(move |s, _| {
-                    state::query_settings_drafter(s, harness, model, auto_apply);
+                    state::query_settings_drafter(s, harness, model);
+                    false
+                });
+            }));
+            let h8 = main_h.clone();
+            st.on_tool_models = Some(Box::new(move |tool| {
+                h8.update_if(move |s, _| {
+                    state::load_tool_models(s, tool);
                     false
                 });
             }));
@@ -244,6 +327,10 @@ fn main() {
                     state::ask_jev_key_source(s);
                     false
                 });
+            }));
+            let h7 = main_h.clone();
+            st.on_hidden = Some(Box::new(move || {
+                h7.update_if(|s, _| std::mem::replace(&mut s.settings_open, false));
             }));
             let h5 = main_h.clone();
             st.on_new_sites_in = Some(Box::new(move |dir| {
@@ -268,6 +355,8 @@ fn main() {
             }));
         });
     }
+
+    quit_on_signals(app.handle());
 
     // The server, from a thread of its own, so the first frame never waits on it.
     match site {
@@ -296,6 +385,9 @@ fn main() {
     // A caret moved by keys or the pointer is no edit, and nothing reports it. `AppSpec::poll`
     // runs at the start of a frame, before its input, so a move was seen a frame late, and never
     // when the app then rested. After each drawn frame instead: a move goes to the state.
+    // Set after each frame while something is open over the window: the page's presses close it.
+    let covered_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let page_covered = covered_flag.clone();
     let moves = app.handle();
     let handle = app.handle();
     app.on_frame_drawn(move |rt| {
@@ -329,8 +421,14 @@ fn main() {
         if rt.state.edit.range() != rt.state.last_range {
             moves.update_if(|s, _| state::moved(s));
         }
+        state::sync_page_colors(&rt.state);
+        // What the page's press does next: its own, or closing what is open over the window.
+        covered_flag.store(state::covered(&rt.state), std::sync::atomic::Ordering::Relaxed);
     })
     .on_window(move |window| {
+        if let Ok(mut w) = main_window.lock() {
+            *w = Some(window.clone());
+        }
         // RUBRIC_NO_PAGE=1 leaves the page pane empty: to compare typing without the web view.
         if std::env::var_os("RUBRIC_NO_PAGE").is_some() {
             return;
@@ -372,8 +470,23 @@ fn main() {
                 tx.send_key(ev);
             });
         };
-        let page = Page::attach(id, "about:blank", loaded, |e| eprintln!("page failed: {e}"), died, pressed, on_key);
-        handle.update(move |s, _| state::page_attached(s, page));
+        let outside_handle = handle.clone();
+        let outside = move || {
+            outside_handle.update(|s, tx| state::page_pressed_covered(s, tx));
+        };
+        // Ctrl+wheel over the page: the pointer is in the web view, which sits at `bounds`.
+        let zoom_handle = handle.clone();
+        let zoomed = move |steps: f64, x: f64, y: f64| {
+            zoom_handle.update(move |s, tx| {
+                let scale = tx.scale();
+                let at = s.bounds.get().map_or((0.0, 0.0), |(bx, by, _, _)| (bx as f32 / scale, by as f32 / scale));
+                state::page_wheel_zoom(s, steps, (at.0 + x as f32, at.1 + y as f32));
+                rubric_app::toolbar::refresh_view_panel(s);
+            });
+        };
+        let window_scale = window.scale().unwrap_or(1.0);
+        let page = Page::attach(id, window_scale, "about:blank", loaded, |e| eprintln!("page failed: {e}"), died, pressed, on_key, page_covered.clone(), outside, zoomed);
+        handle.update(move |s, tx| state::page_attached(s, page, tx.scale()));
     })
     // Linux runs `on_close` when the window closes but not `on_quit`, so the server and the page go here.
     .on_close(|s, _| state::shut(s))

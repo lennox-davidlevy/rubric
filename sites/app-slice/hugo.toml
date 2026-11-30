@@ -1,4 +1,4 @@
-baseURL = "/"
-title = "App Slice"
+baseURL = "https://dumbbunny.io/"
+title = "App Slice Test"
 
 [params]

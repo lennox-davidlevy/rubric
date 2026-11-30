@@ -11,13 +11,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Readable, Writable } from "node:stream";
 import { createConnection as connectionFor, type Connection } from "vscode-languageserver";
 import {
-  CompletionItemKind, createProtocolConnection, DiagnosticSeverity, MarkupKind, ProposedFeatures, StreamMessageReader, StreamMessageWriter, TextDocuments, TextDocumentSyncKind,
+  CompletionItemKind, createProtocolConnection, DiagnosticSeverity, type Logger, MarkupKind, ProposedFeatures, StreamMessageReader, StreamMessageWriter, TextDocuments, TextDocumentSyncKind,
 } from "vscode-languageserver/node";
 import { TextDocument } from "vscode-languageserver-textdocument";
 import { atPlace, Cache, type Catalog, type PageKind, type ThemeChoice } from "../core/index.ts";
 import { ask, jevKeySource, rankThemes, refine, traits, warm } from "../jev.ts";
 import { openSite, type Site } from "../site.ts";
-import { brief as shortName, DEFAULT_DRAFTER, describe, efforts, fastDrafter, HARNESSES, installed, modelProblem, models, MODES, suggested, toolHarness, type Drafter, type HarnessName, type Mode } from "./harness.ts";
+import { brief as shortName, DEFAULT_DRAFTER, describe, efforts, fastDrafter, HARNESSES, installed, modelProblem, models, MODES, note, steps, STUB_NAME, suggested, TOOL_NAMES, toolHarness, tools, type Drafter, type HarnessName, type Mode } from "./harness.ts";
 import { stubHarness, stubRefiner, stubResolver, stubThemeRanker } from "./stub.ts";
 import type { ThemeRanker } from "./themes.ts";
 import { Workspace, type Refiner, type Resolver, type Severity } from "./workspace.ts";
@@ -26,8 +26,11 @@ export interface SiteServerOptions {
   stub: boolean;
   drafter?: Drafter;
   mode?: Mode;
-  // Where the writer's cursor goes, for the live preview.
-  cursor?: (body: string) => void;
+  // Where the writer's cursor goes, for the live preview, with its page and
+  // the count of lines its line is counted in.
+  cursor?: (body: string, source: string, lines: number) => void;
+  // A page's text was drawn into content/ (Workspace's onWrote).
+  wrote?: (rel: string, lines: number, changed: boolean) => void;
   // Said to each editor as it attaches: where the page is, or why there is none.
   serving?: () => { url?: string; problem?: string };
 }
@@ -40,6 +43,10 @@ export interface SiteServer {
   clients(): number;
   // Says again to every editor where the page is, or why there is none.
   announce(): void;
+  // A plain click in the page `source` on the block at `line`: the editors with its post open
+  // are told (`rubric/clicked`). `drawn` is the count of lines the page was drawn from; a click
+  // on a page drawn from another count than the editor's text, or past its end, is dropped.
+  click(source: string, line: number, drawn?: number): boolean;
   dispose(): void;
 }
 
@@ -61,6 +68,8 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
   const withTools = () => (mode === "tools" ? ", tools" : "");
   // The drafter as a draft started now would run it.
   const running = (d: Drafter) => (mode === "fast" ? fastDrafter(d) : d);
+  // A drafter in parts for the app's note; with --stub the stand-in drafts whatever is set.
+  const noteOf = (d: Drafter) => (opts.stub ? { standIn: true as const } : note(d));
   const shared = { lastCursor: "" };
 
   const severity: Record<Severity, DiagnosticSeverity> = {
@@ -73,11 +82,22 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
 
   // The editors attached, each with the pages it has open. A page open in
   // two is the site's until both close it; the last change wins.
-  interface Client { connection: Connection; open: Set<string>; leaving: boolean }
+  // `closed`: its stream ended; it is still counted until it leaves, a moment later.
+  interface Client { connection: Connection; open: Set<string>; leaving: boolean; closed: boolean }
   const clients = new Set<Client>();
   const opens = new Map<string, number>();
-  const toAll = (send: (c: Connection) => void) => { for (const c of clients) send(c.connection); };
-  const toOpen = (f: string, send: (c: Connection) => void) => { for (const c of clients) if (c.open.has(f)) send(c.connection); };
+  // A send to a closed connection throws at once: that editor is skipped, and one that fails
+  // anyway never keeps the editors after it from hearing.
+  const sendTo = (c: Client, send: (c: Connection) => void) => {
+    if (c.closed) return;
+    try {
+      send(c.connection);
+    } catch {
+      // Closed between the check and the send.
+    }
+  };
+  const toAll = (send: (c: Connection) => void) => { for (const c of clients) sendTo(c, send); };
+  const toOpen = (f: string, send: (c: Connection) => void) => { for (const c of clients) if (c.open.has(f)) sendTo(c, send); };
   const closeFile = (f: string) => {
     const left = (opens.get(f) ?? 1) - 1;
     if (left > 0) {
@@ -158,9 +178,10 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
     // The stub says which drafter it stands in for, so a test can see a
     // drafter chosen for one draft reach it.
     drafter: (use) => (opts.stub
-      ? { full: use ? `the stub, as ${describe(use)}` : "the stub", short: `the stub${withTools()}` }
-      : { full: describe(running(use ?? drafter)), short: `${shortName(use ?? drafter)}${withTools()}` }),
+      ? { full: use ? `${STUB_NAME}, as ${describe(use)}` : STUB_NAME, short: `${STUB_NAME}${withTools()}`, note: noteOf(use ?? drafter) }
+      : { full: describe(running(use ?? drafter)), short: `${shortName(use ?? drafter)}${withTools()}`, tool: TOOL_NAMES[(use ?? drafter).harness], note: noteOf(use ?? drafter) }),
     onDraft: (state) => toAll((c) => void c.sendNotification("rubric/drafted", state)),
+    ...(opts.wrote ? { onWrote: opts.wrote } : {}),
     onStarters: (f, starters, own) => toOpen(f, (c) => void c.sendNotification("rubric/starters", { uri: pathToFileURL(f).href, starters, own })),
     onReload: (site) => toAll((c) => void c.sendNotification("rubric/alone", { parts: alone(site.catalog) })),
     onEdit: (edit) => {
@@ -181,15 +202,23 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
     return new Promise<boolean>((done) => {
       let shutdown = false;
       let left = false;
-      // An editor's exit, or its process gone, ends its connection only.
-      const connection = connectionFor((logger) => createProtocolConnection(new StreamMessageReader(input), new StreamMessageWriter(output), logger), {
+      // An editor's exit, or its process gone, ends its connection only. An answer still being
+      // written when it leaves fails, and telling a disposed connection so throws: once it has
+      // left, what the connection would say to it is dropped.
+      const quiet = (logger: Logger): Logger => ({
+        error: (m) => { if (!left) logger.error(m); },
+        warn: (m) => { if (!left) logger.warn(m); },
+        info: (m) => { if (!left) logger.info(m); },
+        log: (m) => { if (!left) logger.log(m); },
+      });
+      const connection = connectionFor((logger) => createProtocolConnection(new StreamMessageReader(input), new StreamMessageWriter(output), quiet(logger)), {
         initialize: () => {},
         get shutdownReceived() { return shutdown; },
         set shutdownReceived(v: boolean) { shutdown = v; },
         exit: () => leave(),
       }, ProposedFeatures.all);
       const documents = new TextDocuments(TextDocument);
-      const me: Client = { connection, open: new Set(), leaving: false };
+      const me: Client = { connection, open: new Set(), leaving: false, closed: false };
       clients.add(me);
       const leave = () => {
         if (left) return;
@@ -203,6 +232,7 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       // The stream can end before the messages read from it are handled (an editor sends
       // `rubric/leave` and `exit` and closes at once): those go first, so the leave is seen.
       const ended = () => {
+        me.closed = true;
         if (!left) setTimeout(leave, 100);
       };
       input.on("close", ended);
@@ -288,7 +318,7 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       const body = JSON.stringify(at);
       if (body === shared.lastCursor) return;
       shared.lastCursor = body;
-      opts.cursor?.(body);
+      opts.cursor?.(body, at.source, workspace.lines(f) ?? 0);
     });
 
     // The writer is done with the line: Esc, or the accept key before any
@@ -403,8 +433,11 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
         error = (err as Error).message;
       }
       return {
-        harness: drafter.harness, model: drafter.model ?? null, effort: drafter.effort ?? null, short: `${shortName(drafter)}${withTools()}`,
+        harness: drafter.harness, model: drafter.model ?? null, effort: drafter.effort ?? null, short: `${shortName(drafter)}${withTools()}`, tool: TOOL_NAMES[drafter.harness],
         harnesses: [...HARNESSES], models: offered,
+        // Every listed model's efforts, least first, so a model's bars are
+        // drawn the moment it is chosen; and the default drafter in parts.
+        steps: steps(harness, offered), note: noteOf(drafter),
         // The model to offer first, when the bench has one for this tool.
         suggested: suggested(harness, offered) ?? null,
         // With a harness named, the model asked about is the request's, none
@@ -415,19 +448,19 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
     });
     // Each tool, and whether it is installed, with its version.
     connection.onRequest("rubric/harnesses", async () => {
-      return Promise.all(HARNESSES.map(async (name) => ({ name, version: (await installed(name)) ?? null })));
+      return tools();
     });
     connection.onRequest("rubric/setDrafter", async (params: { harness: HarnessName; model?: string | null; effort?: string | null }): Promise<object> => {
       if (!HARNESSES.includes(params.harness)) return { error: `no harness "${params.harness}"` };
       const next: Drafter = { harness: params.harness, ...(params.model ? { model: params.model } : {}), ...(params.effort ? { effort: params.effort } : {}) };
       // Every editor says its drafter as it attaches; the site's own needs no check.
-      if (next.harness === drafter.harness && next.model === drafter.model && next.effort === drafter.effort) return { drafter: describe(next), short: shortName(next) };
+      if (next.harness === drafter.harness && next.model === drafter.model && next.effort === drafter.effort) return { drafter: describe(next), short: shortName(next), tool: TOOL_NAMES[next.harness], note: noteOf(next) };
       // Checking a model can wait on the tool; a choice made meanwhile stands.
       const asked = ++drafterAsked;
       const problem = await modelProblem(next);
       if (problem) return { error: problem };
       if (asked === drafterAsked) drafter = next;
-      return { drafter: describe(next), short: shortName(next) };
+      return { drafter: describe(next), short: shortName(next), tool: TOOL_NAMES[next.harness], note: noteOf(next) };
     });
 
     // Fast or with tools, for the drafts that start from now on.
@@ -483,6 +516,14 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
     announce: () => {
       const serving = opts.serving?.();
       if (serving) toAll((c) => void c.sendNotification("rubric/serving", serving));
+    },
+    click: (source, line, drawn) => {
+      const f = workspace.fileOf(source);
+      const lines = f === undefined ? undefined : workspace.lines(f);
+      if (f === undefined || lines === undefined || line >= lines || (drawn !== undefined && drawn !== lines)) return false;
+      const uri = pathToFileURL(f).href;
+      toOpen(f, (c) => void c.sendNotification("rubric/clicked", { uri, line }));
+      return true;
     },
     dispose: () => {
       config.close();

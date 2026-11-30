@@ -824,69 +824,101 @@ fn quote_yaml_double(s: &str) -> String {
     out
 }
 
-/// Parses `YYYY-MM-DD`, `YYYY-MM-DDT...`, `12 June 2026`, `12 Jun 2026`, `June 12, 2026`,
-/// `Jun 12 2026`, or `6/12/2026` (month, day, year) into canonical `YYYY-MM-DD`. Returns `None` if unreadable or not a valid calendar date.
+/// Reads a date as a writer types it into canonical `YYYY-MM-DD`: ISO (with a time after it or
+/// not), numbers split by `/`, `.`, `-` or spaces, a month's name or short name with or without a
+/// comma or year, `today`, `tomorrow`, `yesterday`. A two-digit year is 20xx; no year is this
+/// year. Day and month numbers that read both ways follow the system's order. `None` when it
+/// cannot be read or is no day of the calendar.
 pub fn parse_date(raw: &str) -> Option<String> {
-    let s = raw.trim();
-    if s.is_empty() {
-        return None;
-    }
-    // ISO prefix `YYYY-MM-DD` (optionally followed by `T...` or space).
-    let iso_part = s.split(['T', ' ']).next().unwrap_or(s);
-    if iso_part.contains('-') {
-        let mut parts = iso_part.split('-');
-        let y_str = parts.next()?;
-        let m_str = parts.next()?;
-        let d_str = parts.next()?;
-        if parts.next().is_none() && y_str.len() == 4 {
-            let y: i32 = y_str.parse().ok()?;
-            let m: u32 = m_str.parse().ok()?;
-            let d: u32 = d_str.parse().ok()?;
-            if valid_date(y, m, d) {
-                return Some(format!("{y:04}-{m:02}-{d:02}"));
-            }
-        }
-        return None;
-    }
-
-    // `6/12/2026` and `06/12/2026`: month, day, year.
-    if s.contains('/') {
-        let parts: Vec<&str> = s.split('/').collect();
-        if let [m, d, y] = parts[..]
-            && y.len() == 4
-            && (1..=2).contains(&m.len())
-            && (1..=2).contains(&d.len())
-            && let (Ok(m), Ok(d), Ok(y)) = (m.parse::<u32>(), d.parse::<u32>(), y.parse::<i32>())
-            && valid_date(y, m, d)
-        {
-            return Some(format!("{y:04}-{m:02}-{d:02}"));
-        }
-        return None;
-    }
-
-    let tokens: Vec<&str> = s.split_whitespace().map(|t| t.trim_matches(',')).filter(|t| !t.is_empty()).collect();
-    if tokens.len() != 3 {
-        return None;
-    }
-    // `12 June 2026`
-    if let (Ok(d), Some(m), Ok(y)) = (tokens[0].parse::<u32>(), parse_month(tokens[1]), tokens[2].parse::<i32>()) {
-        if tokens[2].len() == 4 && valid_date(y, m, d) {
-            return Some(format!("{y:04}-{m:02}-{d:02}"));
-        }
-    }
-    // `June 12, 2026`
-    if let (Some(m), Ok(d), Ok(y)) = (parse_month(tokens[0]), tokens[1].parse::<u32>(), tokens[2].parse::<i32>()) {
-        if tokens[2].len() == 4 && valid_date(y, m, d) {
-            return Some(format!("{y:04}-{m:02}-{d:02}"));
-        }
-    }
-    None
+    read_date(raw, crate::calendar::month_first(), today)
 }
+
+fn today() -> (i32, u32, u32) {
+    let iso = crate::posts::today_iso();
+    let mut p = iso.split('-').map(|n| n.parse::<u32>().unwrap_or(1));
+    (p.next().unwrap_or(1970) as i32, p.next().unwrap_or(1), p.next().unwrap_or(1))
+}
+
+/// [`parse_date`] with the order of day and month numbers (`month_first`) and today given.
+pub fn read_date(raw: &str, month_first: bool, today: impl Fn() -> (i32, u32, u32)) -> Option<String> {
+    let s = raw.trim().to_ascii_lowercase();
+    let ymd = |y: i32, m: u32, d: u32| valid_date(y, m, d).then(|| format!("{y:04}-{m:02}-{d:02}"));
+    let shift = |n: i64| {
+        let (y, m, d) = today();
+        let (y, m, d) = crate::posts::date_from_unix_days(crate::calendar::days_from_civil(y, m, d) + n);
+        ymd(y, m, d)
+    };
+    match s.as_str() {
+        "" => return None,
+        "today" => return shift(0),
+        "tomorrow" => return shift(1),
+        "yesterday" => return shift(-1),
+        _ => {}
+    }
+    // ISO with a time after it: `2026-06-12T08:30:00Z`, `2026-06-12 08:30`.
+    let b = s.as_bytes();
+    let s = match s.find(['t', ' ']) {
+        Some(at) if b.len() > 5 && b[..4].iter().all(u8::is_ascii_digit) && b[4] == b'-' => &s[..at],
+        _ => s.as_str(),
+    };
+
+    // Numbers (with their digit count) and at most one month's name.
+    let mut nums: Vec<(u32, usize)> = Vec::new();
+    let mut month: Option<u32> = None;
+    for t in s.split(|c: char| c.is_whitespace() || matches!(c, ',' | '/' | '.' | '-')).filter(|t| !t.is_empty()) {
+        if t.bytes().all(|c| c.is_ascii_digit()) {
+            nums.push((t.parse().ok()?, t.len()));
+        } else if let Some(day) = t.strip_suffix("st").or_else(|| t.strip_suffix("nd")).or_else(|| t.strip_suffix("rd")).or_else(|| t.strip_suffix("th"))
+            .filter(|d| !d.is_empty() && d.len() <= 2 && d.bytes().all(|c| c.is_ascii_digit()))
+        {
+            nums.push((day.parse().ok()?, day.len()));
+        } else if month.is_none() && let Some(m) = parse_month(t) {
+            month = Some(m);
+        } else if t == "of" || WEEKDAYS.iter().any(|w| w.starts_with(t) && t.len() >= 3) {
+            // `20th of June`, `Saturday, June 20`: read past.
+        } else {
+            return None;
+        }
+    }
+    let year = |(n, len): (u32, usize)| match len {
+        4 => Some(n as i32),
+        2 => Some(2000 + n as i32),
+        _ => None,
+    };
+    let day_len = |len: usize| (1..=2).contains(&len);
+
+    if let Some(m) = month {
+        return match nums[..] {
+            [(d, l)] if day_len(l) => ymd(today().0, m, d),
+            // The four-digit one is the year; else the year comes last.
+            [a, (d, l)] if a.1 == 4 && day_len(l) => ymd(year(a)?, m, d),
+            [(d, l), y] if day_len(l) => ymd(year(y)?, m, d),
+            _ => None,
+        };
+    }
+    let (a, b, y) = match nums[..] {
+        [y, (m, ml), (d, dl)] if y.1 == 4 => return if day_len(ml) && day_len(dl) { ymd(year(y)?, m, d) } else { None },
+        [a, b, y] => (a, b, year(y)?),
+        [a, b] => (a, b, today().0),
+        _ => return None,
+    };
+    if !day_len(a.1) || !day_len(b.1) {
+        return None;
+    }
+    let (md, dm) = (ymd(y, a.0, b.0), ymd(y, b.0, a.0));
+    match (md, dm) {
+        (Some(x), Some(z)) => Some(if month_first { x } else { z }),
+        (x, z) => x.or(z),
+    }
+}
+
+const WEEKDAYS: [&str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 
 fn parse_month(word: &str) -> Option<u32> {
     MONTHS.iter().position(|m| m.eq_ignore_ascii_case(word))
         .or_else(|| SHORT_MONTHS.iter().position(|m| m.eq_ignore_ascii_case(word)))
         .map(|i| i as u32 + 1)
+        .or_else(|| word.eq_ignore_ascii_case("sept").then_some(9))
 }
 
 fn valid_date(year: i32, month: u32, day: u32) -> bool {
@@ -1100,7 +1132,6 @@ pub fn open(s: &State) -> bool {
 /// chooser, falling back to an inline text field if no XDG portal answers).
 pub fn panel(s: &State) -> Option<Panel> {
     let details = s.post.details()?;
-    let key_note = crate::toolbar::chord(crate::toolbar::Shortcut::PostDetails).label();
     let date_val = details.date.as_deref().map(panel_date).unwrap_or_default();
     let cover_row = if s.cover_fallback {
         Row::Field {
@@ -1114,16 +1145,19 @@ pub fn panel(s: &State) -> Option<Panel> {
             .filter(|c| !c.trim().is_empty())
             .map(|c| c.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or(c).to_string())
             .unwrap_or_else(|| "None".into());
-        Row::Item(Item::new("cover", "Cover").note(cover_name).chip("Change…"))
+        Row::Item(Item::new("cover", "Cover").note(cover_name).chip_icon(crate::icons::IMAGE.name, "Change cover"))
     };
-    let rows = vec![
-        Row::Head { name: "Post".into(), note: key_note },
+    let unread = date_unread(s, &date_val);
+    let mut rows = vec![
         Row::Field { id: "title".into(), label: Some("Title".into()), placeholder: "Untitled".into(), value: details.title.clone() },
         Row::Field { id: "date".into(), label: Some("Date".into()), placeholder: "12 June 2026".into(), value: date_val },
         Row::Item(Item::new("draft", "Draft").check(details.draft)),
         Row::Field { id: "tags".into(), label: Some("Tags".into()), placeholder: "coast, walking".into(), value: details.tags.join(", ") },
         cover_row,
     ];
+    if unread {
+        rows.insert(2, date_warning());
+    }
     Some(Panel::new(PANEL, "Post", WIDTH, rows))
 }
 
@@ -1247,6 +1281,9 @@ pub fn open_panel(s: &mut State, tx: &mut Tx) {
     }
     crate::toolbar::sync_cover(s);
     state::begin_cover_slide(s, tx.scale(), had_drawer, prev_cover);
+    if had_drawer {
+        crate::drawer::leave(s, tx);
+    }
 }
 
 pub fn close(s: &mut State, tx: &mut Tx) {
@@ -1278,6 +1315,9 @@ pub fn typed(s: &mut State, tx: &mut Tx) {
         s.field.set_caret(end);
     }
     apply_field(s, &row_id, &val, false, tx);
+    if row_id == "date" {
+        sync_warning(s);
+    }
 }
 
 /// Leaving the Date field (another row, a click elsewhere, or the panel closing): the text typed
@@ -1287,6 +1327,138 @@ pub fn leave_date(s: &mut State) {
     if s.post.front_matter_mut().is_some_and(|fm| fm.set_date(&raw)) {
         state::details_changed_quiet(s);
     }
+    sync_warning(s);
+}
+
+/// The id of the row under the Date field when what it holds cannot be read.
+pub const DATE_FIX: &str = "date-fix";
+
+/// `Not a date`, and its one fix: today.
+fn date_warning() -> Row {
+    let today = crate::posts::today_iso();
+    let shown = format_date(&today, current_year()).unwrap_or(today);
+    Row::Warn { id: DATE_FIX.into(), name: "Not a date".into(), fix: format!("Use {shown}") }
+}
+
+/// The Date row's value: what it shows, and what was typed in it while it has the keys.
+fn date_value(s: &State) -> Option<String> {
+    s.panels.first().filter(|p| p.id == PANEL)?.rows.iter().find_map(|r| match r {
+        Row::Field { id, value, .. } if id == "date" => Some(value.clone()),
+        _ => None,
+    })
+}
+
+/// Puts the warning under the Date row when what it holds was left or submitted and cannot be
+/// read, and takes it away otherwise; the row with the focus stays the same row.
+fn sync_warning(s: &mut State) {
+    let Some(value) = date_value(s) else { return };
+    let want = date_unread(s, &value);
+    let Some(p) = s.panels.first_mut().filter(|p| p.id == PANEL) else { return };
+    let Some(date) = p.rows.iter().position(|r| r.id() == Some("date")) else { return };
+    let has = p.rows.get(date + 1).is_some_and(|r| r.id() == Some(DATE_FIX));
+    if want && !has {
+        p.rows.insert(date + 1, date_warning());
+        if p.active > date {
+            p.active += 1;
+        }
+    } else if !want && has {
+        p.rows.remove(date + 1);
+        if p.active > date + 1 {
+            p.active -= 1;
+        } else if p.active == date + 1 {
+            p.active = date;
+        }
+    }
+}
+
+/// Writes `iso` as the post's date, as Return in the Date field does, and closes its month.
+fn use_date(s: &mut State, iso: &str, tx: &mut Tx) {
+    s.date_picker = None;
+    apply_field(s, "date", iso, true, tx);
+    sync_warning(s);
+}
+
+/// The Date row's index and whether its field has the keys.
+fn date_row(s: &State) -> Option<usize> {
+    s.panels.first().filter(|p| p.id == PANEL)?.rows.iter().position(|r| r.id() == Some("date"))
+}
+
+/// The calendar in the Date field: opens its month under it, on the field's date or today's, or
+/// closes it. The Date row takes the focus as a press on it would.
+pub fn toggle_picker(s: &mut State, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    if s.date_picker.take().is_some() {
+        return;
+    }
+    let Some(i) = date_row(s) else { return };
+    if s.panels.first().is_some_and(|p| p.active != i) || !s.field_live {
+        crate::look::pressed(s, 0, i, None, tx);
+    }
+    let shown = if s.field_live && s.panels.first().is_some_and(|p| p.active == i) { s.field.text.clone() } else { date_value(s).unwrap_or_default() };
+    let start = parse_date(&shown).or_else(|| s.post.details().and_then(|d| d.date.as_deref()).and_then(parse_date)).unwrap_or_else(crate::posts::today_iso);
+    s.date_picker = crate::calendar::Picker::at(&start).or_else(|| crate::calendar::Picker::at(&crate::posts::today_iso()));
+}
+
+/// A day of the month pressed: it is the post's date.
+pub fn pick_day(s: &mut State, iso: &str, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    use_date(s, iso, tx);
+}
+
+/// The previous (`-1`) or next (`1`) month.
+pub fn picker_month(s: &mut State, n: i32, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    if let Some(p) = &mut s.date_picker {
+        p.months(n);
+    }
+}
+
+/// The pointer over a day: the keys go there, as a menu's row under the pointer takes them.
+pub fn picker_hover(s: &mut State, day: u32, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    if let Some(p) = &mut s.date_picker {
+        p.day = day;
+    }
+}
+
+/// Closes the Date field's month and nothing else: Esc, or a press outside it.
+pub fn close_picker(s: &mut State, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    s.date_picker = None;
+}
+
+/// A key while the Post panel is on top. With the month open: the arrows move the day (a week
+/// up and down), Page Up and Page Down the month, Return writes the day, Esc closes the month;
+/// any other key closes it and goes on. With it closed, Alt+Down on the Date row opens it.
+pub fn picker_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> Option<Taken> {
+    use rune::Key;
+    let plain = !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift;
+    let Some(p) = &mut s.date_picker else {
+        let on_date = s.panels.first().and_then(Panel::active_id) == Some("date");
+        if on_date && ev.key == Key::Down && ev.mods.alt && !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.shift {
+            toggle_picker(s, tx);
+            return Some(Taken::Moved);
+        }
+        return None;
+    };
+    match ev.key {
+        Key::Left if plain => p.days(-1),
+        Key::Right if plain => p.days(1),
+        Key::Up if plain => p.days(-7),
+        Key::Down if plain => p.days(7),
+        Key::PageUp if plain => p.months(-1),
+        Key::PageDown if plain => p.months(1),
+        Key::Enter if plain => {
+            let iso = p.iso();
+            use_date(s, &iso, tx);
+        }
+        Key::Escape if plain => s.date_picker = None,
+        _ => {
+            s.date_picker = None;
+            return None;
+        }
+    }
+    Some(Taken::Moved)
 }
 
 /// Whether the Date field shows text that was left or submitted and cannot be read.
@@ -1309,8 +1481,13 @@ pub fn act(s: &mut State, taken: Taken, tx: &mut Tx) {
         Taken::Chose(id) | Taken::Chip(id) if id == "cover" => {
             choose_cover(s, tx);
         }
+        Taken::Chose(id) if id == DATE_FIX => {
+            let today = crate::posts::today_iso();
+            use_date(s, &today, tx);
+        }
         Taken::Submitted(id, val) => {
             apply_field(s, &id, &val, true, tx);
+            sync_warning(s);
         }
         Taken::Closed | Taken::Passed => {
             close(s, tx);
@@ -1570,6 +1747,126 @@ mod tests {
         }
     }
 
+    /// Read with the month first or the day first, on 2026-11-29.
+    fn us(raw: &str) -> Option<String> {
+        read_date(raw, true, || (2026, 11, 29))
+    }
+    fn eu(raw: &str) -> Option<String> {
+        read_date(raw, false, || (2026, 11, 29))
+    }
+
+    #[test]
+    fn a_date_iso() {
+        assert_eq!(us("2026-06-20").as_deref(), Some("2026-06-20"));
+        assert_eq!(eu("2026-6-2").as_deref(), Some("2026-06-02"));
+    }
+
+    #[test]
+    fn a_date_iso_with_a_time() {
+        assert_eq!(us("2026-06-20T08:30:00Z").as_deref(), Some("2026-06-20"));
+        assert_eq!(us("2026-06-20 08:30").as_deref(), Some("2026-06-20"));
+    }
+
+    #[test]
+    fn a_date_with_slashes_and_a_two_digit_year() {
+        assert_eq!(us("06/20/26").as_deref(), Some("2026-06-20"));
+        assert_eq!(us("6/20/2026").as_deref(), Some("2026-06-20"));
+    }
+
+    #[test]
+    fn a_date_with_dots() {
+        assert_eq!(eu("20.06.26").as_deref(), Some("2026-06-20"));
+    }
+
+    #[test]
+    fn a_date_with_dashes_year_last() {
+        assert_eq!(us("06-20-2026").as_deref(), Some("2026-06-20"));
+    }
+
+    #[test]
+    fn a_date_whose_numbers_read_one_way_only() {
+        assert_eq!(us("20/06/26").as_deref(), Some("2026-06-20"));
+        assert_eq!(eu("06/20/26").as_deref(), Some("2026-06-20"));
+    }
+
+    #[test]
+    fn a_date_whose_numbers_read_both_ways_follows_the_system() {
+        assert_eq!(us("06/07/26").as_deref(), Some("2026-06-07"));
+        assert_eq!(eu("06/07/26").as_deref(), Some("2026-07-06"));
+    }
+
+    #[test]
+    fn a_date_of_numbers_with_no_year() {
+        assert_eq!(us("6/20").as_deref(), Some("2026-06-20"));
+    }
+
+    #[test]
+    fn a_date_with_the_months_name_first() {
+        assert_eq!(us("June 20, 2026").as_deref(), Some("2026-06-20"));
+        assert_eq!(us("june 20 26").as_deref(), Some("2026-06-20"));
+    }
+
+    #[test]
+    fn a_date_with_the_months_name_after_the_day() {
+        assert_eq!(eu("20 June 2026").as_deref(), Some("2026-06-20"));
+        assert_eq!(eu("20th June").as_deref(), Some("2026-06-20"));
+    }
+
+    #[test]
+    fn a_date_with_a_short_months_name() {
+        assert_eq!(us("Jun 20").as_deref(), Some("2026-06-20"));
+        assert_eq!(us("Sept. 3, 2027").as_deref(), Some("2027-09-03"));
+    }
+
+    #[test]
+    fn a_date_with_the_months_name_and_no_year() {
+        assert_eq!(us("June 20").as_deref(), Some("2026-06-20"));
+        assert_eq!(us("June 20th").as_deref(), Some("2026-06-20"));
+    }
+
+    #[test]
+    fn a_date_with_the_year_before_the_months_name() {
+        assert_eq!(us("2026 June 20").as_deref(), Some("2026-06-20"));
+    }
+
+    #[test]
+    fn a_date_with_a_weekday() {
+        assert_eq!(us("Saturday, June 20, 2026").as_deref(), Some("2026-06-20"));
+        assert_eq!(us("sat 6/20").as_deref(), Some("2026-06-20"));
+    }
+
+    #[test]
+    fn a_date_with_of() {
+        assert_eq!(eu("20th of June").as_deref(), Some("2026-06-20"));
+    }
+
+    #[test]
+    fn a_date_iso_unpadded_with_a_time() {
+        assert_eq!(us("2026-6-2T08:30").as_deref(), Some("2026-06-02"));
+    }
+
+    #[test]
+    fn a_date_today() {
+        assert_eq!(us("Today").as_deref(), Some("2026-11-29"));
+    }
+
+    #[test]
+    fn a_date_tomorrow_across_a_month() {
+        assert_eq!(read_date("tomorrow", true, || (2026, 11, 30)).as_deref(), Some("2026-12-01"));
+    }
+
+    #[test]
+    fn a_date_yesterday_across_a_year() {
+        assert_eq!(read_date("yesterday", true, || (2027, 1, 1)).as_deref(), Some("2026-12-31"));
+    }
+
+    #[test]
+    fn a_date_that_cannot_be_read() {
+        for raw in ["", "early summer", "June", "2026-06", "06/20/202", "31/31/26", "2026-02-30", "June 20 June"] {
+            assert_eq!(us(raw), None, "{raw:?}");
+        }
+    }
+
     #[test]
     fn parses_dates_keeps_unreadable_as_written_and_formats_quiet_line() {
         assert_eq!(parse_date("2026-06-12").as_deref(), Some("2026-06-12"));
@@ -1599,22 +1896,16 @@ mod tests {
 
     #[test]
     fn set_date_writes_only_a_date_it_can_read_and_keeps_a_same_day_line_with_its_time() {
-        assert_eq!(parse_date("6/12/2026").as_deref(), Some("2026-06-12"));
-        assert_eq!(parse_date("06/12/2026").as_deref(), Some("2026-06-12"));
-        assert_eq!(parse_date("13/12/2026"), None);
-        assert_eq!(parse_date("6/12/26"), None);
-        assert_eq!(parse_date("6/12"), None);
-
         let text = "---\ntitle: Walk\ndate: 2026-06-12T08:30:00+01:00\n---\n\nBody.\n";
         let (mut post, body) = split(text);
         let fm = post.front_matter_mut().unwrap();
         assert!(!fm.set_date("12 June 2026"), "the same day leaves the line as it is");
-        assert!(!fm.set_date("6/12/2026"));
+        assert!(!fm.set_date("June 12, 26"));
         assert!(!fm.set_date("early summer"), "a date that cannot be read is not written");
-        assert!(!fm.set_date("6/1"), "nor a partly typed one");
+        assert!(!fm.set_date("6/"), "nor a partly typed one");
         assert_eq!(post.join(&body), text);
 
-        assert!(post.front_matter_mut().unwrap().set_date("7/4/2026"));
+        assert!(post.front_matter_mut().unwrap().set_date("July 4, 2026"));
         assert!(post.join(&body).contains("date: 2026-07-04\n"));
         assert!(post.front_matter_mut().unwrap().set_date(""));
         assert!(!post.join(&body).contains("date:"));

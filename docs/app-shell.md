@@ -2,7 +2,30 @@
 
 Written 2026-11-26 as the handover to the session that plans the shell; that session reviewed the round the same day and wrote the plan below for the part that does not wait on the designer. Part 2 (making and changing posts, Sites) is planned once the designer's next round is back.
 
-## Where things stand (2026-11-26)
+## Where things stand (2026-11-29): start here
+
+This file is long because it is the shell's whole record. A new planning and reviewing session reads this section, "How the work is done", "Rules for every sitting" with Part 2's changes to them, and then only the sections named here.
+
+**Built and committed on branch `shell-3`** (last commit `43f7619`, not merged to `main`): sitting 10, sitting 11 whole (Lucide icons, tips, the date picker, the stepper's end, the Draft strip), the server stopping when the app closes, nothing fading, a press outside closing what is open, the fixes from David's notes on section U (any reasonable date, ink instead of the accent, `Keep` and `Remove` in the key's row), and the page holding still when a post's details change (`src/server/hold.ts`, `rubric-live.js`). David passed sections U and V by hand on 2026-11-29.
+
+**Committed since (`56300c0`, `c051528`):** sitting 12, the drafter's chooser, and sitting 13, David's notes on it ("The fourth round, reviewed, and sitting 12: the drafter", "Sitting 13", and their "Decisions the build made"). David ran section W twice on 2026-11-29; the findings' "Sitting 12" has what was seen and measured.
+
+**Left in the shell, in order:**
+
+1. **The page view**: built and committed. Sitting 14, the page pulled back as a scaled frame (`d1aae74`), and sitting 15, a click in the page moving the writing there (`82b08d9`); the findings have both, and sections X and Y of `testing/TESTING.md` the rows left.
+2. **The polish pass**: built and committed. Sitting 16, the look (`72f5a2e`), and sitting 17, the motion and the behavior (`3314024`); the findings have both, and section Z of `testing/TESTING.md` the rows left. **The shell is done.** Left from the list, each small: the server's `Connection is disposed` on close (a fix in `src/server/`), Neovim following a click in the page (item 13), a click inside a part that holds parts (item 14), and a hover drawn a frame late when something closes under a still pointer, which needs a change in Rune.
+
+**After the shell:** [roadmap.md](roadmap.md), written 2026-11-30, has the order and what each step is done by: the theme picker ([app-theme.md](app-theme.md): the brief and the designer's round are done, the build plan is not written), real by default, the first run, Publish, Parts, the package for Linux, the Mac, the launch.
+
+**Open, David's to decide:** a sentence on every row of the theme picker or only the highlighted one; whether Neovim's plugin is dropped (recommended: not yet); whether to ask Rune for a hover resolved in the frame that draws it.
+
+**Not seen by anyone:** Neovim's preview at length with the cursor hold (David ran V8 to V10 once); a day-first locale for typed dates; HiDPI; the Mac build; rows O14 (Settings floating on Hyprland), S12 and Q3 to Q5 of `testing/TESTING.md`.
+
+**The design:** the artifact in memory (`rubric-app-design-source`), last pulled at version `1795974065-404a` into `reference/rubric-design/` (ignored by git). `bun reference/rubric-design/render.ts <design folder> <out folder> <label regex>` draws the Overview's cards headless; pictures of each round are in `shots-round3c/`, `shots-round4b/` (the drafter) and `shots-theme/`.
+
+**Mistakes of the reviewing session worth not repeating:** passing hand-drawn icons that read as something else; planning a step that a commit had already built (check `git log` before writing a prompt); naming a cause from a recording without checking what was pressed (the "autosave" jump was a second press); raising a bug on thin evidence.
+
+## Where things stood (2026-11-26)
 
 - `main` has slices 1 to 3 and the move to the newer Rune (PRs #9, #12, #13). Slice 4 ([app-slice-4.md](app-slice-4.md)) is committed on branch `slice-4` (`2f224af`) and not merged.
 - David ran all of section E of `testing/TESTING.md`. Everything passed but E15: the failed bar was drawn one line above its `::: new:` line (`reference/screenshots/failed-bar-misplaced.png`). **Not reproduced.** `a_draft_edge_stays_on_its_line_through_edits_around_it` in `app/tests/headless.rs` (uncommitted) tries Return and typing under the line, a long word on the line split off with Return, edits on the line above, and the same in a long post that scrolls: all pass. One lead, unconfirmed: `state::sync_draft_boxes` asks for a line's box when a key is handled, before the text is laid out again, and asks again only when the writing's size changes. David will say how he got there when it happens again (`RUBRIC_APP_TRACE=app/target/trace.log` records the keys). Do not change the code before it is reproduced.
@@ -15,9 +38,14 @@ Written 2026-11-26 as the handover to the session that plans the shell; that ses
 David decides and tests by hand in his own window. A planning session writes a plan that stands alone in `docs/`; a builder builds it in sittings and never commits; the planning session reviews the diff and David's notes.
 
 - **Planner and reviewer:** the Fable session for work that needs judgment (a slice's plan, a design round, a move of Rune). For simpler work an Opus session plans and reviews.
-- **Builder:** Neon (Gemini, in Google's Antigravity), or an Opus session. The prompt for a builder says to read `CLAUDE.md` first, then the plan, and to report what it built, what it could not check, any row or test that did not pass, and a one-sentence commit message.
-- **Review:** read the diff against the plan, run `cargo test` and `cargo test -- --ignored` in `app/` and the typing measure (`cargo run --release --features bench --bin typing -- --server`), check nothing is left running, and check the builder's summary against the record (one said "everything passed" when two rows had not).
-- **Rows for David:** a section of `testing/TESTING.md`, one action a row, what to do on the left and what to expect on the right. He writes notes at the bottom of that file.
+- **Builder:** an Opus session since Part 2 (Neon, Gemini in Google's Antigravity, built Part 1). The prompt for a builder says to read `CLAUDE.md` first, then the plan, and to report what it built, what it could not check, any row or test that did not pass, and a one-sentence commit message.
+- **Review:** read the diff against the plan, run `cargo test` and `cargo test -- --ignored` in `app/`, `bun test` (and `bun run test:slow` when `editors/nvim/` or what the server answers an editor changed) and `bun run typecheck` when a file under `src/`, `test/` or `catalogs/` changed, and the typing measure (`cargo run --release --features bench --bin typing -- --server`), check nothing is left running, and check the builder's summary against the record (one said "everything passed" when two rows had not).
+- **Rows for David:** a section of `testing/TESTING.md`, ten rows at most, only what a person must judge (tests and the builder's pictures cover the rest), one action a row, what to do on the left and what to expect on the right. He writes notes at the bottom of that file.
+- **Try it first (from 2026-11-29).** A builder stops when the feature runs and its own tests pass, and says how to start it. David uses it for a few minutes. The rows, the findings and this file's record are written after that, once, for what he kept.
+- **Feel goes to the polish list.** A note about how something feels is added to the polish pass. Only something broken is fixed before the next sitting, as that sitting's first step.
+- **Review by risk.** The full review above is for a sitting that touches the server, saving or anything that can lose writing. Otherwise: read the diff, run the app's tests, look at the builder's pictures.
+- **Who starts the builder.** For a small, well-specified fix the planning session starts an Opus subagent itself and reviews what it returns. A big sitting is David's own Opus session, so he can steer it. On trial since 2026-11-29.
+- **`CLAUDE.md` is not a record.** Its State section is a few lines that change only when one stops being true; no sitting adds to it.
 - No session opens a window on David's display, calls Jev, or runs a real draft.
 
 ## The design round
@@ -486,3 +514,411 @@ Across the whole app, for this round and every screen already drawn:
 8. **The Draft row.** The row that starts a draft names what drafts it (`Draft (the stub)` in the test build, the model's name otherwise). Say what the row shows, in the fewest words, and where the tool, model and effort are seen when wanted.
 
 Rules: text states the action or the fact, never addresses the writer; a warning is a title, one sentence and one fix that starts with a verb; no number the writer does not act on; very few animations, nothing loops, no glow, only the motion table's movements unless another is argued for; not a code editor; every screen in Paper, and the page's view, the drawer and Settings in Ink too. Not in the round: Parts, the theme picker and builder, and what Publish does once pressed. At the end, the decisions David might overrule and what could not be settled.
+
+## Part 3: the third round, reviewed (2026-11-28), and sittings 10 and 11
+
+The designer answered the brief above in three passes; the last is version `1795916113-289d` of the artifact, pulled into `reference/rubric-design/` (pictures of the drawer and Settings in `shots-round3c/` and `shots-round3d/`). It passes. Part 2 with sitting 9 is on `main` (PR #18) after David's rows in section N. Two sittings, built by an Opus session on branch `shell-3`, under "Rules for every sitting" and Part 2's changes to them. The page's view (pulling back) is its own slice after these and is not planned here.
+
+The rule both sittings serve, David's, and a failed review when broken: **an icon where an icon says it, the fewest words, keys in tips, never in rows outside a menu, and never capitals.** The Overview's table "Words that went" is the list; where this plan and that table differ, this plan holds.
+
+### What is known, checked 2026-11-28
+
+- `drawer.rs:684` to `727` draws the header as the site's name, the word `Sites` and its key, then a `New post` row with its key; `drawer.rs:760` draws the foot as one row, `Site settings`. `post_sub` already gives `12 June · Draft`, and the open post is weight alone.
+- Tips exist only in the toolbar (`.help(…)` with `.help_side(…)`, seven uses in `toolbar.rs`). Whether a tip can be drawn in the drawer, a panel or the status line without leaving the app's own window is not known.
+- Settings is a second Rune window (`main.rs:181`: borderless on Linux, not resizable, `min_size` only). It changes height for the key's Remove step (`settings.rs:23`, `25`, `1054`). On David's Hyprland it opened tiled at the top left. Rune's `WindowOptions` at the pin has `position`, `min_size` and `max_size`, and no window type or parent.
+- The server's stand-in names itself `the stub` (`src/server/main.ts:160`); the app runs the stand-in unless started with `--live`. A real drafter's short name is its model and effort (`brief` in `src/server/harness.ts`).
+- The drafting tools are a fixed pair (`HARNESSES` in `src/server/harness.ts:15`), and Settings draws them as two segments (`settings.rs:1280`). The Draft menu's drafter panel already lists them as rows.
+- There is no Theme screen and no Parts screen in the app, and the page draws nothing for a draft.
+
+### Decisions, made here (David may overrule any)
+
+| Decision | Choice | Why |
+|---|---|---|
+| The drawer's top | The site's name alone, and at the right the Sites icon (the design's stacked squares). The name opens the site's form; the icon opens Sites. No word, no key | David: "just have the title of the site" |
+| New post | A `+` at the right of the `Posts` heading. The row is gone | The drawer is already open |
+| The drawer's foot | One icon, the gear, at the right, opening Settings. The design's Theme and Parts icons are not drawn until those screens exist | No control that does nothing |
+| A site's name and address | A form inside the drawer under the name: Name, Address, Cancel, Save, with sitting 9's rules for what is written. The full-window screen and its `‹` are removed. The design's `Publishes to` row is not built | It is empty until Publish is decided |
+| `Changed` under a post | Not built | It means nothing until Publish exists |
+| Settings, found without a key | The drawer's gear, and on Linux a gear in the toolbar left of the close button. `Ctrl+,` stays | The design |
+| Settings on a tiling desktop | The window has one size for every state (the Remove step fits inside it), `max_size` equal to `min_size`, and `position` centered over the main window when it opens | A window that cannot change size is floated by Hyprland and its like; Rune offers no dialog type. Not seen working: see step 5 |
+| The drafting tool in Settings | A list, drawn as the Model list is, one row for each tool the server names, the chosen one checked, one not installed dimmed. The label is `Tool`. A tool's shown name comes from the server | David will add Codex, Antigravity and others; two segments do not hold five. A new tool must need no change in the app |
+| The Draft row | `Draft` and, quiet at its right, the model's name alone (`Opus`); the row's tip has tool, model and effort (`Claude Code · Opus · low`). The same for Reroll, Draft variant and Draft new part. The bordered chip is gone | The design |
+| The stand-in's name | `Test`, in the row and the tip | `the stub` says nothing to a reader |
+| Rename | The title only; the folder keeps its name | David, K13: an address that changes breaks links |
+| Keys | Printed only in a menu's rows and beside ghost text and a fix (`Tab`). Everywhere else in the control's tip, after its name | The design's "Icons, words, keys" |
+
+### Sitting 10: fewer words
+
+**Files.** `app/src/drawer.rs`, `toolbar.rs`, `settings.rs`, `main.rs`, `panel.rs`, `draft.rs`, `part.rs`, `insert.rs`, `sites.rs`, `lib.rs`, `state.rs`, `look.rs`, `app/tests/headless.rs`, `app/tests/server.rs`; `src/server/main.ts`, `src/server/harness.ts` and their tests; `testing/TESTING.md`; `docs/app-slice-findings.md`; this file; `CLAUDE.md`.
+
+1. **Tips, found out first.** Draw a tip (name, then key) on a control in the drawer, in a panel and in the status line, on Xvfb. If `.help` works outside the toolbar and stays inside the window and off the page, use it; if not, one small tip element drawn by the app, used everywhere below. Say which in the findings. Every icon this sitting adds has a tip and an accessible name, and a test finds each by that name.
+2. **The drawer** (Decisions). The header, the `+` beside `Posts` (tip `New post`, `Ctrl+N`), the gear foot. `FOOT_HEIGHT` and the keyboard order follow: Up from the first row reaches the header, Tab reaches the gear. `No posts` stays.
+3. **The site's form.** `settings::open_site_settings` and its screen become a form in the drawer (the design's card "Site name and address"): opened by the name, closed by Cancel, Esc or Save; Save is unavailable until something differs; `save_site_settings` is called unchanged. A refused save shows its one sentence in the form. The rows under it stay where they are (the form covers, it does not push).
+4. **The toolbar.** On Linux the gear, left of close, with its tip. The `‹ site` button shown from Sites loses its printed `Esc`.
+5. **Settings.** One size, fixed hints and the centered place (Decisions). The Tool list. The key's Show, Change and Remove and the folder's Change are icons (eye, pencil, bin, folder) with tips; `Drafting tool` reads `Tool` and `New sites in` reads `New sites`; the sentence under a missing key goes. David's row for this step is the only proof of floating: he opens Settings on Hyprland and says whether it floats, centered. If it does not, stop and report with what `hyprctl clients -j` says of the window; do not add a desktop rule and do not move Settings into the main window unasked.
+6. **The Draft row** (Decisions). `with_chip` in `draft.rs` and its users in `part.rs` and `insert.rs`; the server's stand-in name in `src/server/main.ts:160` with the test that reads it. The row's tip is the server's `full` form reshaped as tool, model, effort.
+7. **Heads and words that repeat.** Panel heads that say what the row or line already says go (the design's list: the part's name, `Similar parts`, `Takes`, `Change …`, `Reroll with changes`, a group's name, `Drafting 0:14` where the status line has it, `Post` over the details). The status line's Stop, Retry, Reload and Keep are icons with tips; `Post not saved` reads `Not saved` and its sentence `The folder can't be written.`. View's three panes and two widths are icons in a row each, and the reset keys beside the steppers go to the `−` and `+` tips. In Sites: `Open folder…` is a folder icon (the words stay on the empty screen), the `+` tile has no label, `Updated …` goes and `Folder missing` stays, and the tile menu has no Rename. First run reads `No drafting tool` / `Drafting needs Claude Code or OpenCode.` and `No parts are suggested without it.`.
+8. **No capitals.** Search `app/src` for text drawn in capitals and for any uppercase transform; there should be none, and a test over the app's text constants is not wanted. Say what was found.
+9. **Tests.** Each change above has a test that fails without it and asserts state, not wording: what a press of the named control opens, what is saved, what is enabled. Tests that pinned a removed word are rewritten, not deleted, unless they covered only that word.
+10. **The record.** `testing/TESTING.md`, a new section O, one row a test: the drawer's top, `+`, the gear, the site's form (Save, Cancel, a refused save), Settings floating on Hyprland, the Tool list, the key's icons, the Draft row and its tip, a tip in each of the four places, the status line's icons. The findings get a "Sitting 10" section; `CLAUDE.md`'s State says what is built.
+
+**Not in this sitting.** Sitting 11's list; the page's view; a new drafting tool on the server (each needs its own way to run headless, resume and stay apart from the writer's settings, and a paid bench run: its own plan); Theme and Parts screens; Publish.
+
+**Stop and report** when a tip cannot be kept inside the window, when a decision above cannot be built as written, or when a test passes without its change.
+
+### Decisions the build made (sitting 10)
+
+One line each: what was chosen, and why the plan did not settle it.
+
+- Tips are Rune's `.help`, placed beside their control (left) wherever above or below would reach the page: the status line's actions, the drawer's Sites icon, `+` and gear, the toolbar's gear. Found in step 1 (the findings, "Sitting 10").
+- A press elsewhere in the drawer closes the site's form, as it closes a post's menu; closing the drawer closes the form too. What was typed and not saved is dropped either way, as with Cancel.
+- With nothing changed, `Return` in the site's form closes it.
+- Heads removed beyond the design's list, by the same rule: `New part` over its field, and a setting's name over its choices. The drafter panel's `Tool` and `Model` and a part's `Look` name a group, not the row that opened them, and stay.
+- The status line: Stop, Retry, Reload and Keep are icons; every action's name and key are in its tip. A warning's fix in words (`Overwrite`, `Settings`) keeps its key drawn beside it, as "Keys" allows; `Draft`'s key is in its tip only.
+- The gear also sits on the Sites screen's bar on Linux, left of close: Sites has no drawer, and Settings must be found there without a key.
+- The toolbar's title keeps the wider side's clearance (the right, with the gear) at every width, so it does not jump when Open in browser leaves the bar at 760 points.
+- Settings is 540 by 724 points, the Remove step's height; resting, about 80 points stay empty below New sites. It opens centered over the main window's content (`settings::centered_over`), placed from the main window's `WindowHandle::placement`, kept from `on_window`.
+- The Tool list is a 92-point box, as the Model list is, whatever the number of tools.
+- The server sends each tool's shown name (`label` in `rubric/harnesses`, from `tools()` and `TOOL_NAMES` in `harness.ts`) and the default drafter's tool (`drafterTool` in a line's view, `tool` in the answers to `rubric/drafter` and `rubric/setDrafter`, so a tool changed in Settings is never named by the old one). A drafter chosen for one line names its tool as the server's list does. The app reads a tool with no label as its name, made readable. The stand-in is `STUB_NAME`, `Test`.
+- The Draft row's model is the server's short name's first part, made readable (`opus` reads `Opus`); a drafter chosen for one line shows its model, or its tool with none.
+- The steppers' tips: `Zoom out` or `Zoom in` with its key, and under it `Actual size` with the reset key. `Return` on the row still resets.
+- `Return` on View's icon rows takes the chosen icon again (Both panes puts the divider back at half). `Left` and `Right` choose the next icon and close View, as choosing a pane always has, so they move one step at a time.
+- A part with no settings opens its menu on its first row, not on a hairline.
+- With Rename gone from a tile's menu, the in-place rename on the Sites screen is removed; `rename_site_on_disk` stays for New site. `Updated …` is gone, and with it `format_updated` and `newest_change_days`.
+- `a_sites_own_part_is_headed_custom` was removed: it covered only the head the design removes (`Tide table · Custom`).
+
+### Sitting 11: the date, the draft and a control at its end
+
+0. **Icons, first** (David, 2026-11-28). Every icon in the app comes from Lucide (lucide.dev, ISC license); none is drawn by hand. The designer's hand-drawn ones misread: the gear as brightness, Sites as copy, and the phone. Copy each icon's SVG path into the app at one pinned Lucide version, in one file, with the license beside it; nothing is fetched at run time. Replace every `rune::Icon` the app defines, the toolbar's included, so all match at one stroke width. Settings is `settings` (the gear with teeth), Sites is `globe`, Desktop width `monitor`, Phone width `smartphone`, the key's actions `eye`, `pencil` and `trash-2`, a folder `folder`, new post `plus`, a row's menu `ellipsis`, the calendar `calendar`; for the rest take the Lucide icon of the same meaning and list each choice in the findings. The test that icons draw non-empty pixels covers every one. Every icon is drawn at one size and one stroke width for its place (toolbar, drawer, panel, status line), sits on whole pixels, and is checked in a picture on Xvfb in Paper and Ink at 100% and 200% scale: no blur, no clipped stroke, optically centered in its button. This step may be built alone, before the rest of the sitting, with these three changes (David, 2026-11-29):
+   - **Words that become icons.** The toolbar's saved state: `Edited` is a small dot beside the title, `Saved` shows nothing, `Not saved` keeps its words. The cover's `Change…` in a post's details is `image`, with its tip. View's `Writing` and `Page` labels beside the steppers are the icons their panes use in the row above. Words stay on menu rows, on a form's Cancel and Save, on `Publish`, and on a field's label.
+   - **A menu's rows get no icons.** A row is read; an icon beside each word is decoration.
+   - **A tip sits level with its control.** The tip's center line is its control's center line (David, O22: the Keep tip sat higher than its tick). Check every place a tip is drawn: toolbar, drawer, panels, status line.
+   - **Models while a tool is chosen** (David, O18). Choosing another tool empties the Model list at once and shows one quiet row, `Loading`, until that tool's models arrive; the last tool's models are never shown under the new tool. A tool's models are kept once loaded, so going back is instant, and Settings asks for every installed tool's models when it opens. The same in the Draft menu's drafter panel. A test: after the tool changes and before the answer, no row of the old tool's models can be pressed.
+   - **A tip's contents line up.** The name and the key cap share one row and one center line: the cap is centered on the name's x-height, with the same space above and below both. If Rune's `.help` cannot do that with a cap, say so and draw the tip with the app's own element everywhere.
+0b. **David's notes on sections R and S (2026-11-29), before the rest.**
+   - **No colored border anywhere.** The rule: nothing in the app has an accent-colored border, ring or outline. A keyboard highlight, a selected row and the current item are a shaded fill, or where a fill cannot be seen, a 1-point hairline in the ink color (dark on a light theme, light on a dark one). Left today: the drawer's ring on the site's name, the gear and the row the keys are on (`drawer.rs:759`, `825`, `1015`), and Sites' ring on the tile the keys are on and the current site (`sites.rs:1617`, `1660`). A drawer row with the keys is shaded as a hovered row is; the open post stays weight alone, so the two can be told apart. In Sites the tile with the keys gets the ink hairline and the current site a check after its name (the design's fourth round). Then search `app/src` for any other use of the accent color on a border or outline and say what was found. A test: no element with the keys has an accent outline, in the drawer and in Sites.
+   - **The key's buttons.** `Save key` reads `Save` and `Remove key` (the Remove step's button) reads `Remove`; the pencil's and bin's tips keep their names. Save is the same height as Cancel and the field beside it when it is lit and when it is not: measure all three and say the numbers.
+   - **The Draft row's note has no tip.** The tip beside `Draft`, `Reroll`, `Draft variant` and `Draft new part` that names the tool, model and effort goes (David, R4: it says what the row already shows). Sitting 12 keeps it gone.
+1. **The date's picker** (the design's cards "Date: none", "typed", "unreadable", "another year", "picker"). The field keeps sitting 9's rules. A calendar icon in the field opens a month under it; a day pressed writes the date and closes it; the week starts on the system's first day (`nl_langinfo(_NL_TIME_FIRST_WEEKDAY)` through `libc`, Sunday when it cannot be read). Text that cannot be read shows `Not a date` once and one fix, `Use <today>`.
+2. **Draft on the page.** Decided 2026-11-29 after the builder's find: the app draws the band itself, as a strip of its own above the page, not in the page. The page pane gives up the strip's height at its top (as it gives up the foot strip for the status line in page-only view), and the strip reads `Draft` in the caption font on the pane's ground color with a hairline under it. It shows when the open post's front matter says `draft: true`, from the app's own copy of the front matter, so it follows the Draft switch in the same frame with no rebuild; it is there in both panes and in page-only view, at every zoom and width, and it does not scale with the page. Nothing changes in any catalog, so nothing can reach `rubric build`, and every catalog gets it. One element with the text as a parameter: the theme picker's `Sample` band is the same strip. Why not in the catalog's `baseof.html` behind `hugo.IsServer` (the builder's cheapest): it waits for a rebuild, it covers one catalog, it shrinks with the page when the view pulls back, and it cannot say `Sample`. Tests: the strip is there for a draft and gone for a published post, the page's rectangle is shorter by the strip's height and back again, and the switch moves it in the frame it is pressed.
+3. **A stepper at its end.** The `−` or `+` that cannot go further stays in place, outlined and dimmed (`Row::Step` in `panel.rs`); it takes no press.
+4. Rows for David in section P of `testing/TESTING.md`, and the record as in sitting 10.
+
+**Not in these sittings, still open.** Jev behind the parts search (C61, C62); the polish notes from sections N and earlier; moving `test/nvim.test.ts` to a slow suite so `bun test` is under 30 s.
+
+**A behavior wanted, not yet planned (David, 2026-11-28).** A left click on a word or a part in the rendered page moves the writing to that place: the writing scrolls to the line and the caret goes there. It is the page-to-writing half of what already exists the other way (the page follows the caret through the relay, `assets/js/rubric-live.js`), and the design's "Menu from the page" card needs the same lookup from a place on the page to its line. To settle when it is planned: a click on a link in the page (follow it, or go to its line), how exact the place is (the block's line is known; the word within it may not be), and that a click never changes the writing.
+
+### Before sitting 11: the server after the app closes (2026-11-29)
+
+Found in David's run of section O. A site's server outlives the app: closing the app says nothing to it, so it waits its idle minute, and an app started again inside that minute joins the old server with the environment and config folder it began with (Settings then reports the old server's key). One server lived over an hour with no editor; `sites/app-slice/.rubric/logs/site.log` ended with `Error: Connection is disposed` thrown from `sendNotification` as an editor went away, so the likely cause is a disconnect that throws before the editor is counted as gone and the idle timer never starts. Not reproduced.
+
+Built by an Opus session on `shell-3`, before the icons step. It may change `src/server/site-process.ts`, `src/server/main.ts`, `src/server/bridge.ts`, their tests, and in `app/` whatever closes the app.
+
+1. **Reproduce first.** A test in `test/site-process.test.ts` with the stand-in Hugo and a short `RUBRIC_IDLE_MS`: an editor whose connection dies uncleanly (socket destroyed mid-session, and again while the server is sending to it) leaves a server that stops by itself and takes Hugo with it. If it already passes, find what does reproduce the hour-long server before changing code, and say what it was.
+2. **Fix what it finds.** An error while an editor disconnects never keeps the editor counted: the count drops and the idle timer starts whatever the send did. Nothing sends on a connection that is closed.
+3. **Closing the app says it is leaving.** Every way the app ends (the close button, `Ctrl+W`, the window manager's close, a signal it handles) sends `rubric/leave` after its last save and before it drops the connection, so a server the app started stops at once when the app was its last editor, Hugo too. Another editor on the site keeps it, as now. A test in `app/tests/server.rs` (ignored suite): the app's client closes and the site's process and Hugo's are gone within a second; with a second client attached they stay.
+4. **Settings and the key.** When the server's key comes from the environment (`Set outside the app`), no Change pencil is drawn; a test that the control is absent then and present otherwise.
+5. **Rows.** `testing/TESTING.md`: rows N18, O15 and O17 say to start the app with `TYPESAFE_API_KEY=` set empty; a new row: close the app, and `pgrep -af "src/cli.ts"` prints nothing within a second.
+
+**Stop and report** if the hour-long server cannot be reproduced and no cause is found, or if `rubric/leave` on close cannot stop Hugo within a second.
+
+## The fourth round: the drafter, the brief as sent (2026-11-29)
+
+From David's notes on section O. The icons step does not wait for it.
+
+Design one control for choosing what drafts, in RubricWindow, and list its states in the Overview under the group "Shell". It is used in two places and must be the same in both: beside the Draft row in a menu at the caret, and in Settings. Keep every token, font, spacing and motion rule.
+
+What it chooses: a tool (Claude Code and OpenCode today; Codex, Antigravity, Pi and others later, so design for eight), a model (three for Claude Code; OpenCode has dozens, each named `provider/model`), and an effort (the steps differ by model: some have none, some low, medium and high, some a fourth, extra high).
+
+The rules, David's, and a failed review when broken: every interface icon is a Lucide icon, named in the Overview; an icon where an icon says it and the fewest words; keys in tips; never capitals; no pills or badges; elegant and simple before clever.
+
+1. **The Draft row.** It shows what will draft, at a glance: the tool's own mark, the model's name, and the effort as a small meter (`sonnet` with two of three bars lit). No word for the effort. Design the meter for none, three and four steps; it must read as effort, not signal or battery. The marks for Claude and OpenCode come from Simple Icons (simpleicons.org), one color, drawn in the text's color; design what stands in for a tool it does not have (Codex, Antigravity and Pi are not there today).
+2. **The chooser.** Opened from that row and drawn in Settings. It never grows past a set height: a long model list scrolls inside it, with a field at its top that filters as fast as typing. Tools as a list that holds eight, each with its mark; one not installed is dimmed. Effort as the meter itself, pressed or stepped with the arrow keys, not a row of words. Decide whether tool, model and effort are one panel or steps, and say why.
+3. **States.** Claude Code with three models; OpenCode with forty and a filter typed; nothing matches; models still loading after the tool changes (never the last tool's models); a model with no effort; a model with four; a tool not installed; the same control in Settings; at the foot of the window, where it must open upward; the narrow writing pane. In Paper, and the main state in Ink.
+4. **The stand-in.** A test build drafts with a stand-in that names itself `Test`. Say how the row shows it so it is never taken for a model, in the fewest words, or that it shows nothing.
+
+Not in the round: the theme picker (its own brief), Parts, Publish. At the end: the Menus table's rows for the control, the words that went, the decisions David might overrule, and what could not be settled.
+
+**For the polish pass: nothing waits on an animation (David, 2026-11-29).** The app answers at the speed of thought. A hover, a press, a focus ring, a highlighted row and a tip appear and go in the frame the pointer or key asks for them: no fade in, no fade out, no color easing. Movement is kept only where something changes place and the eye must follow it (the drawer's slide, a pane's slide), and it never delays input: a key pressed during a slide acts at once. To do in the pass: list every transition and color motion in `app/src` and in the Rune kit pieces the app uses (some hovers already set `Spring::NONE`; find the ones that do not), remove each that is not a change of place, and measure hover-to-drawn and key-to-drawn as the typing measure does, with a budget of one frame.
+
+### Before sitting 11: what David saw on 2026-11-29 (motion, fields, the model list, a press outside)
+
+Seen in the app, not from rows. Built by an Opus session on `shell-3`, in `app/` only. Each step has a test that fails without it, asserting state, and each is looked at on Xvfb frame by frame where it is about what a frame shows.
+
+1. **A menu appears whole.** Every panel opens with `opening()` (`app/src/lib.rs:347`): a fade and a scale from 0.98 on a spring, which is why View's icons seem to shrink, grow and then sharpen. Remove it: a panel, a popover, the drawer's menus and forms, and a tip are fully drawn in the frame that opens them and gone in the frame that closes them (`Transition::none()`, no removal fade). The drawer's slide and a pane's slide stay. Then look for the same in what was not named: capture the first three frames after opening View, a line's menu, the drafter's panel, a post's menu, the site's form and Settings, and say what moved in each; nothing may differ between the first frame and the third.
+2. **A text field never changes its row's height, and has no colored outline.** The Jev key's field is 28 points with a 2-point accent border in a shorter row (`settings.rs:1384`, and the Remove step at `1427`), so the row grows when it opens. Every text field in the app (the key, a post's rename in the drawer, Sites' name and folder, a panel's field, the site's form, post details) is the height of what it replaces, with a 1-point border in the hairline color and no accent border, ring or glow; focus is shown by the caret alone. The places with an accent border today: `drawer.rs:936`, `lib.rs:434`, `456`, `568`, `settings.rs:1385`, `1427`, `sites.rs:1772`, `1870`. The rows at `lib.rs:434` and `456` are a keyboard highlight on a segmented row, not a field: make it the row's shaded fill, as a menu's highlighted row is, not a border. A test: opening the key's field leaves the rows under it where they were, to the point.
+3. **The Model list changes once.** David sees the models appear and then replace themselves for a moment when the tool changes. Not reproduced here; find it before fixing. Capture every frame from the press on a tool until the list is still, in Settings and in the drafter's panel, with both tools' models already kept. Likely causes, to confirm or rule out: the rows are keyed by position (`settings-model-{idx}`), so one tool's rows turn into the other's and Rune eases the change; the list is set twice, once at the press from the kept models and again when the main window's answer comes back with the same models; `reveal_model` scrolls to the chosen model a frame after the list is drawn; the tick moves when the answer names the tool's own default model. The end state: one frame with the old list, the next with the new list complete, its chosen model in view and ticked, and nothing after. Rows keyed by tool and model; the list lands its changes at once; an answer that changes nothing draws nothing.
+4. **A press outside closes it.** With Settings open, a press anywhere in the main window closes Settings (as Esc does: a key half typed is dropped) and does nothing else; the next press acts. Not on losing focus: on Hyprland focus follows the pointer, and the folder chooser takes focus too. Then every menu the same: go through each thing that opens over the window (a line's menus and their second panels, View, the drafter's panel, a post's menu and its Delete step, the site's form, post details, the date's picker when it exists, Sites' new-site sheet and tile menu) and say for each what a press outside does today; make each close and swallow that press. One list in the findings, one test for each.
+5. Rows for David in `testing/TESTING.md`, a new section: one for each step, the Model list twice (Settings and the drafter's panel).
+
+**Stop and report** if the Model list's flicker cannot be seen in captured frames (say what was captured), or if a press in the main window cannot reach it while Settings is open.
+
+### Decisions the build made (sitting 11, steps 0b, 1 and 3)
+
+- The Sites tile with the keys has its ink line on a ring 3 points outside the card: on the card, light ink on a light site's card cannot be seen in Ink.
+- The key's Save is unlit (`hover` fill, `ink3`, the design's `BTNS`) and takes no press while the field is empty.
+- The month opens with `Alt+Down` on the Date row as well as the calendar, and takes the arrows, Page Up, Page Down, Return and Esc while open; Esc and a press outside close it alone.
+- The month is always six weeks tall, so it keeps its height from one month to the next.
+- A date typed another way shows how it reads at the field's right, as the design's "typed" card; the design's red field border is not built (the text is red), nor its `None` placeholder.
+- `Not a date` and its fix are a panel row of their own (`Row::Warn`), there only when the Date row's text was left or submitted and cannot be read, and gone while it is typed in.
+- Step 2 was decided on 2026-11-29 (the app's own strip, above) and is built: the findings, "Sitting 11, step 2".
+
+## The fourth round, reviewed (2026-11-29), and sitting 12: the drafter
+
+The designer's answer is version `1795971873-bef2` (pictures in `reference/rubric-design/shots-round4b/`: the row `262`, the chooser `278`, `282`, `290`, opening upward `296`, in Settings `294`). It passes after one send-back: the meter is drawn for two to five steps, the chooser fits inside the window and opens upward when there is no room below, and the step's name sits beside the meter where it is set. Built after sitting 11, by an Opus session on `shell-3`.
+
+### Decisions, made here (David may overrule any)
+
+| Decision | Choice | Why |
+|---|---|---|
+| The Draft row's note | The tool's mark, the model's name, the effort as bars; no word for the effort; no meter for a model with no effort. No tip on it. The same on Reroll, Draft variant and Draft new part | The design; David's O20 |
+| The meter | As many equal bars as the model has steps (two to five today, whatever the server lists), the chosen step and those under it filled. It is drawn by the app, not an icon | The steps differ by model: Claude Code five, OpenAI four, others two or none |
+| The chooser | One panel, 432 points wide and a set height: tools at the left, each with its mark; the tool's models at the right, scrolling inside; under them `Effort`, the meter and the step's name. A filter field above the models only when they do not all fit. At the caret it takes the menu's place with `‹ Draft` to go back, and opens upward when there is no room below. In Settings it is drawn in place under `Drafting`, replacing the Tool, Model and Effort rows | One control in both places |
+| Tools listed | Those the server names, one not installed dimmed and not pressable. The design's Codex, Antigravity and Pi rows are not drawn until the server has them. The design's Install action is not built | Nothing that does nothing |
+| Marks | David's files in `app/marks/<tool>.svg` (from Lobe Icons, 24-unit box), named as the server names the tool, compiled into the app and drawn in the text's color. Only a mark that is one flat shape is used; one with gradients, a mask or several colors is not drawn until its one-color version replaces it. `app/marks/SOURCES.md` says where each came from and its license. A tool with no usable mark gets Lucide `square-terminal` | The design |
+| The stand-in | Lucide `flask-conical` and `Test`, no meter | The design |
+| The field and the highlight | The filter field has a hairline border and no accent outline; a highlighted row is shaded. Nothing in the chooser fades or scales in | David's rules of 2026-11-29, which the design's cards predate |
+| Effort while models load | The meter and its name are not drawn until the tool's models and the model's steps are known; never another tool's steps | Left open by the models fix |
+
+### Sitting 12
+
+**Files.** `app/src/draft.rs`, `settings.rs`, `panel.rs`, `look.rs`, `lib.rs`, `state.rs`, `icons.rs` (or a `marks.rs` beside it), `part.rs`, `insert.rs`, `app/tests/headless.rs`, `app/tests/server.rs`; `src/server/main.ts` and `harness.ts` only if an answer lacks what the chooser needs; `testing/TESTING.md`; the findings; this file; `CLAUDE.md`.
+
+1. **What the server says, checked first.** For the chosen tool and model the app needs: the tools with their shown names and whether installed, the tool's models, and the chosen model's effort steps in order. Say which request gives each today (`rubric/harnesses`, `rubric/drafter`) and add only what is missing, with a test. A model's steps must be asked per model, since OpenCode's differ by model.
+2. **The meter.** One element: `n` bars, `k` filled, at two sizes (the row's and the chooser's). In the chooser each bar is pressable and has its step's name as its tip; Left and Right step it when it has the keys; the name beside it follows. A direct test of what is filled for 2, 3, 4 and 5 steps and for none.
+3. **The row's note** (Decisions) in place of today's model name, everywhere `with_chip` is used.
+4. **The chooser at the caret**, replacing the drafter panel (`DRAFTER` in `draft.rs`): the two columns, the set height, the models' scroll with the chosen one in view, the filter (shown only when the list scrolls; typing filters at once on any part of `provider/model`; nothing matching shows one quiet row), `Loading` as built, `‹ Draft` and Esc, Tab from tools to models to effort, and upward when the line is near the window's foot. In a narrow writing pane the tools are a row of marks above the models (the design's card 298). A choice is kept as it is made, as now.
+5. **The chooser in Settings**, the same element, in place of the three rows; Settings keeps its one size.
+6. **Tests** assert state: what a press on a tool, a model and a bar chooses and sends; that a filter narrows what can be pressed; that the chooser's rectangle is inside the window at the top, middle and foot of the writing; that no step of another tool's can be pressed while loading.
+7. Rows for David in a new section of `testing/TESTING.md`, and the record as in sitting 10.
+
+**Not in this sitting.** New tools on the server; installing a tool from the app; the theme picker.
+
+**Stop and report** if the server cannot say a model's steps before the model is chosen, or if the chooser cannot be one element in both windows.
+
+### Decisions the build made (sitting 12)
+
+- Step 1. `rubric/harnesses` already gave each tool, its shown name and whether it is installed, and `rubric/drafter` with `harness` (and `model`) gave the tool's models and one model's efforts. Added: the efforts least first (`ordered` in `harness.ts`; OpenCode lists its variants in its own order), `steps` in `rubric/drafter` (every listed model's efforts, so a model's bars draw the moment it is chosen, with nothing asked), and the drafter in parts for the row's note (`drafterNote` in a line's view, `note` in the answers to `rubric/drafter` and `rubric/setDrafter`). Under `--stub` the note is the stand-in in every answer, since the stand-in drafts whatever is set.
+- A drafter with no effort set (the tool's own default) has no meter on the Draft row, since its level is the tool's and the app cannot know it. In the chooser the model's bars are drawn with none filled and `default` beside them, so a step can still be pressed.
+- The effort's row keeps its place under the models when a model has no steps, so the list is the same height from model to model. The filter shows when the tool's whole list does not fit that room: OpenCode's 31 models here, not Claude Code's four.
+- A tool chosen at the caret starts with a model, as Settings already did (the one it offers first, else its first). Before, a tool chosen at the caret had no model until one was pressed.
+- A model chosen, or a tool's starting model, keeps the effort (`chooser::effort_for`, at the caret and in Settings): none stays none, since the tool's own default holds for every model; one the model offers stays; one it lacks becomes its nearest step, the lower on a tie (`xhigh` on a model of low, medium and high is `high`). Found in review: the first version took the lowest step, which for OpenAI's models is `none`, and turned a default into no reasoning.
+- The row's note names a `provider/model` by its model, as the tool spells it (`gpt-6-luna`), and a short name readably (`Sonnet`); it is cut at 120 points so the row's key cap stays.
+- The keys at the caret: Tab goes tools, filter, models, effort and round; Left from the tools goes back to the menu, as on any second panel; the filter has the keys while it is lit, and a letter typed on the tools or the models goes to it; while it is typed in, the row Return chooses is shaded. In a narrow pane Left and Right walk the marks and Down goes to the models.
+- The back row is Lucide's `chevron-left` and the menu's name for every panel drawn in another's place (it was a `‹` glyph). The design's `Esc` cap beside it is not drawn: keys go in tips, and Esc goes back from every panel.
+- The filter has Lucide's `search` and no placeholder word. A list with no match is one quiet row, `No match`; a tool that lists no models says `Default model`; Settings with no site says `No site open`.
+- In Settings the chooser is drawn full width under a `Drafting` caption, in place of the Tool, Model and Effort rows, and Settings keeps its one size. Settings gives the arrows, Return and typing to the chooser while no key or folder field is open, the keys starting on the chosen tool's chosen model each time Settings opens; Tab and Esc stay Settings' own.
+- The marks are compiled in (`include_str!`, `app/src/marks.rs`); a file that names a color, a gradient, a mask or a `url()` is refused and the tool draws `square-terminal`. All eleven in `app/marks/` pass.
+
+### Sitting 13: David's notes on section W, and the review's faults (2026-11-29)
+
+David ran section W; his notes are under "W notes" in `testing/TESTING.md`. The review of sitting 12 left three faults. One sitting, by an Opus session on `shell-3`, under "Rules for every sitting".
+
+**Decisions (David's, 2026-11-29, but where marked).**
+
+| Decision | Choice |
+|---|---|
+| Key caps | No key is drawn in any menu or popover row, anywhere in the app: the draft menus, a part's menu, Insert, View's rows and steppers, the status line. The keys still work. A key is shown only in a tip that already shows one. They come back only if David misses them |
+| The Draft row's note | The tool's mark, the model, the bars, then Lucide `sliders-horizontal` in the second color. No tip. With the cap gone the note is no longer cut at 120 points: a model's name shows whole (without its provider, as now) and the menu widens to hold it, up to the chooser's width |
+| Looking is not choosing | A press on a tool (or the keys moving to it) only shows that tool's models. Nothing is saved, sent as a choice or changed on the Draft row until a model is pressed. This holds at the caret and in Settings |
+| What shows the chosen tool | The chosen tool's row ends with the ink check its chosen model has. The tool being looked at is shaded, as a keyed row is. While another tool is looked at none of its models is ticked and no meter is drawn. In the narrow row of marks the chosen tool's mark is ink and the others the second color; the one looked at is shaded. No word says which is chosen. (The planner's; David sees it in W.) |
+| A model pressed in a tool looked at | That tool and model become the choice; the effort is the nearest step that model has to the one held (`chooser::effort_for`), none staying none |
+| Where a tool's list starts | The keys start on the model last chosen for that tool in this run, else the one the tool offers first, in view. Nothing is kept in `app.json` for it |
+| A choice at the caret | For that line only; Settings holds the default (the planner's recommendation; David is trying it) |
+| The meter's bars | Each bar's pressable area is at least 16 points wide and the row's height, the drawn bar wider than today's 5 points to match. No minus and plus (the planner's; David may ask for them after W) |
+
+**Files.** `app/src/chooser.rs`, `draft.rs`, `settings.rs`, `panel.rs`, `look.rs`, `toolbar.rs`, `part.rs`, `insert.rs`, `icons.rs`, `app/tests/headless.rs`; `testing/TESTING.md`; the findings; this file; `CLAUDE.md`. No server change is expected: say so in the report if one is needed, before making it.
+
+1. **Key caps out.** Remove the drawing, not the keys: every `Item.key`, `Row::Step` key and `IconChoice` key still acts. A test that a row's width no longer reserves room for a cap is not wanted; a test that each key still acts already exists and must still pass.
+2. **The Draft row's note** as decided, wherever `note_of` is drawn. A headless test that a 28-character model name is not cut in the row.
+3. **Looking is not choosing**, in `chooser_act` and `settings_act`/`pick_tool`. The chooser needs two things it has as one today: the tool chosen and the tool shown. Tests, each failing on today's code: in Settings a press on a second tool sends no `rubric/setDrafter` and leaves `app.json` as it was, and a press back on the first shows its model ticked and its effort as before; at the caret the same press leaves the line's choice and the Draft row's note as they were; a model pressed in the tool looked at sets tool, model and the nearest effort in one choice; closing and opening the chooser shows the chosen tool again.
+4. **The chosen tool's check and the narrow row's ink**, with a test that exactly one tool is marked chosen while another is looked at.
+5. **The review's faults.** (a) A model chosen in a tool whose models were not kept when it was pressed keeps the line's effort (it was dropped: `chooser_act` set none before the answer came); step 3 may make this fall out, and the test is still wanted. (b) `drafter_panel` fills the chooser's effort from the default drafter when the line's choice has none: the chooser shows what the line will draft with. (c) Remove `model_hover` and `settings::model_key` if nothing uses them, and correct the comment on `pick_model`.
+6. **The bars' press area.**
+7. **Pictures.** On a private Xvfb with the stub, kept in the session's scratch folder and named in the report: the menu with the Draft row for a long OpenCode model; the chooser looking at OpenCode while Claude Code is chosen, wide and narrow; Settings the same; each in Paper and Ink.
+8. Section W of `testing/TESTING.md` rewritten for what changed (W1, W2, W7, W11, W16, W19 at least), rows only; the record as in sitting 10.
+
+**Stop and report** if looking at a tool cannot be done without the server taking it as the choice.
+
+### Decisions the build made (sitting 13)
+
+- The chooser keeps the tool chosen (`tool`) and the tool shown (`shown`, empty for the chosen one), the chosen model (ticked only while its tool is shown) and `first`, where the keys start in a tool looked at. A model pressed clears `shown`. At the caret `shown` lives in the panel's chooser; in Settings in `SettingsState::shown`, cleared when Settings closes.
+- The keys moving to a tool (Up and Down, or Left and Right in the row of marks) look at it, as a press does; Return on the tool shown goes into its models.
+- The model last chosen for each tool is kept for the run, at the caret (`State::last_models`) and in Settings (`SettingsState::last_models`) apart: a choice at the caret is the line's, Settings holds the default.
+- Settings asks the main window for a tool's models with `on_tool_models` (`state::load_tool_models`, reusing the requests that fetch every tool's models as Settings opens), which chooses nothing. `query_settings_drafter` lost its `auto_apply`: nothing chooses a model for the writer any more. When its answer comes, an effort of none stays none unless the server names one, and one the model lacks becomes its nearest step (it had become the first step).
+- The bars are drawn 8 points wide, 8 apart, each taking a press across 16 points and the effort row's 40; the keys' shade sits behind them, 26 points tall.
+- The note's sliders are drawn in the note's second color, 14 points, after the bars. The menu's width is figured from the label and the note as measured (`Panel::drawn_width`), so it widens only for a name that needs it.
+- At the caret, an answer with a tool's models scrolls its starting model into view: before, that came from the tool press choosing a model.
+- A tool whose models cannot be listed shows the reason in the models' place when looked at in Settings (`tool_errors` in the main window, sent with the snapshot), never `Loading`.
+
+## The page view: sittings 14 and 15 (planned 2026-11-29)
+
+Two things: the page pulled back like a canvas without changing its layout, and a click in the page moving the writing there. Each is one sitting in David's own Opus session, under "Rules for every sitting" and the working rules of 2026-11-29 in "How the work is done" (stop when it runs, David tries it, the records are written after).
+
+### What was measured (the planner, 2026-11-29)
+
+WebKitGTK 2.54.1 driven from Python on a private Xvfb, a test page 1200 points wide with paragraphs at 10, 12, 14 and 17 px in a 700 px column, the line count of each read from the page:
+
+| How the page is made smaller | At 50% | At 25% |
+|---|---|---|
+| The web view's zoom (`WebView::zoom`, what the app does today for `Fit`, `50%` and Phone) | Every size computes to 9 px on screen; the 12 px paragraph goes from 2 lines to 3, the 10 px from 1 to 2 | 2 lines become 5 |
+| CSS `zoom` on the root | The same | The same |
+| CSS `transform: scale()` on the page's own root | No reflow, but the viewport is the small width, so the theme's breakpoints see a phone | The same |
+| The page in a frame 1200 px wide, the frame scaled with `transform` | No reflow; the page's viewport is 1200 and `(min-width: 1100px)` matches | The same, and at 10% |
+
+So: **the page does scale cleanly below 50%, down to any size, but only as a scaled frame.** And today's `Fit` and `50%` are not what a browser shows: WebKit will not draw text under 9 px, so small text is drawn too big and paragraphs rewrap. The findings' "50% is WebKitGTK's undistorted floor" holds only for text of 18 px and over. WebKitGTK has no setting for that floor (its font settings: `minimum-font-size`, already 0, and `zoom-text-only`).
+
+What the app hangs on the page is on the GTK widget, not in the page's script (`page.rs`: the keys, a press, a press outside), so a frame does not cut it off. The page's script reaches the server through the relay (`rubric-live.js`: `EventSource` on the relay's `/events`), from inside a frame as well.
+
+### Decisions, made here (David may overrule any)
+
+| Decision | Choice | Why |
+|---|---|---|
+| How the page is drawn under 100% | The web view loads a small page of the app's own holding one frame: the site's page at its real width (Desktop 1200, Phone 390), scaled with `transform`. `WebView::zoom` is used only at 100% and over, as now | The measurement; "what the writer sees in the app must be what the browser shows at that width" |
+| The steps | `25%`, `33%`, `50%`, `Fit`, `100%`, `125%`, `150%`; `Fit` no longer stops at 50% in a narrow pane | The design's 25 to 200 with Fit in its place, less 200 |
+| Continuous zoom | Ctrl+scroll over the page zooms between 25% and 100% around the pointer; the stepper shows the nearest step's name until a step is pressed. Not kept across starts; the last step pressed is | The design. Above 100% the page reflows, which is another thing, so the wheel stops at 100 |
+| Moving about | The wheel scrolls the page as now. When the sheet is wider than the pane, a horizontal wheel or Shift+wheel moves it sideways. No drag to pan, no space bar | A page is a column; a canvas that drifts off in two directions is not wanted until David asks |
+| A click in the page | A plain left click on anything but a link puts the caret at the start of the block's line in the writing and scrolls it into view. The writing never changes; the keys stay where they were going (the writing has the focus after). A click on a link does what it does today. A click while a menu is open only closes it, as now | "A behavior wanted", 2026-11-28 |
+| How exact | The block's first line. The word within it is not attempted | The page knows each block's line (`link[data-rubric-line]`), not each word's |
+| How the click reaches the app | The page tells the relay (a `POST` beside `/events`), and the server sends the open editors a notification with the page and the line. Not wry's IPC | It works inside the frame, in the page-only view and for Neovim's preview with no more code |
+
+### Sitting 14: the page pulled back
+
+**Files.** `app/src/page.rs`, `state.rs` (`page_sheet`, `apply_page_view`), `toolbar.rs`, `lib.rs`, `app/tests/headless.rs`; later `testing/TESTING.md`, the findings and this file.
+
+1. **Find out first, and report before building further if any fails:** the frame page loaded in wry (from a string or a file; say which) with the site's page inside it from `127.0.0.1`; that the page's load is still known (`loaded` in `page.rs` reads the main frame today), a link followed inside the frame, the restart after a crash, and the theme picker's `Sample`; that the keys and presses still reach the app; that the page still follows the caret and holds still as in section V; and the cost of a wheel scroll in a long post at 33% (frame time, against today's `50%`).
+2. **The frame** for every view under 100%, Desktop and Phone, sized so the sheet is `width × scale` wide and the frame's own height is the pane's over the scale. No frame at a wrong size and no blank frame when the step, the view or the drawer changes.
+3. **The steps and `Fit`** as decided; the keys as now.
+4. **Ctrl+scroll** around the pointer.
+5. **Sideways** when the sheet is wider than the pane.
+6. **Tests:** `page_sheet` for each step and width in a narrow and a wide pane (state, not pixels); that a step under 100% never sends `WebView::zoom` another value than 1. One picture each, on a private Xvfb with the stub, of `long.md` at `Fit`, `33%` and `25%` in Paper, and of a 12 px caption at `Fit` beside the same in a browser-width capture, kept and named in the report.
+
+**Stop when it runs** and say how to start it; David tries it before rows are written.
+
+**Stop and report** if the frame loses the caret-following, the hold, or the keys, or if scrolling at 33% is visibly slower than today's 50%.
+
+### Sitting 15: a click in the page
+
+A server change, so its review is the full one.
+
+**Files.** `catalogs/universal/assets/js/rubric-live.js`, `src/server/site-process.ts` (the relay), `src/server/main.ts` or `workspace.ts` (the notification), their tests; `app/src/state.rs`, `lsp.rs`, `app/tests/headless.rs` and `app/tests/server.rs`; `editors/nvim/` only if the notification costs it nothing to follow (say so, do not build it unasked).
+
+1. **The page:** on a plain left click (no modifier, not on a link, a button, a form control or anything that takes the press itself, and not the end of a text selection), find the block's line from the nearest `link[data-rubric-line]` at or before the click, and `POST` it to the relay with the page's path. Nothing in any catalog's parts changes.
+2. **The server:** the relay passes it on as a notification to the editors that have that page's post open: the document and the line. A line past the end of the text, or a page no editor has open, is dropped. A test at the request level.
+3. **The app:** the caret goes to the start of that line and the writing scrolls it into view, at once; a menu open closes first; the post is not changed and not marked edited. Headless tests on state: the caret's line, the scroll, the text unchanged, a line out of range ignored.
+4. **The catalog's version** is bumped only if the script's change needs it (say which rule decides).
+
+**Stop when it runs.**
+
+**Stop and report** if a click's block cannot be told for parts that hold other parts, or if the click arrives after the page has been rebuilt for newer text (say what the server should do with a stale line).
+
+## The polish pass: the list (gathered 2026-11-29, not yet planned)
+
+Everything saved up, in three runs. Each item is checked against the code before it is planned, since some may be fixed already.
+
+**The look** (one sitting, app only)
+1. Less bold: every text at weight 500 or more (16 places counted in sitting 11) goes to regular unless it marks the one current item in a list.
+2. The Draft strip: the word at the pane's left edge with the strip's own padding, a Lucide icon before it, the interface's body size ("For the polish pass: the Draft strip and the drawer's top").
+3. The drawer's top: the name at the left, `settings-2` opening the site's form, a gap, the Sites icon, changed from the globe (the same section).
+4. The chooser: a tool looked at opens its list at the top, not at the model it offers first; in the narrow row of marks the chosen tool is told apart by more than ink against gray.
+5. `Drafting` in Settings sits above its box while the other rows have their label at the left: David to say whether it stays.
+
+**The motion and the behavior** (one sitting, app only)
+6. Nothing waits on an animation ("For the polish pass: nothing waits on an animation"): list every transition and color motion, remove each that is not a change of place, the scroll bar's fade and the hover one frame late among them, and measure hover-to-drawn and key-to-drawn with a budget of one frame.
+7. The drawer closes unlike the other menus on a press in the page.
+8. A right-click on another line while a menu is open.
+9. Settings showing the effort from before a `rubric/setDrafter` when a `rubric/drafter` answer follows it closely (sitting 13, not settled: find out first).
+10. The page's frame, what sitting 14 left unknown: the restart after a crash, `Sample`, the off-screen position in `page_attached` figured in points without the scale, and the `Gdk-CRITICAL _gdk_frame_clock_freeze` line in the app's log.
+11. The server's log on close: `Error: Connection is disposed` after `rubric/leave` (seen in sitting 12's review; find out whether it is new).
+
+**Small, each its own short run**
+12. Done: `test/nvim.test.ts` is `test/nvim.slow.ts`, run by `bun run test:slow`; `bun test` is 25 s.
+13. Neovim's preview following a click in the page (sitting 15).
+14. A click inside a part that holds other parts going to the inner part's line, if the inner parts can be marked without changing a catalog's parts (find out first).
+
+**Decided (David took the planner's recommendations, 2026-11-29):** the Draft strip's icon is `pencil-line`; the Sites icon is `layout-grid`; the accent comes off a form's `Save`, `Create`, `Open` and `New site`, which are filled in ink with the ground's color for the word (the accent stays on the caret, a draft's edge bar and status, and Markdown's marks); a right-click on another line while a menu is open closes it and opens that line's menu; 25% stays the smallest page step; `Drafting` stays above its box, since the chooser needs the width.
+
+### Sitting 16: the look
+
+App only, started by the planning session as an Opus subagent. Items 1 to 5 of the list, with the decisions above.
+
+1. **Bold.** Every text at weight 500 or more in `app/src` (about 30 places: `band.rs`, `lib.rs`, `drawer.rs`, `toolbar.rs`, `sites.rs`, `settings.rs`, `fonts.rs`, and the width measured in `draft.rs`) goes to 400. Kept at 500 at most: the one current item in a list, if any place marks one that way. The writing's own headings and Markdown's bold are not interface text and stay.
+2. **The accent off the forms' buttons**, as decided; no white text on a fill that is not the accent.
+3. **The Draft strip** and **the drawer's top**, as their polish section says, with the decided icons (Lucide, copied into `icons.rs` from `lucide-static` at the pinned version, each added to `ALL`).
+4. **The chooser:** a tool looked at opens its list at the top with the keys on its first row; in the narrow row the chosen tool's mark carries a 2-point ink bar under it, the others none.
+5. **Tests** on state where one can fail (what `first` is for a tool looked at; that the chosen mark is the only one with the bar); no test of weights or colors.
+6. **Pictures**, a private Xvfb with the stub, Paper and Ink: the writing with the Draft strip, the drawer open, Sites with its new-site form, Settings, the chooser narrow. Kept and named in the report.
+
+Stop when it runs. No rows or records.
+
+### Decisions the build made (sitting 16 and David's notes on it, 2026-11-29)
+
+Committed in `72f5a2e`. David tried it and passed it.
+
+- Interface text is weight 400 everywhere. Left heavier: the open post's title in the drawer's list (500, the one current item), the post's title above the writing and the headings in the writing and in a Sites tile's picture (the writing's own type).
+- Form buttons are ink with the ground's color for the word; a quiet one (`Cancel`) is a hairline. Every word button is `BUTTON` (26 points) tall. Their text is still 13 points in Sites and 12 elsewhere.
+- No key is drawn anywhere, tips included (`tip.rs`); `Tip::key` is kept and does nothing, so the keys can come back in one place.
+- Sites' four sheets have `Cancel` left of the primary button (`sites::close_sheet`, what Esc does).
+- The View popover stays open on a pane or a width, by pointer or key; Esc, a press outside, the View button and `Open in browser` close it.
+- The Draft strip is `pencil-line` and the word at 13 points, 12 points from the pane's left edge. The drawer's top is the name as text, `settings-2` (tip `Site settings`) for the site's form, and `layout-grid` for Sites; the globe is gone.
+- A tool looked at in the chooser opens at its top row (`chooser::first_of`); the model last chosen for a tool is no longer kept. In the row of marks the chosen tool has a 2-point ink bar under its mark.
+- `test/nvim.test.ts` is `test/nvim.slow.ts`: `bun test` is the everyday run (23 s), `bun run test:slow` the Neovim suite.
+
+### Sitting 17: the motion and the behavior
+
+The shell's last sitting. App only, in David's own Opus session, under "Rules for every sitting" and the working rules of 2026-11-29. Items 6 to 11 of the list. Steps 1 to 3 are find-outs: report each before changing code for it, in the same run, and go on.
+
+**Find out first**
+1. **The stale effort** (item 9): can Settings show the effort from before a `rubric/setDrafter` when a `rubric/drafter` answer asked earlier arrives after it? Read `state.rs` (`settings_drafter_req`, `settings_set_drafter_req`, `incoming`) and write a headless test that sends the answers in that order. If it can, the later answer for an older request is dropped; if it cannot, say why and keep the test.
+2. **The page's frame** (item 10): on a private Xvfb, kill the page's web process and see it come back in its frame at the same step and address; say what the theme picker's `Sample` needs from the frame when it is built (nothing is built for it now); read `page_attached` for the off-screen position figured in points without the scale and fix it if it is wrong at scale 2; find what logs `Gdk-CRITICAL _gdk_frame_clock_freeze` and whether it is the app's doing.
+3. **The server's log on close** (item 11): close the app against the stub and read `.rubric/logs/site.log` and the server's stderr for `Connection is disposed`. Say where it comes from and whether `git stash` of nothing, on `main`, shows it too (use `git worktree`, not a checkout). Report only; a fix in `src/server/` is another run.
+
+**Build**
+4. **Nothing waits on an animation** (item 6, and its polish section): list every transition, spring and color motion in `app/src` (about 85 calls in 13 files) and in the Rune kit pieces the app draws (the scroll bar, at least), as a table in the report: where, what moves, kept or removed. Kept: only a change of place (the drawer's slide, a pane's slide, the page's view slide). Removed: every fade, color easing and scale, the scroll bar's fade and the hover drawn a frame late among them. A key pressed during a slide acts at once.
+5. **Measured:** hover-to-drawn and key-to-drawn for a toolbar button, a menu row and a drawer row, in the typing measure's way (`--features bench`), with a budget of one frame; the numbers before and after in the report.
+6. **The drawer and a press in the page** (item 7): a press in the page while the drawer is open closes it and goes no further, as for every other thing open (`state::covered`, `pressed_outside`). A test on state.
+7. **A right-click on another line while a menu is open** (item 8, decided): the menu closes and that line's menu opens, in the one press. A right-click on the same line, or anywhere that has no menu, only closes it. A test on state for each.
+8. **Pictures** are not needed for motion; one each, Paper, for steps 6 and 7 if they can be caught.
+
+**Checks.** `cargo test` and `cargo test -- --ignored`; the typing measure, whose numbers must not rise. `bun test` only if step 3 leads into `src/`, which it should not.
+
+**Stop when it runs** and say how to see each change. No rows, findings or records.
+
+**Stop and report** if removing a motion needs a change inside Rune (the pin does not move), or if a hover cannot be drawn in the frame that asks for it.
+
+### Decisions the build made (sitting 17, 2026-11-30)
+
+- The drawer's slide out is the app's own: Rune fades whatever leaves, so the closed drawer stays drawn and inert for the slide, then goes with no transition.
+- Scroll bars use Rune's native style through `crate::scroll_bar`; the kit's own bar, which fades and widens, is used nowhere.
+- A choice in Settings outranks a `rubric/drafter` answer asked before it; that answer keeps only the tool's models.
+- The late hover under a still pointer is left: both ways the app can draw a hover are late there, and the fix is in Rune.
+- `Sample`, the server's log on close and the `Gdk-CRITICAL` line were found out and not built; the findings have each.
+
+### After sitting 11: David's notes on section U (2026-11-29)
+
+Small fixes, one run, before or after sitting 12. Sitting 11's other rows passed.
+
+1. **Removing the Jev key.** The confirm step is two buttons, `Keep` and `Remove`, at the row's right, and no sentence (`Parts stop being suggested` goes). Regular weight.
+2. **The chosen day** in the Date field's month is filled in ink with the pane's color for its numeral, regular weight, not the accent. The check after the chosen tool, model and open site is ink too. The accent stays on the caret, a draft's state and the one button a form's Return presses (`Save`, `Create`); David may take that last one away.
+3. **The Date field reads any reasonable date.** A writer types a date as they would anywhere, and `06/20/26` failed. `post::parse_date` takes, in any order that can be told apart: a two-digit year (`26` is 2026; always 20xx), `/`, `.` or `-` between numbers, a month's name or short name with or without a comma or year (no year means this year), `today`, `tomorrow`, `yesterday`. Two numbers that could each be the month (`06/07/26`) follow the system's order, read from `LC_TIME` as the week's first day already is (`nl_langinfo` `D_FMT`; month first where it cannot be read); when only one order is a date (`20/06/26`), that order. What was read still shows at the field's right as it is typed, which is how a writer sees a wrong guess before Return. No date crate unless it is smaller than the function; unit tests, one a form, under 100 ms.
+4. **The page jumps when Draft is pressed.** Reproduce first on Xvfb and say what moves. Suspected, not checked: the switch edits the front matter, the server redraws, and the page scrolls to the caret's line (`rubric-live.js`, a smooth scroll) while its height changes by the strip's 28 points. Wanted: a change to the front matter alone never scrolls the page, and the page's top stays where it was when the strip comes or goes. If the fix is in `rubric-live.js` it changes what Neovim's preview does too; say so.
+5. **Bold.** For the polish pass, not this run: every text at weight 500 or more in the app (16 places) is listed and each goes to regular unless it marks the one current item in a list.
+
+### The page's jump on Draft: what was measured, and the fix (2026-11-29)
+
+Steps 1 to 3 above are built. Step 4 was measured and not changed. Pressing Draft moves the page three times: the strip takes its 28 points (wanted); the cursor goes to the page one line off, since the `draft:` line came or went, and the page, still Hugo's old one with the old line numbers, smooth-scrolls about 120 points to the next block; half a second later the new page arrives, follows the caret again and scrolls back, ending about 9 points off because the pane's height changed. The cause is wider than the Draft switch: any edit that adds or removes a line above the caret sends the page the new line numbers before it has them, from Neovim too.
+
+Decided here (David may overrule):
+
+1. **The server holds the cursor while the page is behind.** After an edit that changes the post's count of lines, the relay in `src/server/site-process.ts` keeps the latest cursor and sends it when the page for that text has been drawn, never before. An edit inside a line holds nothing. This fixes the far jump for every editor; nothing in `rubric-live.js` changes for it.
+2. **After a redraw the page moves only when it must.** When the redraw's follow finds the caret's block already in view, it does not scroll; when the block is out of view it scrolls as now. A move of the caret follows as now. This is in `rubric-live.js`, so Neovim's preview changes the same way: the page no longer re-centers on each redraw while the block being written is in view.
+3. Tests: a server test that a cursor sent after a line-adding edit reaches the page only after the redraw, and that one after an in-line edit is not held; the app on Xvfb as it was measured, the page's scroll position the same 1 s after the press as before it, in both directions.
+
+**David's recording (2026-11-29, `reference/screenshots/draft-jump.mp4`, caret on the post's first heading, read frame by frame).** Two things happen, and the measurement above saw only the first. (a) From the press to about 0.35 s: the strip, a small scroll of a few points and its return, as measured. (b) About 1.7 s after the press: the page smooth-scrolls to its very top (the site's name and the cover), rests there about 0.4 s, and smooth-scrolls back. This is the jump David means. It comes about when the 1-second autosave's write would reach Hugo (1 s, the write, a rebuild), so the suspect is the saved file causing a second draw of the page, a whole reload and not a change in place; not checked. Before points 1 and 2 above are built, reproduce (b) with the caret on the first heading and the recording running 4 s past the press, name what draws the page the second time and why it starts from the top, and fix that first: one press of Draft draws the page once, in place, and the page's scroll position 3 s after the press is what it was before it. Every other edit to a post's details (title, date, tags, cover) is checked the same way.
+
+**Found, and built (2026-11-29).** (b) is the second press, not the autosave: in the recording the quiet line loses `Draft` and the edited dot comes back at 4.49 s, so Draft was turned off there. Turned off with the caret on the first heading, the cursor's line falls one before the old page's first marker, and `follow` scrolls to the top; the build brings it back. The autosave's write draws nothing (the server ignores a disk change to a page an editor holds), and nothing reloads. Points 1 and 2 are built: `src/server/hold.ts` (the relay holds a cursor whose page's count of lines differs from the one drawn, until Hugo's build, or 3 s), the workspace says each draw's count (`onWrote`), and `rubric-live.js` leaves a cursor that comes during a redraw to the redraw, which scrolls only when the cursor's block is out of view. On Xvfb, Draft on and off, at the first heading and mid-post, title, date and tags: the strip's 28 points in the frame of the press, then no scroll through 4.5 s. Rows in section V of `testing/TESTING.md`.
+
+### For the polish pass: the Draft strip and the drawer's top (David, 2026-11-29)
+
+1. **The Draft strip.** The word starts at the pane's left edge with the strip's own padding, not at the page's 7% inset. A Lucide icon before it, and the word a step larger (the interface's body size, not the caption's). The icon is David's pick from Lucide's `draft` results; suggested `pencil-line`, with `eye-off` if it should say "not published" more than "being written". `Sample` in the theme picker takes the same shape with its own icon.
+2. **The drawer's top.** The site's name at the left; at the right `settings-2` (the sliders), which opens the site's form, then a gap, then the Sites icon. The name alone no longer has to be known as a button. The Sites icon changes from the globe; suggested `layout-grid`, since Sites is a screen of tiles and the globe reads as "the web" or "open in browser". Check each alone, as the icon rule says.

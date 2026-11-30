@@ -303,7 +303,9 @@ fn still_there(s: &State, asked: &Asked) -> bool {
 fn open_part_menu(s: &mut State, w: Pending, asked: Asked) {
     let (Some(part), Some(view)) = (w.part, w.view) else { return };
     s.drafter = view.drafter.clone().or(s.drafter.take());
-    let open = Open { view, asked: Asked { what: What::Look, ..asked }, take_before: None, tools: None, offer: None, part: Some(part) };
+    s.drafter_tool = view.drafter_tool.clone().or(s.drafter_tool.take());
+    s.drafter_note = view.drafter_note.clone().or(s.drafter_note.take());
+    let open = Open { view, asked: Asked { what: What::Look, ..asked }, take_before: None, tools: None, offer: None, offer_for: None, part: Some(part) };
     let anchor = state::keep_anchor(s);
     crate::look::close_panels(s);
     s.anchor = anchor;
@@ -321,16 +323,16 @@ fn open_part_menu(s: &mut State, w: Pending, asked: Asked) {
 pub fn panel(s: &State, open: &Open) -> Option<Panel> {
     let part = open.part.as_ref()?;
     let chip = draft::chip(s, open);
-    let (rows, width) = rows(part, &open.view, chip.as_deref());
+    let (rows, width) = rows(part, &open.view, chip.as_ref());
     Some(Panel::new(PART, part.title(), width, rows))
 }
 
 /// The rows of a part's menu: while a take of it (or of a new variant) drafts or waits, the
 /// draft's rows with a way back; otherwise its settings, look, words, Change…, what its kind
 /// offers, and Remove.
-pub fn rows(part: &Part, view: &View, chip: Option<&str>) -> (Vec<Row>, f32) {
+pub fn rows(part: &Part, view: &View, chip: Option<&draft::Note>) -> (Vec<Row>, f32) {
     let with_chip = |i: Item| match chip {
-        Some(c) => i.chip(c),
+        Some(c) => i.drafter(c),
         None => i,
     };
     let reroll = || Row::Item(with_chip(Item::new("reroll", "Reroll").key(Key::Command('r'))));
@@ -341,14 +343,13 @@ pub fn rows(part: &Part, view: &View, chip: Option<&str>) -> (Vec<Row>, f32) {
     match view.status.as_deref() {
         Some("drafting") => {
             return (vec![
-                Row::Head { name: title, note: chip.unwrap_or_default().to_string() },
                 Row::Item(Item::new("stop", "Stop").key(Key::Command('.'))),
                 Row::Sep,
                 back(),
             ], 250.0);
         }
         Some("ready") => {
-            let mut rows = vec![Row::Head { name: title, note: String::new() }, Row::Item(Item::new("keep", "Keep").key(Key::Enter)), reroll(), notes()];
+            let mut rows = vec![Row::Item(Item::new("keep", "Keep").key(Key::Enter)), reroll(), notes()];
             if view.takes >= 2 {
                 rows.push(Row::Item(Item::new("takes", format!("Takes ({})", view.takes)).more()));
             }
@@ -361,18 +362,16 @@ pub fn rows(part: &Part, view: &View, chip: Option<&str>) -> (Vec<Row>, f32) {
         }
         _ => {}
     }
-    let note = match (&part.variant, part.kind.as_str()) {
-        (Some(v), _) if v.everywhere => format!("Every {}", v.of),
-        (None, "own") => draft::CUSTOM.into(),
-        _ => String::new(),
-    };
-    let mut rows = vec![Row::Head { name: title, note }];
-    rows.extend(part.settings.iter().map(Setting::row));
+    let mut rows: Vec<Row> = part.settings.iter().map(Setting::row).collect();
+    // A hairline only between groups: none at the menu's top.
+    let sep = |rows: &mut Vec<Row>| if !rows.is_empty() { rows.push(Row::Sep) };
     if !part.look.is_empty() {
-        rows.extend([Row::Sep, Row::Head { name: "Look".into(), note: String::new() }]);
+        sep(&mut rows);
+        rows.push(Row::Head { name: "Look".into(), note: String::new() });
         rows.extend(part.look.iter().map(Setting::row));
     }
-    rows.extend([Row::Sep, Row::Field { id: "words".into(), label: None, placeholder: "In words: bigger, centered".into(), value: String::new() }]);
+    sep(&mut rows);
+    rows.extend([Row::Field { id: "words".into(), label: None, placeholder: "In words: bigger, centered".into(), value: String::new() }]);
     let changes = view.of.is_some();
     let own = part.kind != "catalog";
     if changes || own {
@@ -468,9 +467,7 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
             }
             name if name.starts_with("set:") => {
                 let Some(x) = part.setting(&name[4..]) else { return };
-                let rows = std::iter::once(Row::Head { name: readable(&x.name), note: String::new() })
-                    .chain(x.values.iter().map(|v| Row::Item(Item::new(v.clone(), readable(v)).check(x.shown() == Some(v.as_str())))))
-                    .collect();
+                let rows = x.values.iter().map(|v| Row::Item(Item::new(v.clone(), readable(v)).check(x.shown() == Some(v.as_str())))).collect();
                 let mut p = Panel::new(CHOICES, readable(&x.name), 220.0, rows);
                 if let Some(v) = x.shown() {
                     p.focus(v);
@@ -546,16 +543,16 @@ fn close(s: &mut State) {
 /// Change…: what to change, then "Draft variant" with the drafter.
 fn open_change(s: &mut State) {
     let Some(open) = &s.view else { return };
-    let Some(part) = &open.part else { return };
-    let of = part.variant.as_ref().map_or(part.name.as_str(), |v| v.of.as_str()).to_string();
+    if open.part.is_none() {
+        return;
+    }
     let words = open.view.change.clone().unwrap_or_default();
     let draft = Item::new("variant", "Draft variant").key(Key::Enter);
     let draft = match draft::chip(s, open) {
-        Some(c) => draft.chip(c),
+        Some(c) => draft.drafter(&c),
         None => draft,
     };
     let rows = vec![
-        Row::Head { name: format!("Change {of}"), note: String::new() },
         Row::Field { id: "words".into(), label: None, placeholder: "What to change".into(), value: words },
         Row::Sep,
         Row::Item(draft),
@@ -605,7 +602,7 @@ mod tests {
     }
 
     fn ids(part: &Part, view: &View) -> Vec<String> {
-        rows(part, view, Some("Opus · low")).0.iter().filter(|r| r.takes_focus()).filter_map(|r| r.id().map(str::to_string)).collect()
+        rows(part, view, Some(&draft::Note::of_short("opus, low"))).0.iter().filter(|r| r.takes_focus()).filter_map(|r| r.id().map(str::to_string)).collect()
     }
 
     fn changeable() -> View {
@@ -647,15 +644,37 @@ mod tests {
     }
 
     #[test]
-    fn a_sites_own_part_is_headed_custom() {
-        let r = rows(&part("own", None), &changeable(), None).0;
-        assert!(matches!(&r[0], Row::Head { note, .. } if note == draft::CUSTOM), "{:?}", r[0]);
+    fn a_part_with_no_settings_opens_on_a_row_not_a_hairline() {
+        let mut p = part("catalog", None);
+        p.settings.clear();
+        let r = rows(&p, &changeable(), None).0;
+        assert!(!matches!(r.first(), Some(Row::Sep)), "{:?}", r.first());
+        p.look.clear();
+        let r = rows(&p, &changeable(), None).0;
+        assert!(!matches!(r.first(), Some(Row::Sep)), "{:?}", r.first());
+    }
+
+    #[test]
+    fn a_parts_menu_has_no_head_that_repeats_its_line() {
+        // The line names the part, and the status line says a draft is running: no row says so again.
+        let heads = |r: Vec<Row>| r.iter().filter(|r| matches!(r, Row::Head { name, .. } if name != "Look")).count();
+        for kind in ["catalog", "own"] {
+            assert_eq!(heads(rows(&part(kind, None), &changeable(), None).0), 0, "{kind}");
+        }
+        let drafting = View { status: Some("drafting".into()), new_variant: Some("quote".into()), ..changeable() };
+        assert_eq!(heads(rows(&part("catalog", None), &drafting, None).0), 0);
+        let ready = View { status: Some("ready".into()), ..drafting };
+        assert_eq!(heads(rows(&part("catalog", None), &ready, None).0), 0);
+        for status in ["drafting", "ready"] {
+            let v = View { status: Some(status.into()), ..View::default() };
+            assert_eq!(heads(draft::menu_rows(&v, None).0), 0, "a new: line {status}");
+        }
     }
 
     #[test]
     fn throwing_a_draft_away_and_going_back_to_the_catalogs_part_are_named_apart() {
         let drafting = View { status: Some("drafting".into()), new_variant: Some("quote".into()), ..changeable() };
-        let new_line = draft::menu_rows(&View { status: Some("ready".into()), ..View::default() }, None, None).0;
+        let new_line = draft::menu_rows(&View { status: Some("ready".into()), ..View::default() }, None).0;
         let cancel = new_line.iter().find_map(|r| match r {
             Row::Item(i) if i.id == "cancel" => Some(i.label.clone()),
             _ => None,
@@ -680,7 +699,7 @@ mod tests {
         let mut p = part("catalog", None);
         p.settings[0].values = (0..6).map(|i| format!("v{i}")).collect();
         let r = rows(&p, &View::default(), None).0;
-        assert!(matches!(&r[1], Row::Item(i) if i.more && i.id == "set:size"), "{:?}", r[1]);
+        assert!(matches!(&r[0], Row::Item(i) if i.more && i.id == "set:size"), "{:?}", r[0]);
     }
 
     #[test]

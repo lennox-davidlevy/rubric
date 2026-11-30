@@ -10,7 +10,12 @@
 //   where the cursor is, which passes it on here (the relay); the page
 //   scrolls to the block the cursor is in, using the markers the server
 //   writes before each block ({{< rubric-line >}}), or opens the page the
-//   writer moved to.
+//   writer moved to. The relay holds a cursor until the page has the text
+//   its line is counted in; after a redraw the page moves only when the
+//   cursor's block is out of view.
+// - A plain click in the page moves the writing there: the line of the block
+//   clicked goes to the relay, which tells the editors with the post open.
+//   The cursor that comes back for it moves the page only if out of view.
 //
 // Anything unexpected falls back to the plain reload.
 (() => {
@@ -162,7 +167,7 @@
         if (!morph(document.body, was.body, next.body)) { warn("reloading: body mismatch"); return location.reload(); }
         sent = Promise.resolve(next);
         document.dispatchEvent(new CustomEvent("rubric:drawn"));
-        if (cursor) follow(cursor.line);
+        if (cursor) follow(cursor.line, true);
       } while (again);
     } catch (err) {
       warn(`reloading: ${err?.message ?? err}`);
@@ -197,10 +202,11 @@
   };
 
   // Where the line is on the page: between the markers before and after it,
-  // as far down as it is between their lines.
+  // as far down as it is between their lines. After a redraw (`ifHidden`) the
+  // page moves only when that place is out of view.
   let cursor;
-  const top = (el) => el.getBoundingClientRect().top + scrollY;
-  const follow = (line) => {
+  const top = (el) => el.getBoundingClientRect().top + window.scrollY;
+  const follow = (line, ifHidden) => {
     const marks = [...document.querySelectorAll("link[data-rubric-line]")]
       .map((m) => ({ line: Number(m.dataset.rubricLine), el: m.nextElementSibling }))
       .filter((m) => m.el)
@@ -217,9 +223,49 @@
       const span = after ? after.line - before.line : Math.max(1, line - before.line + 1);
       y = from + Math.min(1, (line - before.line) / span) * (to - from);
     }
+    if (ifHidden && y >= window.scrollY && y < window.scrollY + window.innerHeight) return;
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    scrollTo({ top: Math.max(0, y - innerHeight / 3), behavior: still ? "auto" : "smooth" });
+    scrollTo({ top: Math.max(0, y - window.innerHeight / 3), behavior: still ? "auto" : "smooth" });
   };
+
+  // A plain left click on the writing, not on anything that takes the press
+  // itself, nor the end of a selection or a drag: the block's line is the
+  // nearest marker before the click among its own siblings, so a click in
+  // the frame around the writing (the header, the footer) says nothing.
+  let clicked;
+  const TAKES = "a[href], button, input, select, textarea, label, summary, details > summary, dialog, [popover], " +
+    "audio, video, iframe, object, embed, canvas, [contenteditable], " +
+    "[role=button], [role=link], [role=tab], [role=checkbox], [role=switch], [role=slider], [role=menuitem], [role=option]";
+  // A click between blocks lands on the writing's own element, which holds
+  // the markers: there the block is the last one starting above the click.
+  const lineAt = (el, y) => {
+    let line;
+    for (const m of document.querySelectorAll("link[data-rubric-line]")) {
+      if (el.contains(m)) {
+        const block = m.nextElementSibling;
+        if (m.parentElement === el && block && block.getBoundingClientRect().top <= y) line = Number(m.dataset.rubricLine);
+        continue;
+      }
+      if (m.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING) break;
+      if (m.parentElement?.contains(el)) line = Number(m.dataset.rubricLine);
+    }
+    return Number.isInteger(line) ? line : undefined;
+  };
+  let down;
+  document.addEventListener("pointerdown", (e) => { down = { x: e.clientX, y: e.clientY }; }, { capture: true, passive: true });
+  if (relay && source) {
+    document.addEventListener("click", (e) => {
+      if (e.button !== 0 || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.defaultPrevented || e.detail > 1) return;
+      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
+      const el = e.target instanceof Element ? e.target : e.target?.parentElement;
+      if (!el || el.closest(TAKES)) return;
+      if (getSelection()?.isCollapsed === false) return;
+      const line = lineAt(el, e.clientY);
+      if (line === undefined) return;
+      clicked = { line, at: Date.now() };
+      fetch(`${relay}/click`, { method: "POST", body: JSON.stringify({ source, line }) }).catch(() => {});
+    });
+  }
 
   if (relay && "EventSource" in window) {
     const events = new EventSource(`${relay}/events`);
@@ -240,7 +286,11 @@
       }
       if (c.source === source) {
         cursor = c;
-        follow(c.line);
+        // The writer's own click: the block is where they are looking.
+        const mine = clicked && clicked.line === c.line && Date.now() - clicked.at < 3000;
+        clicked = undefined;
+        // A redraw under way has the page's old markers; it follows when done.
+        if (!running) follow(c.line, mine);
       } else if (c.url && c.url !== location.pathname) location.assign(c.url);
     };
   }

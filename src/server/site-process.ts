@@ -18,6 +18,7 @@ import { writeWhole } from "../core/write.ts";
 import { hugoSiteArgs } from "../hugo-config.ts";
 import { ensureHugo } from "../hugo.ts";
 import type { Drafter, Mode } from "./harness.ts";
+import { CursorHold } from "./hold.ts";
 import { openSiteServer } from "./main.ts";
 
 export const SERVE_FILE = ".rubric/serve.json";
@@ -194,6 +195,8 @@ export async function runSite(root: string, opts: SiteOptions): Promise<RunningS
   }
 
   const { port, relay } = await ports(root);
+  // The cursor reaches the page once the page has the text it is counted in.
+  const hold = new CursorHold(relay.push);
   const relayPort = relay.port;
 
   let url: string | undefined;
@@ -203,9 +206,13 @@ export async function runSite(root: string, opts: SiteOptions): Promise<RunningS
     stub: opts.stub,
     ...(opts.drafter ? { drafter: opts.drafter } : {}),
     ...(opts.mode ? { mode: opts.mode } : {}),
-    cursor: relay.push,
+    cursor: (body, source, lines) => hold.cursor(source, body, lines),
+    wrote: (rel, lines, changed) => hold.wrote(rel, lines, changed),
     serving: () => ({ ...(url ? { url } : {}), ...(problem ? { problem } : {}) }),
   });
+
+  // A click in the page moves the writing there, unless the page is behind the editor's text.
+  relay.onClick = (source, line) => server.click(source, line, hold.drawn(source));
 
   // Saving from any editor updates the page: one with no server writes the
   // file, and the page is drawn from it. A page an editor holds open is the
@@ -248,7 +255,11 @@ export async function runSite(root: string, opts: SiteOptions): Promise<RunningS
       outBuf += chunk;
       const lines = outBuf.split(/\r?\n/);
       outBuf = lines.pop() ?? "";
-      for (const line of lines) if (isHugoBuilt(line)) relay.built();
+      for (const line of lines) {
+        if (!isHugoBuilt(line)) continue;
+        relay.built();
+        hold.built();
+      }
     });
     hugo.stderr?.on("data", (b: Buffer) => say(b.toString().trimEnd()));
     url = `http://127.0.0.1:${port}/`;
@@ -282,12 +293,14 @@ export async function runSite(root: string, opts: SiteOptions): Promise<RunningS
     }
     watcher.close();
     for (const t of soon.values()) clearTimeout(t);
+    hold.stop();
     relay.stop();
     server.dispose();
     // The ports stay for the next start; the process is gone. A process
     // started meanwhile has written its own, which stays.
     const { pid: _pid, socket: _socket, stub: _stub, ...kept } = serving;
     if (readServing(root)?.pid === process.pid) await writeWhole(join(root, SERVE_FILE), JSON.stringify(kept, null, 2) + "\n").catch(() => {});
+    note("stopped");
     finish();
   };
 
@@ -305,9 +318,15 @@ export async function runSite(root: string, opts: SiteOptions): Promise<RunningS
   // holding its port.
   process.on("unhandledRejection", (err) => say(`rubric: ${(err as Error)?.stack ?? String(err)}`));
 
+  // The site's log says when the process started and stopped, and each editor coming and going,
+  // with how many are attached: enough to tell what kept a process running.
+  const note = (what: string) => say(`rubric: ${what} at ${stamp()}, ${server.clients()} editors`);
   accept = (sock) => {
     clearTimeout(idle);
-    void server.attach(sock, sock).then((leaving) => {
+    const left = server.attach(sock, sock);
+    note("editor attached");
+    void left.then((leaving) => {
+      note(leaving ? "editor left (rubric/leave)" : "editor left");
       sock.destroy();
       // The last editor said it is done with the site (`rubric/leave`): a process an editor
       // started stops now instead of after the idle wait. One started in a terminal stays.
@@ -315,10 +334,19 @@ export async function runSite(root: string, opts: SiteOptions): Promise<RunningS
       else armIdle();
     });
   };
+  note(`started (pid ${process.pid})`);
   for (const sock of early.splice(0)) accept(sock);
   armIdle();
 
   return { ...(url ? { url } : {}), ...(problem ? { problem } : {}), serving, stop, done };
+}
+
+// The local time with its offset, as Hugo writes it in the same log: 2026-11-29 10:38:24 -0500.
+export function stamp(d = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  const off = -d.getTimezoneOffset();
+  const sign = off < 0 ? "-" : "+";
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())} ${sign}${p(Math.floor(Math.abs(off) / 60))}${p(Math.abs(off) % 60)}`;
 }
 
 // A line Hugo prints when a build or rebuild finishes ("Built in 9 ms", "Total in 3 ms").
@@ -334,7 +362,24 @@ interface Relay {
   port: number;
   push: (body: string) => void;
   built: () => void;
+  // A plain click in a page (`POST /click`, from rubric-live.js): its page and the line of the
+  // block clicked.
+  onClick: (source: string, line: number) => void;
   stop: () => void;
+}
+
+// What a page's click says, when it is one: `{ source, line }` with a page's path and a line.
+export function parseClick(body: string): { source: string; line: number } | undefined {
+  let c: unknown;
+  try {
+    c = JSON.parse(body);
+  } catch {
+    return undefined;
+  }
+  if (!c || typeof c !== "object") return undefined;
+  const { source, line } = c as { source?: unknown; line?: unknown };
+  if (typeof source !== "string" || !source || typeof line !== "number" || !Number.isInteger(line) || line < 0) return undefined;
+  return { source, line };
 }
 
 function startRelay(port: number): Relay {
@@ -359,6 +404,7 @@ function startRelay(port: number): Relay {
     rev++;
     broadcast(JSON.stringify({ built: rev }));
   };
+  const relay: Relay = { port, push, built, onClick: () => {}, stop: () => {} };
   const server = Bun.serve({
     port,
     hostname: "127.0.0.1",
@@ -366,6 +412,13 @@ function startRelay(port: number): Relay {
     async fetch(req) {
       const url = new URL(req.url);
       if (req.method === "OPTIONS") return new Response(null, { headers: cors });
+      if (url.pathname === "/click" && req.method === "POST") {
+        const text = await req.text();
+        const click = text.length <= 4096 ? parseClick(text) : undefined;
+        if (!click) return new Response("bad click", { status: 400, headers: cors });
+        relay.onClick(click.source, click.line);
+        return new Response(null, { status: 204, headers: cors });
+      }
       if (url.pathname === "/events") {
         let me: ReadableStreamDefaultController<string>;
         const stream = new ReadableStream<string>({
@@ -385,19 +438,15 @@ function startRelay(port: number): Relay {
       return new Response("not found", { status: 404, headers: cors });
     },
   });
-  return {
-    port,
-    push,
-    built,
-    stop: () => {
-      for (const c of listeners) {
-        try {
-          c.close();
-        } catch {
-          // Gone already.
-        }
+  relay.stop = () => {
+    for (const c of listeners) {
+      try {
+        c.close();
+      } catch {
+        // Gone already.
       }
-      void server.stop(true);
-    },
+    }
+    void server.stop(true);
   };
+  return relay;
 }

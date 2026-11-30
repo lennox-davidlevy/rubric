@@ -66,6 +66,14 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> Taken {
     let Some(top) = s.panels.last().map(|p| p.id.clone()) else { return Taken::Passed };
     // What a panel changes shows at once: the row lit, a theme drawn.
     tx.color_motion(Spring::NONE);
+    // The drafter's chooser takes its own keys.
+    if s.panels.last().is_some_and(|p| p.chooser.is_some()) {
+        return crate::draft::chooser_key(s, ev, tx);
+    }
+    // The Date field's month has the keys while it is open.
+    if top == crate::post::PANEL && let Some(taken) = crate::post::picker_key(s, ev, tx) {
+        return taken;
+    }
     // The key that opens the list of themes closes it.
     if top == THEMES && themes_key(ev) {
         close_panels(s);
@@ -76,12 +84,17 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> Taken {
         crate::post::close(s, tx);
         return Taken::Closed;
     }
-    // Zoom shortcuts while the View popover is open update it in place without closing it.
+    // Pane, zoom and width shortcuts while the View popover is open update it in place
+    // without closing it.
     if top == crate::toolbar::VIEW
         && let Some(sc) = crate::toolbar::shortcut(ev)
         && matches!(
             sc,
-            crate::toolbar::Shortcut::WritingZoomOut
+            crate::toolbar::Shortcut::BothPanes
+                | crate::toolbar::Shortcut::WritingOnly
+                | crate::toolbar::Shortcut::PageOnly
+                | crate::toolbar::Shortcut::TogglePageWidth
+                | crate::toolbar::Shortcut::WritingZoomOut
                 | crate::toolbar::Shortcut::WritingZoomIn
                 | crate::toolbar::Shortcut::WritingZoomReset
                 | crate::toolbar::Shortcut::PageZoomOut
@@ -343,6 +356,7 @@ fn restore(s: &mut State) {
 pub fn close_panels(s: &mut State) {
     // Text typed in the Date field is read as the panel goes.
     crate::post::leave_date(s);
+    s.date_picker = None;
     // The next panel to open hangs from its own line.
     s.anchor = None;
     s.anchor_wait = false;
@@ -357,6 +371,7 @@ pub fn close_panels(s: &mut State) {
     s.field_of = None;
     s.field_live = false;
     s.held = None;
+    s.chooser_filter_live = false;
     if id == THEMES {
         restore(s);
     } else if id == crate::toolbar::VIEW {
@@ -372,6 +387,19 @@ pub fn close_panels(s: &mut State) {
         crate::draft::closed(s, false);
     } else {
         crate::draft::closed(s, peeking);
+    }
+}
+
+/// A press outside the panels: each closes as Esc closes it, the top first (a take shown goes
+/// back, a field's words are dropped), and what Esc only steps back from closes too.
+pub fn outside(s: &mut State, tx: &mut Tx) {
+    let esc = KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() };
+    while !s.panels.is_empty() {
+        let n = s.panels.len();
+        key(s, &esc, tx);
+        if s.panels.len() >= n {
+            close_panels(s);
+        }
     }
 }
 
@@ -413,11 +441,17 @@ pub fn pressed(s: &mut State, depth: usize, i: usize, segment: Option<usize>, tx
             *on = n;
             Taken::Set(id.clone(), n)
         }
+        // An icon acts even when it is the one chosen: Both panes puts the divider back at half.
+        (Row::Icons { id, on, .. }, Some(n)) => {
+            *on = n;
+            Taken::Set(id.clone(), n)
+        }
         (Row::Field { .. }, _) => {
             sync_field(s);
             give_field(s, tx);
             return;
         }
+        (Row::Warn { id, .. }, _) => Taken::Chose(id.clone()),
         _ => return,
     };
     act(s, &id, taken, tx);
@@ -472,6 +506,7 @@ pub fn back(s: &mut State, tx: &mut Tx) {
     if s.panels.len() > 1 {
         let id = s.panels.last().map(|p| p.id.clone()).unwrap_or_default();
         s.panels.pop();
+        s.chooser_filter_live = false;
         act(s, &id, Taken::Back, tx);
         tx.focus("editor", false);
     }

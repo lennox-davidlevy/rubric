@@ -127,8 +127,8 @@ pub fn words_menu(s: &mut State, asked: Asked) {
     }
     s.insert = Some(Insert { line: asked.line, text: asked.text.clone(), wanted: Some(words.clone()), ..Insert::default() });
     // The line's drafts, for the drafter's chip.
-    let view = View { words: words.clone(), drafter: s.drafter.clone(), ..View::default() };
-    s.view = Some(Open { view, asked: Asked { what: What::Look, ..asked.clone() }, take_before: None, tools: None, offer: None, part: None });
+    let view = View { words: words.clone(), drafter: s.drafter.clone(), drafter_tool: s.drafter_tool.clone(), drafter_note: s.drafter_note.clone(), ..View::default() };
+    s.view = Some(Open { view, asked: Asked { what: What::Look, ..asked.clone() }, take_before: None, tools: None, offer: None, offer_for: None, part: None });
     let p = json!({ "uri": s.uri, "words": words });
     draft::send(s, "rubric/parts", What::Parts, asked.line, words, p);
 }
@@ -181,7 +181,7 @@ pub fn parts_answered(s: &mut State, asked: Asked, answer: Value) {
             }
             let draft = Item::new("draft", "Draft new part").key(Key::Enter);
             rows.push(Row::Item(match chip {
-                Some(c) => draft.chip(c),
+                Some(c) => draft.drafter(&c),
                 None => draft,
             }));
             s.anchor = state::keep_anchor(s);
@@ -368,7 +368,6 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
             }
             "new" => {
                 let rows = vec![
-                    Row::Head { name: "New part".into(), note: String::new() },
                     Row::Field { id: "words".into(), label: None, placeholder: "What it is".into(), value: String::new() },
                 ];
                 draft::second(s, Panel::new(NEW, "New part", 280.0, rows), "new");
@@ -388,9 +387,7 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
         (LIST, Taken::Chose(row)) if row.starts_with("group:") => {
             let name = &row["group:".len()..];
             let Some((_, list)) = groups(&ins.parts).into_iter().find(|(n, _)| n == name) else { return };
-            let rows = std::iter::once(Row::Head { name: name.to_string(), note: String::new() })
-                .chain(list.into_iter().map(Entry::row))
-                .collect();
+            let rows = list.into_iter().map(Entry::row).collect();
             draft::second(s, Panel::new(GROUP, name, 300.0, rows).as_list(), &row);
             moved(s, GROUP);
         }
@@ -427,9 +424,7 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
         }
         (WORDS, Taken::Chose(row)) => match row.as_str() {
             "similar" => {
-                let rows = std::iter::once(Row::Head { name: "Similar parts".into(), note: ins.parts.len().to_string() })
-                    .chain(ins.parts.iter().map(Entry::row))
-                    .collect();
+                let rows = ins.parts.iter().map(Entry::row).collect();
                 draft::second(s, Panel::new(SIMILAR, "Similar parts", 264.0, rows).as_list(), "similar");
                 moved(s, SIMILAR);
             }

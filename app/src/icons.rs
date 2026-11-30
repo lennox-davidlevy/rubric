@@ -1,0 +1,288 @@
+//! Every icon the app draws: Lucide (https://lucide.dev), `lucide-static` 1.84.0, ISC license
+//! (`icons.LICENSE` beside this file). Each body is the icon's SVG elements copied unchanged
+//! from the package's `icons/<name>.svg`, inside a group carrying the root's paint: no fill,
+//! `currentColor` strokes 2 units wide in the 24-unit box, round caps and joins. Nothing is
+//! fetched at run time. To add one, copy its elements from the same version.
+
+use rune::Icon;
+
+/// An icon's size in points, by the place it is drawn. One size and so one stroke width a place:
+/// a 24-unit Lucide icon drawn at `n` points has strokes `n / 12` points wide. Each is even, as
+/// every button holding one is, so the icon sits on whole points in its button's middle.
+pub const TOOLBAR: f32 = 16.0;
+pub const DRAWER: f32 = 16.0;
+pub const PANEL: f32 = 16.0;
+pub const STATUS: f32 = 14.0;
+pub const SETTINGS_WINDOW: f32 = 14.0;
+/// The New site tile on the Sites screen.
+pub const TILE: f32 = 24.0;
+/// The Draft strip above the page.
+pub const BAND: f32 = 14.0;
+
+macro_rules! lucide {
+    ($(#[$doc:meta])* $name:ident, $id:literal, $body:literal) => {
+        $(#[$doc])*
+        pub static $name: Icon = Icon {
+            name: concat!("lucide-", $id),
+            view: 24.0,
+            body: concat!(r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">"#, $body, "</g>"),
+        };
+    };
+}
+
+lucide!(
+    /// Settings.
+    SETTINGS,
+    "settings",
+    r#"<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" /><circle cx="12" cy="12" r="3" />"#
+);
+
+lucide!(
+    /// Sites: a screen of tiles.
+    LAYOUT_GRID,
+    "layout-grid",
+    r#"<rect width="7" height="7" x="3" y="3" rx="1" /><rect width="7" height="7" x="14" y="3" rx="1" /><rect width="7" height="7" x="14" y="14" rx="1" /><rect width="7" height="7" x="3" y="14" rx="1" />"#
+);
+
+lucide!(
+    /// The site's name and address, at the drawer's top.
+    SETTINGS_2,
+    "settings-2",
+    r#"<path d="M14 17H5" /><path d="M19 7h-9" /><circle cx="17" cy="17" r="3" /><circle cx="7" cy="7" r="3" />"#
+);
+
+lucide!(
+    /// The Draft strip above the page.
+    PENCIL_LINE,
+    "pencil-line",
+    r#"<path d="M13 21h8" /><path d="m15 5 4 4" /><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" />"#
+);
+
+lucide!(
+    /// The drawer of posts and pages.
+    PANEL_LEFT,
+    "panel-left",
+    r#"<rect width="18" height="18" x="3" y="3" rx="2" /><path d="M9 3v18" />"#
+);
+
+lucide!(
+    /// View, and both panes.
+    COLUMNS_2,
+    "columns-2",
+    r#"<rect width="18" height="18" x="3" y="3" rx="2" /><path d="M12 3v18" />"#
+);
+
+lucide!(
+    /// The writing alone.
+    FILE_TEXT,
+    "file-text",
+    r#"<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /><path d="M14 2v5a1 1 0 0 0 1 1h5" /><path d="M10 9H8" /><path d="M16 13H8" /><path d="M16 17H8" />"#
+);
+
+lucide!(
+    /// The page alone.
+    APP_WINDOW,
+    "app-window",
+    r#"<rect x="2" y="4" width="20" height="16" rx="2" /><path d="M10 4v4" /><path d="M2 8h20" /><path d="M6 4v4" />"#
+);
+
+lucide!(
+    /// Desktop width.
+    MONITOR,
+    "monitor",
+    r#"<rect width="20" height="14" x="2" y="3" rx="2" /><line x1="8" x2="16" y1="21" y2="21" /><line x1="12" x2="12" y1="17" y2="21" />"#
+);
+
+lucide!(
+    /// Phone width.
+    SMARTPHONE,
+    "smartphone",
+    r#"<rect x="6" y="2" width="12" height="20" rx="2" ry="2" /><path d="M12 18h.01" />"#
+);
+
+lucide!(
+    /// View's popover, beside its icon.
+    CHEVRON_DOWN,
+    "chevron-down",
+    r#"<path d="m6 9 6 6 6-6" />"#
+);
+
+lucide!(
+    /// Back from Sites; the previous month.
+    CHEVRON_LEFT,
+    "chevron-left",
+    r#"<path d="m15 18-6-6 6-6" />"#
+);
+
+lucide!(
+    /// Open in browser.
+    EXTERNAL_LINK,
+    "external-link",
+    r#"<path d="M15 3h6v6" /><path d="M10 14 21 3" /><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />"#
+);
+
+lucide!(
+    /// Close a window.
+    X,
+    "x",
+    r#"<path d="M18 6 6 18" /><path d="m6 6 12 12" />"#
+);
+
+lucide!(
+    /// New post, a new site, and zoom in.
+    PLUS,
+    "plus",
+    r#"<path d="M5 12h14" /><path d="M12 5v14" />"#
+);
+
+lucide!(
+    /// Zoom out.
+    MINUS,
+    "minus",
+    r#"<path d="M5 12h14" />"#
+);
+
+lucide!(
+    /// A post's or a site's menu.
+    ELLIPSIS,
+    "ellipsis",
+    r#"<circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /><circle cx="5" cy="12" r="1" />"#
+);
+
+lucide!(
+    /// A folder: choose one, or open one.
+    FOLDER,
+    "folder",
+    r#"<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />"#
+);
+
+lucide!(
+    /// Show the key.
+    EYE,
+    "eye",
+    r#"<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" /><circle cx="12" cy="12" r="3" />"#
+);
+
+lucide!(
+    /// Change the key.
+    PENCIL,
+    "pencil",
+    r#"<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /><path d="m15 5 4 4" />"#
+);
+
+lucide!(
+    /// Remove the key.
+    TRASH_2,
+    "trash-2",
+    r#"<path d="M10 11v6" /><path d="M14 11v6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /><path d="M3 6h18" /><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />"#
+);
+
+lucide!(
+    /// Change a post's cover.
+    IMAGE,
+    "image",
+    r#"<rect width="18" height="18" x="3" y="3" rx="2" ry="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />"#
+);
+
+lucide!(
+    /// Stop a draft.
+    SQUARE,
+    "square",
+    r#"<rect width="18" height="18" x="3" y="3" rx="2" />"#
+);
+
+lucide!(
+    /// Retry a save, reload from disk.
+    ROTATE_CW,
+    "rotate-cw",
+    r#"<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" />"#
+);
+
+lucide!(
+    /// Keep a draft.
+    CHECK,
+    "check",
+    r#"<path d="M20 6 9 17l-5-5" />"#
+);
+
+
+lucide!(
+    /// The Date field's month.
+    CALENDAR,
+    "calendar",
+    r#"<path d="M8 2v3" /><path d="M16 2v3" /><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18" />"#
+);
+
+lucide!(
+    /// The next month.
+    CHEVRON_RIGHT,
+    "chevron-right",
+    r#"<path d="m9 18 6-6-6-6" />"#
+);
+
+lucide!(
+    /// The stand-in drafter, `Test`.
+    FLASK_CONICAL,
+    "flask-conical",
+    r#"<path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2" /><path d="M6.453 15h11.094" /><path d="M8.5 2h7" />"#
+);
+
+lucide!(
+    /// A drafting tool with no mark of its own.
+    SQUARE_TERMINAL,
+    "square-terminal",
+    r#"<path d="m7 11 2-2-2-2" /><path d="M11 13h4" /><rect width="18" height="18" x="3" y="3" rx="2" ry="2" />"#
+);
+
+lucide!(
+    /// The drafter's model filter.
+    SEARCH,
+    "search",
+    r#"<path d="m21 21-4.34-4.34" /><circle cx="11" cy="11" r="8" />"#
+);
+
+lucide!(
+    /// A Draft row's note: the drafter can be changed.
+    SLIDERS_HORIZONTAL,
+    "sliders-horizontal",
+    r#"<path d="M10 5H3" /><path d="M12 19H3" /><path d="M14 3v4" /><path d="M16 17v4" /><path d="M21 12h-9" /><path d="M21 19h-5" /><path d="M21 5h-7" /><path d="M8 10v4" /><path d="M8 12H3" />"#
+);
+
+/// The icon named `name` (`lucide-<name>`), for a row that names its icon.
+pub fn named(name: &str) -> Option<&'static Icon> {
+    ALL.iter().copied().find(|ic| ic.name == name)
+}
+
+/// Every icon above, for the test that each draws.
+pub const ALL: &[&Icon] = &[&SETTINGS, &LAYOUT_GRID, &SETTINGS_2, &PENCIL_LINE, &PANEL_LEFT, &COLUMNS_2, &FILE_TEXT, &APP_WINDOW, &MONITOR, &SMARTPHONE, &CHEVRON_DOWN, &CHEVRON_LEFT, &EXTERNAL_LINK, &X, &PLUS, &MINUS, &ELLIPSIS, &FOLDER, &EYE, &PENCIL, &TRASH_2, &IMAGE, &SQUARE, &ROTATE_CW, &CHECK, &CALENDAR, &CHEVRON_RIGHT, &FLASK_CONICAL, &SQUARE_TERMINAL, &SEARCH, &SLIDERS_HORIZONTAL];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every icon draws ink, and ink only inside its box with room for the stroke: a body Rune
+    /// cannot read would draw nothing, and one clipped at its edge would lose a stroke.
+    #[test]
+    fn every_icon_draws_inside_its_box() {
+        for ic in ALL {
+            let n = 48;
+            let px = rune::text::icon::icon_coverage(ic, n as u32);
+            assert!(px.iter().any(|&a| a > 0), "{} draws nothing", ic.name);
+            let edge = (0..n).flat_map(|i| [(i, 0), (i, n - 1), (0, i), (n - 1, i)]);
+            for (x, y) in edge {
+                assert_eq!(px[y * n + x], 0, "{} touches its edge at {x},{y}", ic.name);
+            }
+        }
+    }
+
+    /// Every icon is Lucide's, and none is named twice.
+    #[test]
+    fn every_icon_is_lucides_and_named_once() {
+        let mut names: Vec<_> = ALL.iter().map(|ic| ic.name).collect();
+        assert!(names.iter().all(|n| n.starts_with("lucide-")));
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), ALL.len());
+    }
+}
+

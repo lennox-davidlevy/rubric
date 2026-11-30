@@ -94,6 +94,11 @@ impl Client {
         if stub {
             cmd.arg("--stub");
         }
+        // Its own process group: Ctrl+C in the app's terminal reaches the app alone, which says
+        // `rubric/leave` through the bridge before closing it. The bridge still ends when its
+        // stdin closes, however the app ends.
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
         let mut child = cmd.current_dir(repo).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn()?;
         let stdin = child.stdin.take().expect("piped");
         let mut stdout = child.stdout.take().expect("piped");

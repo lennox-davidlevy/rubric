@@ -15,6 +15,18 @@ import type { Harness } from "./draft.ts";
 export const HARNESSES = ["claude", "opencode"] as const;
 export type HarnessName = (typeof HARNESSES)[number];
 
+// Each tool's name as the writer reads it, for an editor to show as it is.
+export const TOOL_NAMES: Record<HarnessName, string> = { claude: "Claude Code", opencode: "OpenCode" };
+
+// What `rubric/harnesses` answers: each tool, the name the writer reads, and
+// its version, or null when it is not installed (`version` asks the tool).
+export async function tools(version: (h: HarnessName) => Promise<string | undefined> = installed): Promise<{ name: HarnessName; label: string; version: string | null }[]> {
+  return Promise.all(HARNESSES.map(async (name) => ({ name, label: TOOL_NAMES[name], version: (await version(name)) ?? null })));
+}
+
+// What the stand-in drafter (`--stub`) calls itself.
+export const STUB_NAME = "Test";
+
 // Which tool drafts, with which model and how hard it thinks; none is the
 // tool's default. Effort is Claude Code's --effort, or an OpenCode variant.
 export interface Drafter {
@@ -69,6 +81,23 @@ export function efforts(d: Pick<Drafter, "harness" | "model">): string[] {
   return [];
 }
 
+// Efforts from least to most, for the app's meter, which fills the chosen
+// one and those under it. A name not known here keeps its place after them.
+const EFFORT_ORDER = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+export function ordered(list: string[]): string[] {
+  const rank = (e: string) => {
+    const i = EFFORT_ORDER.indexOf(e);
+    return i < 0 ? EFFORT_ORDER.length : i;
+  };
+  return list.map((e, i) => ({ e, i })).sort((a, b) => rank(a.e) - rank(b.e) || a.i - b.i).map(({ e }) => e);
+}
+
+// Each model's efforts, by model, for a list of the tool's models: what the
+// app draws for a model the moment it is chosen, with no question asked.
+export function steps(harness: HarnessName, offered: string[]): Record<string, string[]> {
+  return Object.fromEntries(offered.map((model) => [model, efforts({ harness, model })]));
+}
+
 // Each OpenCode model's efforts, its variants, by provider/model: read from
 // the tool with its model list, since they differ from model to model
 // (`minimal` is offered by a few and refused by the rest).
@@ -84,7 +113,7 @@ export function readEfforts(json: string): Map<string, string[]> {
     if (!Array.isArray(list)) return out;
     for (const m of list as { providerID?: unknown; id?: unknown; variants?: unknown }[]) {
       if (typeof m?.providerID !== "string" || typeof m.id !== "string" || !Array.isArray(m.variants)) continue;
-      out.set(`${m.providerID}/${m.id}`, (m.variants as { id?: unknown }[]).map((v) => v?.id).filter((v): v is string => typeof v === "string"));
+      out.set(`${m.providerID}/${m.id}`, ordered((m.variants as { id?: unknown }[]).map((v) => v?.id).filter((v): v is string => typeof v === "string")));
     }
   } catch {}
   return out;
@@ -667,4 +696,11 @@ export function describe(d: Drafter): string {
 // A drafter in a few words, for a menu: "sonnet, low".
 export function brief(d: Drafter): string {
   return `${d.model ?? `${d.harness}'s default`}${d.effort ? `, ${d.effort}` : ""}`;
+}
+
+// A drafter in parts, for the app's note on a Draft row: the tool's mark,
+// the model, and the effort as bars, as many as the model's efforts.
+export interface DrafterNote { harness: HarnessName; model: string | null; effort: string | null; efforts: string[] }
+export function note(d: Drafter): DrafterNote {
+  return { harness: d.harness, model: d.model ?? null, effort: d.effort ?? null, efforts: efforts(d) };
 }

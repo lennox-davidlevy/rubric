@@ -250,6 +250,21 @@ describe("when Jev is asked", () => {
     await w.close(page);
   });
 
+  test("each draw says the page's count of lines and whether Hugo's file changed", async () => {
+    const wrote: [string, number, boolean][] = [];
+    const w = new Workspace(ws.site, await Cache.load(join(dir, "no-cache.json")), stubResolver(ws.site.catalog, 1), () => {}, {
+      idleMs: 10_000, waitMs: 1000, drawMs: 5, onWrote: (rel, lines, changed) => wrote.push([rel, lines, changed]),
+    });
+    const two = "---\ntitle: T\n---\n\nOne.\n";
+    await w.open(page, two);
+    expect(wrote.at(-1)).toEqual(["posts/test.md", 6, true]);
+    await w.change(page, two.replace("title: T\n", "title: T\ndraft: true\n"));
+    await Bun.sleep(40);
+    expect(wrote.at(-1)).toEqual(["posts/test.md", 7, true]);
+    expect(w.lines(page)).toBe(7);
+    await w.close(page);
+  });
+
   test("ghost text gives up when the line changes while it waits", async () => {
     const { w } = await counting(10_000);
     await w.open(page, draft("a big quote"));

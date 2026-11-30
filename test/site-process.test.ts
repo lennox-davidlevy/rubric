@@ -9,7 +9,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createMessageConnection, StreamMessageReader, StreamMessageWriter, type MessageConnection } from "vscode-jsonrpc/node";
 import { newSite } from "../src/new-site.ts";
-import { alive, isHugoBuilt, readServing, running, socketPath } from "../src/server/site-process.ts";
+import { openSiteServer } from "../src/server/main.ts";
+import { alive, isHugoBuilt, parseClick, readServing, running, socketPath } from "../src/server/site-process.ts";
 
 const repo = join(import.meta.dir, "..");
 const tmp = mkdtempSync(join(tmpdir(), "rubric-process-"));
@@ -277,6 +278,101 @@ test("rubric/page reports the open page's URL path and updates when front matter
   await leave({ conn, proc, notes: new Map() });
 }, 20_000);
 
+test("a click posted to the relay reaches only the editors with that page open, as its document and line", async () => {
+  const root = join(tmp, "click");
+  newSite(root);
+  const a = await editor(root);
+  const b = await editor(root);
+  pids.push(readServing(root)!.pid!);
+  const clicks = (e: Editor) => {
+    const got: { uri: string; line: number }[] = [];
+    e.conn.onNotification("rubric/clicked", (p: { uri: string; line: number }) => void got.push(p));
+    return got;
+  };
+  const toA = clicks(a), toB = clicks(b);
+  const post = join(root, "pages/posts/coast.md");
+  await open(a, post, "---\ntitle: Coast\n---\n\nOne.\n\nTwo.\n");
+  await open(b, join(root, "pages/about.md"), "---\ntitle: About\n---\n\nMe.\n");
+  await Bun.sleep(200);
+
+  const relay = `http://127.0.0.1:${readServing(root)!.relay}/click`;
+  const send = (body: string) => fetch(relay, { method: "POST", body }).then((r) => r.status);
+  expect(await send(JSON.stringify({ source: "posts/coast.md", line: 6 }))).toBe(204);
+  expect(await until(() => toA.length === 1)).toBe(true);
+  expect(toA[0]).toEqual({ uri: pathToFileURL(post).href, line: 6 });
+
+  // Past the text's end, a page no editor has open, and what is not a click: nothing is sent.
+  expect(await send(JSON.stringify({ source: "posts/coast.md", line: 8 }))).toBe(204);
+  expect(await send(JSON.stringify({ source: "posts/gone.md", line: 1 }))).toBe(204);
+  expect(await send("{")).toBe(400);
+  await Bun.sleep(200);
+  expect(toA.length).toBe(1);
+  expect(toB.length).toBe(0);
+
+  await leave(a);
+  await leave(b);
+}, 20_000);
+
+test("a click is dropped when the page was drawn from another count of lines than the editor's text", async () => {
+  const root = join(tmp, "click-stale");
+  newSite(root);
+  const server = await openSiteServer(root, { stub: true });
+  try {
+    const post = join(root, "pages/posts/coast.md");
+    await server.workspace.open(post, "---\ntitle: Coast\n---\n\nOne.\n\nTwo.\n");
+    expect(server.click("posts/coast.md", 4)).toBe(true);
+    expect(server.click("posts/coast.md", 4, 8)).toBe(true);
+    expect(server.click("posts/coast.md", 4, 7)).toBe(false);
+    expect(server.click("posts/coast.md", 8)).toBe(false);
+    expect(server.click("rubric.md", 0)).toBe(false);
+  } finally {
+    server.dispose();
+  }
+});
+
+test("an answer still being written when its editor leaves fails quietly", async () => {
+  const root = join(tmp, "late-answer");
+  newSite(root);
+  const server = await openSiteServer(root, { stub: true });
+  const { PassThrough } = await import("node:stream");
+  const toServer = new PassThrough();
+  const toEditor = new PassThrough();
+  const rejections: unknown[] = [];
+  const caught = (err: unknown) => rejections.push(err);
+  process.on("unhandledRejection", caught);
+  const conn = createMessageConnection(new StreamMessageReader(toEditor), new StreamMessageWriter(toServer));
+  try {
+    const left = server.attach(toServer, toEditor);
+    conn.onNotification(() => {});
+    conn.listen();
+    await conn.sendRequest("initialize", { processId: null, rootUri: pathToFileURL(root).href, capabilities: {} });
+    await conn.sendNotification("initialized", {});
+    const uri = pathToFileURL(join(root, "pages/posts/first.md")).href;
+    await conn.sendNotification("textDocument/didOpen", { textDocument: { uri, languageId: "markdown", version: 1, text: "---\ntitle: First\n---\n\n::: a quote about the sea\n" } });
+    // A words line not yet asked: its ghost text is answered after the leave.
+    void conn.sendRequest("textDocument/inlineCompletion", { textDocument: { uri }, position: { line: 4, character: 25 }, context: { triggerKind: 1 } }).catch(() => {});
+    await conn.sendNotification("rubric/leave");
+    await conn.sendNotification("exit");
+    expect(await left).toBe(true);
+    // The site's process destroys the editor's socket once it has left.
+    toEditor.destroy();
+    toServer.destroy();
+    await Bun.sleep(150);
+    expect(rejections).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", caught);
+    conn.dispose();
+    server.dispose();
+  }
+});
+
+test("parseClick takes a page and a whole line, nothing else", () => {
+  expect(parseClick('{"source":"posts/a.md","line":3}')).toEqual({ source: "posts/a.md", line: 3 });
+  for (const bad of ['{"source":"posts/a.md","line":-1}', '{"source":"posts/a.md","line":1.5}', '{"source":"","line":1}', '{"line":1}', "[]", "null", "x"]) {
+    expect(parseClick(bad)).toBeUndefined();
+  }
+});
+
 test("the site process passes --buildDrafts to Hugo so draft posts render in the live preview", async () => {
   const root = join(tmp, "drafts-preview");
   newSite(root);
@@ -383,6 +479,12 @@ test("rubric/leave from the last editor stops the site's process and its Hugo at
   await leaveSite(e);
   expect(await until(() => !alive(pid) && !alive(hugoPid), 1000)).toBe(true);
   console.log(`rubric/leave: process and Hugo gone in ${Date.now() - t0} ms`);
+  // The site's log ends with the stop: when, and with no editor attached.
+  const lines = readFileSync(join(root, ".rubric/logs/site.log"), "utf8").trim().split("\n");
+  const stopped = /^rubric: stopped at (.+), (\d+) editors$/.exec(lines.at(-1)!);
+  expect(stopped).not.toBeNull();
+  expect(Math.abs(Date.parse(stopped![1]!.replace(" ", "T").replace(/ ([+-]\d\d)(\d\d)$/, "$1:$2")) - t0)).toBeLessThan(5000);
+  expect(Number(stopped![2])).toBe(0);
 }, 20_000);
 
 test("rubric/leave while another editor is connected leaves the site's process running", async () => {
@@ -426,4 +528,80 @@ test("a copy of a running site's folder starts its own process and leaves the or
   expect(pages.pages.every((p) => p.uri.includes("copy-orig"))).toBe(true);
   await leave(first);
   await leave(second);
+}, 20_000);
+
+// An editor straight on the site's socket, as the bridge is, so a test can end its connection
+// however it likes.
+async function onSocket(root: string): Promise<{ conn: MessageConnection; sock: import("node:net").Socket }> {
+  const { createConnection: connectTo } = await import("node:net");
+  const sock = connectTo(socketPath(root, env));
+  await new Promise<void>((ok, fail) => { sock.once("connect", () => ok()); sock.once("error", fail); });
+  const conn = createMessageConnection(new StreamMessageReader(sock), new StreamMessageWriter(sock));
+  conn.onNotification(() => {});
+  conn.onRequest(() => null);
+  conn.onError(() => {});
+  conn.listen();
+  await conn.sendRequest("initialize", { processId: process.pid, rootUri: pathToFileURL(root).href, capabilities: {} });
+  await conn.sendNotification("initialized", {});
+  return { conn, sock };
+}
+
+test("editors whose connections die uncleanly leave a process that stops by itself, Hugo with it", async () => {
+  const root = join(tmp, "unclean");
+  newSite(root);
+  const hugo = pidHugo("unclean");
+  const extra = { RUBRIC_HUGO: hugo.path, RUBRIC_IDLE_MS: "400" };
+  // The first editor starts the process; it is killed outright, as an app that crashed.
+  const first = await editor(root, ["--stub"], extra);
+  const pid = readServing(root)!.pid!;
+  pids.push(pid);
+  expect(await until(() => hugoPids(hugo.pids).length === 1)).toBe(true);
+  const [hugoPid] = hugoPids(hugo.pids);
+  const page = join(root, "pages/posts/first.md");
+  const text = "---\ntitle: First\n---\n\n::: quote size=huge\nSaid.\n:::\n";
+
+  // One on the socket, destroyed mid-session with a page open.
+  const a = await onSocket(root);
+  await a.conn.sendNotification("textDocument/didOpen", { textDocument: { uri: pathToFileURL(page).href, languageId: "markdown", version: 1, text } });
+  await Bun.sleep(200);
+  a.sock.destroy();
+  // One destroyed while the server is sending to it: every change is answered with notes.
+  const b = await onSocket(root);
+  const uri = pathToFileURL(page).href;
+  await b.conn.sendNotification("textDocument/didOpen", { textDocument: { uri, languageId: "markdown", version: 1, text } });
+  for (let v = 2; v < 40; v++) {
+    await b.conn.sendNotification("textDocument/didChange", { textDocument: { uri, version: v }, contentChanges: [{ text: text.replace("huge", v % 2 ? "large" : "huge") }] });
+  }
+  void b.conn.sendRequest("rubric/pages", {}).catch(() => {});
+  b.sock.destroy();
+  first.proc.kill("SIGKILL");
+
+  expect(await until(() => !alive(pid) && !alive(hugoPid), 5000)).toBe(true);
+  expect(existsSync(socketPath(root, env))).toBe(false);
+}, 20_000);
+
+test("a notice to every editor still reaches the rest when one's connection has just closed", async () => {
+  const root = join(tmp, "just-closed");
+  newSite(root);
+  const hugo = pidHugo("just-closed");
+  const extra = { RUBRIC_HUGO: hugo.path, RUBRIC_IDLE_MS: "60000" };
+  // First in the server's list of editors, so a send to it comes first.
+  const gone = await editor(root, ["--stub"], extra);
+  const pid = readServing(root)!.pid!;
+  pids.push(pid);
+  expect(await until(() => hugoPids(hugo.pids).length === 1)).toBe(true);
+  const [hugoPid] = hugoPids(hugo.pids);
+  const kept = await onSocket(root);
+  const serving: { url?: string; problem?: string }[] = [];
+  kept.conn.onNotification("rubric/serving", (p: { url?: string; problem?: string }) => void serving.push(p));
+  // The first editor's connection closes; inside the server's wait before it counts it gone,
+  // Hugo stops, which every editor is told.
+  gone.proc.kill("SIGKILL");
+  await Bun.sleep(30);
+  process.kill(hugoPid!, "SIGKILL");
+  expect(await until(() => serving.some((s) => s.problem !== undefined && s.url === undefined), 2000)).toBe(true);
+  expect(alive(pid)).toBe(true);
+  kept.sock.destroy();
+  process.kill(pid, "SIGTERM");
+  expect(await until(() => !alive(pid))).toBe(true);
 }, 20_000);

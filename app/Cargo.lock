@@ -3373,6 +3373,7 @@ dependencies = [
 name = "rubric-app"
 version = "0.0.1"
 dependencies = [
+ "gdkx11",
  "gtk",
  "libc",
  "raw-window-handle",

@@ -40,6 +40,7 @@ pub struct ViewSlide {
     pub slide_size: (u32, u32),
     pub final_size: (u32, u32),
     pub final_zoom: f64,
+    pub final_frame: (f32, f32),
     pub leaving: bool,
     pub on_ground: bool,
     pub offset_x: i32,
@@ -68,17 +69,20 @@ impl ViewSlide {
 
 /// Horizontal margin reserved around a fitted page sheet on `--ground`, in points.
 pub const SHEET_PAD: f32 = 16.0;
-/// Minimum zoom factor for WebKitGTK (below 0.50, WebCore's built-in 9 px minimum logical font
-/// size clamps body text while headings keep shrinking, distorting page proportions).
-pub const FIT_MIN: f32 = 0.50;
+/// The smallest a page is drawn: the end of Ctrl+scroll, and `Fit`'s floor in a very narrow pane.
+pub const SHEET_MIN: f32 = 0.25;
+/// `Fit`'s floor, under which the pane is too narrow to matter.
+pub const FIT_FLOOR: f32 = 0.1;
 
 /// Web view geometry and zoom factor derived from the page pane rectangle and current zoom/width.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PageSheet {
     /// Web view rectangle `[x, y, w, h]` in window points.
     pub rect: [f32; 4],
-    /// Web view zoom scale (`WebView::zoom`).
+    /// Web view zoom scale (`WebView::zoom`): 1 under 100%, where the frame scales instead.
     pub zoom: f64,
+    /// The frame: the page's width in points and its scale (`(0, 1)` fills the view unscaled).
+    pub frame: (f32, f32),
     /// Whether the pane shows `--ground` around the web view.
     pub on_ground: bool,
 }
@@ -290,10 +294,22 @@ pub struct State {
     pub insert: Option<crate::insert::Insert>,
     /// The writer's default drafter, as the server last named it.
     pub drafter: Option<String>,
+    /// The tool that runs it, as the server names it.
+    pub drafter_tool: Option<String>,
+    /// The same in parts, for a Draft row's note.
+    pub drafter_note: Option<crate::draft::Drafter>,
+    /// The drafter's chooser's filter at the caret, and whether it has the keys.
+    pub chooser_filter: TextEdit,
+    pub chooser_filter_live: bool,
+    /// The chooser's chosen model is to be scrolled into view after this answer.
+    pub chooser_reveal: bool,
     /// A panel opened by an answer has a field with the focus: the keys go to it.
     pub focus_field: bool,
     /// A site's initial post just opened from `rubric/pages`: focus `"editor"` on follow-up.
     pub focus_editor: bool,
+    /// The caret was put on a line from outside the writing (a click in the page): on follow-up
+    /// the writing scrolls to it when it is out of view.
+    pub reveal_caret: bool,
     /// The panel's field has the keys (it was typed on, given Return or pressed); a field row
     /// that only has the focus leaves them with the writing.
     pub field_live: bool,
@@ -317,6 +333,8 @@ pub struct State {
     pub writing_zoom: u16,
     /// Writing zoom percent last synchronized against `"editor"`'s laid-out rect and draft boxes.
     pub writing_zoom_synced: u16,
+    /// Whether the web view's bounds were last set with the Draft strip showing.
+    pub band_synced: bool,
     /// Screen Y (in window points) to keep the writing caret anchored at across a writing-zoom change.
     pub writing_zoom_anchor: Option<f32>,
     /// Last laid-out top Y of `"writing-body"` (used to compute scroll offset when anchoring zoom).
@@ -329,6 +347,12 @@ pub struct State {
     pub page_pane: [f32; 4],
     /// Last zoom factor sent to the web view.
     pub page_zoom_sent: std::cell::Cell<f64>,
+    /// Last frame (width, scale) sent to the web view.
+    pub page_frame_sent: std::cell::Cell<(f32, f32)>,
+    /// A scale between steps set by Ctrl+scroll, until a step is pressed. Never kept.
+    pub page_free: Option<f32>,
+    /// The ground and hairline colors last sent to the frame page.
+    pub page_colors_sent: std::cell::RefCell<Option<(String, String)>>,
     /// What to say once the server has answered a request, by its id: a label and a fact.
     pub said_on: HashMap<i64, (String, String)>,
     /// The theme, mode, and follow-system state drawn when the list of themes opened, to go back to.
@@ -340,25 +364,40 @@ pub struct State {
     /// Full-window Site settings screen state (sitting 8).
     pub site_settings: crate::settings::SiteSettings,
     /// Cached drafting tools `(name, installed)` from `rubric/harnesses` for Settings.
-    pub settings_tools: Vec<(String, bool)>,
+    pub settings_tools: Vec<crate::draft::Tool>,
     /// Active/saved drafter preference for Settings and server initialization.
     pub settings_drafter: crate::settings::SavedDrafter,
     /// Whether `settings_drafter` was loaded from `app.json` (sent to server on connect).
     pub has_saved_drafter: bool,
-    /// Cached model list from `rubric/drafter` for Settings.
+    /// The model list Settings shows: the chosen tool's, once known (`settings_models_loading`
+    /// until then, never another tool's).
     pub settings_models: Vec<String>,
+    /// Settings' tool changed and its models have not arrived yet.
+    pub settings_models_loading: bool,
+    /// Each tool's models, kept once loaded (by Settings or the Draft menu's drafter panel), so
+    /// going back to a tool is instant.
+    pub tool_models: HashMap<String, crate::draft::Kept>,
+    /// `rubric/drafter` asked for a tool's models alone (Settings opening), by request id.
+    pub tool_models_reqs: HashMap<i64, String>,
+    /// Why a tool's models could not be listed, by tool, for Settings to show in their place.
+    pub tool_errors: HashMap<String, String>,
     /// Cached effort list from `rubric/drafter` for Settings.
     pub settings_efforts: Vec<String>,
     /// Error from `rubric/drafter`, if any.
     pub settings_drafter_error: Option<String>,
     /// In-flight `rubric/harnesses` request id for Settings.
     pub settings_harnesses_req: Option<i64>,
-    /// In-flight `rubric/drafter` request id for Settings and whether to auto-apply via `setDrafter`.
+    /// In-flight `rubric/drafter` request id for Settings and whether it asked about a model.
     pub settings_drafter_req: Option<(i64, bool)>,
     /// In-flight `rubric/setDrafter` request id for Settings.
     pub settings_set_drafter_req: Option<i64>,
     /// Hook run when opening Settings (`Ctrl+,`).
     pub on_open_settings: Option<Box<dyn Fn(&State)>>,
+    /// Closes the Settings window, as its Esc does (wired in `main`).
+    pub on_close_settings: Option<Box<dyn Fn()>>,
+    /// The Settings window is open: a press anywhere in this window closes it and does nothing
+    /// else.
+    pub settings_open: bool,
     /// Hook run when pushing updated state (theme, drafter list) to an open Settings window.
     pub on_sync_settings: Option<Box<dyn Fn(&State)>>,
     /// The page's process over the run: media off, restarted, stopped.
@@ -370,6 +409,8 @@ pub struct State {
     pub view_btn_rect: [f32; 4],
     /// Which toolbar button the pointer is currently over.
     pub toolbar_hover: Option<crate::toolbar::Hover>,
+    /// The tip that shows, if any (`tip.rs`).
+    pub tips: crate::tip::Tips,
     /// Root folder of the currently open site (`None` when started with no known site on the Sites screen).
     pub current_site: Option<PathBuf>,
     /// Monotonically incremented whenever the app switches sites so stale server callbacks drop.
@@ -386,6 +427,8 @@ pub struct State {
     /// Text typed in the Post panel's Date field and not yet taken: it is read on Return or on
     /// leaving the field, never a keystroke at a time.
     pub date_typed: Option<String>,
+    /// The Date field's month, open under it.
+    pub date_picker: Option<crate::calendar::Picker>,
     /// Where the server's Jev key comes from (`rubric/jevKey`: `environment`, `file`, `none`).
     pub jev_key_source: Option<String>,
     pub jev_key_req: Option<i64>,
@@ -474,9 +517,9 @@ impl State {
             bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_url: None, page_path: None, ghost: None, asked: None, height: 0.0,
             view: None, choice: None, drafts: Vec::new(), jev_errors: Vec::new(), flash: None, now_ms: draft::now_ms(),
             pending: HashMap::new(), looked: std::cell::Cell::new(None), looked_sent: None, looked_server_ms: 0.0, sent_at: HashMap::new(), ticker: None, look, title, pane: [0.0; 4],
-            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, setting: false, insert: None, drafter: None, focus_field: false, focus_editor: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: vec![("claude".into(), true), ("opencode".into(), true)], settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
-            view_btn_rect: [0.0; 4], toolbar_hover: None,
-            current_site, site_gen: 0, sites: crate::sites::Sites::default(), cover_fallback: false, on_switch_site: None, site_failed: false, date_typed: None, jev_key_source: None, jev_key_req: None,
+            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, setting: false, insert: None, drafter: None, drafter_tool: None, drafter_note: None, chooser_filter: TextEdit::new(""), chooser_filter_live: false, chooser_reveal: false, focus_field: false, focus_editor: false, reveal_caret: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, band_synced: false, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), page_frame_sent: std::cell::Cell::new((0.0, 1.0)), page_free: None, page_colors_sent: std::cell::RefCell::new(None), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_models_loading: false, tool_models: HashMap::new(), tool_models_reqs: HashMap::new(), tool_errors: HashMap::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_close_settings: None, settings_open: false, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
+            view_btn_rect: [0.0; 4], toolbar_hover: None, tips: crate::tip::Tips::default(),
+            current_site, site_gen: 0, sites: crate::sites::Sites::default(), cover_fallback: false, on_switch_site: None, site_failed: false, date_typed: None, date_picker: None, jev_key_source: None, jev_key_req: None,
         };
         s.draft_marks = draft::marks(&s);
         s
@@ -591,6 +634,9 @@ pub fn settings_snapshot(s: &State) -> crate::settings::Snapshot {
         model: s.settings_drafter.model.clone(),
         effort: s.settings_drafter.effort.clone(),
         models: s.settings_models.clone(),
+        models_loading: s.settings_models_loading,
+        models_by_tool: s.tool_models.clone(),
+        tool_errors: s.tool_errors.clone(),
         efforts: s.settings_efforts.clone(),
         drafter_error: s.settings_drafter_error.clone(),
         key_source: s.jev_key_source.clone(),
@@ -619,34 +665,76 @@ pub fn open_settings(s: &mut State) {
         if let Some(m) = &s.settings_drafter.model {
             p["model"] = json!(m);
         }
-        s.settings_drafter_req = request(s, "rubric/drafter", p).map(|id| (id, false));
+        let asked_model = s.settings_drafter.model.is_some();
+        s.settings_drafter_req = request(s, "rubric/drafter", p).map(|id| (id, asked_model));
+        show_tool_models(s);
     }
     ask_jev_key_source(s);
     if let Some(cb) = &s.on_open_settings {
+        s.settings_open = true;
         cb(s);
     }
 }
 
-/// Asks the server for a drafting tool's models and efforts (and optionally applies the tool's
-/// suggested/first model via `rubric/setDrafter` when switching tools).
-pub fn query_settings_drafter(s: &mut State, harness: String, model: Option<String>, auto_apply: bool) {
+/// Asks the server for the chosen drafting tool's models and the chosen model's efforts.
+pub fn query_settings_drafter(s: &mut State, harness: String, model: Option<String>) {
     s.settings_drafter.harness = harness.clone();
-    if auto_apply {
-        s.settings_drafter.model = None;
-    } else if let Some(m) = &model {
+    // Never the last tool's models under this one: its own, kept from before, or none yet.
+    show_tool_models(s);
+    if let Some(m) = &model {
         s.settings_drafter.model = Some(m.clone());
     }
     s.settings_drafter_error = None;
     let mut p = json!({ "harness": harness });
+    let asked_model = model.is_some();
     if let Some(m) = model {
         p["model"] = json!(m);
     }
-    s.settings_drafter_req = request(s, "rubric/drafter", p).map(|id| (id, auto_apply));
+    s.settings_drafter_req = request(s, "rubric/drafter", p).map(|id| (id, asked_model));
+}
+
+/// A tool looked at in Settings: its models asked for, unless kept or asked already. Nothing
+/// is chosen or sent as a choice.
+pub fn load_tool_models(s: &mut State, tool: String) {
+    if s.tool_models.contains_key(&tool) || s.tool_models_reqs.values().any(|t| *t == tool) {
+        sync_settings(s);
+        return;
+    }
+    if let Some(id) = request(s, "rubric/drafter", json!({ "harness": tool })) {
+        s.tool_models_reqs.insert(id, tool);
+    }
+}
+
+/// Settings' model list for its chosen tool: the models kept for it, or none while they load.
+fn show_tool_models(s: &mut State) {
+    match s.tool_models.get(&s.settings_drafter.harness) {
+        Some(k) => {
+            s.settings_models = k.models.clone();
+            s.settings_models_loading = false;
+        }
+        None => {
+            s.settings_models.clear();
+            s.settings_models_loading = true;
+        }
+    }
+}
+
+/// The models in a `rubric/drafter` answer, when it has no error: kept for `tool`.
+fn keep_tool_models(s: &mut State, tool: &str, v: &serde_json::Value, asked_model: bool) -> Option<Vec<String>> {
+    let kept = crate::draft::Kept::parse(v)?;
+    let models = kept.models.clone();
+    crate::draft::Kept::keep(&mut s.tool_models, tool, kept, asked_model);
+    Some(models)
 }
 
 /// Persists the chosen drafter to `app.json` and sends `rubric/setDrafter` to the server.
 pub fn apply_settings_drafter(s: &mut State, harness: String, model: Option<String>, effort: Option<String>) {
-    s.settings_drafter = crate::settings::SavedDrafter { harness: harness.clone(), model: model.clone(), effort: effort.clone() };
+    // A `rubric/drafter` asked before this choice describes the drafter before it: only its
+    // models are kept, for the tool it asked about.
+    if let Some((id, _)) = s.settings_drafter_req.take() {
+        s.tool_models_reqs.insert(id, s.settings_drafter.harness.clone());
+    }
+    s.settings_drafter =crate::settings::SavedDrafter { harness: harness.clone(), model: model.clone(), effort: effort.clone() };
     s.has_saved_drafter = true;
     if let Some(cfg) = &s.look.config {
         let _ = crate::settings::save_drafter(cfg, &s.settings_drafter);
@@ -765,6 +853,7 @@ pub fn open_document(s: &mut State, path: PathBuf, text: String) {
     s.save_arm = false;
     s.save_due = None;
     s.date_typed = None;
+    s.date_picker = None;
     s.waiting_for_page = false;
     s.spans = spans(s);
     s.draft_marks = draft::marks(s);
@@ -1220,6 +1309,7 @@ pub fn schedule_save(s: &mut State, tx: &mut Tx) {
 /// Does nothing and schedules no wakes while neither is due.
 pub fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     let mut changed = crate::insert::poll(s, clock, tx);
+    changed |= crate::drawer::left(s, clock, tx);
     if s.save_arm {
         s.save_arm = false;
         s.save_due = Some(clock + AUTOSAVE_SECS);
@@ -1406,6 +1496,12 @@ fn marks_sig(marks: &[draft::Mark]) -> u64 {
 /// After a message from the server: a field a panel opened with takes the keys, any queued
 /// autosave is armed on the window's clock, and any new or removed draft line updates its box.
 pub fn follow_up(s: &mut State, tx: &mut Tx) {
+    if std::mem::take(&mut s.chooser_reveal) {
+        crate::draft::reveal_chosen(s, tx);
+    }
+    if std::mem::take(&mut s.reveal_caret) {
+        reveal_caret(tx, s.edit.range().1);
+    }
     if std::mem::take(&mut s.focus_field) {
         crate::look::give_field(s, tx);
     } else if std::mem::take(&mut s.focus_editor) && s.split > 0.0 && !s.drawer.open && !s.sites.open && !s.site_settings.open {
@@ -1413,6 +1509,50 @@ pub fn follow_up(s: &mut State, tx: &mut Tx) {
     }
     schedule_save(s, tx);
     sync_draft_boxes(s, tx);
+}
+
+/// Scrolls the writing so the line at byte `caret` shows, a third of the way down, when it is
+/// out of view; a line in view moves nothing.
+fn reveal_caret(tx: &mut Tx, caret: usize) {
+    use std::{cell::Cell, rc::Rc};
+    let view = Rc::new(Cell::new(None::<[f32; 4]>));
+    let body = Rc::new(Cell::new(None::<[f32; 4]>));
+    let (v, b) = (view.clone(), body.clone());
+    tx.read_layout("writing", move |_: &mut State, rect, _| v.set(rect));
+    tx.read_layout("writing-body", move |_: &mut State, rect, _| b.set(rect));
+    tx.text_line("editor", caret, move |_: &mut State, line, tx| {
+        let (Some(line), Some(view), Some(body)) = (line, view.get(), body.get()) else { return };
+        let (top, bottom) = (line.rect[1], line.rect[1] + line.rect[3]);
+        if top >= view[1] && bottom <= view[1] + view[3] {
+            return;
+        }
+        let scrolled = (view[1] - body[1]).max(0.0);
+        tx.scroll_to_y("writing", (scrolled + top - view[1] - view[3] / 3.0).max(0.0));
+    });
+}
+
+/// A plain click in the page on the block that starts at the file's `file_line`
+/// (`rubric/clicked`): the caret goes to the start of that line, an open menu closes, the keys
+/// come back to the writing and it shows the line. The text is not touched. A line in the front
+/// matter or past the end does nothing. Answers whether anything changed.
+pub fn page_clicked(s: &mut State, file_line: u32) -> bool {
+    if s.waiting_for_page {
+        return false;
+    }
+    let Some(line) = file_line.checked_sub(line_shift(s)) else { return false };
+    if line > position::line_char(&s.edit.text, s.edit.text.len()).0 {
+        return false;
+    }
+    crate::look::close_panels(s);
+    s.edit.set_caret(position::line_range(&s.edit.text, line).start);
+    s.focus_editor = true;
+    s.reveal_caret = true;
+    if s.page_has_keys {
+        s.page_has_keys = false;
+        send_page(s, vec![crate::page::PageCmd::Keys(false)]);
+    }
+    moved(s);
+    true
 }
 
 /// Run after each drawn frame (`App::on_frame_drawn`) and after each change: a caret that
@@ -1553,20 +1693,54 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
                 if let Ok(v) = result
                     && let Some(arr) = v.as_array()
                 {
-                    s.settings_tools = arr.iter().filter_map(|item| {
-                        let name = item.get("name")?.as_str()?.to_string();
-                        let installed = item.get("version").is_some_and(|ver| !ver.is_null());
-                        Some((name, installed))
-                    }).collect();
+                    s.settings_tools = crate::draft::Tool::list(&serde_json::Value::Array(arr.clone()));
+                    // Every other installed tool's models, so choosing one shows them at once.
+                    let others: Vec<String> = s.settings_tools.iter()
+                        .filter(|t| t.installed && t.name != s.settings_drafter.harness && !s.tool_models.contains_key(&t.name))
+                        .map(|t| t.name.clone())
+                        .collect();
+                    for tool in others {
+                        if let Some(id) = request(s, "rubric/drafter", json!({ "harness": tool })) {
+                            s.tool_models_reqs.insert(id, tool);
+                        }
+                    }
                     sync_settings(s);
                 }
                 return false;
             }
-            if let Some((req_id, auto_apply)) = s.settings_drafter_req
+            if let Some(tool) = s.tool_models_reqs.remove(&id) {
+                // A listing that failed: its reason shown in the models' place, never `Loading`.
+                let error = match &result {
+                    Ok(v) => v.get("error").and_then(serde_json::Value::as_str).map(str::to_string),
+                    Err(e) => Some(e.clone()),
+                };
+                if let Some(e) = error {
+                    s.tool_errors.insert(tool, e);
+                    sync_settings(s);
+                    return false;
+                }
+                s.tool_errors.remove(&tool);
+                if let Ok(v) = result
+                    && let Some(models) = keep_tool_models(s, &tool, &v, false)
+                {
+                    if s.settings_models_loading && s.settings_drafter.harness == tool {
+                        s.settings_models = models;
+                        s.settings_models_loading = false;
+                    }
+                    // Settings keeps its own copy of every tool's models: choosing this tool
+                    // there shows them at once.
+                    sync_settings(s);
+                }
+                return false;
+            }
+            if let Some((req_id, asked_model)) = s.settings_drafter_req
                 && req_id == id
             {
                 s.settings_drafter_req = None;
+                s.settings_models_loading = false;
                 if let Ok(v) = result {
+                    let asked = s.settings_drafter.harness.clone();
+                    keep_tool_models(s, &asked, &v, asked_model);
                     let list = |k: &str| {
                         v.get(k)
                             .and_then(serde_json::Value::as_array)
@@ -1579,37 +1753,25 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
                     s.settings_drafter_error = text("error");
                     if let Some(short) = text("short") {
                         s.drafter = Some(short);
+                        s.drafter_tool = text("tool");
+                        s.drafter_note = v.get("note").and_then(crate::draft::Drafter::parse);
                     }
-                    if auto_apply {
-                        let suggested = text("suggested");
-                        let picked_model = suggested
-                            .filter(|m| s.settings_models.contains(m))
+                    if let Some(h) = text("harness") && s.settings_drafter.harness.is_empty() {
+                        s.settings_drafter.harness = h;
+                    }
+                    if s.settings_drafter.model.is_none() {
+                        s.settings_drafter.model = text("model")
+                            .or_else(|| text("suggested"))
                             .or_else(|| s.settings_models.first().cloned());
-                        let picked_effort = s.settings_drafter.effort.clone()
-                            .filter(|e| s.settings_efforts.contains(e))
-                            .or_else(|| s.settings_efforts.first().cloned());
-                        s.settings_drafter.model = picked_model.clone();
-                        s.settings_drafter.effort = picked_effort.clone();
-                        let harness = s.settings_drafter.harness.clone();
-                        apply_settings_drafter(s, harness, picked_model, picked_effort);
-                    } else {
-                        if let Some(h) = text("harness") && s.settings_drafter.harness.is_empty() {
-                            s.settings_drafter.harness = h;
-                        }
-                        if s.settings_drafter.model.is_none() {
-                            s.settings_drafter.model = text("model")
-                                .or_else(|| text("suggested"))
-                                .or_else(|| s.settings_models.first().cloned());
-                        }
-                        if s.settings_drafter.effort.is_none()
-                            || (!s.settings_efforts.is_empty()
-                                && !s.settings_drafter.effort.as_ref().is_some_and(|e| s.settings_efforts.contains(e)))
-                        {
-                            s.settings_drafter.effort = text("effort")
-                                .filter(|e| s.settings_efforts.is_empty() || s.settings_efforts.contains(e))
-                                .or_else(|| s.settings_efforts.first().cloned());
-                        }
                     }
+                    // None is the tool's own default and stays none unless the server names one;
+                    // an effort the model lacks becomes its nearest step.
+                    let offered = &s.settings_efforts;
+                    s.settings_drafter.effort = match s.settings_drafter.effort.take() {
+                        None => text("effort").filter(|e| offered.is_empty() || offered.contains(e)),
+                        Some(e) if !offered.is_empty() && !offered.contains(&e) => crate::chooser::effort_for(offered, Some(&e)),
+                        kept => kept,
+                    };
                     sync_settings(s);
                 }
                 return false;
@@ -1619,6 +1781,8 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
                 if let Ok(v) = result {
                     if let Some(short) = v.get("short").and_then(serde_json::Value::as_str) {
                         s.drafter = Some(short.to_string());
+                        s.drafter_tool = v.get("tool").and_then(serde_json::Value::as_str).map(str::to_string);
+                        s.drafter_note = v.get("note").and_then(crate::draft::Drafter::parse);
                     }
                     if let Some(err) = v.get("error").and_then(serde_json::Value::as_str) {
                         s.settings_drafter_error = Some(err.to_string());
@@ -1671,8 +1835,14 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
             }
             if let Some(about) = s.pending.remove(&id) {
                 let pair = matches!(about.what, draft::What::Part(_) | draft::What::PartLook(_));
+                // The drafter's lists: an answer that changes no panel draws nothing.
+                let offer = matches!(about.what, draft::What::Offer | draft::What::Tools);
+                let before = offer.then(|| s.panels.clone());
                 let shifted = result.map(|v| crate::post::incoming_response_from_file(v, shift));
                 draft::answered(s, id, about, shifted);
+                if before.is_some_and(|b| b == s.panels) {
+                    return false;
+                }
                 return !(pair && s.part_wait.is_some() && s.flash.is_none());
             }
             let Some((asked, version, line)) = s.asked else { return false };
@@ -1707,6 +1877,13 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
                 }
             }
             false
+        }
+        Incoming::Notification { method, params } if method == "rubric/clicked" => {
+            let for_me = params.get("uri").and_then(|u| u.as_str()).map(unescaped) == Some(unescaped(&s.uri));
+            match params.get("line").and_then(serde_json::Value::as_u64) {
+                Some(line) if for_me => page_clicked(s, u32::try_from(line).unwrap_or(u32::MAX)),
+                _ => false,
+            }
         }
         Incoming::Notification { method, params } if method == "textDocument/publishDiagnostics" => {
             let for_me = params.get("uri").and_then(|u| u.as_str()).map(unescaped) == Some(unescaped(&s.uri));
@@ -1875,6 +2052,9 @@ pub fn shut(s: &mut State) {
         if !s.waiting_for_page && !s.uri.is_empty() {
             c.notify("textDocument/didClose", json!({ "textDocument": { "uri": s.uri } }));
         }
+        // After the last save: the app is done with the site, so a process it started stops now
+        // when no other editor is on it, Hugo with it, instead of after the idle wait.
+        c.notify("rubric/leave", serde_json::Value::Null);
         c.stop();
     }
     if let Some(page) = s.page.take() {
@@ -1930,6 +2110,25 @@ pub fn secondary_press(s: &mut State, byte: usize, tx: &mut Tx) {
         s.anchor_wait = true;
         tx.text_line("editor", s.edit.focus, |s: &mut State, line, _| anchor_from_line(s, line));
     }
+}
+
+/// A right-click at (`x`, `y`) in the window while a line's menu is open: the menu closes, and
+/// on another line of the writing in view that line's menu opens, as a right-click there does.
+/// On the menu's own line, or anywhere else, the menu only closes.
+pub fn secondary_outside(s: &mut State, x: f32, y: f32, tx: &mut Tx) {
+    let line = crate::position::line_char(&s.edit.text, s.edit.focus).0;
+    pressed_outside(s, tx);
+    let inside = |r: [f32; 4]| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3];
+    if !inside(s.pane) || !inside(s.editor_rect) {
+        return;
+    }
+    tx.text_offset_at("editor", x, y, move |s: &mut State, at, tx| {
+        if let Some(byte) = at
+            && crate::position::line_char(&s.edit.text, byte).0 != line
+        {
+            secondary_press(s, byte, tx);
+        }
+    });
 }
 
 /// Locks a panel's anchor from a `TextLine` box so it hangs from that line on its first frame.
@@ -2042,7 +2241,7 @@ pub fn overwrite_to_disk(s: &mut State) -> bool {
 pub fn save_error_sentence(e: &std::io::Error) -> String {
     use std::io::ErrorKind;
     match e.kind() {
-        ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => "The site folder could not be written.".into(),
+        ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => "The folder can't be written.".into(),
         ErrorKind::NotFound => "The post's folder is gone.".into(),
         ErrorKind::StorageFull => "The disk is full.".into(),
         _ => {
@@ -2131,49 +2330,72 @@ pub fn page_target_rect(s: &State) -> [f32; 4] {
     [x, crate::TITLE, w, h]
 }
 
-/// Computes the web view's sheet rectangle and zoom scale inside `pane` (`[x, y, w, h]` in window
-/// points) for the current `page_zoom` and `page_width`.
+/// Computes the web view's rectangle, zoom and frame inside `pane` (`[x, y, w, h]` in window
+/// points) for the current `page_zoom`, `page_free` and `page_width`, under the Draft strip when
+/// it shows.
 ///
-/// - Desktop at `100%`, `125%`, `150%`: fills the pane width cleanly so text is crisp while writing.
-/// - Desktop at `Fit` and `50%`: renders a real `1200`-point desktop browser canvas scaled down
-///   as a centered sheet on `--ground` with left and right hairlines.
-/// - Phone at any zoom: renders a real `390`-point mobile browser canvas scaled without reflowing,
-///   centered on `--ground` whenever narrower than the pane.
+/// - Desktop at `100%`, `125%`, `150%`: the web view zoomed, the page reflowing at the pane's width.
+/// - Everything else (`Fit`, `25%`, `33%`, `50%`, a scale set by Ctrl+scroll, and Phone at any
+///   zoom): the page in a frame at its real width (1200 or 390), scaled, so it never rewraps. The
+///   web view fills the pane and is never zoomed; the frame page draws the ground and the sheet's
+///   hairlines, and moves sideways when the sheet is wider than the pane. A step changes only the
+///   frame, never the web view's size.
 pub fn page_sheet(s: &State, pane: [f32; 4]) -> PageSheet {
-    use crate::toolbar::{DESKTOP_WIDTH, PHONE_WIDTH, PageWidth, PageZoom};
+    use crate::toolbar::PageZoom;
+    // The Draft strip, when it shows, takes the pane's top; the page has what is under it.
+    let pane = crate::band::below(s, pane);
     let [px, py, pw, ph] = pane;
     if pw < 1.0 || ph < 1.0 {
-        return PageSheet { rect: pane, zoom: 1.0, on_ground: false };
+        return PageSheet { rect: pane, zoom: 1.0, frame: (0.0, 1.0), on_ground: false };
     }
-    let phone = s.page_width == PageWidth::Phone;
+    let rect = [px, py, pw.round().max(1.0), ph];
+    if let Some(scale) = frame_scale(s, pw) {
+        return PageSheet { rect, zoom: 1.0, frame: (sheet_width(s), scale), on_ground: true };
+    }
+    let pct = match s.page_zoom {
+        PageZoom::Percent(p) => p,
+        PageZoom::Fit => 100,
+    };
+    PageSheet { rect, zoom: pct as f32 as f64 / 100.0, frame: (0.0, 1.0), on_ground: false }
+}
+
+/// The page's real width in points: Desktop 1200, Phone 390.
+pub fn sheet_width(s: &State) -> f32 {
+    match s.page_width {
+        crate::toolbar::PageWidth::Phone => crate::toolbar::PHONE_WIDTH,
+        crate::toolbar::PageWidth::Desktop => crate::toolbar::DESKTOP_WIDTH,
+    }
+}
+
+/// `Fit`'s scale in a pane `pw` points wide: the page's width within the pad, never over 100%.
+pub fn fit_scale(s: &State, pw: f32) -> f32 {
     let avail_w = (pw - 2.0 * SHEET_PAD).max(1.0);
-    match s.page_zoom {
-        PageZoom::Fit => {
-            let base_w = if phone { PHONE_WIDTH } else { DESKTOP_WIDTH };
-            let scale = (avail_w / base_w).clamp(FIT_MIN, 1.0);
-            let w = (base_w * scale).round().clamp(1.0, pw);
-            let x = px + ((pw - w) * 0.5).floor();
-            PageSheet { rect: [x, py, w, ph], zoom: scale as f64, on_ground: true }
-        }
-        PageZoom::Percent(pct) if pct < 100 => {
-            let base_w = if phone { PHONE_WIDTH } else { DESKTOP_WIDTH };
-            let target_scale = pct as f32 / 100.0;
-            let scale = target_scale.min((avail_w / base_w).max(FIT_MIN));
-            let w = (base_w * scale).round().clamp(1.0, pw);
-            let x = px + ((pw - w) * 0.5).floor();
-            PageSheet { rect: [x, py, w, ph], zoom: scale as f64, on_ground: true }
-        }
-        PageZoom::Percent(pct) => {
-            let scale = pct as f32 / 100.0;
-            if phone {
-                let w = (PHONE_WIDTH * scale).round().clamp(1.0, pw);
-                let x = px + ((pw - w) * 0.5).floor();
-                PageSheet { rect: [x, py, w, ph], zoom: scale as f64, on_ground: w < pw }
-            } else {
-                PageSheet { rect: [px, py, pw.round().max(1.0), ph], zoom: scale as f64, on_ground: false }
-            }
-        }
+    (avail_w / sheet_width(s)).clamp(FIT_FLOOR, 1.0)
+}
+
+/// The frame's scale for a pane `pw` points wide (the Draft strip's room already taken), or
+/// `None` for Desktop at 100% and over, where the web view is zoomed instead.
+pub fn frame_scale(s: &State, pw: f32) -> Option<f32> {
+    use crate::toolbar::{PageWidth, PageZoom};
+    if let Some(free) = s.page_free {
+        return Some(free.clamp(SHEET_MIN, 1.0));
     }
+    match s.page_zoom {
+        PageZoom::Fit => Some(fit_scale(s, pw)),
+        PageZoom::Percent(p) if p < 100 || s.page_width == PageWidth::Phone => Some(p as f32 / 100.0),
+        PageZoom::Percent(_) => None,
+    }
+}
+
+/// The Draft strip came or went (`shown`): the web view takes its place under it at once. A slide
+/// running then was aimed with the strip as it was, so it ends where it is and the view lands.
+pub fn band_changed(s: &mut State, shown: bool, scale: f32) -> Vec<crate::page::PageCmd> {
+    if s.band_synced == shown {
+        return Vec::new();
+    }
+    s.band_synced = shown;
+    s.view_slide.set(None);
+    apply_page_view(s, scale)
 }
 
 /// Applies the current `page_zoom` and `page_width` to the web view's bounds and zoom level.
@@ -2199,18 +2421,40 @@ pub fn apply_page_view(s: &mut State, scale: f32) -> Vec<crate::page::PageCmd> {
             cmds.push(cmd);
         }
     }
-    if (s.page_zoom_sent.get() - sheet.zoom).abs() > 1e-4 {
-        s.page_zoom_sent.set(sheet.zoom);
-        cmds.push(PageCmd::Zoom(sheet.zoom));
-    }
+    cmds.extend(view_cmds(s, sheet.zoom, sheet.frame, None));
     send_page(s, cmds)
+}
+
+/// The zoom and frame commands that bring the web view from what was last sent to `zoom` and
+/// `frame`, recorded as sent. The frame goes first, so a page pulled back below 100% is never
+/// drawn zoomed and scaled at once.
+pub fn view_cmds(s: &State, zoom: f64, frame: (f32, f32), anchor: Option<(f32, f32)>) -> Vec<crate::page::PageCmd> {
+    use crate::page::PageCmd;
+    let mut cmds = Vec::new();
+    let was = s.page_frame_sent.get();
+    if (was.0 - frame.0).abs() > 1e-3 || (was.1 - frame.1).abs() > 1e-5 {
+        s.page_frame_sent.set(frame);
+        cmds.push(PageCmd::Frame { width: frame.0, scale: frame.1, anchor });
+    }
+    if (s.page_zoom_sent.get() - zoom).abs() > 1e-4 {
+        s.page_zoom_sent.set(zoom);
+        cmds.push(PageCmd::Zoom(zoom));
+    }
+    cmds
+}
+
+/// `view_cmds`, sent to the page.
+fn send_view(s: &State, zoom: f64, frame: (f32, f32)) {
+    let cmds = view_cmds(s, zoom, frame, None);
+    send_page(s, cmds);
 }
 
 /// Sets page zoom, persists it in `app.json`, and updates the web view.
 pub fn set_page_zoom(s: &mut State, zoom: crate::toolbar::PageZoom, scale: f32) -> Vec<crate::page::PageCmd> {
-    if !crate::toolbar::PAGE_STEPS.contains(&zoom) || s.page_zoom == zoom {
+    if !crate::toolbar::PAGE_STEPS.contains(&zoom) || (s.page_zoom == zoom && s.page_free.is_none()) {
         return Vec::new();
     }
+    s.page_free = None;
     s.page_zoom = zoom;
     if let Some(config) = &s.look.config {
         if let Err(e) = crate::theme::save_zooms(config, s.writing_zoom, s.page_zoom) {
@@ -2222,8 +2466,78 @@ pub fn set_page_zoom(s: &mut State, zoom: crate::toolbar::PageZoom, scale: f32) 
 
 /// Steps page zoom down (`-1`), up (`1`), or resets to 100% (`0`).
 pub fn step_page_zoom(s: &mut State, delta: i8, scale: f32) -> Vec<crate::page::PageCmd> {
-    let next = s.page_zoom.step(delta);
+    let from = page_zoom_shown(s);
+    let next = from.step(delta);
     set_page_zoom(s, next, scale)
+}
+
+/// The step the stepper names: the one pressed, or after Ctrl+scroll the nearest to the scale.
+pub fn page_zoom_shown(s: &State) -> crate::toolbar::PageZoom {
+    use crate::toolbar::{PAGE_STEPS, PageZoom};
+    let Some(free) = s.page_free else {
+        return s.page_zoom;
+    };
+    let pane = crate::band::below(s, if s.page_pane[2] > 0.0 { s.page_pane } else { page_target_rect(s) });
+    let value = |z: PageZoom| match z {
+        PageZoom::Fit => fit_scale(s, pane[2]),
+        PageZoom::Percent(p) => p as f32 / 100.0,
+    };
+    PAGE_STEPS
+        .iter()
+        .copied()
+        .filter(|&z| value(z) <= 1.0 + 1e-4)
+        .min_by(|&a, &b| {
+            let da = (value(a) / free).ln().abs();
+            let db = (value(b) / free).ln().abs();
+            da.total_cmp(&db)
+        })
+        .unwrap_or(s.page_zoom)
+}
+
+/// Ctrl+wheel over the page, `steps` notches (down, positive, pulls back), the pointer at
+/// `pointer` in window points: the page's scale moves between 25% and 100% and the place under
+/// the pointer stays under it. Reaching 100% is the 100% step. Not kept across starts.
+pub fn page_wheel_zoom(s: &mut State, steps: f64, pointer: (f32, f32)) -> Vec<crate::page::PageCmd> {
+    use crate::toolbar::PageZoom;
+    let pane = if s.page_pane[2] > 0.0 && s.page_pane[3] > 0.0 { s.page_pane } else { page_target_rect(s) };
+    if s.sites.open || s.split >= 1.0 || pane[2] < 1.0 || pane[3] < 1.0 || steps == 0.0 {
+        return Vec::new();
+    }
+    let below = crate::band::below(s, pane);
+    let before = page_sheet(s, pane);
+    let now = frame_scale(s, below[2]).unwrap_or(1.0);
+    if steps < 0.0 && now >= 1.0 - 1e-4 {
+        return Vec::new();
+    }
+    let next = (now.min(1.0) * 1.1f32.powf(-steps as f32)).clamp(SHEET_MIN, 1.0);
+    if (next - now).abs() < 1e-4 {
+        return Vec::new();
+    }
+    if next >= 1.0 - 1e-4 {
+        s.page_free = None;
+        s.page_zoom = PageZoom::Percent(100);
+    } else {
+        s.page_free = Some(next);
+    }
+    // The view is the pane before and after, unless it leaves Desktop's frame for 100%.
+    let anchor = (pointer.0 - before.rect[0], pointer.1 - before.rect[1]);
+    let after = page_sheet(s, pane);
+    let cmds = view_cmds(s, after.zoom, after.frame, Some(anchor));
+    send_page(s, cmds)
+}
+
+/// The ground and hairline the frame page draws around the sheet, sent when the theme changed.
+/// Called after each drawn frame; answers what was sent.
+pub fn sync_page_colors(s: &State) -> Option<crate::page::PageCmd> {
+    let p = s.look.palette;
+    let colors = (p.ground.hex(), p.line.hex());
+    if s.page_colors_sent.borrow().as_ref() == Some(&colors) || s.page.is_none() {
+        return None;
+    }
+    *s.page_colors_sent.borrow_mut() = Some(colors.clone());
+    let cmd = crate::page::PageCmd::Colors { ground: colors.0, line: colors.1 };
+    send_page(s, vec![cmd.clone()]);
+    Some(cmd)
 }
 
 /// Sets page layout width (`Desktop` or `Phone`, never persisted across starts) and updates the web view.
@@ -2273,6 +2587,7 @@ pub fn begin_view_slide(s: &mut State, old_split: f32, scale: f32) -> Option<cra
             slide_size: (w, h),
             final_size: (w, h),
             final_zoom: s.page_zoom_sent.get(),
+            final_frame: s.page_frame_sent.get(),
             leaving: true,
             on_ground: offset_x > 0 || s.page_width == crate::toolbar::PageWidth::Phone || s.page_zoom != crate::toolbar::PageZoom::Percent(100),
             offset_x,
@@ -2323,6 +2638,7 @@ pub fn begin_view_slide(s: &mut State, old_split: f32, scale: f32) -> Option<cra
         slide_size: (slide_w, slide_h),
         final_size: (new_w, new_h),
         final_zoom: sheet.zoom,
+        final_frame: sheet.frame,
         leaving: false,
         on_ground: sheet.on_ground,
         offset_x,
@@ -2336,11 +2652,8 @@ pub fn begin_view_slide(s: &mut State, old_split: f32, scale: f32) -> Option<cra
     // Apply target zoom now only when the web view is already at its final size (growing or entering);
     // when shrinking, hold the previous zoom during the slide and apply `final_zoom` together with
     // the one-time shrinking `Bounds` at rest so the sheet never reflows at the wrong width mid-slide.
-    if (slide_w, slide_h) == (new_w, new_h) && (s.page_zoom_sent.get() - sheet.zoom).abs() > 1e-4 {
-        s.page_zoom_sent.set(sheet.zoom);
-        if let Some(page) = &s.page {
-            page.send(PageCmd::Zoom(sheet.zoom));
-        }
+    if (slide_w, slide_h) == (new_w, new_h) {
+        send_view(s, sheet.zoom, sheet.frame);
     }
     if let Some(cmd) = &cmd && let Some(page) = &s.page {
         page.send(cmd.clone());
@@ -2391,6 +2704,7 @@ pub fn begin_cover_slide(s: &mut State, scale: f32, had_drawer: bool, prev_cover
         slide_size: (slide_w, slide_h),
         final_size: (new_w, new_h),
         final_zoom: sheet.zoom,
+        final_frame: sheet.frame,
         leaving: false,
         on_ground: sheet.on_ground,
         offset_x: target_x - target_pane_x,
@@ -2401,11 +2715,8 @@ pub fn begin_cover_slide(s: &mut State, scale: f32, had_drawer: bool, prev_cover
         hold_drawer: !opening && had_drawer && s.split <= 0.0,
         hold_cover: if !opening && prev_cover > 0.0 { prev_cover } else { 0.0 },
     }));
-    if (slide_w, slide_h) == (new_w, new_h) && (s.page_zoom_sent.get() - sheet.zoom).abs() > 1e-4 {
-        s.page_zoom_sent.set(sheet.zoom);
-        if let Some(page) = &s.page {
-            page.send(PageCmd::Zoom(sheet.zoom));
-        }
+    if (slide_w, slide_h) == (new_w, new_h) {
+        send_view(s, sheet.zoom, sheet.frame);
     }
     if let Some(cmd) = &cmd && let Some(page) = &s.page {
         page.send(cmd.clone());
@@ -2444,9 +2755,9 @@ pub fn page_laid_out(s: &mut State, rect: [f32; 4], scale: f32) -> Option<crate:
         return None;
     }
     let px = |v: f32| (v * scale).round();
-    let hidden = s.sites.open || s.site_settings.open || s.split >= 1.0 || rect[2] < 1.0 || rect[3] < 1.0;
+    let hidden = s.sites.open || s.split >= 1.0 || rect[2] < 1.0 || rect[3] < 1.0;
 
-    let (b, zoom) = if hidden {
+    let (b, view) = if hidden {
         let (w, h) = s.bounds.get().map_or((1, 1), |(_, _, w, h)| (w.max(1), h.max(1)));
         let off_x = px(s.width.max(rect[0])) as i32 + 64;
         let off_y = px(s.height.max(rect[1] + rect[3])) as i32 + 64;
@@ -2455,7 +2766,7 @@ pub fn page_laid_out(s: &mut State, rect: [f32; 4], scale: f32) -> Option<crate:
         let sheet = page_sheet(s, rect);
         (
             (px(sheet.rect[0]) as i32, px(sheet.rect[1]) as i32, px(sheet.rect[2]) as u32, px(sheet.rect[3]) as u32),
-            Some(sheet.zoom),
+            Some((sheet.zoom, sheet.frame)),
         )
     };
     let prev = s.bounds.get();
@@ -2471,11 +2782,8 @@ pub fn page_laid_out(s: &mut State, rect: [f32; 4], scale: f32) -> Option<crate:
         }
         primary = Some(cmd);
     }
-    if let Some(z) = zoom && (s.page_zoom_sent.get() - z).abs() > 1e-4 {
-        s.page_zoom_sent.set(z);
-        if let Some(page) = &s.page {
-            page.send(PageCmd::Zoom(z));
-        }
+    if let Some((z, frame)) = view {
+        send_view(s, z, frame);
     }
     primary
 }
@@ -2501,7 +2809,7 @@ pub fn page_presented(s: &State, rect: [f32; 4], scale: f32) -> Option<crate::pa
         (cx, cy, done)
     } else {
         let cx = pane_x;
-        let cy = px(rect[1]) as i32;
+        let cy = px(crate::band::below(s, rect)[1]) as i32;
         (cx, cy, cx == slide.target_x && cy == slide.target_y)
     };
     if settled {
@@ -2526,11 +2834,8 @@ pub fn page_presented(s: &State, rect: [f32; 4], scale: f32) -> Option<crate::pa
         if let Some(cmd) = &cmd && let Some(page) = &s.page {
             page.send(cmd.clone());
         }
-        if !slide.leaving && (s.page_zoom_sent.get() - slide.final_zoom).abs() > 1e-4 {
-            s.page_zoom_sent.set(slide.final_zoom);
-            if let Some(page) = &s.page {
-                page.send(PageCmd::Zoom(slide.final_zoom));
-            }
+        if !slide.leaving {
+            send_view(s, slide.final_zoom, slide.final_frame);
         }
         return cmd;
     }
@@ -2550,16 +2855,13 @@ pub fn page_presented(s: &State, rect: [f32; 4], scale: f32) -> Option<crate::pa
 /// The web view exists: it takes the last bounds the pane had (or parks immediately off-window
 /// when the Sites screen is open or writing-only is active), applies any saved page zoom, and
 /// loads the page's address if the server gave it first.
-pub fn page_attached(s: &mut State, page: crate::page::Page) {
-    if s.sites.open || s.site_settings.open || s.split >= 1.0 {
-        let off_x = s.width.max(1400.0).round() as i32 + 64;
-        let off_y = s.height.max(900.0).round() as i32 + 64;
-        let (w, h) = s.bounds.get().map_or((1, 1), |(_, _, w, h)| (w.max(1), h.max(1)));
-        let b = (off_x, off_y, w, h);
-        s.bounds.set(Some(b));
+pub fn page_attached(s: &mut State, page: crate::page::Page, scale: f32) {
+    if let Some(b) = attached_bounds(s, scale) {
         page.send(crate::page::PageCmd::Bounds { x: b.0, y: b.1, w: b.2, h: b.3 });
-    } else if let Some(b) = s.bounds.get() {
-        page.send(crate::page::PageCmd::Bounds { x: b.0, y: b.1, w: b.2, h: b.3 });
+    }
+    let (fw, fs) = s.page_frame_sent.get();
+    if fw > 0.0 {
+        page.send(crate::page::PageCmd::Frame { width: fw, scale: fs, anchor: None });
     }
     let z = s.page_zoom_sent.get();
     if (z - 1.0).abs() > 1e-4 {
@@ -2569,6 +2871,69 @@ pub fn page_attached(s: &mut State, page: crate::page::Page) {
         page.send(crate::page::PageCmd::Load(url.clone()));
     }
     s.page = Some(page);
+}
+
+/// Where a page just attached goes, in pixels: off the window while it is hidden (Sites, or the
+/// writing alone), as `park_page_now` puts it; else where the page was laid out.
+pub fn attached_bounds(s: &State, scale: f32) -> Option<(i32, i32, u32, u32)> {
+    if s.sites.open || s.split >= 1.0 {
+        let scale = if scale > 0.0 { scale } else { 1.0 };
+        let off_x = (s.width.max(1400.0) * scale).round() as i32 + 64;
+        let off_y = (s.height.max(900.0) * scale).round() as i32 + 64;
+        let (w, h) = s.bounds.get().map_or((1, 1), |(_, _, w, h)| (w.max(1), h.max(1)));
+        s.bounds.set(Some((off_x, off_y, w, h)));
+    }
+    s.bounds.get()
+}
+
+/// Something is open over the window that a press outside it closes: Settings, a menu or panel,
+/// the drawer, its post menu or the site's form. The page swallows its press then.
+pub fn covered(s: &State) -> bool {
+    s.settings_open || !s.panels.is_empty() || s.drawer.open || s.sites.sheet.is_some()
+}
+
+/// A press outside what is open: it closes, as its Esc closes it, and the press goes no further.
+/// Settings first, when open; else the panels, the drawer's post menu (with the drawer, as a
+/// press outside the drawer does) or the site's form. Answers whether anything closed.
+pub fn pressed_outside(s: &mut State, tx: &mut Tx) -> bool {
+    tx.color_motion(rune::Spring::NONE);
+    if s.settings_open {
+        close_settings(s);
+        return true;
+    }
+    if s.drawer.open {
+        crate::drawer::close(s, tx);
+        return true;
+    }
+    if crate::post::open(s) && s.date_picker.is_some() {
+        crate::post::close_picker(s, tx);
+        return true;
+    }
+    if crate::post::open(s) {
+        crate::post::close(s, tx);
+        return true;
+    }
+    if s.panels.is_empty() {
+        return false;
+    }
+    let view = crate::toolbar::view_open(s);
+    let prev_cover = s.left_cover;
+    crate::look::outside(s, tx);
+    if view {
+        begin_cover_slide(s, tx.scale(), false, prev_cover);
+    }
+    if s.split > 0.0 {
+        tx.focus("editor", false);
+    }
+    true
+}
+
+/// Closes the Settings window from this one, as its Esc does: a key half typed is dropped.
+pub fn close_settings(s: &mut State) {
+    s.settings_open = false;
+    if let Some(cb) = &s.on_close_settings {
+        cb();
+    }
 }
 
 /// A press landed inside the page: it holds keys until the next press in the app, and closes
@@ -2581,13 +2946,33 @@ pub fn page_pressed(s: &mut State) {
         s.drawer.more_hover = None;
         s.drawer.new_hover = false;
         s.drawer.site_hover = false;
+        s.drawer.sites_hover = false;
+        s.drawer.foot_hover = false;
+        s.drawer.at = crate::drawer::At::Row;
         s.drawer.renaming_uri = None;
         s.drawer.menu = None;
+        s.site_settings.open = false;
     }
     if crate::toolbar::view_open(s) || crate::post::open(s) || crate::drawer::menu_open(s) {
         crate::look::close_panels(s);
     }
     crate::toolbar::sync_cover(s);
+}
+
+/// A press in the page while something is open over the window (`covered`): it closes that, as
+/// a press anywhere outside it does, and the page never sees the press nor takes the keys.
+pub fn page_pressed_covered(s: &mut State, tx: &mut Tx) {
+    let prev_cover = s.left_cover;
+    let had_drawer = s.drawer.open;
+    pressed_outside(s, tx);
+    if prev_cover > 0.0 && s.left_cover < prev_cover && s.view_slide.get().is_none() {
+        begin_cover_slide(s, tx.scale(), had_drawer, prev_cover);
+    }
+    // The press came from the page's thread, not Rune's input: the drawer's and the page's
+    // slides play only when said so.
+    if s.view_slide.get().is_some() || s.drawer.leaving.is_some() {
+        tx.animated();
+    }
 }
 
 /// Like `page_pressed`, with `tx` so closing an open drawer or View popover over a yielding page
@@ -2670,6 +3055,18 @@ mod tests {
     }
 
     #[test]
+    fn a_page_attached_while_hidden_goes_off_the_window_in_pixels_at_any_scale() {
+        let mut s = State::open(PathBuf::from("/x/walk.md"), "# Walk\n".into());
+        s.width = 1600.0;
+        s.height = 1000.0;
+        s.split = 1.0;
+        for scale in [1.0, 2.0] {
+            let (x, y, _, _) = attached_bounds(&s, scale).unwrap();
+            assert!(x as f32 >= s.width * scale && y as f32 >= s.height * scale, "at {scale}: {x}, {y}");
+        }
+    }
+
+    #[test]
     fn a_death_turns_media_off_and_loads_the_page_once_again() {
         use crate::page::PageCmd;
         let mut s = State::open(PathBuf::from("/x/walk.md"), "# Walk\n".into());
@@ -2737,7 +3134,8 @@ mod tests {
         let p = PathBuf::from("/tmp/Blog (old)/café walk.md");
         assert_eq!(uri_path(&file_uri(&p)), Some(p));
         let perm = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "permission denied");
-        assert_eq!(save_error_sentence(&perm), "The site folder could not be written.");
+        let said = save_error_sentence(&perm);
+        assert!(said.ends_with('.') && !said.contains("os error") && !said.to_lowercase().contains("permission denied"), "{said}");
     }
 
     #[test]
@@ -2771,5 +3169,11 @@ mod tests {
         assert_eq!(fallback.file_name().and_then(|n| n.to_str()), Some("alone.md"));
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+impl crate::tip::HasTips for State {
+    fn tips(&mut self) -> &mut crate::tip::Tips {
+        &mut self.tips
     }
 }

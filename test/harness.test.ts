@@ -9,7 +9,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseReply } from "../src/server/draft.ts";
-import { command, efforts, fastDrafter, modelProblem, toolHarness, type Drafter } from "../src/server/harness.ts";
+import { command, efforts, fastDrafter, HARNESSES, modelProblem, toolHarness, tools, type Drafter } from "../src/server/harness.ts";
 
 let tmp: string;
 let bin: string;
@@ -338,6 +338,16 @@ test("an effort the model doesn't take fails at once; each provider offers its o
   expect(efforts({ harness: "opencode", model: "someone/else" })).toEqual([]);
 });
 
+test("every listed model's efforts come at once, so the app can draw a model's bars as it is chosen", async () => {
+  const { models, steps } = await import("../src/server/harness.ts");
+  const offered = await models("opencode");
+  const each = steps("opencode", offered);
+  expect(each["openai/gpt-6.1-sol"]).toEqual(["none", "low", "high", "xhigh"]);
+  expect(each["anthropic/claude-opus-5-5"]).toEqual(["high", "max"]);
+  expect(Object.keys(each).sort()).toEqual([...offered].sort());
+  expect(steps("claude", ["opus", "haiku"])).toEqual({ opus: efforts({ harness: "claude" }), haiku: efforts({ harness: "claude" }) });
+});
+
 test("Claude Code streams its events, and an error it reports at the end fails the draft", async () => {
   expect(command({ harness: "claude" }, "x").args).toContain("stream-json");
   writeFileSync(join(bin, "claude"), `#!/bin/sh
@@ -391,8 +401,25 @@ test("OpenCode's efforts are read from its own list of models, each with its var
     { providerID: "broken" },
   ] }));
   expect(read.get("openai/gpt-6.1-terra")).toEqual(["none", "low"]);
+  // Least first whatever order the tool lists them in; a name not known keeps its place after.
+  const shuffled = readEfforts(JSON.stringify([{ providerID: "openai", id: "x", variants: [{ id: "high" }, { id: "turbo" }, { id: "minimal" }, { id: "xhigh" }, { id: "low" }] }]));
+  expect(shuffled.get("openai/x")).toEqual(["minimal", "low", "high", "xhigh", "turbo"]);
   expect(read.get("ollama/small")).toEqual([]);
   expect(read.size).toBe(2);
   // Not the tool's answer at all: nothing, and the provider's common ones stand.
   expect(readEfforts("<!doctype html>").size).toBe(0);
+});
+
+test("a drafter in parts carries its tool, model, effort and the model's efforts least first", async () => {
+  const { note } = await import("../src/server/harness.ts");
+  expect(note({ harness: "claude", model: "sonnet", effort: "high" })).toEqual({ harness: "claude", model: "sonnet", effort: "high", efforts: efforts({ harness: "claude" }) });
+  expect(note({ harness: "claude" })).toMatchObject({ model: null, effort: null });
+});
+
+test("rubric/harnesses names every tool for the writer, installed or not", async () => {
+  const listed = await tools(async (h) => (h === "claude" ? "2.1.0" : undefined));
+  expect(listed.map((t) => t.name)).toEqual([...HARNESSES]);
+  for (const t of listed) expect(t.label.length).toBeGreaterThan(0);
+  expect(listed.find((t) => t.name === "claude")?.version).toBe("2.1.0");
+  expect(listed.find((t) => t.name === "opencode")?.version).toBeNull();
 });

@@ -522,13 +522,252 @@ Build the release app (`cargo build --release --manifest-path app/Cargo.toml`), 
 | N15 | Change `rubric.md` to `::: theme papermod` | Same crop and width as PaperMod's framed cover. Put `rubric.md` back after. |
 | N16 | In `long.md`, click in the left margin beside a line halfway down | The caret goes to that line, not to the end. |
 | N17 | Click below the last line | The caret goes to the end. |
-| N18 | Start with `TYPESAFE_API_KEY=anything` and a saved `jev.key`, open Settings | Jev key reads `Set outside the app`. |
+| N18 | With a saved `jev.key`, start the app with `TYPESAFE_API_KEY=` set empty (so the repo's `.env` gives the server none), open Settings; close the app, start it with `TYPESAFE_API_KEY=anything`, open Settings | First the saved key's row, with eye, pencil and bin. Then Jev key reads `Set outside the app`, with no pencil. |
 | N19 | In Jev key `Change…`, type a key | Dots, until `Show`. |
 | N20 | Open the home page, type a word in it, then Site settings, change Name, `Save` | `pages/_index.md` holds the word and the new title. |
 | N21 | `Ctrl+O` | The open post's title is bold; no accent bar. |
 | N22 | In `long.md`, put the caret mid-post, press `Ctrl+=` three times, then `Ctrl+-` three times | The caret's line stays where it was on screen at every step. |
 
 **After section N:** close the app, `bun src/cli.ts stop sites/app-slice`, remove `$TMP_CFG` and `sites/app-slice/static/images/coast.jpg`, and run `app/scripts/clean-test.sh`.
+
+## O. The shell, sitting 10: fewer words (branch `shell-3`)
+
+Build the release app (`cargo build --release --manifest-path app/Cargo.toml`), make a fresh config (`TMP_CFG=$(mktemp -d)`), and start `XDG_CONFIG_HOME="$TMP_CFG" app/target/release/rubric-app sites/app-slice/pages/posts/long.md` (the stub). A tip shows after resting the pointer on a control for about half a second. Watch `git diff sites/app-slice`.
+
+| # | Do | Expect |
+|---|---|---|
+| O1 | `Ctrl+O` | The drawer's top is the site's name, and at its right the Sites icon (a globe). No `Sites` word, no key. |
+| O2 | Rest on the Sites icon, then press it | Tip `Sites` with `Ctrl+Shift+O`, inside the drawer. Sites opens. |
+| O3 | `Esc`, `Ctrl+O`, rest on `+` beside `Posts`, then press it | Tip `New post` with `Ctrl+N`. A new post opens with the caret in its title. No `New post` row. |
+| O4 | `Ctrl+O`; the drawer's foot | One gear at the right, nothing else. Its tip: `Settings` with `Ctrl+,`. Pressing it opens Settings. |
+| O5 | `Ctrl+O`, `Up` until the site's name is ringed, `Return` | The site's form opens under the name, over the rows (they do not move), caret in Name. |
+| O6 | In the form, look at Save before typing | Dimmed; pressing it does nothing. |
+| O7 | Add a word to Name | Save lights; `hugo.toml` is unchanged while typing. |
+| O8 | `Cancel` | The form closes, nothing is written, the drawer stays open. Open the form again: the old name. |
+| O9 | Change Name and Address, `Return` | `hugo.toml`'s `title` and `baseURL` and the home page's `title:` change; the form closes. |
+| O10 | Open the form, type, `Esc` | Nothing written; the form closes, the drawer stays. |
+| O11 | Change `title = "…"` in `hugo.toml` to `"title" = "…"`, open the form, change Name, `Return` | One sentence in the failed color in the form; nothing written; the form stays. Put the line back. |
+| O12 | `Tab` while the drawer is open (no form) | The gear is ringed; `Return` opens Settings. `Tab` again goes back to the rows. |
+| O13 | Toolbar | A gear left of close; tip `Settings` with `Ctrl+,`. It opens Settings. |
+| O14 | Open Settings on Hyprland | It floats, centered over the main window, and keeps its size. If it tiles, run `hyprctl clients -j` and note what it says of the `Settings` window. |
+| O15 | Start the app with `TYPESAFE_API_KEY=` set empty and a key in `jev.key`. In Settings, Jev key Remove (bin), then Keep | The window does not change size. |
+| O16 | Settings: the Tool row | A list like Model, `Claude Code` and `OpenCode`, the chosen one ticked. A tool not installed is dim and takes no press. |
+| O17 | Start the app with `TYPESAFE_API_KEY=` set empty and a key in `jev.key`: rest on each icon beside the key, and on the folder | Tips `Show key`, `Change key`, `Remove key`, `Change folder`. Eye shows the key; pencil opens the field; bin opens the Remove step. |
+| O18 | Labels in Settings | `Tool` and `New sites`. The Remove step has its title only. |
+| O19 | Type `::: new: a tide clock`, `Tab` | The row reads `Draft` and, quiet at its right, `Test`, with no border. |
+| O20 | Rest on that row | Tip `Test`. With a real drafter (not to run now): `Claude Code · Opus · low`. |
+| O21 | Press `Test` | The drafter's panel opens beside the menu. |
+| O22 | `Ctrl+Enter`, wait for Ready | The status line's Keep is a tick; its tip `Keep` with `Ctrl+Enter`, inside the status line, left of the tick. |
+| O23 | Menus: Reroll with changes…, Takes, Similar parts, Change…, a part's menu, a group in Insert part… | No head row repeats the row or line that opened it. |
+| O24 | `Ctrl+Shift+I` | The Post panel has no `Post` head. Rest on the quiet line under the title: tip `Post details` with `Ctrl+Shift+I`. |
+| O25 | View | Panes are three icons in one row, widths two icons in another; each tip has its name and key. No keys beside the steppers. |
+| O26 | Rest on Writing's `−` | Tip `Zoom out` `Ctrl+-` and under it `Actual size` `Ctrl+0`. |
+| O27 | `chmod 555 sites/app-slice/pages/posts`, type, wait 2 s, `Ctrl+3` | Status line: `Not saved` / `The folder can't be written.` Retry is an icon; its tip (`Retry` `Ctrl+S`) is inside the strip, not hidden under the page. `chmod 755` it after. |
+| O28 | `Ctrl+Shift+O` | `Open folder` is a folder icon at the top right with its tip. The `+` tile has no word under it. Tiles have no `Updated …`; a missing folder still says `Folder missing`. A tile's `···` has no Rename. The back button has no `Esc` drawn; its tip has it. |
+
+**After section O:** close the app, `bun src/cli.ts stop sites/app-slice`, remove `$TMP_CFG`, and run `app/scripts/clean-test.sh`.
+
+## P. The shell, sitting 11, step 0: Lucide icons and tips (branch `shell-3`)
+
+Start as for section O (release app, fresh `$TMP_CFG`, the stub). Every icon is Lucide's; `docs/app-slice-findings.md`, "Sitting 11, step 0", lists each with its Lucide name. Check each at your display's scale, in Paper and in Ink (`Ctrl+T`).
+
+| # | Do | Expect |
+|---|---|---|
+| P1 | Look along the toolbar | Drawer (a panel at the left), View (two columns and a chevron), Open in browser (a box with an arrow out), gear, close (an x). All one stroke width, sharp, centered in their buttons. The gear has teeth and does not read as brightness. |
+| P2 | Rest on the drawer button | Tip `Posts and pages` with `Ctrl+O`, to its right. The key cap's middle is level with the middle of the lowercase letters, with the same space above and below both. |
+| P3 | Rest on each toolbar control in turn | Each tip sits beside its control inside the toolbar, never over the page. Moving the pointer away, or pressing anywhere, hides it. |
+| P4 | Type a letter | A small gray dot beside the title, at the height of its lowercase letters. A second later, saved: the dot goes, and nothing is written there. |
+| P5 | `chmod 555 sites/app-slice/pages/posts`, type, wait 2 s | Beside the title, `Not saved` in words. The status line's Retry is a circular arrow. `chmod 755` it, `Ctrl+S`. |
+| P6 | View | Panes: two columns, a page of lines (writing only), a browser window (page only). Beside each stepper, the icon of its pane in place of `Writing` and `Page`; the steppers' `−` and `+` are drawn as icons. Widths: a monitor and a phone. |
+| P7 | Rest on the writing stepper's icon, and on a `−` | Tip `Writing` under the icon. `Zoom out` and `Actual size` on two rows, each cap level with its words. |
+| P8 | `Ctrl+Shift+I` | Cover's change is an image icon, no `Change…`. Its tip is `Change cover`; pressing it opens the file chooser. |
+| P9 | `Ctrl+O` | Sites is a globe (not two squares). `+` beside `Posts`, the gear at the foot, a post row's `···` when hovered. |
+| P10 | `Ctrl+Shift+O` | Back is a left chevron; Open folder a folder; the New site tile a `+`; a tile's `···`. Rest on each: tips `Back` `Esc`, `Open folder`, `New site`. |
+| P11 | `Ctrl+,` | Close is an x in its circle; the folder and the pencil (and eye and bin with a key kept in `jev.key`) are Lucide's. Each has its tip, under it, inside the window. |
+| P12 | Open any menu (`Tab` on a `:::` line, a post's `···`) | Rows are words only: no icon beside a row's words. The tick on a chosen row and the `›` on a row that opens another stay. |
+
+**After section P:** as after section O.
+
+## Q. The server after the app closes (branch `shell-3`)
+
+Start as for section O, with no Neovim open on `sites/app-slice`. Each row starts the app again after the last.
+
+| # | Do | Expect |
+|---|---|---|
+| Q1 | Close the app with its close button, then run `pgrep -af "src/cli.ts"` | Nothing printed, within a second of closing. `pgrep -af "hugo server.*app-slice"` prints nothing either. |
+| Q2 | As Q1, closing with `Ctrl+W` | As Q1. |
+| Q3 | As Q1, closing with Hyprland's close-window key | As Q1. |
+| Q4 | Type a word, and at once `kill <the app's pid>` from a terminal | As Q1, and the word is in `long.md`. |
+| Q5 | Open `sites/app-slice/pages/posts/long.md` in Neovim too, then close the app | `pgrep -af "src/cli.ts"` still shows the site's process; Neovim's page still follows its writing. Quit Neovim: the process goes within a minute. |
+| Q6 | `grep '^rubric: ' sites/app-slice/.rubric/logs/site.log \| tail` | One line each for the process starting, an editor attaching, an editor leaving and the process stopping, each with its time and the number of editors attached. |
+
+**After section Q:** run `app/scripts/clean-test.sh`.
+
+## R. Tips level with their controls, and models while a tool is chosen (branch `shell-3`)
+
+Start as for section O (release app, fresh `$TMP_CFG`, the stub). Check R1–R4 in Paper and in Ink.
+
+| # | Do | Expect |
+|---|---|---|
+| R1 | Type `::: new: a tide clock`, `Ctrl+Enter`, wait for Ready, rest on the status line's tick | Tip `Keep` with `Ctrl+Enter` to its left, its middle level with the tick's: as much of it above the tick as below. |
+| R2 | Rest on the drawer button, then on the gear and on close | Each tip level with its control. |
+| R3 | `Ctrl+O`, rest on `+` beside `Posts`, then on the gear at the drawer's foot | Each tip level with its control, the gear's too, though it is near the window's bottom. |
+| R4 | `Tab` on the `new:` line, rest on `Reroll` | The tip `Test` to the menu's left, level with the row. |
+| R5 | `Ctrl+,`; Tool: choose `OpenCode` | The Model list shows only OpenCode's models, or a quiet `Loading` until they come. Claude Code's models never show under OpenCode. |
+| R6 | Choose `Claude Code` again | Its models show at once. |
+| R7 | Close Settings. `Tab` on the `new:` line, open the drafter's panel (`Right` on its row), choose `OpenCode` | As R5: OpenCode's models or `Loading`, never Claude Code's; Effort comes back with OpenCode's models. |
+
+**After section R:** as after section O.
+
+## S. Nothing waits on an animation, fields, the Model list, a press outside (branch `shell-3`)
+
+Start as for section O (release app, fresh `$TMP_CFG`, the stub), on a post with a `::: new: a tide clock` line. Check S1–S4 in Paper and in Ink.
+
+| # | Do | Expect |
+|---|---|---|
+| S1 | Open View, `Esc`; `Tab` on the `new:` line, `Right`, `Esc`, `Esc` | Each menu is whole in the frame it opens: no fade, no shrink, no icons sharpening. Each is gone at once. |
+| S2 | `Ctrl+O`, right-click a post, choose `Delete…`, `Esc`; press the site's name, `Esc`; rest on a toolbar button | The post's menu, the Delete step, the site's form and the tip each appear whole at once and go at once. |
+| S3 | `Ctrl+,` | Settings is whole in its first frame. |
+| S4 | In Settings, the key's pencil; type a few letters; `Esc` | The field takes the row's place: the rows under it do not move. A gray hairline, no colored outline; the caret shows where keys go. |
+| S5 | `Ctrl+O`, right-click a post, `Rename`; `Esc`. Then `Ctrl+Shift+I` and press the Title field | The title becomes a field where it was: the row keeps its height. Every field has a gray hairline, none a colored outline. |
+| S6 | Open View and move with `Up` and `Down` | The row with the keys is shaded, as a menu's row is; no colored ring. |
+| S7 | `Ctrl+,`. Tool: `OpenCode`, wait for its models; `Claude Code`; then switch between them several times | Each switch changes the list once: models, tick and Effort together, the ticked model in view. Nothing changes after. |
+| S8 | `Tab` on the `new:` line, `Right`, then as S7 with the drafter's panel's tools | As S7. |
+| S9 | `Ctrl+,`, then press on a word of the writing; press again | The first press closes Settings and the caret stays; the second puts the caret there. |
+| S10 | `Ctrl+,`, then press on the page (a link, if one shows) | Settings closes; the page does not follow the link. |
+| S11 | `Ctrl+,`, type part of a key, then press the main window | Settings closes; opened again, the key's field is closed and the letters are gone. |
+| S12 | `Ctrl+,`, move the pointer over the main window without pressing | Settings stays open. |
+| S13 | `Tab` on the `new:` line; press another line. Again; press the drawer button. Again; press a link in the page | Each press closes the menu and does nothing else: the caret stays, the drawer stays closed, the page stays. |
+| S14 | `Tab`, `Right` to the drafter's panel; press the writing | Both close; the caret stays. |
+| S15 | Open View; press the drawer button. Again; press a link in the page | View closes; the drawer stays closed; the page stays. |
+| S16 | `Ctrl+Shift+I`; press the writing | Post details close; the caret stays. |
+| S17 | `Ctrl+O`, right-click a post; press the View button. Again; press another post | The menu closes (with the drawer, for View); View does not open; the other post does not open. |
+| S18 | `Ctrl+O`, `Ctrl+Delete` on a post; press the writing | The Delete step closes; the post is still there. |
+| S19 | `Ctrl+O`, press the site's name; press the View button | The form closes; View does not open. |
+| S20 | `Ctrl+Shift+O`; open `New site`, press a tile. Open a tile's `···`, press another tile | Each closes; no site opens. |
+
+**After section S:** as after section O.
+
+## U. The shell, sitting 11: no colored rings, the key's buttons, the date's picker, a stepper's end (branch `shell-3`)
+
+Start as for section O (release app, fresh `$TMP_CFG`, the stub), on `sites/app-slice/pages/posts/first-post.md`. Check U1–U4, U9 and U20–U25 in Paper and in Ink (`Ctrl+T`).
+
+| # | Do | Expect |
+|---|---|---|
+| U1 | `Ctrl+O`, then `Up`, `Up` | The row the keys are on is shaded, as a hovered row is; the open post is bold and not shaded. On the site's name: the name is shaded. No blue ring anywhere. |
+| U2 | `Tab` | The gear at the drawer's foot is shaded; no ring. |
+| U3 | `Ctrl+Shift+O` | The open site's tile has a thin ink line a little outside it, and a check in ink after its name. No blue ring. |
+| U4 | `Left` | The line moves to the `+` tile; the open site keeps its check. In Ink the line shows light on the dark ground. |
+| U5 | `Ctrl+,`, the key's pencil | Beside the field: Cancel, then `Save`, dimmed while the field is empty. Field, Cancel and Save are one height. |
+| U6 | Press the dimmed `Save`, then type a few letters | Nothing happens; the caret stays in the field and the letters go in. Save lights, still the same height. `Esc`. |
+| U7 | With a key in `jev.key`: the bin | The eye, pencil and bin give way to `Keep` and `Remove` at the row's right, regular weight, no sentence. Nothing under the row moves. `Keep` puts the icons back. |
+| U8 | `Tab` on a `::: new: a tide clock` line, rest on `Draft` | No tip. |
+| U9 | `Ctrl+Shift+I` | The Date field ends with a calendar icon; resting on it shows `Choose a date` with `Alt+Down`. |
+| U10 | Press the calendar | A month opens under the field, as wide as it, the post's day filled in ink with its numeral in the page's color, regular weight, no blue. The week starts on your system's first day (`locale first_weekday`: 1 is Sunday, 2 is Monday). |
+| U11 | Press `›`, then a day | The next month shows. The day pressed is the date: the month closes, the field and the quiet line show it. |
+| U12 | `Down` to Date, `Alt+Down`; arrows, `Page Down`, `Return` | The shaded day moves by a day and by a week, `Page Down` goes a month on; `Return` writes the shaded day. |
+| U13 | Open the month, `Esc` | The month closes; the details stay open. |
+| U14 | Open the month, press the Title row; open it again, press the page | Each press closes the month alone: the Title field does not take it, the page does not follow a link. |
+| U15 | In Date, type `6/20/2026`, then `06/20/26`, `20.06.26`, `June 20`, `jun 20, 26`, `20th June` | At the field's right, quiet, each time: `20 June`. |
+| U15a | Type `tomorrow`, `Return` | Tomorrow's date is written. |
+| U15b | Type `06/07/26` | Read in your system's order (`locale d_fmt`: `%m/%d/%y` gives `7 June`, `%d/%m/%Y` gives `6 July`). |
+| U16 | Type `next tuesdya`, `Return` | The text in red; under it `Not a date` and one button, `Use <today>`. |
+| U17 | Press `Use <today>` | Today's date is written; the warning goes. |
+| U18 | Type in Date again | The warning goes while you type. |
+| U19 | View; `Ctrl+-` until 80% | The writing stepper's `−` stays where it was, outlined in a gray line, dimmed. Pressing it does nothing and View stays open. Same for `+` at 200%, and the page's at 50% and 150%. |
+| U20 | Look at the page (`first-post.md` is a draft) | A strip reading `Draft` across the page's top, a hairline under it; the page starts under it. |
+| U21 | `Ctrl+Shift+I`, press `Draft` | The strip goes in the same instant and the page takes its height back. The page does not reload. |
+| U22 | Press `Draft` again | The strip is back at once. |
+| U23 | `Ctrl+3`, then `Ctrl+1` | The strip spans the page pane in page-only view and in both panes, and moves with the page while the panes slide. |
+| U24 | View: `Fit`, then Phone width, then `100%` | The strip keeps its height and its text's size at every zoom and width; the narrow page sits under it, its side lines starting under the strip. |
+| U25 | `Ctrl+O`, open `The long walk` | No strip. |
+| U26 | `Ctrl+,`, Drafting | The check after the chosen tool and the chosen model is ink, not blue. |
+
+**After section U:** as after section O.
+
+## V. The page holds still on a post's details (branch `shell-3`)
+
+Start as for section U, on `sites/app-slice/pages/posts/long.md`, caret on its first heading, the page following it. `Ctrl+Shift+I`. Watch the page for 3 s after each step.
+
+| # | Do | Expect |
+|---|---|---|
+| V1 | Press `Draft` (on) | The strip comes and the page moves down by its height, once. No scroll after. |
+| V2 | Press `Draft` (off) | The strip goes and the page moves up by its height, once. It never goes to its top. |
+| V3 | Caret in the middle of the post; `Draft` on, then off | Each press: the strip, and nothing else moves. |
+| V4 | Type a few letters at the end of Title | The page's title changes in place; no scroll. |
+| V5 | Date: a new date, `Return` | The page's date changes in place; no scroll. |
+| V6 | Tags on a post with none: type two, `Return` | No scroll. |
+| V7 | Cover: choose another picture | The page's cover changes in place; no scroll. |
+| V8 | In Neovim on `testing/`, caret mid-page: `O` and Enter a few times, then `dd` a few lines above the caret | The page follows a moment later, without a jump to another block or to its top first. |
+| V9 | In Neovim, scroll the browser's page away from the caret, then type in the caret's line | The page comes back to the caret's block. Typing with the block in view does not move the page. |
+| V10 | In Neovim, at the end of a long page, type several paragraphs | The page stays put while the caret's block is in view, and moves when it would leave it. |
+
+## W. The drafter's chooser, sittings 12 and 13 (branch `shell-3`)
+
+Start as for section O (release app, fresh `$TMP_CFG`, the stub), on a post with a `::: new:` line near its top and one at its foot. With the stub the Draft row names the stand-in until a drafter is chosen for the line. Check W1, W2, W7, W14, W16 and W20 in Paper and in Ink (`Ctrl+T`).
+
+| # | Do | Expect |
+|---|---|---|
+| W1 | Caret on the top `::: new:` line, `Tab` | The Draft row ends with a flask, `Test` and the sliders icon. No key cap on any row. Resting on it shows no tip. |
+| W2 | `Right` (or press the note) | The chooser opens in the menu's place, whole in its first frame: `‹ Draft`; Claude Code and OpenCode at the left, each with its mark, Claude Code shaded and ending with a check; the models at the right, the chosen one ticked; under them `Effort`, the bars and the step's name. |
+| W3 | `Down`, `Return` | Sonnet is ticked. The chooser stays. |
+| W4 | `Tab` until the bars are shaded, `Right` twice, then `Left` | Each press fills or empties one bar, and the name beside them follows. |
+| W5 | Rest the pointer on a bar, then press just inside its edge and near the row's foot | Its tip names its step. The press chooses it. |
+| W6 | `Esc` | Back to the menu. The Draft row shows Claude Code's mark, `Sonnet`, its bars and the sliders. |
+| W7 | Open the chooser again; press OpenCode | `Loading` in the models' place, no bars. Then its models with a filter, the model it offers first in view, none ticked, no bars. Claude Code keeps its check; OpenCode is shaded. |
+| W8 | `Esc` | Back to the menu. The Draft row still names `Sonnet`. |
+| W9 | Open the chooser; press OpenCode; type `luna` | The typing goes to the filter, not the writing. Only matching models are left; the first is shaded. `Return` chooses it: OpenCode now has the check, the model is ticked, its bars show the effort nearest the one held. |
+| W10 | Type letters that match nothing | One quiet row. |
+| W11 | Press Claude Code | Its models at once, whole, none ticked, no bars. OpenCode keeps its check. |
+| W12 | Press Sonnet, then OpenCode | Claude Code has the check again. OpenCode's list starts on the `luna` model chosen in W9, in view. |
+| W13 | Clear the filter, type `pickle`, `Return` | A model with no effort: no bars under the models, none on the Draft row. |
+| W14 | Press anywhere outside the chooser | It closes, as `Esc` twice would. Nothing else happens. |
+| W15 | Caret on the `::: new:` line at the foot, `Tab`, `Right` | The chooser opens upward, whole, ending above the line. |
+| W16 | Narrow the window until the writing pane is under about 450 points; open the chooser; `Up` until the marks are shaded, then `Right` | The tools are a row of marks above the models. The chosen tool's mark is ink, the other gray; the one looked at is shaded and its models show. Resting on a mark names it. The chooser stays inside the pane. |
+| W17 | Choose a model whose name is long (OpenCode, filter `lightning`), `Esc` | The Draft row shows the whole name; the menu widens to hold it. |
+| W18 | `Ctrl+,` | Under `Drafting`, the same chooser. Settings keeps its size. The chosen tool has the check. |
+| W19 | In Settings press OpenCode, then Claude Code; close and reopen Settings | Nothing changed: Claude Code has the check, its model ticked, its effort as before. `app.json` is as it was. |
+| W20 | In Settings press OpenCode, then one of its models | OpenCode has the check; the model is ticked; the effort is the step nearest the one held. Reopened, Settings shows it. |
+| W21 | In Settings with OpenCode, type a filter, `Down`, `Return` | The filter takes the typing; the arrows move in the list; `Return` chooses. |
+| W22 | At the caret, choose a drafter for the line; open Settings | Settings still shows its own drafter: a choice at the caret is for that line only. |
+| W23 | At the caret, in the chooser: `Left` until the tools are shaded, then `Left` again | Back to the menu. The caret has not moved. |
+| W24 | With OpenCode the drafter, open Settings and press `Return` | Only OpenCode is shaded among the tools; `Return` changes nothing. |
+| W25 | Open a part's menu, Insert part…, View, and a failed save's status line | No key caps in any row. Each key still acts. |
+
+## X. The page pulled back, sitting 14 (branch `shell-3`)
+
+Release app on `sites/app-slice/pages/posts/long.md`, the stub. David tried the steps, scrolling and `Fit` on 2026-11-29; these are what is left.
+
+| # | Do | Expect |
+|---|---|---|
+| X1 | Page at 100%, both panes | The page's text is about the writing's size, not twice it. |
+| X2 | Hold `Ctrl` and scroll over a word in the page | The page pulls back and comes forward with that word staying under the pointer. |
+| X3 | At 33%, type in the writing, then add a line to the post's details | The page follows the caret and holds still, as at 100%. |
+| X4 | At `Fit`, go to page only and back; open and close the drawer | No frame with the page at a wrong size, no blank frame. |
+| X5 | At 50%, `Ctrl+T` through the app themes | The ground around the sheet follows the theme. |
+| X6 | Phone width at 50% and at 150% | A 390-point page, centered, scaled, not reflowed. |
+
+## Y. A click in the page, sitting 15 (branch `shell-3`)
+
+As section X. David tried a click, a scrolled click and typing after one on 2026-11-29; these are what is left.
+
+| # | Do | Expect |
+|---|---|---|
+| Y1 | Open a part's menu in the writing, then click a paragraph in the page | The menu closes. Nothing else happens on that press, as for any press outside. |
+| Y2 | At 33% and at Phone width, click a paragraph | The caret goes to that paragraph's line. |
+| Y3 | Click a tab of a tabs part, a picture in a gallery, a link | Each does its own thing. The caret does not move. |
+| Y4 | Click inside a part that holds other parts | The caret goes to the outer part's first line. |
+| Y5 | Page only view, click a paragraph, then go to both panes | The caret is on that line and in view. |
+
+## Z. The motion and the behavior, sitting 17 (branch `shell-3`)
+
+As section X. David tried the drawer, the right-click, the scroll bar and a hidden page on 2026-11-30; these are what is left.
+
+| # | Do | Expect |
+|---|---|---|
+| Z1 | Open Settings and choose another model at once, before its list has filled | The choice stays as made: name, model and effort. |
+| Z2 | Open the drawer, open a post's `···` menu, click in the page | The drawer closes. The caret and the page do not move. |
+| Z3 | Kill the page's web process (`pkill -f WebKitWebProcess` with only the app open) | The page comes back at the same step and width, with a line in the status. |
 
 ## Notes
 App starts well
@@ -731,3 +970,59 @@ I think we have to still work on view of the page, there are issues with it, the
 Settings only accessible via ctrl-, is not correct. the drawer having a footer that says "site settings", also not great, especially when it has very little functionality, even in the future. I feel like there must be a better way to do all of this. I had to update the site settings behavior because ever keystroke was written to hugo.toml which restarted hugo config each time, which is not great. 
 
 There are many stylistic choices that will be decided once we have this done, about where things live, how they feel etc. but these are my notes for M
+
+## O/P notes
+
+Tried to set jev key in settings, it says "set outside the app" add key, doesnt work.
+
+O15 can't dcontinue. stop until fixed.
+
+O18 - When switching between harnesses, ie claude and opencode, there should be some kind of loading for the avialble models, opencode has a significant dealy >1s so i click opencode and see opus, sonnet etc, and then it shows the actual opencode stuff. 
+
+I imagine this will be similar with othe r harnesses.
+
+O20 - I see `test` when i hover i see a tool tip appear to the left of the the drafting menu that says `Test` have no idea what that is. the tool drop down is pretty good, with claude coed and opencode, but we have to prepare for more than 2, maybe a slick drop down? When i move to opencode the menu extends to the bottom of the page, which can be solved with a better design. drop down with scroll and set height might be better, maybe with a filter at the top (blazingly fast though), for things like opencode having a ton fo model ooptions.
+
+same issue with effort. its messy, in one row, maybe a drop down? is this something we bring to claude design?
+
+Also, i see what `test` is supposed to mean now. It says the model that that draft will use. We should also have gorgeous harness specific icons (claude, opencode, pi, codex etc) to the left of the model. so it would look like <claude icon> sonnet and maybe a energy meter? elegant simple etc, for low, mdedium high xhigh effort? dynamic of course. energy meter being clear and intuitive and elegant. we will discuss this.
+
+The keep tool tip after draft next to the check, its not aligned with teh check box, it is lsightly higher, so that needs to be fixed.
+
+## R and S notes
+R4 I do not see the value of the tool tip for `test` when moved to opencode it just says what i have? Get rid of it. Not necessary.
+
+
+S4 - jev key in settings is better. Save Key is too tall compared to rest when lit up. Also. Just `Save` always less is more.
+
+General. Always err to white/black border outlines never glowing blue, for all menus, including the drawer where we see the pages. a selected page has that blue border. make rule, no glowing borders, err to white or black hairline.
+
+## U Notes
+
+U7 - i dont love the bold lettering that i see, anywhere tbh I want less bold everywhere, we can do the rest of the app on polish, but for the delete jev key, no bold and also `Parts stop being suggested` get rid of that. just have `confrim remove whatever` or whatever is standard. If you can articulate, and define what about this type of writing in UIs that i hate, over explanation, etc, somehow, get it to my global config so Less is more, less wordy, etc is unified. i dunno, i just hate it.
+
+
+For the date picker... the calendar is good. lets ensure that the selected date is erred to white or black box with opposite color, its colored right now, like the rest, i think also the tool choices ie claude or opencode have a blue checkmark same with save button. might be ok if its limited to only very important things? ok i digress.
+
+So for the date picker. We can't just have a particular format of date and also allow people to write the date. it will be too confusing.
+
+i tried 06/20/26 which didnt work. you know? So either we have a catch for all potential dates (i am unsure rust has an equivalent date package like node, but there was one that could guess all reasonable dates based on input), or we do something different.
+
+Pressing drraft makes the rendered page jump and and down like its trying to scroll up or down and then stop. removing it same thing. Dunno whats going on there. 
+
+## W notes
+
+Make the draft menu over the caret after tab wider, for opencode openai/got-6-s.... its all cut off. I feel like the hot key is not necessary... but we may have to rework what feels comfortable for a user. The hot key is def not necessary, almost anywhere tbh, other than a tool tip. i want to get rid of all of them, and if i am missing them, we can put them back. Its also not immediately clear that a user can click on the `test` to change the harness/model/effort. Maybe that is where we have some kind of lucide `sliders-horizontal` icon to say hey you can click this if you want to change this.
+
+I just realized you can press `right` and it opens that settings, which is clever, but is it obvious? we will have to discuss this, but i like the behavior if not the key itself, and the fact i didnt know i could do it
+
+W16 - in settings, when i select a claude - sonnet - xhigh and then click opencode and go back, claude is back to opus, but effort stays. same with opencode. I think because this is a setting that can cost money, we should have a confirm in the settings when changed. 
+
+When i change the drafter from the caret via tab <right>, and i select opencode, it isnt transfered to settings, but i am wondering if thats how it should be? shoudl it be just for this draft? and our global settings should be consistent? this is ux stuff i guess. I am not sure. 
+
+
+## W notes
+
+takes from caret drafter. When there are three, the checkk mark doesnt stay on the selected compon3ent. if it is the last take, i move the selector up one, then two and the check goes to the second one instead of the staying on the 3rd one. Bug
+
+

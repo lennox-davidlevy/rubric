@@ -928,3 +928,471 @@ The release app ran on a private Xvfb `:87` (1400×900, Arch lavapipe, `GDK_SCAL
 - **A site that does not start (N10):** with `bun` off the path, `Site not started` with `Retry`, nothing typed appeared, and `Retry` tried again.
 - **No motion was added**, so no Ink frames were taken.
 - **Still unseen:** Neovim on the old site while the app switches (N11) and a copied site (N13) in the real app (both by the Bun tests only); a new post's date in an American evening (N8; a test in a child process with `TZ=America/New_York`); deleting after typing (N9) and the time of day kept (N7) natively; Hyprland focus and HiDPI; macOS.
+
+### Sitting 10: fewer words
+
+Built on `shell-3` off `9115bba` (2026-11-28), from `docs/app-shell.md`, Part 3.
+
+#### Found out first: tips
+
+- **Rune's own `.help` works outside the toolbar**, so the app draws no tip of its own. Rune keeps every tip inside the window, but not off the page: the web view is a native window over the app's, and a tip drawn where the page is cannot be seen. Probed on Xvfb in Paper with the real web view: a tip under the drawer's top stays in the drawer, and one under a View stepper stays over the cover. The status line's tip, above its button by default, sat over the page in page-only view (y 641 to 667, the page ending at 666) and was drawn and hidden. In both panes it also crossed 6 points into the page. Beside the button (`help_side(Side::Left)`, as the toolbar's are) it stays inside the 34-point strip and shows.
+- So: `.help` everywhere, beside its control (left) wherever above or below would reach the page. That covers the status line and the drawer's right-hand icons, whose centered tips would cross the drawer's edge in page-only view. Each new tip has a headless test that its box is clear of `page`.
+
+#### Found during the sitting
+
+- **The title would jump at 760 points.** With the gear, the toolbar's right side (124 points) is wider than its left (96), so hiding Open in browser changed the centered title's clearance. The clearance now stays at the wider side at every width.
+- **Both panes from Both panes.** As icons in one row, pressing the chosen one did nothing; with an uneven divider, Both panes must still put it back at half. An icon acts even when it is the one chosen.
+- **No first-run "drafting tool" message exists.** The plan's `No drafting tool` / `Drafting needs Claude Code or OpenCode.` rewords a state the app never shows: a missing tool reaches the writer only as a failed draft with the server's sentence. Not built; the No Jev key line now reads `No parts are suggested without it.`
+- **The key on Xvfb.** The stub's process reads the repo's `.env`, so on Xvfb Settings shows `Set outside the app` and only the pencil; the eye and bin were seen in the headless tests, not on Xvfb.
+- **The review's findings, fixed in the sitting.** The default drafter's tool stayed as the old one after a tool was changed in Settings, so Insert part…'s Draft new part could read `Claude Code · <an OpenCode model>`; the drafter answers now carry `tool`. A drafter chosen for one line named its tool from the app's own pair; it now names it as the server's list does. A part with no settings opened its menu on a hairline. `Return` on View's pane icons did nothing. After a refused save, typing the name back left `Return` doing nothing. `label` and `drafterTool` now have Bun tests (`tools()` in `harness.test.ts`, a line's view in `drafts.test.ts`).
+- **No capitals.** Nothing in `app/src` is drawn in capitals. The uppercase calls are a sentence's first letter (`readable`, theme names, an error sentence) and a key's letter in a keycap (`Ctrl+S`); tips draw keycaps with `upper: false`.
+
+#### Numbers
+
+| Metric | Budget | Sitting 9 | Sitting 10 | Status |
+|---|---|---|---|---|
+| `cargo test` / `-- --ignored` / `bun test` | all pass | 282 / 10 of 10 / 342 | 296 (134 unit + 162 headless) / 10 of 10 / 343 | met |
+| `cargo test`, wall | 30 s | — | 0.6 s (ignored: 1.2 s) | met |
+| `bun test`, wall | 30 s | 45.5 s | 45.6 s (`nvim.test.ts`) | not met |
+| One typed char at start, CPU p95 | 0.4 ms | 0.251 | 0.209, 0.274, 0.237 | met |
+| One typed char in middle, CPU p95 | 0.4 ms | 0.335 | 0.499, 0.320, 0.380, 0.323 | once over |
+| One typed char at end, CPU p95 | 0.4 ms | 0.179 | 0.218, 0.194, 0.180 | met |
+| One typed char at 200%, CPU p95 | 0.4 ms | 0.353 | 0.329, 0.311, 0.443, 0.314 | once over |
+| One typed char on a `new:` line, CPU p95 | 0.4 ms | 0.299 | 0.313, 0.304, 0.309 | met |
+
+The medians are unchanged (middle 0.30 ms against 0.294). The two p95s over budget came in different runs, each once in four; the fourth run, after the review's fixes, was under budget in every case. Nothing this sitting changed runs on a keystroke but the view's tips and accessible names, so this reads as noise. It is not proved.
+
+#### What was seen on Xvfb, and what no one saw
+
+The release app ran on a private Xvfb `:86` (1400×900, Arch lavapipe, `GDK_SCALE=1`, no portal), on a copy of `sites/app-slice` with a temp `XDG_CONFIG_HOME` and `XDG_RUNTIME_DIR`, its process (the stub) and Hugo answering before the app. Every screenshot was looked at:
+
+- **The drawer:** the site's name and the Sites icon at the top, `+` at the right of `Posts`, the gear alone at the foot; each tip (`Sites` `Ctrl+Shift+O`, `New post` `Ctrl+N`, `Settings` `Ctrl+,`) inside the drawer, left of its icon.
+- **The site's form:** under the name, over the rows; Save dimmed until Name changed; `Esc` wrote nothing; `Return` wrote `hugo.toml`'s `title` and the home page's `title:` and closed it; with `"title" = …` in `hugo.toml`, the refusal's sentence showed in the form and nothing was written.
+- **Settings:** opened from the toolbar's gear at 430, 88, 540 by 724, centered over the 1400 by 900 window; `xprop` reads its minimum and maximum size both 540 by 724. The Tool list, `Tool` and `New sites`, and the pencil's and folder's tips.
+- **The Draft row:** `Draft` and `Test`, no border; tip `Test`. After the draft, the status line's Keep was a tick with its tip (`Keep` `Ctrl+Enter`) in the strip.
+- **View:** panes and widths as icons, `Both panes` `Ctrl+1` in its tip; Writing's `−` tip `Zoom out` `Ctrl+-` over `Actual size` `Ctrl+0`.
+- **A failed save in page-only view:** `Not saved` / `The folder can't be written.`; Retry's tip inside the strip.
+- **No motion was added**, so no Ink frames were taken.
+- **Still unseen:** Settings floating on Hyprland (David's row O14; Xvfb has no window manager); the eye and the bin beside a key the app keeps (headless only); the Stop icon while drafting (the stub finished first); a real drafter's tip `Claude Code · Opus · low` (it would cost money); HiDPI; macOS.
+
+### Sitting 11, step 0: Lucide icons and tips
+
+Built on `shell-3` (2026-11-29), from `docs/app-shell.md`, Part 3, Sitting 11, step 0 alone.
+
+#### The icons
+
+Every icon is Lucide's, `lucide-static` 1.84.0 from npm (tarball checked against the registry's sha512), copied into `app/src/icons.rs` with the license beside it (`app/src/icons.LICENSE`, ISC, with the Feather MIT notice the package carries). Each body is the SVG's elements unchanged, in a group carrying the root's paint (no fill, stroke 2 in the 24-unit box, round caps and joins). Nothing is fetched at run time. No `rune::Icon` is defined anywhere else.
+
+| Control | Lucide | Named by the plan |
+|---|---|---|
+| Settings (toolbar, drawer's foot, Sites' bar) | `settings` | yes |
+| Sites (drawer's top) | `globe` | yes |
+| Desktop width | `monitor` | yes |
+| Phone width | `smartphone` | yes |
+| Show key / Change key / Remove key | `eye` / `pencil` / `trash-2` | yes |
+| Change folder (Settings), Open folder (Sites) | `folder` | yes |
+| New post, the New site tile, zoom in (`+`) | `plus` | yes (new post) |
+| A post's and a site's menu (`···`) | `ellipsis` | yes |
+| Cover's change in a post's details | `image` | yes (sub-point) |
+| The drawer button | `panel-left` | |
+| The View button, and Both panes | `columns-2` | |
+| Writing only, and the writing stepper | `file-text` | |
+| Page only, and the page stepper | `app-window` | |
+| View's chevron | `chevron-down` | |
+| Back from Sites | `chevron-left` | |
+| Open in browser | `external-link` | |
+| Close (main window and Settings) | `x` | |
+| Zoom out (`−`) | `minus` | |
+| Stop a draft | `square` | |
+| Retry a save, Reload from disk | `rotate-cw` | |
+| Keep a draft | `check` | |
+
+`calendar` is named by the plan for step 1's picker and is not copied until that step draws it.
+
+Read alone, at 100% and 200%: the gear has teeth and does not read as brightness; Sites is a globe, not two squares; the phone is a rounded upright box with a dot. `file-text` (a page with lines) and `app-window` (a window with a tab bar) are the closest Lucide has to "the writing" and "the page"; they are the two to look at first.
+
+Sizes, one a place, each even so the icon sits on whole points in its even-sized button: toolbar 16 (Sites' bar included), drawer 16, panels 16, status line 14, Settings 14, the New site tile 24. A 24-unit icon at `n` points has strokes `n / 12` wide. The View button lost its 4-point gap: Lucide's chevron has its own space either side. A test rasterizes every icon at 48 pixels and checks it draws, and draws nothing on its box's edge (no clipped stroke).
+
+#### Words that became icons, and glyphs that did
+
+- **Saved state:** `Saved` draws nothing; `Edited` is a 6-point dot in `ink3` 8 points after the title, its middle at the middle of the title's lowercase letters (seen: within half a point at both scales); `Not saved` keeps its words. The dot is a round element, not an icon.
+- **Cover:** `Change…` is the `image` icon with tip `Change cover` (a chip can now be an icon: `Item::chip_icon`).
+- **View's steppers:** `Writing` and `Page` are their panes' icons (`toolbar::step_icon`), each with its name as its tip, under it (left of it is the window's edge, and right of it covered the value).
+- **Found:** View's `−` and `+` and the New site tile's `+` were typed glyphs; they are Lucide's `minus` and `plus` now.
+- **Menu rows:** none had an icon. The `✓` on a chosen row and the `›` on a row that opens another are type, not icons, and stay. David may want them as Lucide's `check` and `chevron-right`; that is his call.
+
+#### Tips: Rune's `.help` could not center the cap
+
+Measured on Xvfb in the drawer button's tip: Rune centers the name's line box and the cap's box on one line, and Instrument Sans's lowercase letters sit about 0.1 em below its line box's middle, so the cap's middle was 2 pixels above the letters' at 100% and 1 point above at 200%. `HelpLook` has no setting that moves one against the other. So, as the step says, the app draws its own tip everywhere (`app/src/tip.rs`):
+
+- `tip::with` wraps a control in a row keyed `tip-at-<id>` that takes the control's size, with Rune's `hover_delays` (0.4 s in, none out). The pointer resting names the control's tip in `State::tips` (and `SettingsState::tips`); leaving clears it.
+- `tip::layer`, drawn last in each window, draws it with Rune's `anchored` beside the wrapper, rounded to whole points: Rune places it on the side asked for, flips it when there is no room and keeps it inside the window, as `.help` did. The sides are sitting 10's (beside, wherever above or below would reach the page).
+- Inside, the name's line is the cap's height (16 points) and the cap sits 1 point lower; the tip has 4 points over the first row and 5 under the last (6 with no cap). Measured: the cap's middle and the letters' middle both at 21.0 points, at 100% and at 200%, and the space above and below them equal.
+- A press anywhere hides it (`on_any_press`), as `.help` did. A control that goes (the drawer closed by its key) takes its tip with it: Rune reports the hover ended. Tested.
+- Every former `.help` is moved: toolbar (5), drawer (3), panel rows (pane and width icons, steppers, the stepper icons, the drafter row's tip, the cover chip), the status line's actions, the quiet line, Settings' icon buttons, and Sites (back, open folder, the New site tile). `toolbar::help_look` and `cx.help_look` are gone.
+
+#### Numbers
+
+| Metric | Budget | Sitting 10 | This step | Status |
+|---|---|---|---|---|
+| `cargo test` / `-- --ignored` / `bun test` | all pass | 296 / 10 of 10 / 343 | 298 (135 unit + 163 headless) / 10 of 10 / 343 | met |
+| `cargo test`, wall | 30 s | 0.6 s | 1.4 s | met |
+| `bun test`, wall | 30 s | 45.6 s | 45.4 s (`nvim.test.ts`) | not met, as before |
+| One typed char at start / middle / end, CPU p95 | 0.4 ms | 0.209–0.274 / 0.320–0.499 / 0.180–0.218 | 0.279 / 0.318 / 0.184 | met |
+| One typed char at 200% / on a `new:` line, CPU p95 | 0.4 ms | 0.311–0.443 / 0.304–0.313 | 0.324 / 0.315 | met |
+| Drawer open with 500 posts, CPU p95 | recorded | 4.40 ms (earlier) | 5.13 ms | one run; the rows themselves have no wrapper |
+
+The old tests that rasterized each file's icons (`toolbar`, `drawer`, `settings`) are folded into the one over every icon in `icons.rs`. `the_title_row_tracks_saved_and_edited_states` now asserts the mark comes and goes, not that two words differ.
+
+#### What was seen on Xvfb, and what no one saw
+
+The release app ran on private Xvfb displays (1400×900 points at `WINIT_X11_SCALE_FACTOR` and `GDK_SCALE` 1 and 2, Arch lavapipe), on a temp copy of `sites/app-slice` with temp `XDG_CONFIG_HOME` and `XDG_RUNTIME_DIR`, its process (the stub) and Hugo answering before the app; each run was stopped and checked gone. In Paper and in Ink, at 100% and 200%, every picture was looked at: the toolbar and each of its five tips; the edited dot; View with a pane's tip, the two-row zoom tip and the stepper icon's tip; the Post panel and the cover's tip; the drawer's top, `+`, a row's `···` and the gear with their tips; `Not saved` with Retry and its tip; Sites (back, folder, the `+` tile and a tile's `···`, with tips); Settings with the pencil's tip. No blur beyond antialiasing, no clipped stroke, nothing off center.
+
+- **Found and fixed:** the stepper icon's tip, asked for at its left, flipped right over the `100%`; it is under the icon now.
+- **The review's findings, fixed:** Settings' icon buttons returned their tip's wrapper, so each press handler, and the typing eye's 28-point height, landed on the wrapper: the eye sat 26 points tall at the top of its row and the labeled button had no press of its own. Each is now built whole, press included, then wrapped (`icon_button`, `typing_eye`); a test checks the eye's height and press, and the eye beside a key being typed was seen on Xvfb level with the field, Cancel and Save. The View button was wrapped only while View was closed, so opening it moved the button under a new parent; it is always wrapped now, and its tip is not drawn while View is open (`toolbar::tip_shown`). Left as they are, for David: the `✓` and `›` marks on menu rows, and no headless test of the cap's center line (it was measured in pictures).
+- **Still unseen:** the eye and the bin beside a key the app keeps (the stub's process reads the repo's environment, so Settings shows `Set outside the app` with the pencil only; the eye beside a key being typed was seen); the Stop icon while drafting and Keep after a draft (no draft was run); Reload (a post changed on disk); a tip reached by the keyboard (`.help` showed none on focus either); a real HiDPI display and Hyprland; macOS.
+
+### Before sitting 11: the server after the app closes (2026-11-29)
+
+**What reproduced.** Nothing kept a server running past its idle wait.
+- `test/site-process.test.ts` ("editors whose connections die uncleanly…") passed on unchanged code. It covers:
+  - a socket destroyed mid-session;
+  - one destroyed while the server sent it notes for 38 quick changes;
+  - the starting bridge killed with SIGKILL.
+- The release app on Xvfb, closed with Ctrl+W, SIGTERM or SIGKILL, closed after opening Settings, or started again inside the wait and closed: its server stopped after the idle wait every time.
+- Only the app and its bridge hold the bridge's pipes.
+- The site log never said when a process stopped, so it couldn't show which one lived an hour. The cause of the hour-long server is not known.
+
+Two things were found and fixed:
+- **For 100 ms after an editor's socket closed, a notice to every editor threw.** The server still counted that editor in those 100 ms, so its send threw (`Connection is closed`) and the editors after it missed the notice. Now an editor whose stream has ended is skipped, and a send that throws never stops the rest (`sendTo` in `src/server/main.ts`). The count and the idle timer are unchanged. The test ("a notice to every editor still reaches the rest…") failed 3 of 3 before the fix.
+- **Closing the app said nothing to the server.** The server waited its idle minute, and an app started again inside it joined the old server, with that server's environment.
+
+**Built.**
+- **The site log** (`.rubric/logs/site.log`) has a line, each with the local time and how many editors are attached, when:
+  - the process starts, with its pid;
+  - an editor attaches;
+  - an editor leaves (marked when it said `rubric/leave`);
+  - the process stops.
+  A test reads the stop line.
+- **`shut` says `rubric/leave`** after the last save and `didClose`, before `shutdown` and `exit`. Every way the window closes runs `shut`: the close button, Ctrl+W and the window manager's close all reach Rune's `on_close`.
+- **The app quits on SIGTERM, SIGINT and SIGHUP** as its close button does. Before, it handled no signal and died without saving or leaving. The handler only writes a byte to a pipe, and a thread waiting on it calls `AppHandle::quit`. The first signal resets the handler, so a second one ends the app at once. The bridge runs in a process group of its own, so Ctrl+C in the app's terminal reaches only the app, which leaves before closing the bridge. The review found this: in the terminal's group, the bridge died before the leave could be sent.
+- **Settings' Jev key row** has no Change pencil while the server's key comes from the environment: a key saved there would not be the one in use.
+
+**Measured, on Xvfb** (release build, a temp copy of `sites/app-slice`, a 60 s idle wait, so only the leave could stop it in time). From the close to the server and Hugo being gone:
+
+| How the app closed | ms |
+|---|---|
+| Ctrl+W | 28 |
+| close button | 105 |
+| window manager's close (`WM_DELETE_WINDOW` sent directly by a small Xlib program; Xvfb has no window manager) | 23 |
+| SIGTERM | 22 |
+| SIGINT | 22 |
+| SIGHUP | 22 |
+| SIGINT to the app's whole process group, as Ctrl+C sends it | 45 |
+
+A word typed and followed at once by SIGTERM was in the file. The ignored test `closing_the_app_stops_its_sites_process_and_hugo_unless_another_editor_is_on_it` checks the 1 s, and that a second editor keeps the process.
+
+**Not seen.**
+- The hour-long server's cause.
+- Hyprland's own close and a session logout (rows Q3 and Q4 in `testing/TESTING.md`).
+- Neovim beside the app (Q5).
+- The `Connection is disposed` line still logged as an editor leaves. It comes from a request answered after its editor left, and does no harm.
+- The Mac build of the signal handler (`libc::pipe`, `sigaction`), which was not compiled here.
+
+### Sitting 11, step 0: a tip level with its control, and models while a tool is chosen (2026-11-29)
+
+**Why Keep's tip sat high.** Rune keeps every anchored overlay 8 points inside the window (`MARGIN` in Rune's `runtime/anchor.rs`). It has no setting for that.
+- The status line's tick is centered 17 points above the window's bottom.
+- A 26-point tip centered on it would end 4 points from the edge.
+- So Rune moved it up 4 points: the tip's middle was at 679, the tick's at 683, in a 700-point window.
+
+The toolbar's tips sit just clear of the top margin, and the drawer's gear is 23 points from the bottom. Any control within 8 points plus half a tip of the top or bottom edge was moved off its line the same way.
+
+**The fix** (`app/src/tip.rs`).
+- **A tip beside its control:** Rune places an element with no height there, and the tip hangs centered from it.
+  - The element is one point tall when the tip's height is odd (`height()`), so the tip stays on whole points.
+  - The margin can only move a tip whose control's middle is within 8 points of the edge, and none is.
+- **A tip above or below its control:** Rune places it as before, kept inside the window. Settings' close tip needs this, being near the window's right edge.
+
+**The test** (`a_tip_beside_its_control_is_level_with_it_in_the_toolbar_drawer_a_panel_and_the_status_line`) checks that each tip's middle is its control's middle, on whole points:
+- the status line's Keep;
+- the toolbar's drawer button and gear;
+- View's stepper (under it, two rows);
+- the drawer's `+` and gear;
+- the menu's Draft row;
+- a two-row tip beside the toolbar's gear, whose height is odd, with `height()` checked against the laid-out height.
+
+It fails on the old `tip.rs` (679 against 683).
+
+**Seen on Xvfb**, release build, Paper and Ink. Each tip was level with its control:
+- the status line's `Draft` and Keep (tick);
+- the toolbar's drawer button and gear;
+- the drawer's `+` and gear;
+- the menu's `Test` beside Draft and Reroll.
+
+**Models while a tool is chosen.**
+- **What went wrong:** the server's `rubric/drafter` answer names the server's own drafter, not the tool asked about. The app kept one model list and replaced it only when the answer came, so the last tool's models stayed, and could be pressed, under the new tool. In the Draft menu's drafter panel, choosing a tool cleared the offer, and the panel was then not drawn again until the answer.
+- **One store of each tool's models** (`tool_models` on `State`), filled by every answer for the tool that was asked about. Both Settings and the drafter panel read it.
+- **Settings:**
+  - Choosing a tool shows its stored models at once, or one quiet `Loading` row and no model rows.
+  - Settings asks for every other installed tool's models when it opens (after `rubric/harnesses`). Each answer is passed on to the Settings window, which keeps its own copy. The review found that at first they were passed on only for the chosen tool, so choosing another one showed `Loading` for the whole round trip.
+  - A site switch drops those requests, so a request id can't catch the new server's answer.
+- **The drafter panel:**
+  - It drops an answer to an earlier request (`offer_for`).
+  - It draws the tool's stored models or `Loading` at once.
+  - It shows Effort only with the offer for the chosen tool.
+- **Tests:** two cover pressing where the old model's row was before the answer comes, in Settings and in the drafter panel. The Settings drafter test also checks the request as Settings opens, and that the list is empty and loading in between.
+
+**Not seen:**
+- The `Loading` row in a picture: on Xvfb both tools' models had arrived before the tool was chosen. Only the tests cover it.
+- The drafter panel with its tool changed, on screen.
+- Under OpenCode, Settings showed no effort chosen. That was there before, and was not changed.
+
+### Before sitting 11: what David saw on 2026-11-29 (motion, fields, the model list, a press outside)
+
+Built on `shell-3`, in `app/` only. Every check used the stub and a temp copy of `sites/app-slice` on a private Xvfb with lavapipe and a temp config folder. Frames were grabbed at 66 a second (about 15 ms apart) with `ffmpeg -f x11grab`, and consecutive frames were compared with `magick compare`.
+
+**1. A menu appears whole.**
+- **Cause:** two kinds of motion.
+  - `opening()` faded each panel in and scaled it from 0.98.
+  - Rune gives every element without a transition a 0.3 s fade in and a 0.24 s fade out. That covered the draft line's edge and label, tips, the drawer's menus and forms, and rows that change.
+  - Headless, on the old code, a line's menu drew its first frame at opacity 0.2 and 98% size, and the draft marks at opacity 0.3.
+- **Fix:**
+  - Each window's root lands every change at once (`at_once` in `lib.rs`: `instant_changes`). `opening()` is gone.
+  - Only the drawer and the panes keep their motion (`animated_changes`): the drawer's slide, and the panes during a change of view. What the drawer holds still lands at once.
+- **Tests:**
+  - `every_menu_is_drawn_whole_in_the_frame_that_opens_it_and_gone_in_the_frame_that_closes_it` covers View, a line's menu, the drafter's panel, a post's menu and the site's form.
+  - `a_tip_is_drawn_whole_in_the_frame_it_shows`.
+  - Both compare every element's place, opacity, scale and colors between the first frame, the third and the still one. Both fail on the old code.
+- **A test that only passed because of the spring:** `drawer_post_menu_stays_inside_drawer_for_first_and_last_row` read the menu mid-move. The row it injected is laid out again at 971 pt, outside the drawer, in the same frame. It now uses the lowest row the drawer shows.
+- **Seen on Xvfb:** View, a line's menu, the drafter's panel, a post's menu, the site's form and Settings each change in one frame, with nothing after it; each closing is one frame too. The drawer still slides over 10 frames.
+- **Not fixed:**
+  - When a menu closes with the pointer resting on a control, that control's hover comes back one frame later (View's button, the drawer's row, the site's name). The scrim held the hover, and Rune hands it back a frame after the scrim goes. It is one step, not an ease.
+  - In Settings, the model list's scroll bar (rune_kit's, shown on a scroll) fades in and out. That is the kit's indicator, and it was left alone.
+- **Cost:** a menu's opening frame is drawn whole now. On the typing bench, `menu_open` went from 0.48 to 0.62 ms and `part_menu_open` from 0.54 to 0.84 ms (medians). The cost is `instant_changes` on the root, measured by taking it out.
+
+**2. A text field never changes its row's height, and has no colored outline.**
+- **Hairlines:** every field has a 1-point hairline:
+  - the key's and the folder's in Settings;
+  - the site's form;
+  - a panel's field (post details, Insert part…);
+  - the drawer's rename;
+  - Sites' Name, Kept in and the folder field.
+  - No accent border or ring remains on a field, focused or not, and the folder field's error is its line of text alone.
+- **Heights:**
+  - The key's and the folder's fields, their eye, Cancel and Save are 26 points, the height of the row they replace (`ROW` in `settings.rs`).
+  - Sites' Kept in field is 34 points, like its box.
+  - The drawer's rename draws its hairline as an outline 3 points outside the title, so the row keeps its height and the words stay put.
+- **Other accents:** View's keyboard row is shaded, as a menu's row is, and the Remove step's Keep has a hairline. The accent rings left are focus rings on buttons, rows and Sites' open tile.
+- **Tests:**
+  - `opening_the_keys_field_leaves_every_row_where_it_was_and_no_field_has_a_colored_outline`.
+  - `renaming_a_post_in_the_drawer_keeps_its_row_and_words_in_place`.
+  - Both fail on the old code.
+- **Seen on Xvfb:** opening the key's field changed 0 pixels in the rows under it, and the drawer's rename changed 0 pixels in the rows below it.
+
+**3. The Model list changes once.**
+- **Captured with the code before this section,** with both tools' models already kept, for 2 s after each press:
+  - **Settings:** one changed frame per switch, both ways, four times. With the stub, the answer came within that frame.
+  - **The drafter's panel, OpenCode to Claude Code:**
+    - Frame 16: the panel jumps, still holding OpenCode's list.
+    - Frame 17: the panel is at its new size, still with OpenCode's list and tick.
+    - Frames 19 to 35: Claude Code's names fade in over OpenCode's in the same rows, and the ticks cross-fade.
+    - Frames 19 to 56: the panel eases to its new place.
+    - Frame 63 (about 0.7 s, when the answer came): the same list is drawn again.
+  - **The drafter's panel, back to OpenCode:** the panel grows over about 40 frames, and the list is drawn again at frame 63.
+  - **With step 1 alone:** the list landed in two steps. Frame 16 had Claude Code's models with no tick and no Effort row. Frame 17 added both.
+- **The causes, against the plan's list:**
+  - **The list was set twice: confirmed, in both places.**
+    - Choosing a tool cleared the offer. The panel was drawn from the kept models without the tick or the efforts, and the answer then added them.
+    - Settings set no model and kept the last tool's efforts until the answer.
+  - **The rows' change was eased: confirmed.**
+    - Settings keyed rows by position (`settings-model-{idx}`).
+    - The drafter's panel keyed them by name, but every row faded out and in by default.
+  - **`reveal_model`:** Settings scrolled with the answer, not at the press. Now it scrolls in the same handler as the press.
+  - **The tick moving:** it is the tick arriving with the answer (cause 1). It never moved to another model.
+- **Fix:**
+  - `draft::Kept` holds each tool's models, its efforts asked with no model, and its suggested model, filled from every answer.
+  - Choosing a kept tool draws its whole list at the press:
+    - the drafter's panel builds the offer from it;
+    - Settings picks the model and effort the answer would pick (`Kept::pick`, also used where the answer is applied).
+  - Settings' rows are keyed by tool and model (`settings::model_key`).
+  - An answer that changes nothing draws nothing: `incoming` returns false when no panel changed, and `apply_snapshot` answers whether anything drawn changed (`update_if`).
+- **Tests:**
+  - `a_tool_chosen_again_in_the_drafters_panel_draws_its_list_whole_and_its_answer_draws_nothing`.
+  - `a_tool_chosen_again_in_settings_draws_its_list_whole_ticked_in_view_and_the_answer_draws_nothing`.
+  - Each fails with its fix taken out.
+- **Seen on Xvfb after the fix:** one changed frame per switch, both ways, four times each, in Settings and in the drafter's panel. The frame has the tick and the Effort row, and nothing changes in the 2 s after.
+
+**4. A press outside closes it.**
+- **What a press outside did before, and does now:**
+
+| Open | Before | Now |
+|---|---|---|
+| Settings | The press acted in the main window (caret, buttons, the page's links), and Settings stayed open | Settings closes, as its Esc does: a key half typed is dropped. Nothing else happens, and the writing keeps the keys. In the page too |
+| A line's menu (a `new:` line's, a part's, Insert part…, the words menu, the themes list) | On another line, the caret moved there and the menu closed because the caret left. On the toolbar, the button acted, opening the drawer for instance. A right-click on another line opened that line's menu. In the page, the press reached the page and the menu stayed | Closes as Esc does, top panel first (a take shown goes back), and the press goes no further. The wheel still scrolls the writing |
+| A second panel (the drafter's, takes, notes, similar parts) | As a line's menu | Both close; nothing is sent |
+| View | Closed, and nothing else in the app. In the page, it closed, but the press reached the page (a link was followed) | As before in the app. In the page, the press is swallowed |
+| Post details | As View | As View |
+| A post's menu, and its Delete step | In the drawer: closed. Outside the drawer, below the toolbar: closed with the drawer. On the toolbar: the button acted. In the page: closed with the drawer, and the press reached the page | On the toolbar: closes with the drawer, and the button does nothing. In the page: the press is swallowed. In the drawer and below the toolbar: as before |
+| The site's form | As a post's menu | As a post's menu |
+| Sites' new-site sheet and a tile's menu | Closed, nothing else (full-window scrims). The page is hidden on Sites | Unchanged |
+| The date's picker | Not built yet | Not built yet |
+| The drawer itself (not in the list) | Below the toolbar: closed. On the toolbar: the button acted. In the page: closed, and the press reached the page | Unchanged |
+
+- **How the page swallows a press:**
+  - The web view is a native window over the app, so Rune's scrims do not cover it.
+  - After each frame the app sets a shared flag while something is open (`state::covered`).
+  - The web view's `button-press-event` then stops the press, and its release, before WebKit, and calls `state::page_pressed_covered`.
+  - Closing is never tied to losing focus.
+- **Wiring Settings:**
+  - Settings tells the main window when it closes (`on_hidden`).
+  - The main window closes Settings through `on_close_settings`.
+  - Its scrim keeps the focus where it was (`preserve_focus_on_press`).
+- **Tests:** one for each row, `a_press_outside_…` and `a_press_in_…`.
+  - The four for a line's menu, a second panel, a post's menu and the site's form fail on the old code.
+  - View, post details, the Delete step and Sites already closed in the app, and their tests guard that.
+  - `right_click_with_a_panel_open_on_another_line_…` now expects the first right-click to close the menu and the next to open the pressed line's.
+  - `the_gears_open_settings_from_the_drawer_and_the_toolbar` closes Settings before pressing the second gear.
+  - The key's eye is checked against the field's height, not 28.
+- **Seen on Xvfb:**
+  - With Settings open, a press on the writing closed it, and the next press placed the caret.
+  - A press on the page clear of Settings closed it.
+  - With a line's menu open, a press on the page's RSS link closed the menu, and the page loaded nothing. With nothing open, the same press loaded `index.xml`.
+  - With View open, a press on the link closed View, and nothing loaded.
+
+**The review's fixes:**
+- **Settings opened from Sites** now has its scrim there too. A press on a tile closes Settings and opens no site.
+- **The wheel over the Settings scrim** still scrolls the writing.
+- **A sync that only hides the key** draws: `drawn()` now includes `key_revealed`, the theme's name and whether it follows the system (`a_sync_that_hides_the_key_draws_it_hidden`).
+- **A page press that closes something** asks for its slide with `tx.animated()`.
+- **The slide on a page press, on Xvfb:**
+  - With the drawer open alone, a press in the page closes it in one frame on the code before this section too. Esc, or a press in the writing, slides it over 9 frames.
+  - With a post's menu open, a page press also closes it in one frame, so `tx.animated()` does not bring the slide back.
+  - This was already so, and it is left as found.
+
+**Not seen running:**
+- Ink on Xvfb: only Paper was captured.
+- Presses outside a post's menu, the Delete step, the site's form, post details and Sites on Xvfb: only headless.
+- Focus following the pointer on Hyprland (S12).
+- The folder field in Settings, which needs the portal to be absent.
+- HiDPI.
+- The `Loading` row.
+
+### Sitting 11, steps 0b, 1 and 3: no colored rings, the key's buttons, the date's picker, a stepper's end (2026-11-29)
+
+Built on `shell-3`, in `app/` only. Step 2, the Draft band, is not built: where it costs least is below, for David to decide.
+
+**Step 0b.**
+- **Rings.** The drawer's site name, gear and the row the keys are on are shaded with `hover`, as a hovered row is; the open post stays weight alone. In Sites the tile with the keys has a 1-point ink line on a ring 3 points outside the card (`sites::ring`, negative margins, so nothing moves), and the open site has Lucide's `check` after its name. A hairline on the card itself was tried first: in Ink, light ink on the site's light card could not be seen.
+- **Search of `app/src` for the accent on a border, outline or ring:** none left. The one other `outline` is the drawer's rename field, in the hairline color. The app sets no Rune `focus_ring`. The accent remains as fills (Save, a chosen day) and the caret.
+- **The key's buttons.** `Save key` reads `Save`, and is unlit (`hover`, `ink3`, as the design's `BTNS`) and takes no press while the field is empty; `Remove key` in the Remove step reads `Remove`. Field, Cancel and Save are each 26 points tall (`ROW`), lit and unlit (a test measures all three in both states). Pressing the dimmed Save no longer takes the caret out of the field (`preserve_focus_on_press`).
+- **The Draft row's tip** is gone, with `Item::tip` and `tip::with_full`. `Named::tip` is left for sitting 12, which replaces the row's note.
+
+**Step 1, the date's picker** (`calendar.rs`; `post::toggle_picker`, `picker_key`, `pick_day`, `sync_warning`; drawn by `date_picker_view` and `date_end` in `lib.rs`).
+- The Date field ends with Lucide's `calendar` (tip `Choose a date`, `Alt+Down`). A month opens under the field, as wide as it, six weeks always so it keeps its height; over it when the pane has no room below. The post's day is filled with the accent; the day the keys or the pointer are on is shaded. `‹` and `›` (Lucide `chevron-left`, `chevron-right`, tips with `Page Up` and `Page Down`).
+- Keys while it is open: the arrows move a day and a week, across months and years; Page Up and Page Down a month; Return writes the day; Esc closes the month alone. Any other key closes it and goes on.
+- A press outside the month closes it alone and goes no further: its own scrim in the window, and `pressed_outside` for a press in the page.
+- The week's first day: `nl_langinfo_l` on a locale of the writer's `LC_TIME` alone (`newlocale`, so the global locale is untouched), items 102 (`week_1stday`) and 104 (`first_weekday`), which the libc crate does not name; their values were read from glibc's header. Sunday when either cannot be read, and off glibc.
+- A date typed another way shows how it reads at the field's right (`6/20/2026` shows `20 June`). Text left or submitted that cannot be read is red, with `Not a date` and one fix, `Use <today>`, under it (`Row::Warn`, a row the keys reach). The warning goes while the field is typed in, and comes back on Return or leaving. A post whose date on disk cannot be read opens with it.
+- Not built from the design: its red field border (the no-colored-border rule; the text is red instead) and its `None` placeholder (sitting 9's `12 June 2026` stays).
+
+**Step 3.** A stepper's `−` or `+` at its end stays where it is, transparent with a 1-point hairline in `line` and its icon in `ink3`, and takes no press (as before).
+
+**Step 2, where the Draft band costs least (not built).**
+- **(c) In the catalog's `layouts/baseof.html`, inside `<body>`, behind `hugo.IsServer` (recommended).** One `{{ if .Draft }}` element. Nothing runs per keystroke beyond the rebuild that already happens, and `rubric-live.js` morphs `<body>` after each rebuild, so the band comes and goes with the Draft switch without a reload. It cannot go in `<head>`: a head change makes the page reload (`rubric-live.js:161`). Never in a built site, three ways: `hugo.IsServer` is false under `rubric build`, the build passes no `--buildDrafts` so a draft page is not rendered at all, and `testing/TESTING-full.md:446` checks `public/` for the live layer. The cost: it shows in every live preview, Neovim's and a browser's included, not only in the app's page; and it is in the universal catalog's template, so the other catalogs (`blog`, `slice`) do not show it.
+- **(b) The app injects it into its web view** (`evaluate_script`, none in the app today). App-only and safe from builds by construction, but new plumbing to the web view's thread, redone after every page load, and placed outside `<body>` or the morph removes it.
+- **(a) A relay message from the server to `rubric-live.js`.** A new broadcast on each change and new script to draw it; no gain over (c).
+
+**Seen on Xvfb** (release build, a temp copy of `sites/app-slice` with temp `XDG_CONFIG_HOME` and `XDG_RUNTIME_DIR`, the stub, Paper and Ink at 100%; keys reach the window only after `xdotool windowfocus` on the window named `Rubric`): the Date field's end, the month (Sunday first on this en_US system), the keys' day moving into December, `Esc` closing the month alone, `20 June` beside `6/20/2026`, `Not a date` with `Use 29 November`, View's `−` at 80% outlined and dimmed, the drawer's keyed row shaded with the open post bold, Sites' ring on the open tile and on `+`, and the check after the open site's name. Every run was stopped and checked gone.
+
+**Not seen running:** HiDPI; a Monday-first locale (only the unit test of glibc's two items); the month opening over the field at the pane's foot; Settings' key buttons on Xvfb (only measured headless: 26, 26, 26 points); the fix row reached by the keys.
+
+**Measured.** `cargo test` 330 (138 unit + 192 headless) in under 2 s; `cargo test -- --ignored` 11 of 11; `bun test` 345 pass in 49.5 s (over 30 s, `test/nvim.test.ts`, as before); the typecheck passes. Typing, release, p95: start 0.211 ms, middle 0.317 ms, end 0.186 ms, at 200% 0.308 ms, on a `new:` line 0.308 ms, all under 0.4 ms.
+
+### Sitting 11, step 2: the Draft strip above the page (2026-11-29)
+
+Built on `shell-3`, in `app/` only, as decided in the plan: the app draws the strip; nothing in any catalog changed.
+
+- **One element.** `band::view(label, width, palette)` in `app/src/band.rs`: the text in the caption font (12, weight 500) in `ink2`, on `ground`, a 1-point `line` hairline under it, 28 points tall with the hairline (the design's `padding: 6px`, `12px/1.3` and border), the text inset 7% of the pane's width as the design's band is. The theme picker passes `Sample`. `band::label` says `Draft` when the app's front matter says `draft: true`.
+- **The page gives way.** `state::page_sheet` takes the strip's height off the pane's top (`band::below`), so every path that places the web view (a layout, View's zoom and widths, the view and drawer slides) puts it under the strip; `page_presented` reads the page's y under the strip too, or a slide in both-panes Desktop 100% never came to rest. The sheet's side lines (`page-frame`) start under it. The strip is a child of the `page` element, so it slides with the page and keeps the pane's width and its own size at every zoom and width.
+- **In the frame it is pressed.** When the strip comes or goes (`band_synced` differs), a zero-size element mounts and its `on_mount` (`state::band_changed`) gives the web view its new bounds before that frame is painted (as `writing-zoom-*` does for the writing). A slide running then was aimed with the strip as it was, so it ends there and the view lands at once (the review's find: otherwise it never came to rest). In a pane shorter than the strip and a point, the page keeps the whole pane, so the web view is never 0 high.
+- **Tests** (headless): a draft has the strip across the pane's top and the web view 28 points lower and shorter, a published post neither; the Draft row pressed shows the strip and moves the web view in that frame, and pressed again takes both back; in page-only view the slide comes to rest under the strip, and in Phone width the sheet's frame starts under it. Draft pressed while the panes slide, the slide still comes to rest under the strip. Each fails with its piece taken out. The drawer's page-only test opens a draft, so its bounds are now under the strip.
+
+**Seen on Xvfb** (release build, a temp copy of `sites/app-slice` with temp `XDG_CONFIG_HOME` and `XDG_RUNTIME_DIR`, the stub, 1400 by 900): in Paper and Ink, in both panes and page-only view, Desktop and Phone width, at Fit and 100%, the strip spans the page pane at one size with the page under it. The Draft row pressed: the strip is there 50 ms after the press, and goes the same way. No reload: the app's log has the same two `page loaded` lines (home, then the post) before and after every press. A second or so later the server's rebuild scrolls the page to the caret's line, as any change does. Mid-slide (`Ctrl+3`, `Ctrl+1`) the strip moves with the page at its width. Every run was stopped and checked gone.
+
+**Not seen running:** HiDPI; a single frame captured at the press (only the 50 ms picture, and the headless test); the Draft switch pressed in page-only view, where post details cannot open; a page crash with the strip showing; `Sample`, since the theme picker is not built.
+
+**Measured.** `cargo test` 334 (138 unit + 196 headless); `cargo test -- --ignored` 11 of 11; the typecheck passes. Typing, release, p95: start 0.243 ms, middle 0.325 ms, end 0.194 ms, at 200% 0.329 ms, on a `new:` line 0.348 ms, all under 0.4 ms.
+
+### Sitting 12: the drafter's chooser (2026-11-29)
+
+Built on `shell-3` as planned ("The fourth round, reviewed, and sitting 12: the drafter"); the decisions the plan left open are in its "Decisions the build made (sitting 12)".
+
+- **The server (step 1).** It already named each tool and whether it is installed (`rubric/harnesses`), a tool's models and one model's efforts (`rubric/drafter`). Added: efforts least first, every listed model's steps in one answer (`steps`), and the drafter in parts (`drafterNote`, `note`). Tests in `test/harness.test.ts` and `test/drafts.test.ts`, and at the request level against the stub in `app/tests/server.rs`.
+- **One element.** `app/src/chooser.rs`: `Chooser` is plain data with its keys; `view` is generic over the window's state through `chooser::Owner`, which `State` (`draft.rs`) and `SettingsState` (`settings.rs`) implement. At the caret it is a panel with no rows (`Panel::chooser`) placed as a first panel (under its line, or above it when there is no room) under a row back to the menu.
+- **The marks.** `app/src/marks.rs` compiles the eleven files of `app/marks/` in, each wrapped in a group of the text's color; all eleven are one flat shape and draw.
+- **Found in review and fixed:** a model chosen with no effort set took its lowest step, which for OpenAI's models is `none`; Settings opened with the keys on the first tool, so two tools were shaded and `Return` switched the drafter; `Left` on the tools closed the chooser and moved the caret; closing the chooser while its filter had the keys swallowed the first letter typed after it reopened. Each has a test.
+
+**Seen on Xvfb** (release build, a private Xvfb, a temp copy of `sites/app-slice` with a post holding a `::: new:` line at its top and one at its foot, temp `XDG_CONFIG_HOME` and `XDG_RUNTIME_DIR`, no portal, the stub; OpenCode's models listed by the real `opencode`, which costs nothing): in Paper, the Draft row with the stand-in's flask and `Test`; the chooser on Claude Code's four models, Sonnet chosen and the effort stepped to `high` with the keys, three of five bars on the row after `Esc`; OpenCode `Loading` and then its 31 models with the filter and the chosen model in view; a filter typed (`luna`, four matches, the first shaded) and one matching nothing (`No match`); `opencode/big-pickle`, a model with no effort, with no bars in the chooser or on the row (`big-pickle`); the chooser opening upward above the line at the window's foot; Settings with the same chooser in its one size, OpenCode chosen and a filter typed there. In Ink, the chooser at `high`, the row and Settings. At 860 points wide, the tools as a row of marks above the models, inside the pane. Every run was stopped and checked gone.
+
+**Not seen running:** the real server's Draft row (the stub's is always `Test`); HiDPI; the Mac; a tool not installed (both are installed here; the headless tests cover it); Codex, Antigravity and Pi, which the server does not name yet; the motion frame by frame (the chooser is drawn whole in its first frame by `at_once`, and nothing in it has a transition).
+
+**Measured.** `cargo test` 380 (172 unit, 208 headless); `cargo test -- --ignored` 12 of 12; `bun test` 358 pass (50 s, over the 30 s rule because of `test/nvim.test.ts`, as before); the typecheck passes. Typing, release, p95: start 0.22 ms, middle 0.32 ms, at 200% 0.32 ms, on a `new:` line 0.32 ms; a menu's answer to frame 0.63 ms median, a part's menu 0.74 ms, as before.
+
+### Sitting 13: looking is not choosing, the Draft row's note, no key caps (2026-11-29)
+
+Built on `shell-3` as planned ("Sitting 13"); what the plan left open is in its "Decisions the build made (sitting 13)". No server change was needed.
+
+- **Key caps.** No row in any menu or popover draws a key (`item_view` and the status line in `lib.rs`); every key still acts, and keys stay in tips.
+- **The Draft row's note.** The mark, the whole model, the bars, then Lucide `sliders-horizontal` (`icons.rs`, from `lucide-static` 1.84.0). A panel holding a note is as wide as its row needs, up to the chooser's 432 points (`Panel::drawn_width`, `Note::width`, measured with `draft::ui_width`).
+- **Looking is not choosing.** `Chooser` holds the tool chosen (`tool`) and the tool shown (`shown`); a press on a tool, or the keys moving to it, only shows its models. At the caret the line's choice and the Draft row stay as they are; in Settings nothing is saved or sent (`SettingsState::shown`, and `on_tool_models` asks the main window for a tool's models without choosing it). A model pressed in the tool shown chooses tool, model and the nearest effort at once. Settings' old path that chose a tool's model when the tool was pressed (`auto_apply`) is gone.
+- **The review's faults.** (a) Falls out of the above: a tool look never drops the effort, and a model whose steps come later takes its nearest step when they come. (b) The chooser shows the line's own choice as it is, never the default's effort under it. (c) `model_hover` and `settings::model_key` removed; `pick_model`'s comment says what it does.
+- **Found while running it, fixed:** at the caret, a tool whose models came after the press stayed scrolled to the top instead of its starting model (the reveal had come from the old automatic choice). The answer now reveals it; `a_typed_filter_narrows_the_models_that_can_be_pressed` checks it, an addition to an existing test, since the old code revealed it through the choice it made.
+
+- **Found in review, fixed:** in Settings a tool looked at whose listing failed showed `Loading` for good, with its reason lost (the look goes through `tool_models_reqs`, which kept nothing for an answer with an error); the reason is now kept per tool (`tool_errors`) and shown in the models' place. A tool looked at whose list came after the press now has its starting model in view in Settings too. The 5a test now holds `xhigh` on a model that stops at `high`, with the answer naming the same default, so it can tell the held effort was used. Not settled: whether a `rubric/drafter` answer can carry the drafter from before a `rubric/setDrafter` sent just ahead of it (the old code had the same exposure).
+
+**New tests, each failing on the code before this sitting** (run against `cd516f9` with only the helpers they name added: `Chooser::shown`, `draft::ui_width`, the row's name key): `a_tool_looked_at_at_the_caret_chooses_nothing_and_the_chooser_opens_again_on_the_chosen_tool` (the press chose OpenCode for the line), `a_model_pressed_in_a_tool_looked_at_chooses_tool_model_and_the_nearest_effort_and_is_where_its_keys_start` (effort `None`, not `high`), `the_chooser_shows_the_lines_own_choice_and_never_the_defaults_effort_under_it` (`low`, not none), `each_bar_takes_a_press_across_sixteen_points_and_the_rows_height` (7 by 22), `a_long_model_name_is_whole_on_the_draft_row` (52 of 156 points shown), `in_settings_a_tool_looked_at_sends_and_saves_nothing_and_a_model_there_chooses_both` (the press asked the main window to choose OpenCode). `in_settings_a_tool_looked_at_whose_models_fail_shows_why_not_loading` guards the review's find; the old code had no such fault, so it fails only without the fix (checked). The unit test `a_tool_looked_at_ticks_nothing_and_draws_no_meter_and_its_keys_start_on_its_first` is on the new fields and does not compile on the old code. Seven sitting 12 tests that asserted a tool press chooses were rewritten to the new rule.
+
+**Seen on Xvfb** (release build, a private Xvfb, a temp copy of `sites/app-slice` with a post holding a `::: new:` line, temp `XDG_CONFIG_HOME` and `XDG_RUNTIME_DIR`, the stub; OpenCode's models listed by the real `opencode`, which costs nothing), in Paper and Ink: the menu with no key cap and the sliders after `Test`; the chooser looking at OpenCode while Claude Code is chosen, Claude Code keeping its check, OpenCode shaded, nothing ticked, no meter, the list on OpenCode's starting model; `opencode/nemotron-3.5-lightning-free` chosen and the Draft row showing `nemotron-3.5-lightning-free` whole in a widened menu; at 860 points wide, the row of marks with Claude Code's in ink and OpenCode's gray and shaded; Settings looking at OpenCode with Claude Code checked and `app.json` holding only the theme. Pictures, kept outside the repo: `/tmp/claude-1000/-home-david-Projects-github-rubric/6088df64-e863-4696-974b-e90d05549938/scratchpad/shots/paper-menu-long.png`, `/tmp/claude-1000/-home-david-Projects-github-rubric/6088df64-e863-4696-974b-e90d05549938/scratchpad/shots/ink-menu-long.png`, `/tmp/claude-1000/-home-david-Projects-github-rubric/6088df64-e863-4696-974b-e90d05549938/scratchpad/shots/paper-looking-wide.png`, `/tmp/claude-1000/-home-david-Projects-github-rubric/6088df64-e863-4696-974b-e90d05549938/scratchpad/shots/ink-looking-wide.png`, `/tmp/claude-1000/-home-david-Projects-github-rubric/6088df64-e863-4696-974b-e90d05549938/scratchpad/shots/paper-looking-narrow.png`, `/tmp/claude-1000/-home-david-Projects-github-rubric/6088df64-e863-4696-974b-e90d05549938/scratchpad/shots/ink-looking-narrow.png`, `/tmp/claude-1000/-home-david-Projects-github-rubric/6088df64-e863-4696-974b-e90d05549938/scratchpad/shots/paper-settings-looking.png`, `/tmp/claude-1000/-home-david-Projects-github-rubric/6088df64-e863-4696-974b-e90d05549938/scratchpad/shots/ink-settings-looking.png`. Every run was stopped and checked gone.
+
+**Not seen running:** the real server's Draft row with bars for a long model (the long model seen has no effort steps); a choice at the caret against a real draft; HiDPI; the Mac; the status line's warning fix without its cap (headless only).
+
+**Measured.** `cargo test` 388 (173 unit, 215 headless), 1.4 s; `cargo test -- --ignored` 12 of 12; `bun test` 358 pass in 49.75 s (over the 30 s rule because of `test/nvim.test.ts`, as before); the typecheck passes. Typing, release, p95: start 0.26 ms, end 0.22 ms, at 200% 0.44 ms (0.49 ms on an earlier run), on a `new:` line 0.33 ms; a menu's answer to frame 0.53 ms median, a part's menu 0.67 ms.
+
+### Sitting 14: the page pulled back, as a scaled frame (2026-11-29)
+
+Built on `shell-3` as planned ("The page view: sittings 14 and 15"), commits `a98d277` and `d1aae74`. The builder's report was lost (its session was stopped by a safeguard after the build), so this is from the diff, its pictures and David's try.
+
+- **The frame.** The web view always holds a small page of the app's own (`page::frame_html`, loaded at the site's origin so its script reaches the frame's scroll) with the site's page in one frame. Under 100%, and for Phone at any step, the frame is the page's real width (1200 or 390) scaled with `transform` (`PageCmd::Frame`, `state::frame_scale`); at 100% and over on Desktop it fills the view and `WebView::zoom` is used as before. The frame page draws the ground and the sheet's hairlines (`PageCmd::Colors`), waits for the server before loading, and says each page its frame loads (`loaded: <url>` over wry's IPC, in place of the main frame's load event).
+- **Steps:** 25%, 33%, 50%, Fit, 100%, 125%, 150%; `Fit` has no 50% floor. **Ctrl+scroll** over the page moves between 25% and 100% around the pointer (`state::page_wheel_zoom`, `page_free`, never kept); the stepper names the nearest step.
+- **The page's scale.** David's `Fit` was pushed right: his session has `GDK_SCALE=2` with both monitors at scale 1, so the web view drew two device pixels to a CSS pixel while Rune drew one to a point, and the page had always been twice its size there. The page's GDK display now takes the app window's whole scale (`gdk_x11_display_set_window_scale` through `gdkx11`, `page::gdk_window_scale`), so a CSS pixel is a point whatever `GDK_SCALE` says. Pictures at `GDK_SCALE=2` and `1` are the same pixel for pixel at `Fit` and 50%.
+- **Seen:** on a private Xvfb, `long.md` at `Fit`, 33% and 25%, and a 12 px caption at `Fit` breaking its lines as a browser 1200 wide does. David, natively: every step, scrolling, and after the scale fix `Fit`.
+- **Not seen or not known:** the builder's step 1 answers (the crash restart through the frame, the theme picker's `Sample`, its scroll timings at 33%); Ctrl+scroll's anchor and a press in the page at `GDK_SCALE=2`; a fractional window scale, where the page draws at the whole number under it (so before too); the Mac.
+- **Measured.** `cargo test` 393 (175 unit, 218 headless).
+
+### Sitting 15: a click in the page moves the writing there (2026-11-29)
+
+Built on `shell-3` as planned, commit `82b08d9`.
+
+- **The page** (`rubric-live.js`): a plain left click finds the block's line from the nearest `link[data-rubric-line]` among the block's own siblings (a click between blocks is the block above) and posts it to the relay (`POST /click`). Nothing is sent for a click on a link, a button, a form control, media or anything with a pressing role, with a modifier, as a double click, after a drag of more than 4 px, at the end of a selection, or in the site's header and footer. The cursor that comes back for the writer's own click moves the page only if its block is out of view.
+- **The server:** `relay.onClick` to `SiteServer.click`, which sends `rubric/clicked` (`uri`, `line`) to the editors with that post open (`Workspace.fileOf`). Dropped: a line past the end, a page no editor has open, and a page drawn from another count of lines than the editor's text (`CursorHold.drawn`).
+- **The app** (`state::page_clicked`): panels close, the caret goes to the line's start, the keys come back from the page, and the writing scrolls a third of the way down to the line only when it is out of view (`reveal_caret`). The text and the saved state are untouched; a line in the front matter or past the end does nothing.
+- **Decided in the build:** the catalog's version is not bumped (Jev does not read the script). Neovim does not follow a click (a few lines in `editors/nvim/`, not built). Inside a part that holds other parts the click goes to the outer part's line, the only one marked.
+- **Not caught:** a click on a page behind the text whose count of lines happens to match.
+- **Seen** (the builder, a private Xvfb at `Fit`, the stub): a click on a paragraph, typing after it, a click after scrolling the page, Ctrl+click and a drag sending nothing, a click between blocks. David tried it natively. **Not seen:** other steps and Phone, a click with a menu open, parts with their own scripts, Neovim.
+- **Measured.** `cargo test` 397 (175 unit, 222 headless); ignored 13 of 13; `bun test` 363 pass in 50.7 s; typing p95 start 0.25 ms, at 200% 0.46 ms, a menu 0.57 ms median.
+
+### Sitting 17: the motion and the behavior, the shell's last (2026-11-30)
+
+Built on `shell-3` as planned, commit `3314024`. App only.
+
+- **The drawer** leaves by sliding only. Rune fades whatever leaves, inside `rune-motion`, so the closed drawer stays drawn, whole and inert, slides out by its width for `SLIDE_SECS` and then goes with no transition (`Drawer::leaving`, `drawer::leave`, `drawer::left` from `state::poll`). Every way it closes does this: Esc, a press in the page, View, a post's details.
+- **A press in the page with the drawer open** closes the drawer and does nothing else (`state::covered` and `pressed_outside` count the drawer).
+- **A right-click on another line while a menu is open** closes the menu and opens that line's in one press (`state::secondary_outside`); on the menu's own line or off the writing it only closes.
+- **Scroll bars** (`crate::scroll_bar`, Rune's native style, inside): shown while the pointer is over the list, with no fade, hold, widening or eased color. The drawer, Sites, a menu's list and the chooser use it.
+- **The stale effort was real.** A `rubric/drafter` answer asked when Settings opened was applied over a choice made before it came back: `xhigh` came back as `high`, a choice with no effort took the old one, the name went back. A choice now turns the pending question into one that keeps only the tool's models (`apply_settings_drafter`). The test fails on the old code.
+- **A page attached while hidden** (Sites open, or the writing alone) was parked at the window's size in points, mid-window at scale 2. It is parked in pixels (`state::attached_bounds`, tested at scales 1 and 2).
+- **Found out, nothing built.** After a crash the page comes back at the same step, address and frame, scrolled to the top. `Sample` will need: the server's sample page loaded into the frame without the app taking it for the post's address, the strip in its Sample form, and a press in it that moves nothing in the writing. The `Gdk-CRITICAL _gdk_frame_clock_freeze` line is wry's: it wraps the app's X11 window as a foreign GTK window with no frame clock, and GTK warns once at start (read from wry 0.57.2's source, no backtrace). `Error: Connection is disposed` on close is on `main` too: the server closes the editor's connection with a request still being handled, `vscode-jsonrpc` logs the failure over the closed connection, and that throws as an unhandled rejection. The fix is in `src/server/`, not made.
+- **Not fixed, needs Rune:** a hover that changes because something closed under a pointer that has not moved is drawn a frame late (View after Esc, the quiet line after a post's details close; two frames for a drawer row's `···`). Rune notices hover while it lays out a frame and tells the app on the next; its own `.hover()` paint is late in the same case and on a plain leave.
+- **Measured** (the typing measure, median / p95 in ms, each drawn in 1 frame before and after): hover a toolbar button 0.118 / 0.122, its key 0.453 / 0.470, hover a drawer row 0.313 / 0.338, its key 0.277 / 0.292, hover a menu row 0.114 / 0.120, its key 0.116 / 0.118. No typing number rose. `drawer_switch` rose from 0.33 to 0.38 ms median, the drawer drawn whole on the frame that closes it. `cargo test` 405 (176 unit, 229 headless); ignored 13 of 13.
+- **Seen** (the builder, a private Xvfb, the stub): the drawer sliding out whole on a press in the page with the page and caret still; a menu moving between lines in one right-click; the page back after its process was killed. David tried it natively and kept it. **Not seen:** the stale effort by hand.

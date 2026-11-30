@@ -143,6 +143,16 @@ fn a_new_part_is_drafted_rerolled_kept_and_cancelled_with_the_stub() {
     let clock = line_of(&edit.text, "::: new: a tide clock");
     let view = View::parse(&ask(None, clock, json!({}))).expect("a view");
     assert_eq!(view.words, "a tide clock");
+    // The stand-in names itself as its row shows it.
+    assert_eq!(view.drafter.as_deref(), Some("Test"));
+    // Each tool comes with the name the writer reads.
+    let id = client.request("rubric/harnesses", json!({}));
+    let tools = next(&rx, "an answer to rubric/harnesses", |m| match m {
+        Incoming::Response { id: got, result } if *got == id => Some(result.clone().expect("no error")),
+        _ => None,
+    });
+    let tools = rubric_app::draft::Tool::list(&tools);
+    assert!(tools.iter().any(|t| t.name == "claude" && t.label == "Claude Code"), "{tools:?}");
     assert!(ids(&view).contains(&"build".to_string()));
 
     // Drafted: the page's content draws it.
@@ -791,7 +801,7 @@ fn http_get(port: u16, path: &str) -> Option<(u16, String)> {
 
 /// The ids of the rows of a line's menu.
 fn ids(view: &rubric_app::draft::View) -> Vec<String> {
-    rubric_app::draft::menu_rows(view, None, None).0.iter().filter(|r| r.takes_focus()).filter_map(|r| r.id().map(str::to_string)).collect()
+    rubric_app::draft::menu_rows(view, None).0.iter().filter(|r| r.takes_focus()).filter_map(|r| r.id().map(str::to_string)).collect()
 }
 
 struct Cleanup(PathBuf);
@@ -801,4 +811,173 @@ impl Drop for Cleanup {
         let _ = Command::new("bun").arg(repo().join("src/cli.ts")).arg("stop").arg(&self.0).current_dir(repo()).output();
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// The site's process id from its `serve.json`, once written.
+fn site_pid(site: &Path) -> u32 {
+    let serve = site.join(".rubric/serve.json");
+    let mut pid = None;
+    wait_for("serve.json with a pid", || {
+        pid = std::fs::read_to_string(&serve).ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|v| v["pid"].as_u64());
+        pid.is_some()
+    });
+    pid.unwrap() as u32
+}
+
+/// The app with its post open on a real client to `site`, as at start.
+fn app_on(site: &Path) -> (rubric_app::state::State, u32) {
+    let (tx, rx) = mpsc::channel::<Incoming>();
+    let client = Client::start(&repo(), site, true, move |m| {
+        let _ = tx.send(m);
+    })
+    .expect("the server starts");
+    let bridge = client.pid().unwrap();
+    let mut s = rubric_app::state::State::open_folder(site.to_path_buf());
+    rubric_app::state::connected(&mut s, client);
+    let req = s.pages_req.expect("connected asks rubric/pages");
+    let answer = next(&rx, "rubric/pages", |m| match m {
+        Incoming::Response { id, .. } if *id == req => Some(m.clone()),
+        _ => None,
+    });
+    assert!(rubric_app::state::incoming(&mut s, answer));
+    assert!(!s.waiting_for_page, "a post is open");
+    (s, bridge)
+}
+
+#[test]
+#[ignore = "starts Bun, a site process and Hugo"]
+fn closing_the_app_stops_its_sites_process_and_hugo_unless_another_editor_is_on_it() {
+    let root = std::env::temp_dir().join(format!("rubric-app-close-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let alone = root.join("alone");
+    let shared = root.join("shared");
+    for site in [&alone, &shared] {
+        std::fs::create_dir_all(site).unwrap();
+        copy_site(site);
+    }
+    let _c1 = Cleanup(alone.clone());
+    let _c2 = Cleanup(shared.clone());
+
+    // The app alone on its site: closing it stops the site's process and Hugo within a second.
+    let (mut s, bridge) = app_on(&alone);
+    let pid = site_pid(&alone);
+    wait_for("Hugo", || hugo_pid(&alone).is_some());
+    let hugo = hugo_pid(&alone).unwrap();
+    let t0 = Instant::now();
+    rubric_app::state::shut(&mut s);
+    while (alive(pid) || alive(hugo) || alive(bridge)) && t0.elapsed() < Duration::from_secs(1) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!alive(pid) && !alive(hugo) && !alive(bridge), "the process, Hugo and the bridge are gone within 1 s");
+    eprintln!("closing the app: process and Hugo gone in {:?}", t0.elapsed());
+
+    // Another editor on the site (Neovim, say) keeps it running after the app closes.
+    let other = Client::start(&repo(), &shared, true, |_| {}).expect("the server starts");
+    let pid = site_pid(&shared);
+    wait_for("Hugo", || hugo_pid(&shared).is_some());
+    let hugo = hugo_pid(&shared).unwrap();
+    let (mut s, _) = app_on(&shared);
+    rubric_app::state::shut(&mut s);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(alive(pid) && alive(hugo), "the other editor keeps the process and Hugo");
+    // That editor leaving as the app does stops them.
+    other.notify("rubric/leave", serde_json::Value::Null);
+    other.stop();
+    wait_for("the shared site's process and Hugo to stop", || !alive(pid) && !alive(hugo));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+#[ignore = "starts Bun, a site process and Hugo"]
+fn the_drafter_answers_carry_each_models_steps_and_the_drafter_in_parts() {
+    let site = std::env::temp_dir().join(format!("rubric-app-drafter-{}", std::process::id()));
+    std::fs::create_dir_all(&site).unwrap();
+    let _cleanup = Cleanup(site.clone());
+    copy_site(&site);
+    let (tx, rx) = mpsc::channel::<Incoming>();
+    let client = Client::start(&repo(), &site, true, move |m| {
+        let _ = tx.send(m);
+    })
+    .expect("the server starts");
+    let pid = client.pid().unwrap();
+    let answer = |id: i64, what: &str| next(&rx, what, |m| match m {
+        Incoming::Response { id: got, result } if *got == id => Some(result.clone().unwrap()),
+        _ => None,
+    });
+
+    // Claude Code's models, each with its steps least first, and the default drafter in parts.
+    let id = client.request("rubric/drafter", json!({ "harness": "claude" }));
+    let v = answer(id, "rubric/drafter");
+    let kept = rubric_app::draft::Kept::parse(&v).expect("models");
+    assert!(!kept.models.is_empty());
+    for m in &kept.models {
+        let steps = kept.steps.get(m).unwrap_or_else(|| panic!("{m} has its steps"));
+        assert!(steps.len() >= 2, "{m}: {steps:?}");
+        assert_eq!(steps.first().map(String::as_str), Some("low"), "least first");
+    }
+    // The drafter in parts: under the stub, the stand-in, which drafts whatever is set.
+    let note = rubric_app::draft::Drafter::parse(&v["note"]).expect("the drafter in parts");
+    assert!(note.stand_in, "{v}");
+
+    // Setting one answers with the drafter in parts too.
+    let id = client.request("rubric/setDrafter", json!({ "harness": "claude", "model": "sonnet", "effort": "high" }));
+    let v = answer(id, "rubric/setDrafter");
+    assert!(v.get("error").is_none(), "{v}");
+    let set = rubric_app::draft::Drafter::parse(&v["note"]).expect("the drafter set, in parts");
+    assert!(set.stand_in, "{v}");
+
+    client.stop();
+    wait_for("the server's process to end", || !alive(pid));
+}
+
+#[test]
+#[ignore = "starts Bun, a site process and Hugo"]
+fn a_click_posted_to_the_relay_moves_the_apps_caret_to_that_line() {
+    use std::io::{Read, Write};
+    let site = std::env::temp_dir().join(format!("rubric-app-click-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&site);
+    std::fs::create_dir_all(&site).unwrap();
+    let _cleanup = Cleanup(site.clone());
+    copy_site(&site);
+    let file = std::fs::read_to_string(site.join("pages/posts/long.md")).unwrap();
+    let line = file.lines().position(|l| l == "## The walk out of town").unwrap() as u32;
+
+    let (tx, rx) = mpsc::channel::<Incoming>();
+    let client = Client::start(&repo(), &site, true, move |m| {
+        let _ = tx.send(m);
+    })
+    .expect("the server starts");
+    let mut s = rubric_app::state::State::open_folder(site.clone());
+    rubric_app::state::connected(&mut s, client);
+    let req = s.pages_req.expect("connected asks rubric/pages");
+    let answer = next(&rx, "rubric/pages", |m| match m {
+        Incoming::Response { id, .. } if *id == req => Some(m.clone()),
+        _ => None,
+    });
+    assert!(rubric_app::state::incoming(&mut s, answer));
+    let before = s.edit.text.clone();
+    // The server has the post open once it says its page.
+    next(&rx, "rubric/page", |m| matches!(m, Incoming::Notification { method, .. } if method == "rubric/page").then_some(()));
+
+    // What rubric-live.js posts on a click in the page.
+    let serve: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(site.join(".rubric/serve.json")).unwrap()).unwrap();
+    let port = serve["relay"].as_u64().unwrap() as u16;
+    let body = json!({ "source": "posts/long.md", "line": line }).to_string();
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(stream, "POST /click HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+    let mut reply = String::new();
+    let _ = stream.read_to_string(&mut reply);
+    assert!(reply.starts_with("HTTP/1.1 204"), "{reply}");
+
+    let clicked = next(&rx, "rubric/clicked", |m| match m {
+        Incoming::Notification { method, .. } if method == "rubric/clicked" => Some(m.clone()),
+        _ => None,
+    });
+    assert!(rubric_app::state::incoming(&mut s, clicked));
+    let caret = s.edit.range().1;
+    assert!(s.edit.text[caret..].starts_with("## The walk out of town"), "the caret is at the heading's start");
+    assert_eq!(s.edit.text, before);
+    rubric_app::state::shut(&mut s);
 }

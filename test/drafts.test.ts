@@ -60,6 +60,8 @@ async function workspace(): Promise<Workspace> {
   return new Workspace(site, await Cache.load(site.cache), resolver, (f, n) => notes.set(f, n), {
     idleMs: 5, waitMs: 1000, drawMs: 5,
     mode: () => mode,
+    // The writer's default, named as the server names it to an editor.
+    drafter: () => ({ full: "claude with opus at low effort", short: "opus, low", tool: "Claude Code", note: { harness: "claude" as const, model: "opus", effort: "low", efforts: ["low", "medium", "high"] } }),
     refiner: async (words, part, kind) => {
       const r = await stubRefiner(current().catalog, 5)(words, part, kind);
       // "maybe" stands for an answer Jev is unsure of: a setting it may ask for.
@@ -108,6 +110,8 @@ describe("the line", () => {
     expect(codes(4)).toEqual(["new-part"]);
     // Nothing is drafted until the writer asks.
     expect(draftsOnDisk()).toEqual([]);
+    // The line's view names the default drafter and the tool that runs it.
+    expect(await ws.look(page(), 4)).toMatchObject({ drafter: "opus, low", drafterTool: "Claude Code", drafterNote: { harness: "claude", model: "opus", effort: "low", efforts: ["low", "medium", "high"] } });
   });
 
   test("words nothing fits offer a new part, which turns the line into `new:`", async () => {

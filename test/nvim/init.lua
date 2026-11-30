@@ -1,4 +1,4 @@
--- Loaded by test/nvim.test.ts into a headless Neovim that the test drives
+-- Loaded by test/nvim.slow.ts into a headless Neovim that the test drives
 -- from outside over --listen, so keys arrive the way a writer's do. Sets up
 -- the plugin with the stub resolver and gives the test a few probes.
 

@@ -15,7 +15,7 @@ import {
 import { catalogFiles, changeable, DRAFT_INDEX, DRAFT_LOGS, draftKey, DRAFTS, keepLocal, keepTake, makeGlobal, ownKey, putAway, readDrafts, setEverywhere, shownTake, takesFor, variantKey, variantsOf, writeHugoTree, type DraftState } from "../parts.ts";
 import { openSite, pageKind, pagePath, type Site } from "../site.ts";
 import { LOG, newDraft, runDraft, saveState, type Harness } from "./draft.ts";
-import { brief as shortDrafter, type Drafter, type HarnessName, type Mode } from "./harness.ts";
+import { brief as shortDrafter, type Drafter, type HarnessName, type Mode, type DrafterNote } from "./harness.ts";
 import { themeList, type ThemeList, type ThemeRanker } from "./themes.ts";
 import { fileExists, isSiteAddress, pictures } from "./files.ts";
 import { listSitePages, type SitePages } from "./pages.ts";
@@ -98,8 +98,13 @@ export interface DraftView {
   // Words after ":" on that line, the change a reroll asks for, and the
   // column of the ":", where the line is cut once the reroll starts.
   change?: { words: string; colon: number };
-  // The writer's default drafter, in a few words, for the menu.
+  // The writer's default drafter, in a few words, for the menu, and the
+  // tool that runs it as the writer reads it.
   drafter?: string;
+  drafterTool?: string;
+  // The same in parts, for the app's note: tool, model, effort and the
+  // model's efforts least first; or the stand-in, which has none of them.
+  drafterNote?: DrafterNote | { standIn: true };
 }
 
 // What the editor puts in place of the `new:` line once the writer chose.
@@ -207,10 +212,14 @@ export interface Options {
   // A page's empty blocks and their parts' starters, whenever they change,
   // so the editor can show what the preview shows faded, and fill it in.
   onStarters?: (file: string, starters: Starter[], own: OwnLine[]) => void;
+  // A page's text was drawn into content/, with its count of lines, and
+  // whether the file Hugo reads changed: the live preview's cursor waits
+  // for a page drawn from as many lines as its own text has.
+  onWrote?: (rel: string, lines: number, changed: boolean) => void;
   // Which tool and model draft, recorded with each draft.
   // The drafter, the writer's default or the one chosen for a draft, in
   // full, for the record, and in a few words, for the menu ("sonnet, low").
-  drafter?: (use?: Drafter) => { full: string; short: string };
+  drafter?: (use?: Drafter) => { full: string; short: string; tool?: string; note?: DrafterNote | { standIn: true } };
   // How drafts are asked for, when each starts: with tools unless "fast",
   // one turn with the files in the reply.
   mode?: () => Mode;
@@ -247,6 +256,7 @@ export class Workspace {
   #harness: Harness | undefined;
   #onDraft: Options["onDraft"];
   #onStarters: Options["onStarters"];
+  #onWrote: Options["onWrote"];
   #starters = new Map<string, string>();
   #drafter: Options["drafter"];
   #mode: Options["mode"];
@@ -272,6 +282,7 @@ export class Workspace {
     this.#harness = opts.harness;
     this.#onDraft = opts.onDraft;
     this.#onStarters = opts.onStarters;
+    this.#onWrote = opts.onWrote;
     this.#drafter = opts.drafter;
     this.#mode = opts.mode;
     this.#traits = opts.traits;
@@ -369,6 +380,18 @@ export class Workspace {
       this.#askAll(file);
     }
     await writeHugoTree(this.site.root, this.site.own).catch(() => {});
+  }
+
+  // The count of lines in a page's text as the editor has it.
+  lines(file: string): number | undefined {
+    const doc = this.#docs.get(file);
+    return doc ? splitLines(doc.text).length : undefined;
+  }
+
+  // The open file whose page is `rel` (its file as Hugo knows it, as `cursor` says it).
+  fileOf(rel: string): string | undefined {
+    for (const [file, doc] of this.#docs) if (doc.rel === rel && doc.page !== "site") return file;
+    return undefined;
   }
 
   // Where the writer's cursor is, for the live preview to follow: the page's
@@ -836,7 +859,7 @@ export class Workspace {
       words,
       ...(at.of !== undefined ? { of: at.of, ...this.#kind(at.of) } : {}),
       ...(at.variant !== undefined ? { newVariant: at.variant } : {}),
-      ...(this.#drafter ? { drafter: this.#drafter().short } : {}),
+      ...(this.#drafter ? (({ short, tool, note }) => ({ drafter: short, ...(tool ? { drafterTool: tool } : {}), ...(note ? { drafterNote: note } : {}) }))(this.#drafter()) : {}),
       ...(at.of !== undefined && at.d.refine && refineWords(at.d.refine.words) !== "" ? { change: { words: refineWords(at.d.refine.words), colon: at.d.refine.colon } } : {}),
       // A ready line names the take on screen, which is the one Keep keeps.
       ...(latest ? { status: latest.status, ...((latest.status === "ready" ? shown?.name : latest.name) ? { name: latest.status === "ready" ? shown!.name : latest.name } : {}), ...(latest.message ? { message: latest.message } : {}) } : {}),
@@ -1794,7 +1817,8 @@ export class Workspace {
         const head = `${was.trim() === "" ? ":::" : opener(was)} ${as.part}`;
         const block = this.site.catalog.parts[as.part]?.empty || was.trim() !== "" ? [head] : [head, ":::"];
         lines.splice(as.line, 1, ...block);
-        await this.#write(doc.rel, doc.page, lines.join("\n"), doc.chosen, doc.cancelled);
+        // Counted as the writer's text: the cursor is in its lines.
+        await this.#write(doc.rel, doc.page, lines.join("\n"), doc.chosen, doc.cancelled, splitLines(text).length);
         return;
       }
     }
@@ -1888,7 +1912,7 @@ export class Workspace {
     };
   }
 
-  async #write(rel: string, page: PageKind, text: string, chosen?: Doc["chosen"], cancelled?: Set<string>) {
+  async #write(rel: string, page: PageKind, text: string, chosen?: Doc["chosen"], cancelled?: Set<string>, lines?: number) {
     if (page === "site") return this.#writeFrame(text, chosen);
     const out = preprocess(text, this.site.catalog, this.#resolve(page, chosen, cancelled), "writing", this.#drawAs);
     // Half-typed front matter is never handed to Hugo; the page it last read
@@ -1904,11 +1928,13 @@ export class Workspace {
     // The live preview's markers and starters: the editor's content/ is a
     // preview; `rubric build` writes the page without them.
     const content = liveContent(text, out, this.site.catalog);
-    if (!broken && this.#written.get(target) !== content) {
+    const changed = !broken && this.#written.get(target) !== content;
+    if (changed) {
       this.#written.set(target, content);
       writes.push(writeWhole(target, content, tmp));
     }
     await Promise.all(writes);
+    if (!broken) this.#onWrote?.(rel, lines ?? splitLines(text).length, changed);
     return out;
   }
 
