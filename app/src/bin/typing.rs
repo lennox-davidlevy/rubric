@@ -134,6 +134,58 @@ fn main() {
     let (m, p, x) = stats(cpu);
     println!("METRIC case=type_new_line metric=cpu_ms median={m:.4} p95={p:.4} max={x:.4} n={samples}");
 
+    // Sitting 25: typing through a problem line in the 20 KB post while other problem underlines sit below.
+    {
+        let mut with_problems = body_text.clone();
+        let insert_at = with_problems[..with_problems.len() / 2].rfind('\n').unwrap_or(0) + 1;
+        with_problems.insert_str(insert_at, "::: quote size=huge\nWords.\n:::\n\n");
+        let full = format!("---\ntitle: Long\n---\n\n{with_problems}\n::: callout kind=note\nUnclosed.\n");
+        let mut rt = runtime(&full, insert_at + 15);
+        let uri = rt.state.uri.clone();
+        let line1 = rubric_app::position::line_char(&rt.state.edit.text, insert_at).0;
+        let line2 = rubric_app::position::line_char(&rt.state.edit.text, rt.state.edit.text.rfind("::: callout").unwrap()).0;
+        let shift = rt.state.post.line_offset(&rt.state.edit.text);
+        rt.update(move |s, _| {
+            rubric_app::state::incoming(
+                s,
+                rubric_app::lsp::Incoming::Notification {
+                    method: "textDocument/publishDiagnostics".into(),
+                    params: serde_json::json!({
+                        "uri": uri,
+                        "version": s.version,
+                        "diagnostics": [
+                            {
+                                "range": { "start": { "line": line1 + shift, "character": 15 }, "end": { "line": line1 + shift, "character": 19 } },
+                                "severity": 2,
+                                "code": "value-not-allowed",
+                                "source": "rubric",
+                                "message": "size takes normal, large"
+                            },
+                            {
+                                "range": { "start": { "line": line2 + shift, "character": 0 }, "end": { "line": line2 + shift, "character": 21 } },
+                                "severity": 2,
+                                "code": "unclosed-block",
+                                "source": "rubric",
+                                "message": "No closing :::"
+                            }
+                        ]
+                    }),
+                },
+            );
+        });
+        rt.frame(1.0 / 120.0);
+        let mut cpu = Vec::new();
+        for i in 0..samples {
+            let ch = ["a", "b", "c", " "][i % 4];
+            let c0 = rune::thread_cpu_ms();
+            rt.ime(Ime::Commit(ch.into()));
+            rt.frame(1.0 / 120.0);
+            cpu.push(rune::thread_cpu_ms() - c0);
+        }
+        let (m, p, x) = stats(cpu);
+        println!("METRIC case=type_problem_line metric=cpu_ms median={m:.4} p95={p:.4} max={x:.4} n={samples}");
+    }
+
     // The server's view arriving and the frame that draws the menu; then a key in the open
     // menu and its frame.
     use rubric_app::lsp::Incoming;

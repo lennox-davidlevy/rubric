@@ -20,6 +20,7 @@ pub mod part;
 pub mod position;
 pub mod post;
 pub mod posts;
+pub mod problems;
 pub mod settings;
 pub mod site_theme;
 pub mod sites;
@@ -1112,9 +1113,13 @@ fn status(s: &State) -> Option<El> {
         draft::Tone::Accent => p.accent,
         draft::Tone::Warn => p.fail,
     };
+    let label_el = {
+        let t = text(said.label).key("status-label").font(fonts::caption(400.0)).color(color);
+        if said.fact.is_empty() { t.shrink().truncate() } else { t }
+    };
     let mut line = row().key("status").w_full().h(STATUS).gap(10.0).center_y().pl(22.0).pr(12.0)
         .fill(p.pane).border_sides([1.0, 0.0, 0.0, 0.0], p.line)
-        .child(text(said.label).key("status-label").font(fonts::caption(400.0)).color(color))
+        .child(label_el)
         .child(text(said.fact).key("status-words").font(fonts::caption(400.0)).color(p.ink2).shrink().truncate())
         .child(el().grow(1.0));
     if !said.actions.is_empty() {

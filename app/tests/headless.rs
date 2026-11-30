@@ -9219,3 +9219,345 @@ fn hugo_not_fetched_shows_in_page_pane_with_retry_and_clears_when_serving() {
     let restored = rt.state.bounds.get().expect("page bounds restored");
     assert!(restored.0 < 1000, "web view restored once Hugo serves: {restored:?}");
 }
+
+#[test]
+fn every_core_problem_code_is_underlined_at_its_range_in_ink() {
+    let lines = [
+        "hide: [comments",
+        "::: tide-clock",
+        "::: quot",
+        "::: quote size=",
+        "::: quote color=red",
+        "::: quote size=large size=normal",
+        "::: quote size=huge",
+        "::: callout kind=note",
+        ":::",
+        "::: quote",
+        "::: header",
+        "::: sash",
+        "::: quote variant=missing",
+        "::: theme",
+        "::: theme papermod",
+    ];
+    let text = format!("{}\n", lines.join("\n"));
+    let specs: [(&str, usize, usize, usize); 15] = [
+        ("bad-front-matter", 0, 0, 15),
+        ("unknown-part", 1, 4, 14),
+        ("unfinished-part", 2, 4, 8),
+        ("unfinished-setting", 3, 4, 15),
+        ("unknown-setting", 4, 10, 15),
+        ("duplicate-setting", 5, 21, 25),
+        ("value-not-allowed", 6, 15, 19),
+        ("unclosed-block", 7, 0, 21),
+        ("stray-closer", 8, 0, 3),
+        ("no-children", 9, 0, 9),
+        ("wrong-place", 10, 4, 10),
+        ("other-skin", 11, 4, 8),
+        ("gone-variant", 12, 18, 25),
+        ("theme-unpicked", 13, 0, 9),
+        ("second-theme", 14, 0, 18),
+    ];
+
+    let mut rt = runtime(&text, 0);
+    let uri = rt.state.uri.clone();
+    let diags: Vec<serde_json::Value> = specs
+        .iter()
+        .map(|(code, line, sc, ec)| {
+            json!({
+                "range": { "start": { "line": line, "character": sc }, "end": { "line": line, "character": ec } },
+                "severity": 2,
+                "code": code,
+                "source": "rubric",
+                "message": format!("problem {code}"),
+            })
+        })
+        .collect();
+    rt.update(move |s, _| {
+        rubric_app::state::incoming(
+            s,
+            Incoming::Notification {
+                method: "textDocument/publishDiagnostics".into(),
+                params: json!({ "uri": uri, "version": s.version, "diagnostics": diags }),
+            },
+        );
+    });
+    rt.frame(1.0 / 60.0);
+
+    let ink = rt.state.look.palette.ink.alpha(0.55);
+    assert_eq!(rt.state.problems.len(), 15, "all fifteen core codes stored");
+    for (code, line, sc, ec) in specs {
+        let a = rubric_app::position::byte_at(&rt.state.edit.text, line as u32, sc as u32);
+        let b = rubric_app::position::byte_at(&rt.state.edit.text, line as u32, ec as u32);
+        let found = rt.state.spans.iter().any(|sp| sp.start as usize == a && sp.end as usize == b && sp.underline == Some(ink));
+        assert!(found, "{code} missing ink underline at {a}..{b}");
+    }
+
+    // Plain Markdown mode still draws every problem underline.
+    rt.update(|s, _| {
+        s.markdown_mode = rubric_app::markdown::MarkdownMode::Plain;
+        s.spans = rubric_app::state::spans(s);
+    });
+    rt.frame(1.0 / 60.0);
+    let underlined = rt.state.spans.iter().filter(|sp| sp.underline == Some(ink)).count();
+    assert_eq!(underlined, 15, "all fifteen underlines stay in Plain mode");
+}
+
+#[test]
+fn problem_status_applies_fix_on_tab_and_click_and_advances_across_two_problems() {
+    let text = "---\ntitle: Post\n---\n\n::: quote color=red size=huge\nWords.\n:::\n";
+    let mut rt = runtime(text, 4);
+    let (client, sent) = rubric_app::lsp::Client::recording();
+    rubric_app::state::connected(&mut rt.state, client);
+    while sent.try_recv().is_ok() {}
+    let shift = rt.state.post.line_offset(&rt.state.edit.text);
+    assert!(shift > 0, "front matter shifts body lines");
+
+    let uri = rt.state.uri.clone();
+    let v1 = rt.state.version;
+    rt.update(move |s, _| {
+        rubric_app::state::incoming(
+            s,
+            Incoming::Notification {
+                method: "textDocument/publishDiagnostics".into(),
+                params: json!({
+                    "uri": uri,
+                    "version": v1,
+                    "diagnostics": [
+                        {
+                            "range": { "start": { "line": shift, "character": 10 }, "end": { "line": shift, "character": 15 } },
+                            "severity": 2,
+                            "code": "unknown-setting",
+                            "source": "rubric",
+                            "message": "quote has no setting \"color\"",
+                            "data": { "fix": { "title": "Remove color", "range": { "start": { "line": shift, "character": 9 }, "end": { "line": shift, "character": 19 } }, "newText": "" } }
+                        },
+                        {
+                            "range": { "start": { "line": shift, "character": 25 }, "end": { "line": shift, "character": 29 } },
+                            "severity": 2,
+                            "code": "value-not-allowed",
+                            "source": "rubric",
+                            "message": "size takes normal, large",
+                            "data": { "fix": { "title": "Use normal", "range": { "start": { "line": shift, "character": 25 }, "end": { "line": shift, "character": 29 } }, "newText": "normal" } }
+                        }
+                    ]
+                }),
+            },
+        );
+    });
+    rt.frame(1.0 / 60.0);
+
+    let said = rubric_app::draft::line(&rt.state).expect("first problem shown in status line");
+    assert_eq!(said.label, "quote has no setting \"color\"");
+    assert_eq!(said.actions.len(), 1);
+    assert_eq!(said.actions[0].0, "Remove color");
+    assert!(rt.find("status-action").is_some());
+
+    // Accept key (Tab) applies the first fix.
+    press(&mut rt, Key::Tab);
+    assert_eq!(rt.state.edit.text, "::: quote size=huge\nWords.\n:::\n");
+    assert!(rubric_app::draft::line(&rt.state).is_none(), "status quiet until server replies");
+    let did_change = std::iter::from_fn(|| sent.try_recv().ok()).any(|m| m["method"] == "textDocument/didChange");
+    assert!(did_change, "fix sends didChange");
+
+    // Server sends updated diagnostics with only the second problem remaining.
+    let uri = rt.state.uri.clone();
+    let v2 = rt.state.version;
+    rt.update(move |s, _| {
+        rubric_app::state::incoming(
+            s,
+            Incoming::Notification {
+                method: "textDocument/publishDiagnostics".into(),
+                params: json!({
+                    "uri": uri,
+                    "version": v2,
+                    "diagnostics": [{
+                        "range": { "start": { "line": shift, "character": 15 }, "end": { "line": shift, "character": 19 } },
+                        "severity": 2,
+                        "code": "value-not-allowed",
+                        "source": "rubric",
+                        "message": "size takes normal, large",
+                        "data": { "fix": { "title": "Use normal", "range": { "start": { "line": shift, "character": 15 }, "end": { "line": shift, "character": 19 } }, "newText": "normal" } }
+                    }]
+                }),
+            },
+        );
+    });
+    rt.frame(1.0 / 60.0);
+
+    let said2 = rubric_app::draft::line(&rt.state).expect("second problem shown after first is fixed");
+    assert_eq!(said2.label, "size takes normal, large");
+    assert_eq!(said2.actions[0].0, "Use normal");
+
+    // Clicking the status action applies the second fix.
+    click(&mut rt, "status-action");
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.edit.text, "::: quote size=normal\nWords.\n:::\n");
+
+    // Server sends empty diagnostics: underlines and status are gone.
+    let uri = rt.state.uri.clone();
+    let v3 = rt.state.version;
+    rt.update(move |s, _| {
+        rubric_app::state::incoming(
+            s,
+            Incoming::Notification {
+                method: "textDocument/publishDiagnostics".into(),
+                params: json!({ "uri": uri, "version": v3, "diagnostics": [] }),
+            },
+        );
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.problems.is_empty());
+    assert!(rubric_app::draft::line(&rt.state).is_none());
+    assert!(!rt.state.spans.iter().any(|sp| sp.underline.is_some()));
+}
+
+#[test]
+fn typing_on_a_problem_line_clears_underline_until_fresh_answer_and_edits_above_shift_it() {
+    let text = "Intro.\n::: quote size=huge\nWords.\n:::\n";
+    let mut rt = runtime(text, 0);
+    let uri = rt.state.uri.clone();
+    let v1 = rt.state.version;
+    rt.update(move |s, _| {
+        rubric_app::state::incoming(
+            s,
+            Incoming::Notification {
+                method: "textDocument/publishDiagnostics".into(),
+                params: json!({
+                    "uri": uri,
+                    "version": v1,
+                    "diagnostics": [{
+                        "range": { "start": { "line": 1, "character": 15 }, "end": { "line": 1, "character": 19 } },
+                        "severity": 2,
+                        "code": "value-not-allowed",
+                        "source": "rubric",
+                        "message": "size takes normal, large"
+                    }]
+                }),
+            },
+        );
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.spans.iter().filter(|sp| sp.underline.is_some()).count(), 1);
+
+    // Typing on line 0 shifts line 1's underline forward without clearing it.
+    rt.ime(rune::Ime::Commit("New ".into()));
+    rt.frame(1.0 / 60.0);
+    let ul = rt.state.spans.iter().find(|sp| sp.underline.is_some()).expect("underline kept and shifted");
+    assert_eq!(&rt.state.edit.text[ul.start as usize..ul.end as usize], "huge");
+
+    // Moving to line 1 and typing suppresses its underline and status until a fresh answer arrives.
+    let line1_end = rt.state.edit.line_range(1).end;
+    rt.update(move |s, _| {
+        s.edit.set_caret(line1_end);
+        rubric_app::state::moved(s);
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rubric_app::draft::line(&rt.state).is_some(), "status shows before typing");
+
+    rt.ime(rune::Ime::Commit("r".into()));
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.spans.iter().any(|sp| sp.underline.is_some()), "no underline on line being typed");
+    assert!(rubric_app::draft::line(&rt.state).is_none(), "no status on line being typed");
+
+    // A stale notification for an earlier version must not bring the underline back.
+    let uri = rt.state.uri.clone();
+    let stale_v = rt.state.version - 1;
+    rt.update(move |s, _| {
+        rubric_app::state::incoming(
+            s,
+            Incoming::Notification {
+                method: "textDocument/publishDiagnostics".into(),
+                params: json!({
+                    "uri": uri,
+                    "version": stale_v,
+                    "diagnostics": [{
+                        "range": { "start": { "line": 1, "character": 15 }, "end": { "line": 1, "character": 19 } },
+                        "severity": 2,
+                        "code": "value-not-allowed",
+                        "source": "rubric",
+                        "message": "size takes normal, large"
+                    }]
+                }),
+            },
+        );
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.spans.iter().any(|sp| sp.underline.is_some()), "stale answer dropped");
+}
+
+#[test]
+#[ignore]
+fn real_stub_server_underlines_and_fixes_problems_end_to_end() {
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
+    let site = std::env::temp_dir().join(format!("rubric-s25-e2e-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&site);
+    std::fs::create_dir_all(site.join("pages/posts")).unwrap();
+    for f in ["rubric.md", "hugo.toml"] {
+        std::fs::copy(repo.join("sites/app-slice").join(f), site.join(f)).unwrap();
+    }
+    let body = "---\ntitle: Problems\n---\n\n::: quote color=red size=huge\nWords.\n:::\n\n::: callout kind=note\nUnclosed.\n";
+    let post = site.join("pages/posts/problems.md");
+    std::fs::write(&post, body).unwrap();
+
+    let (tx, rx) = std::sync::mpsc::channel::<Incoming>();
+    let client = rubric_app::lsp::Client::start(&repo, &site, true, move |m| {
+        let _ = tx.send(m);
+    })
+    .expect("stub server starts");
+
+    let mut s = State::open(post.clone(), body.to_string());
+    s.edit.set_caret(4);
+    s.width = 1280.0;
+    let mut rt = Runtime::with_text(s, rubric_app::view, (1280.0, 820.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rubric_app::state::connected(&mut rt.state, client);
+    rt.frame(1.0 / 60.0);
+
+    let drain_until = |rt: &mut Runtime<State>, pred: &dyn Fn(&State) -> bool| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !pred(&rt.state) && std::time::Instant::now() < deadline {
+            if let Ok(msg) = rx.recv_timeout(std::time::Duration::from_millis(50)) {
+                rt.update(move |s, tx| {
+                    rubric_app::state::incoming(s, msg);
+                    rubric_app::state::follow_up(s, tx);
+                });
+                rt.frame(1.0 / 60.0);
+            }
+        }
+        assert!(pred(&rt.state), "timed out waiting for server diagnostics: {:?}", rt.state.problems);
+    };
+
+    // Wait for initial 3 problems (unknown-setting, value-not-allowed, unclosed-block).
+    drain_until(&mut rt, &|s| s.problems.len() == 3);
+    assert_eq!(rt.state.spans.iter().filter(|sp| sp.underline.is_some()).count(), 3);
+    assert_eq!(rubric_app::draft::line(&rt.state).unwrap().actions[0].0, "Remove color");
+
+    // Tab 1: removes `color=red`.
+    press(&mut rt, Key::Tab);
+    drain_until(&mut rt, &|s| s.problems.len() == 2 && !s.problems[0].suppressed);
+    assert_eq!(rt.state.edit.text.lines().next().unwrap(), "::: quote size=huge");
+    assert_eq!(rubric_app::draft::line(&rt.state).unwrap().actions[0].0, "Use normal");
+
+    // Tab 2: replaces `huge` with `normal`.
+    press(&mut rt, Key::Tab);
+    drain_until(&mut rt, &|s| s.problems.len() == 1 && s.problems[0].code == "unclosed-block");
+    assert_eq!(rt.state.edit.text.lines().next().unwrap(), "::: quote size=normal");
+
+    // Move caret to `::: callout kind=note` and press Tab 3: adds closing `:::`.
+    let callout_at = rt.state.edit.text.find("::: callout").unwrap() + 4;
+    rt.update(move |s, _| {
+        s.edit.set_caret(callout_at);
+        rubric_app::state::moved(s);
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rubric_app::draft::line(&rt.state).unwrap().actions[0].0, "Add :::");
+    press(&mut rt, Key::Tab);
+    drain_until(&mut rt, &|s| s.problems.is_empty());
+    assert!(rt.state.edit.text.contains("Unclosed.\n:::"));
+    assert!(!rt.state.spans.iter().any(|sp| sp.underline.is_some()));
+
+    if let Some(c) = rt.state.client.take() {
+        c.stop();
+    }
+    let _ = std::process::Command::new("bun").arg(repo.join("src/cli.ts")).arg("stop").arg(&site).current_dir(&repo).output();
+    let _ = std::fs::remove_dir_all(&site);
+}

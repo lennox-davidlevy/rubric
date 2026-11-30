@@ -152,10 +152,10 @@ function unfinishedPlain(text: string, col: number, line: number, catalog: Catal
   const first = tokens[0]!;
   const whole = { line, start: col, end: col + text.length };
   if (tokens.length === 1 && names.some((n) => n.startsWith(first))) {
-    return { ...whole, code: "unfinished-part", message: `"${first}" is not a part; the parts are ${names.join(", ")}` };
+    return { ...whole, code: "unfinished-part", message: `Unknown part "${first}"` };
   }
   if (Object.hasOwn(catalog.parts, first) && tokens.some((t) => t.includes("="))) {
-    return { ...whole, code: "unfinished-setting", message: "each setting is key=value, with a value that has spaces in double quotes" };
+    return { ...whole, code: "unfinished-setting", message: "Incomplete setting (key=value)" };
   }
   return undefined;
 }

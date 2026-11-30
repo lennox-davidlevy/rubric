@@ -736,7 +736,26 @@ pub fn line(s: &State) -> Option<Said> {
     if let Some((_, _, said, _)) = caret_status(s) {
         return Some(said);
     }
+    if let Some(said) = crate::problems::caret_status(s) {
+        return Some(said);
+    }
     persistent_jev_status(s)
+}
+
+/// True when the status line is currently showing a writing problem with a one-edit fix.
+pub fn problem_status_active(s: &State) -> bool {
+    if s.site_failed
+        || s.save_error.is_some()
+        || s.disk_conflict
+        || s.unsaved_kept.is_some()
+        || s.flash.is_some()
+        || s.page_life.stopped
+        || caret_jev_error(s).is_some()
+        || caret_status(s).is_some()
+    {
+        return false;
+    }
+    crate::problems::caret_problem(s).is_some_and(|p| p.fix.is_some())
 }
 
 /// Persistent Jev status shown on every line when the key was refused or dismissed with `Later`.
@@ -1445,6 +1464,13 @@ pub fn status_pressed(s: &mut State, idx: usize, tx: &mut Tx) {
             state::open_settings(s);
         } else {
             perform(s, id, line, text);
+        }
+        return;
+    }
+    if idx == 0 && crate::problems::caret_problem(s).is_some() {
+        if crate::problems::apply_fix(s) {
+            state::schedule_save(s, tx);
+            state::sync_draft_boxes(s, tx);
         }
         return;
     }

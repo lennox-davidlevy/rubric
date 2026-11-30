@@ -70,8 +70,8 @@ describe("switching skins never breaks a page", () => {
     expect(out.content).toContain("{{< callout >}}");
     expect(out.content).toContain("::: sash");
     expect(out.diagnostics.map((d) => [d.code, d.message])).toEqual([
-      ["other-skin", "ribbon comes with the ribbons skin; this site's theme leaves it out and keeps it in the pin"],
-      ["other-skin", "sash comes with the sashes skin; this site's theme doesn't draw it"],
+      ["other-skin", "ribbon needs the ribbons skin"],
+      ["other-skin", "sash needs the sashes skin"],
     ]);
   });
 

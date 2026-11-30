@@ -77,12 +77,12 @@ export function isPlain(form: PlainForm | undefined, catalog: Catalog): form is 
 export function validatePlain(form: PlainForm, catalog: Catalog, line: number, draft = false): Diagnostic[] {
   const part = Object.hasOwn(catalog.parts, form.part) ? catalog.parts[form.part] : undefined;
   if (part?.origin === "draft" && !draft) {
-    return [{ line, ...form.partSpan, code: "unknown-part", message: `${form.part} is a draft, drawn only on its new: line until it is kept` }];
+    return [{ line, ...form.partSpan, code: "unknown-part", message: `${form.part} is an unkept draft` }];
   }
   if (!part) {
     const skin = catalog.elsewhere.parts[form.part];
-    if (skin) return [{ line, ...form.partSpan, code: "other-skin", message: `${form.part} comes with the ${skin} skin; this site's theme doesn't draw it` }];
-    return [{ line, ...form.partSpan, code: "unknown-part", message: `"${form.part}" is not a part in the ${catalog.name} catalog` }];
+    if (skin) return [{ line, ...form.partSpan, code: "other-skin", message: `${form.part} needs the ${skin} skin` }];
+    return [{ line, ...form.partSpan, code: "unknown-part", message: `Unknown part "${form.part}"` }];
   }
 
   const defs = settingsOf(catalog, form.part);
@@ -93,19 +93,19 @@ export function validatePlain(form: PlainForm, catalog: Catalog, line: number, d
     // The part with no variant, which a line may say whether it has any.
     if (!def && s.key === VARIANT && s.value === PLAIN) continue;
     if (seen.has(s.key)) {
-      out.push({ line, ...s.keySpan, code: "duplicate-setting", message: `${s.key} is given more than once` });
+      out.push({ line, ...s.keySpan, code: "duplicate-setting", message: `${s.key} given twice` });
       continue;
     }
     seen.add(s.key);
     // A variant the site doesn't have, as once one is removed: the part draws.
     if (s.key === VARIANT && (!def || (def.type === "choice" && !Object.hasOwn(def.values, s.value)))) {
-      out.push({ line, ...s.valueSpan, code: "gone-variant", message: `this site has no ${form.part} variant "${s.value}"; drawn as ${form.part}` });
+      out.push({ line, ...s.valueSpan, code: "gone-variant", message: `No ${form.part} variant "${s.value}"` });
       continue;
     }
     if (!def) {
       const skin = catalog.elsewhere.settings[form.part]?.[s.key];
       out.push(skin
-        ? { line, ...s.keySpan, code: "other-skin", message: `${s.key} comes with the ${skin} skin; this site's theme leaves it out and keeps it in the pin` }
+        ? { line, ...s.keySpan, code: "other-skin", message: `${s.key} needs the ${skin} skin` }
         : { line, ...s.keySpan, code: "unknown-setting", message: `${form.part} has no setting "${s.key}"` });
       continue;
     }
@@ -120,8 +120,8 @@ export function validatePlain(form: PlainForm, catalog: Catalog, line: number, d
       : def.type === "number" ? Number.isFinite(Number(s.value))
       : true;
     if (!ok) {
-      const what = allowed ? `allowed: ${allowed.join(", ")}` : "it must be a number";
-      out.push({ line, ...s.valueSpan, code: "value-not-allowed", message: `"${s.value}" is not allowed for ${s.key}; ${what}` });
+      const message = allowed ? `${s.key} takes ${allowed.join(", ")}` : `${s.key} takes a number`;
+      out.push({ line, ...s.valueSpan, code: "value-not-allowed", message });
     }
   }
   return out;

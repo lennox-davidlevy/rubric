@@ -58,6 +58,28 @@ const text = [
   "",                                   // 21
 ].join("\n");
 
+describe("notes carry the version of the text they were made from", () => {
+  test("an edit landing during a draw does not relabel the older notes", async () => {
+    const sent: { version?: number; codes: string[] }[] = [];
+    let w: Workspace;
+    let edited = false;
+    const mine = join(dir, "pages/posts/versioned.md");
+    w = new Workspace(ws.site, await Cache.load(join(dir, "version-cache.json")), stubResolver(ws.site.catalog, 5), (_f, n, version) => {
+      sent.push({ ...(version === undefined ? {} : { version }), codes: n.map((x) => x.code) });
+    }, {
+      idleMs: 1000,
+      onWrote: () => {
+        if (edited) return;
+        edited = true;
+        void w.change(mine, "---\ntitle: Test\n---\nFine.\n", 2);
+      },
+    });
+    await w.open(mine, "---\ntitle: Test\n---\n::: quote size=huge\nA bad value.\n:::\n", 1);
+    expect(sent[0]?.codes).toContain("value-not-allowed");
+    expect(sent[0]?.version).toBe(1);
+  });
+});
+
 describe("the document flow", () => {
   test("content follows the buffer before anything is resolved", async () => {
     await ws.open(page, text);

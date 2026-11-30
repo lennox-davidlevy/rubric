@@ -8,8 +8,8 @@ import { existsSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { appendFile, copyFile, mkdir, readFile, readdir, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import {
-  applyRefine, atPlace, Cache, frontMatterProblem, liveContent, settingsOf, formatPlain, frame, FRAME_PAGE, framePage, parsePlain, preprocess, refineWords, scan, lines as splitLines,
-  formatThemeLine, PIECES, THEME, THRESHOLDS, writeWhole, type Piece, drawnForm, PLAIN, VARIANT, type DrawAs,
+  applyRefine, atPlace, Cache, fixesFor, frontMatterProblem, liveContent, settingsOf, formatPlain, frame, FRAME_PAGE, framePage, parsePlain, preprocess, refineWords, scan, lines as splitLines,
+  formatThemeLine, PIECES, THEME, THRESHOLDS, writeWhole, type Fix, type Piece, drawnForm, PLAIN, VARIANT, type DrawAs,
   type Catalog, type Code, type Diagnostic, type Directive, type Entry, type JevErrorKind, type PageKind, type Part, type Place, type Refined, type Resolution, type Resolve, type Setting, type ThemeChoice,
 } from "../core/index.ts";
 import { catalogFiles, changeable, DRAFT_INDEX, DRAFT_LOGS, draftKey, DRAFTS, keepLocal, keepTake, makeGlobal, ownKey, putAway, readDrafts, setEverywhere, shownTake, takesFor, variantKey, variantsOf, writeHugoTree, type DraftState } from "../parts.ts";
@@ -27,14 +27,20 @@ export type Resolver = (directive: string, page: PageKind) => Promise<{ resoluti
 export type Refiner = (words: string, part: string, page: PageKind) => Promise<{ refined?: Refined; error?: string; errorKind?: JevErrorKind; model: string }>;
 
 export type Severity = "warning" | "information" | "hint";
+export interface NoteFix {
+  title: string;
+  range: { start: { line: number; character: number }; end: { line: number; character: number } };
+  newText: string;
+}
+
 export interface Note extends Diagnostic {
   code: Code;
   severity: Severity;
-  // For the editor to draw: a `new:` line's draft state, or a `jev-error` kind.
+  // For the editor to draw: a `new:` line's draft state, a `jev-error` kind, or a one-edit fix.
   data?: {
     status?: string; name?: string; by?: string; started?: number; shown?: string;
     take?: number; takes?: number; earlier?: number; close?: number; of?: string; variant?: true;
-    noTool?: true; kind?: JevErrorKind;
+    noTool?: true; kind?: JevErrorKind; fix?: NoteFix;
   };
 }
 
@@ -190,6 +196,7 @@ interface Doc {
   text: string;
   rel: string;
   page: PageKind;
+  version?: number;
   // The line the last edit was on, which is asked about only after a pause.
   editing?: number;
   // The pick the writer has moved to with the next-pick key, drawn in place
@@ -260,7 +267,7 @@ export class Workspace {
   site: Site;
   #cache: Cache;
   #resolver: Resolver;
-  #publish: (file: string, notes: Note[]) => void;
+  #publish: (file: string, notes: Note[], version?: number) => void;
   #docs = new Map<string, Doc>();
   #written = new Map<string, string>();
   #inflight = new Map<string, Promise<void>>();
@@ -292,7 +299,7 @@ export class Workspace {
   // This server's list of open pages in .rubric/open/, for the others.
   #claim = `${process.pid}-${randomUUID().slice(0, 8)}.json`;
 
-  constructor(site: Site, cache: Cache, resolver: Resolver, publish: (file: string, notes: Note[]) => void, opts: Options = {}) {
+  constructor(site: Site, cache: Cache, resolver: Resolver, publish: (file: string, notes: Note[], version?: number) => void, opts: Options = {}) {
     this.site = site;
     this.#cache = cache;
     this.#resolver = resolver;
@@ -462,21 +469,22 @@ export class Workspace {
     return pagePath(this.site, file) !== undefined;
   }
 
-  async open(file: string, text: string): Promise<void> {
+  async open(file: string, text: string, version?: number): Promise<void> {
     const rel = pagePath(this.site, file);
     if (rel === undefined) return;
-    this.#docs.set(file, { text, rel, page: pageKind(rel) });
+    this.#docs.set(file, { text, rel, page: pageKind(rel), ...(version === undefined ? {} : { version }) });
     await this.#claimOpen();
     await this.#render(file);
     // Lines on disk are finished; ask about them now.
     this.#askAll(file);
   }
 
-  async change(file: string, text: string): Promise<void> {
+  async change(file: string, text: string, version?: number): Promise<void> {
     const doc = this.#docs.get(file);
-    if (!doc) return this.open(file, text);
+    if (!doc) return this.open(file, text, version);
     doc.editing = firstChangedLine(doc.text, text);
     doc.text = text;
+    if (version !== undefined) doc.version = version;
     // A part looked at on a line was for the text as it was.
     if (this.#lineAs?.file === file) this.#lineAs = undefined;
     // Accepted or reworded: the line no longer holds the words it was for.
@@ -570,7 +578,7 @@ export class Workspace {
         await rm(target, { force: true });
       }
     }
-    this.#publish(file, []);
+    this.#publish(file, [], doc.version);
   }
 
   // Asks, waits for every answer in flight, and draws every pending page.
@@ -1860,6 +1868,8 @@ export class Workspace {
     // The text drawn, which the starters are read against: the writer may
     // type on while it's written.
     const text = doc.text;
+    // Its version, which the notes are published under.
+    const version = doc.version;
     // A part looked at on an empty line or a line of words: drawn there, its
     // closer added, while the notes and starters stay those of the text.
     const as = this.#lineAs?.file === file ? this.#lineAs : undefined;
@@ -1878,15 +1888,41 @@ export class Workspace {
       }
     }
     const { entries, diagnostics } = await this.#write(doc.rel, doc.page, text, doc.chosen, doc.cancelled);
+    const place = this.#place(doc.page);
     this.#sendStarters(file, { ...doc, text }, entries);
     this.#publish(file, [
-      ...diagnostics.map((d): Note => ({ ...d, severity: d.code === "other-skin" || d.code === "theme-unpicked" ? "information" : "warning" })),
+      ...diagnostics.map((d): Note => {
+        const fix = fixesFor(text, this.site.catalog, place, d).find((f) => f.preferred);
+        return {
+          ...d,
+          severity: d.code === "other-skin" || d.code === "theme-unpicked" ? "information" : "warning",
+          ...(fix ? { data: { fix: toNoteFix(fix) } } : {}),
+        };
+      }),
       ...this.#wordsNotes(doc, entries),
       ...this.#neededNotes(doc, entries),
       ...this.#refineNotes(doc),
       ...this.#fileNotes(doc),
       ...this.#newNotes(doc),
-    ].sort((a, b) => a.line - b.line || a.start - b.start));
+    ].sort((a, b) => a.line - b.line || a.start - b.start), version);
+  }
+
+  // One-edit fixes for core diagnostics intersecting `range` (LSP codeAction).
+  codeActions(file: string, range: { start: { line: number; character: number }; end: { line: number; character: number } }): Fix[] {
+    const doc = this.#docs.get(file);
+    if (!doc) return [];
+    const place = this.#place(doc.page);
+    const out = doc.page === "site"
+      ? frame(doc.text, this.site.catalog, this.#resolve("site", doc.chosen)).output
+      : preprocess(doc.text, this.site.catalog, this.#resolve(doc.page, doc.chosen, doc.cancelled), "writing", this.#drawAs);
+    const actions: Fix[] = [];
+    for (const d of out.diagnostics) {
+      if (d.line < range.start.line || d.line > range.end.line) continue;
+      if (d.line === range.start.line && d.end < range.start.character) continue;
+      if (d.line === range.end.line && d.start > range.end.character) continue;
+      actions.push(...fixesFor(doc.text, this.site.catalog, place, d));
+    }
+    return actions;
   }
 
   // The empty blocks of a page whose parts have a starter.
@@ -2231,6 +2267,17 @@ export class Workspace {
 // and the colons, which may be more than three in a nested block.
 function opener(line: string): string {
   return /^\s*:{3,}/.exec(line)?.[0] ?? ":::";
+}
+
+function toNoteFix(f: Fix): NoteFix {
+  return {
+    title: f.title,
+    range: {
+      start: { line: f.edit.startLine, character: f.edit.startChar },
+      end: { line: f.edit.endLine, character: f.edit.endChar },
+    },
+    newText: f.edit.newText,
+  };
 }
 
 function firstChangedLine(before: string, after: string): number {

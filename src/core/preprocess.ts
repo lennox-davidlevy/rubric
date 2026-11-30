@@ -65,16 +65,16 @@ export function preprocess(text: string, catalog: Catalog, resolve: Resolve = ()
       forms.push(undefined);
       if (place !== "site") {
         entry.reason = "wrong-place";
-        diagnostics.push({ ...whole(d.line), code: "wrong-place", message: "the theme is the whole site's: choose it in rubric.md" });
+        diagnostics.push({ ...whole(d.line), code: "wrong-place", message: "Theme belongs in rubric.md" });
       } else if (d.problems.length > 0) {
         entry.reason = "invalid";
         diagnostics.push(...d.problems);
       } else if (d.theme!.words || Object.keys(d.theme!.choice).length === 0) {
         entry.reason = "unresolved";
-        diagnostics.push({ ...whole(d.line), code: "theme-unpicked", message: "no theme chosen yet: open the list on this line (the accept key, or :Rubric theme)" });
+        diagnostics.push({ ...whole(d.line), code: "theme-unpicked", message: "No theme chosen" });
       } else if (theme) {
         entry.reason = "invalid";
-        diagnostics.push({ ...whole(d.line), code: "second-theme", message: "the site already has a theme, chosen above; this line is not used" });
+        diagnostics.push({ ...whole(d.line), code: "second-theme", message: "Theme already set above" });
       } else {
         entry.placed = true;
         theme = d.theme!.choice;
@@ -90,7 +90,7 @@ export function preprocess(text: string, catalog: Catalog, resolve: Resolve = ()
       if (form) {
         const picked = formatPlain(form);
         problems = validatePlain(form, catalog, d.line, d.kind === "new").map((p) => ({
-          ...p, ...whole(d.line), message: `the pick for these words, ${picked}, no longer fits the catalog: ${p.message}`,
+          ...p, ...whole(d.line), message: `Cached pick ${picked} no longer fits: ${p.message}`,
         }));
       }
     }
@@ -132,7 +132,7 @@ export function preprocess(text: string, catalog: Catalog, resolve: Resolve = ()
 
     if (d.close === undefined && !d.alone) {
       entry.reason = "unclosed";
-      diagnostics.push({ ...whole(d.line), code: "unclosed-block", message: "this block has no closing ::: line" });
+      diagnostics.push({ ...whole(d.line), code: "unclosed-block", message: "No closing :::" });
     } else if (wrongPlace) {
       entry.reason = "wrong-place";
       const at = d.plain ? { line: d.line, ...form!.partSpan } : whole(d.line);
@@ -140,8 +140,8 @@ export function preprocess(text: string, catalog: Catalog, resolve: Resolve = ()
         ...at,
         code: "wrong-place",
         message: place === "writing"
-          ? `${form!.part} is part of the frame around every page: choose it in rubric.md`
-          : `${form!.part} goes in a page; rubric.md holds the frame around every page, such as the header, footer and sidebar`,
+          ? `${form!.part} belongs in rubric.md`
+          : `${form!.part} belongs in a page`,
       });
     } else if (problems.length > 0) {
       entry.reason = "invalid";
@@ -150,7 +150,7 @@ export function preprocess(text: string, catalog: Catalog, resolve: Resolve = ()
       entry.reason = "unresolved";
     } else if (parentPart && !parentPart.children) {
       entry.reason = "no-children";
-      diagnostics.push({ ...whole(d.line), code: "no-children", message: `a directive cannot go inside a ${parentForm!.part}` });
+      diagnostics.push({ ...whole(d.line), code: "no-children", message: `Not allowed inside ${parentForm!.part}` });
     } else {
       entry.placed = true;
       // Drawn by the variant the line asks for, under its own name.
@@ -173,7 +173,7 @@ export function preprocess(text: string, catalog: Catalog, resolve: Resolve = ()
     let above = i - 1;
     while (above >= 0 && raw[above]!.trim() === "") above--;
     const alone = directives.find((d) => d.line === above && d.alone && d.kind === "plain");
-    const message = alone ? `${alone.plain!.part} takes nothing inside, so it has no closing :::` : "this ::: closes no block";
+    const message = alone ? `${alone.plain!.part} takes nothing inside` : "No open block for :::";
     diagnostics.push({ ...whole(i), code: "stray-closer", message });
   }
   diagnostics.sort((a, b) => a.line - b.line || a.start - b.start);

@@ -254,6 +254,49 @@ fn main() {
             ("hugo-error", |s: &mut State| {
                 s.page_problem = Some("Hugo 0.169.0 not downloaded: offline".into());
             }),
+            ("problems", |s: &mut State| {
+                s.site_failed = false;
+                let body = "::: quote color=red size=huge\nWords on the page.\n:::\n\n::: callout kind=note\nThis block is never closed.\n";
+                s.edit = rune::TextEdit::new(body);
+                s.edit.set_caret(12);
+                s.problems_len = s.edit.text.len();
+                let uri = s.uri.clone();
+                let shift = s.post.line_offset(&s.edit.text);
+                let params = serde_json::json!({
+                    "uri": uri,
+                    "version": s.version,
+                    "diagnostics": [
+                        {
+                            "range": { "start": { "line": shift, "character": 10 }, "end": { "line": shift, "character": 15 } },
+                            "severity": 2,
+                            "code": "unknown-setting",
+                            "source": "rubric",
+                            "message": "quote has no setting \"color\"",
+                            "data": { "fix": { "title": "Remove color", "range": { "start": { "line": shift, "character": 9 }, "end": { "line": shift, "character": 19 } }, "newText": "" } }
+                        },
+                        {
+                            "range": { "start": { "line": shift, "character": 25 }, "end": { "line": shift, "character": 29 } },
+                            "severity": 2,
+                            "code": "value-not-allowed",
+                            "source": "rubric",
+                            "message": "size takes normal, large",
+                            "data": { "fix": { "title": "Use normal", "range": { "start": { "line": shift, "character": 25 }, "end": { "line": shift, "character": 29 } }, "newText": "normal" } }
+                        },
+                        {
+                            "range": { "start": { "line": shift + 4, "character": 0 }, "end": { "line": shift + 4, "character": 21 } },
+                            "severity": 2,
+                            "code": "unclosed-block",
+                            "source": "rubric",
+                            "message": "No closing :::",
+                            "data": { "fix": { "title": "Add :::", "range": { "start": { "line": shift + 5, "character": 27 }, "end": { "line": shift + 5, "character": 27 } }, "newText": "\n:::" } }
+                        }
+                    ]
+                });
+                if let Some(shifted) = rubric_app::post::incoming_notification_from_file("textDocument/publishDiagnostics", params, shift) {
+                    rubric_app::problems::update(s, &shifted);
+                }
+                s.spans = state::spans(s);
+            }),
         ],
         // Insert part…'s list pause and autosave deadline.
         poll: Some(rubric_app::state::poll),

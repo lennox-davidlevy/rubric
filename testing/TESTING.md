@@ -818,6 +818,41 @@ Release app with no flag. Codex, Antigravity and Pi each installed and signed in
 | AC8 | After a Pi draft, `pi auth check --provider openai` in a terminal | `ready`. |
 | AC9 | Neovim: choose Codex as the drafter, restart Neovim | Codex is still the drafter, under its label. |
 
+## AD. First run: what is missing is said, sitting 24 (branch `real`)
+
+Release app with `--stub`, `TYPESAFE_API_KEY=` (empty) and a new temp `XDG_CONFIG_HOME` for each start unless a row says otherwise. The stub refuses a key `bad-…` and cannot reach Jev with `offline`; any other key is good.
+
+| # | Do | Expect |
+|---|---|---|
+| AD1 | Open a site | The `Jev key` sheet over the site, the caret in its field. |
+| AD2 | Press `Get a key` | The browser opens TypeSafe's key page. |
+| AD3 | Type `bad-key`, press `Save` | `Key refused` under the field. The key stays in it. |
+| AD4 | Press `Later`, type a `:::` line, move to another line | `No Jev key` with `Settings` on every line. |
+| AD5 | Quit, start again with the same config folder | No sheet. |
+| AD6 | Settings, type `offline` as the key, `Save` | Saved, with `Could not reach Jev.` |
+| AD7 | In the sheet, type a good key, `Save` | The sheet closes. `ls $XDG_CONFIG_HOME/rubric/` shows `jev.key`. |
+| AD8 | With a key, type `::: refused tide clock` | `Jev key refused` with `Settings`, on every line. |
+| AD9 | Without `--stub` (the key empty, so nothing is spent), start with only Codex on `PATH` of the five tools | The Draft chooser names Codex. With none of the five on `PATH`: `::: new: a tide clock` says `No drafting tool`, and Settings' Drafting row lists the five. |
+| AD10 | Kill the site's Hugo (`pgrep -af 'hugo server'`), then press `Retry` in the page's pane | The pane says the page is unavailable, then the page is back. |
+
+## AE. Problems in the writing, sitting 25 (branch `real`)
+
+On a copy of the site, with the stand-in and a blank settings folder:
+`cargo build --release --manifest-path app/Cargo.toml`, `rm -rf /tmp/rubric-try && cp -r sites/app-slice /tmp/rubric-try`, then `XDG_CONFIG_HOME=$(mktemp -d) app/target/release/rubric-app /tmp/rubric-try --stub`. Ctrl+N for a post to write in. David tried 1 to 5 on 2026-11-30.
+
+| # | Do | Expect |
+|---|---|---|
+| AE1 | Type `::: quote size=huge`, leave the line, come back | `huge` underlined. The status line says what `size` takes, with `Use normal`. |
+| AE2 | Tab | `normal`. The underline goes. |
+| AE3 | Ctrl+Z | `huge` is back, in one undo. |
+| AE4 | `::: callout` and a line of words, no closing `:::`; Tab on the `callout` line | `:::` under the words. |
+| AE5 | `::: quote colr=red` | `Use color`. |
+| AE6 | Type fast on an underlined line, then stop | No underline while typing; back in the right place after. |
+| AE7 | Add lines above a problem line, then at once Tab on it | The fix lands on that line, nowhere else. |
+| AE8 | A `:::` line on its own, under no block | `No open block for :::`, with `Remove :::`. |
+| AE9 | Open `/tmp/rubric-try/rubric.md` in the app; add a second `::: theme` line | `Theme already set above`, with `Remove line`. |
+| AE10 | Neovim on the same post, the caret on `huge`: `gra` | Its fixes listed; choosing one changes the line. |
+
 ## Notes
 App starts well
 A2 - so there is a bit of a delay in the typing, and if we can get it instant or as close to that woudl be a priority.

@@ -68,7 +68,7 @@ describe("rubric.md", () => {
   test("a part for the writing is left out, and says where it goes", () => {
     const n = (notes.get(rubric()) ?? []).find((x) => x.code === "wrong-place");
     expect(n).toMatchObject({ line: 10, start: 4, end: 9 });
-    expect(n!.message).toContain("quote goes in a page");
+    expect(n!.message).toContain("quote belongs in a page");
   });
 
   test("completes only the frame's parts", () => {
@@ -91,7 +91,7 @@ describe("a page", () => {
     await ws.open(page(), "---\ntitle: T\n---\n::: footer\n:::\n");
     await ws.settle();
     const n = (notes.get(page()) ?? []).find((x) => x.code === "wrong-place");
-    expect(n?.message).toBe("footer is part of the frame around every page: choose it in rubric.md");
+    expect(n?.message).toBe("footer belongs in rubric.md");
     expect(readFileSync(join(dir, "content/posts/frame-test.md"), "utf8")).toContain("::: footer");
   });
 

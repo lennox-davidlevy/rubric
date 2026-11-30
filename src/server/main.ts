@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Readable, Writable } from "node:stream";
 import { createConnection as connectionFor, type Connection } from "vscode-languageserver";
 import {
-  CompletionItemKind, createProtocolConnection, DiagnosticSeverity, type Logger, MarkupKind, ProposedFeatures, StreamMessageReader, StreamMessageWriter, TextDocuments, TextDocumentSyncKind,
+  CodeActionKind, CompletionItemKind, createProtocolConnection, DiagnosticSeverity, type Logger, MarkupKind, ProposedFeatures, StreamMessageReader, StreamMessageWriter, TextDocuments, TextDocumentSyncKind,
 } from "vscode-languageserver/node";
 import { TextDocument } from "vscode-languageserver-textdocument";
 import { atPlace, Cache, type Catalog, type PageKind, type ThemeChoice } from "../core/index.ts";
@@ -155,9 +155,10 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
     ranked.set(key, asked.order);
     return asked.order;
   };
-  workspace = new Workspace(first, cache, resolver, (f, notes) => toOpen(f, (connection) => {
+  workspace = new Workspace(first, cache, resolver, (f, notes, version) => toOpen(f, (connection) => {
     void connection.sendDiagnostics({
       uri: pathToFileURL(f).href,
+      ...(version === undefined ? {} : { version }),
       diagnostics: notes.map((n) => ({
         range: { start: { line: n.line, character: n.start }, end: { line: n.line, character: n.end } },
         severity: severity[n.severity],
@@ -262,6 +263,7 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       capabilities: {
         textDocumentSync: TextDocumentSyncKind.Incremental,
         completionProvider: { triggerCharacters: [" ", "=", "/", "(", '"'] },
+        codeActionProvider: true,
         hoverProvider: true,
         inlineCompletionProvider: true,
         // The parts that take nothing inside, so have no closing ":::": the
@@ -295,13 +297,13 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
         me.open.add(f);
         opens.set(f, (opens.get(f) ?? 0) + 1);
       }
-      void (elsewhere ? workspace.change(f, document.getText()) : workspace.open(f, document.getText()));
+      void (elsewhere ? workspace.change(f, document.getText(), document.version) : workspace.open(f, document.getText(), document.version));
       tellPage(document.uri, f);
     });
     documents.onDidChangeContent(({ document }) => {
       const f = file(document.uri);
       if (f) {
-        void workspace.change(f, document.getText());
+        void workspace.change(f, document.getText(), document.version);
         tellPage(document.uri, f);
       }
       // RUBRIC_TRACE=<file> appends every text the server holds, to compare with the editor.
@@ -553,6 +555,27 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
         detail: c.detail,
         ...(c.filterText === undefined ? {} : { filterText: c.filterText }),
         textEdit: { range: { start: { line, character: c.start }, end: { line, character: c.end } }, newText: c.newText },
+      }));
+    });
+
+    connection.onCodeAction((params) => {
+      const f = file(params.textDocument.uri);
+      if (!f || !workspace) return [];
+      return workspace.codeActions(f, params.range).map((fix) => ({
+        title: fix.title,
+        kind: CodeActionKind.QuickFix,
+        ...(fix.preferred ? { isPreferred: true } : {}),
+        edit: {
+          changes: {
+            [params.textDocument.uri]: [{
+              range: {
+                start: { line: fix.edit.startLine, character: fix.edit.startChar },
+                end: { line: fix.edit.endLine, character: fix.edit.endChar },
+              },
+              newText: fix.edit.newText,
+            }],
+          },
+        },
       }));
     });
 
