@@ -12,7 +12,7 @@ This file is long because it is the shell's whole record. A new planning and rev
 
 **Left in the shell, in order:**
 
-1. **The page view**: sitting 14 (the page pulled back, as a scaled frame) is built and committed (`d1aae74`; the findings' "Sitting 14"; section X of `testing/TESTING.md` has the rows left). Sitting 15 (a click in the page moves the writing there) is planned in "The page view: sittings 14 and 15" and not built.
+1. **The page view**: built and committed. Sitting 14, the page pulled back as a scaled frame (`d1aae74`), and sitting 15, a click in the page moving the writing there (`82b08d9`); the findings have both, and sections X and Y of `testing/TESTING.md` the rows left.
 2. **The polish pass**: every "For the polish pass" section of this file, David's nits in the notes of `testing/TESTING.md` from section N on, less bold everywhere (16 places at weight 500 or more), the scroll bar's fade, hover one frame late, the drawer closing unlike the other menus on a press in the page, a right-click on another line while a menu is open, whether Settings can show the effort from before a `rubric/setDrafter` when a `rubric/drafter` answer follows it closely (sitting 13, not settled), and `test/nvim.test.ts` moved to a slow suite so `bun test` is under 30 s (it is 50 s).
 
 **After the shell** (David, 2026-11-29; this replaces the order in `plan.md`, step 9, from its point 3 on): a one-page roadmap is written first; then the theme picker ([app-theme.md](app-theme.md): the brief and the designer's round are done, the build plan is not written, and it starts with the server's sample page for a site with nothing written and a pass over the themes' names); real by default (the app starts the real server unless told to use the stand-in; a paid live session, asked first); Publish (build to a folder; no host); the Parts screen; the app running without the repo (the Bun server as one compiled file, the package); the Mac. The theme builder is its own slice, later. A Rust rewrite of the server and a small local model in Jev's place were discussed and are later still.
@@ -811,6 +811,32 @@ A server change, so its review is the full one.
 **Stop when it runs.**
 
 **Stop and report** if a click's block cannot be told for parts that hold other parts, or if the click arrives after the page has been rebuilt for newer text (say what the server should do with a stale line).
+
+## The polish pass: the list (gathered 2026-11-29, not yet planned)
+
+Everything saved up, in three runs. Each item is checked against the code before it is planned, since some may be fixed already.
+
+**The look** (one sitting, app only)
+1. Less bold: every text at weight 500 or more (16 places counted in sitting 11) goes to regular unless it marks the one current item in a list.
+2. The Draft strip: the word at the pane's left edge with the strip's own padding, a Lucide icon before it, the interface's body size ("For the polish pass: the Draft strip and the drawer's top").
+3. The drawer's top: the name at the left, `settings-2` opening the site's form, a gap, the Sites icon, changed from the globe (the same section).
+4. The chooser: a tool looked at opens its list at the top, not at the model it offers first; in the narrow row of marks the chosen tool is told apart by more than ink against gray.
+5. `Drafting` in Settings sits above its box while the other rows have their label at the left: David to say whether it stays.
+
+**The motion and the behavior** (one sitting, app only)
+6. Nothing waits on an animation ("For the polish pass: nothing waits on an animation"): list every transition and color motion, remove each that is not a change of place, the scroll bar's fade and the hover one frame late among them, and measure hover-to-drawn and key-to-drawn with a budget of one frame.
+7. The drawer closes unlike the other menus on a press in the page.
+8. A right-click on another line while a menu is open.
+9. Settings showing the effort from before a `rubric/setDrafter` when a `rubric/drafter` answer follows it closely (sitting 13, not settled: find out first).
+10. The page's frame, what sitting 14 left unknown: the restart after a crash, `Sample`, the off-screen position in `page_attached` figured in points without the scale, and the `Gdk-CRITICAL _gdk_frame_clock_freeze` line in the app's log.
+11. The server's log on close: `Error: Connection is disposed` after `rubric/leave` (seen in sitting 12's review; find out whether it is new).
+
+**Small, each its own short run**
+12. `test/nvim.test.ts` moved to a slow suite so `bun test` is under 30 s.
+13. Neovim's preview following a click in the page (sitting 15).
+14. A click inside a part that holds other parts going to the inner part's line, if the inner parts can be marked without changing a catalog's parts (find out first).
+
+**David's to decide before it is planned:** the Draft strip's icon (`pencil-line` suggested, `eye-off` the other) and the Sites icon (`layout-grid` suggested); whether the accent stays on a form's `Save` and `Create`; whether a right-click is an exception to "a press outside only closes"; whether 25% stays the smallest page step.
 
 ### After sitting 11: David's notes on section U (2026-11-29)
 

@@ -1369,3 +1369,15 @@ Built on `shell-3` as planned ("The page view: sittings 14 and 15"), commits `a9
 - **Seen:** on a private Xvfb, `long.md` at `Fit`, 33% and 25%, and a 12 px caption at `Fit` breaking its lines as a browser 1200 wide does. David, natively: every step, scrolling, and after the scale fix `Fit`.
 - **Not seen or not known:** the builder's step 1 answers (the crash restart through the frame, the theme picker's `Sample`, its scroll timings at 33%); Ctrl+scroll's anchor and a press in the page at `GDK_SCALE=2`; a fractional window scale, where the page draws at the whole number under it (so before too); the Mac.
 - **Measured.** `cargo test` 393 (175 unit, 218 headless).
+
+### Sitting 15: a click in the page moves the writing there (2026-11-29)
+
+Built on `shell-3` as planned, commit `82b08d9`.
+
+- **The page** (`rubric-live.js`): a plain left click finds the block's line from the nearest `link[data-rubric-line]` among the block's own siblings (a click between blocks is the block above) and posts it to the relay (`POST /click`). Nothing is sent for a click on a link, a button, a form control, media or anything with a pressing role, with a modifier, as a double click, after a drag of more than 4 px, at the end of a selection, or in the site's header and footer. The cursor that comes back for the writer's own click moves the page only if its block is out of view.
+- **The server:** `relay.onClick` to `SiteServer.click`, which sends `rubric/clicked` (`uri`, `line`) to the editors with that post open (`Workspace.fileOf`). Dropped: a line past the end, a page no editor has open, and a page drawn from another count of lines than the editor's text (`CursorHold.drawn`).
+- **The app** (`state::page_clicked`): panels close, the caret goes to the line's start, the keys come back from the page, and the writing scrolls a third of the way down to the line only when it is out of view (`reveal_caret`). The text and the saved state are untouched; a line in the front matter or past the end does nothing.
+- **Decided in the build:** the catalog's version is not bumped (Jev does not read the script). Neovim does not follow a click (a few lines in `editors/nvim/`, not built). Inside a part that holds other parts the click goes to the outer part's line, the only one marked.
+- **Not caught:** a click on a page behind the text whose count of lines happens to match.
+- **Seen** (the builder, a private Xvfb at `Fit`, the stub): a click on a paragraph, typing after it, a click after scrolling the page, Ctrl+click and a drag sending nothing, a click between blocks. David tried it natively. **Not seen:** other steps and Phone, a click with a menu open, parts with their own scripts, Neovim.
+- **Measured.** `cargo test` 397 (175 unit, 222 headless); ignored 13 of 13; `bun test` 363 pass in 50.7 s; typing p95 start 0.25 ms, at 200% 0.46 ms, a menu 0.57 ms median.

@@ -747,6 +747,18 @@ Release app on `sites/app-slice/pages/posts/long.md`, the stub. David tried the 
 | X5 | At 50%, `Ctrl+T` through the app themes | The ground around the sheet follows the theme. |
 | X6 | Phone width at 50% and at 150% | A 390-point page, centered, scaled, not reflowed. |
 
+## Y. A click in the page, sitting 15 (branch `shell-3`)
+
+As section X. David tried a click, a scrolled click and typing after one on 2026-11-29; these are what is left.
+
+| # | Do | Expect |
+|---|---|---|
+| Y1 | Open a part's menu in the writing, then click a paragraph in the page | The menu closes. Nothing else happens on that press, as for any press outside. |
+| Y2 | At 33% and at Phone width, click a paragraph | The caret goes to that paragraph's line. |
+| Y3 | Click a tab of a tabs part, a picture in a gallery, a link | Each does its own thing. The caret does not move. |
+| Y4 | Click inside a part that holds other parts | The caret goes to the outer part's first line. |
+| Y5 | Page only view, click a paragraph, then go to both panes | The caret is on that line and in view. |
+
 ## Notes
 App starts well
 A2 - so there is a bit of a delay in the typing, and if we can get it instant or as close to that woudl be a priority.
