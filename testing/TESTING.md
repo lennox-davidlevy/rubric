@@ -759,6 +759,16 @@ As section X. David tried a click, a scrolled click and typing after one on 2026
 | Y4 | Click inside a part that holds other parts | The caret goes to the outer part's first line. |
 | Y5 | Page only view, click a paragraph, then go to both panes | The caret is on that line and in view. |
 
+## Z. The motion and the behavior, sitting 17 (branch `shell-3`)
+
+As section X. David tried the drawer, the right-click, the scroll bar and a hidden page on 2026-11-30; these are what is left.
+
+| # | Do | Expect |
+|---|---|---|
+| Z1 | Open Settings and choose another model at once, before its list has filled | The choice stays as made: name, model and effort. |
+| Z2 | Open the drawer, open a post's `···` menu, click in the page | The drawer closes. The caret and the page do not move. |
+| Z3 | Kill the page's web process (`pkill -f WebKitWebProcess` with only the app open) | The page comes back at the same step and width, with a line in the status. |
+
 ## Notes
 App starts well
 A2 - so there is a bit of a delay in the typing, and if we can get it instant or as close to that woudl be a priority.

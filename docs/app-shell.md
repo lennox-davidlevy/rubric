@@ -13,11 +13,11 @@ This file is long because it is the shell's whole record. A new planning and rev
 **Left in the shell, in order:**
 
 1. **The page view**: built and committed. Sitting 14, the page pulled back as a scaled frame (`d1aae74`), and sitting 15, a click in the page moving the writing there (`82b08d9`); the findings have both, and sections X and Y of `testing/TESTING.md` the rows left.
-2. **The polish pass** ("The polish pass: the list"; sitting 16, the look, is built and committed in `72f5a2e`; sitting 17, the motion and the behavior, is planned and is the shell's last): every "For the polish pass" section of this file, David's nits in the notes of `testing/TESTING.md` from section N on, less bold everywhere (16 places at weight 500 or more), the scroll bar's fade, hover one frame late, the drawer closing unlike the other menus on a press in the page, a right-click on another line while a menu is open, whether Settings can show the effort from before a `rubric/setDrafter` when a `rubric/drafter` answer follows it closely (sitting 13, not settled). `test/nvim.test.ts` is moved to a slow suite (`test/nvim.slow.ts`, `bun run test:slow`), so `bun test` is 25 s.
+2. **The polish pass**: built and committed. Sitting 16, the look (`72f5a2e`), and sitting 17, the motion and the behavior (`3314024`); the findings have both, and section Z of `testing/TESTING.md` the rows left. **The shell is done.** Left from the list, each small: the server's `Connection is disposed` on close (a fix in `src/server/`), Neovim following a click in the page (item 13), a click inside a part that holds parts (item 14), and a hover drawn a frame late when something closes under a still pointer, which needs a change in Rune.
 
 **After the shell** (David, 2026-11-29; this replaces the order in `plan.md`, step 9, from its point 3 on): a one-page roadmap is written first; then the theme picker ([app-theme.md](app-theme.md): the brief and the designer's round are done, the build plan is not written, and it starts with the server's sample page for a site with nothing written and a pass over the themes' names); real by default (the app starts the real server unless told to use the stand-in; a paid live session, asked first); Publish (build to a folder; no host); the Parts screen; the app running without the repo (the Bun server as one compiled file, the package); the Mac. The theme builder is its own slice, later. A Rust rewrite of the server and a small local model in Jev's place were discussed and are later still.
 
-**Open, David's to decide:** a sentence on every row of the theme picker or only the highlighted one; whether the accent stays on a form's `Save` and `Create`; whether a right-click is an exception to "a press outside only closes"; the Draft strip's icon and the Sites icon (the polish section at this file's end has the suggestions); whether Neovim's plugin is dropped (recommended: not yet).
+**Open, David's to decide:** a sentence on every row of the theme picker or only the highlighted one; whether Neovim's plugin is dropped (recommended: not yet); whether to ask Rune for a hover resolved in the frame that draws it.
 
 **Not seen by anyone:** Neovim's preview at length with the cursor hold (David ran V8 to V10 once); a day-first locale for typed dates; HiDPI; the Mac build; rows O14 (Settings floating on Hyprland), S12 and Q3 to Q5 of `testing/TESTING.md`.
 
@@ -885,6 +885,14 @@ The shell's last sitting. App only, in David's own Opus session, under "Rules fo
 **Stop when it runs** and say how to see each change. No rows, findings or records.
 
 **Stop and report** if removing a motion needs a change inside Rune (the pin does not move), or if a hover cannot be drawn in the frame that asks for it.
+
+### Decisions the build made (sitting 17, 2026-11-30)
+
+- The drawer's slide out is the app's own: Rune fades whatever leaves, so the closed drawer stays drawn and inert for the slide, then goes with no transition.
+- Scroll bars use Rune's native style through `crate::scroll_bar`; the kit's own bar, which fades and widens, is used nowhere.
+- A choice in Settings outranks a `rubric/drafter` answer asked before it; that answer keeps only the tool's models.
+- The late hover under a still pointer is left: both ways the app can draw a hover are late there, and the fix is in Rune.
+- `Sample`, the server's log on close and the `Gdk-CRITICAL` line were found out and not built; the findings have each.
 
 ### After sitting 11: David's notes on section U (2026-11-29)
 
