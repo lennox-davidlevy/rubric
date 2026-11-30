@@ -421,6 +421,7 @@ fn main() {
         if rt.state.edit.range() != rt.state.last_range {
             moves.update_if(|s, _| state::moved(s));
         }
+        state::sync_page_colors(&rt.state);
         // What the page's press does next: its own, or closing what is open over the window.
         covered_flag.store(state::covered(&rt.state), std::sync::atomic::Ordering::Relaxed);
     })
@@ -473,7 +474,18 @@ fn main() {
         let outside = move || {
             outside_handle.update(|s, tx| state::page_pressed_covered(s, tx));
         };
-        let page = Page::attach(id, "about:blank", loaded, |e| eprintln!("page failed: {e}"), died, pressed, on_key, page_covered.clone(), outside);
+        // Ctrl+wheel over the page: the pointer is in the web view, which sits at `bounds`.
+        let zoom_handle = handle.clone();
+        let zoomed = move |steps: f64, x: f64, y: f64| {
+            zoom_handle.update(move |s, tx| {
+                let scale = tx.scale();
+                let at = s.bounds.get().map_or((0.0, 0.0), |(bx, by, _, _)| (bx as f32 / scale, by as f32 / scale));
+                state::page_wheel_zoom(s, steps, (at.0 + x as f32, at.1 + y as f32));
+                rubric_app::toolbar::refresh_view_panel(s);
+            });
+        };
+        let window_scale = window.scale().unwrap_or(1.0);
+        let page = Page::attach(id, window_scale, "about:blank", loaded, |e| eprintln!("page failed: {e}"), died, pressed, on_key, page_covered.clone(), outside, zoomed);
         handle.update(move |s, _| state::page_attached(s, page));
     })
     // Linux runs `on_close` when the window closes but not `on_quit`, so the server and the page go here.

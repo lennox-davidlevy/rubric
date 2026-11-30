@@ -19,6 +19,9 @@ libc = "0.2"
 gtk = "0.18.2"
 # The web view under wry, for its settings (media) and its process ending.
 webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
+# The page's window scale in place of GDK_SCALE (`page::gdk_window_scale`); already in the tree
+# through wry.
+gdkx11 = "0.18.2"
 
 [features]
 # The measuring binary: Rune's per-thread CPU clock.

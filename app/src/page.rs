@@ -13,13 +13,137 @@ pub enum PageCmd {
     MediaOff,
     /// The address the view had, loaded again.
     Reload,
-    /// Web view zoom factor (1.0 = 100%).
+    /// Web view zoom factor (1.0 = 100%). Used only at 100% and over; under it the frame scales.
     Zoom(f64),
+    /// The site's page in the frame: `width` points wide (0 fills the view, unscaled), drawn at
+    /// `scale`. `anchor`, a point in the view, stays over the same place in the page.
+    Frame { width: f32, scale: f32, anchor: Option<(f32, f32)> },
+    /// The ground around the sheet and its hairline, as CSS colors.
+    Colors { ground: String, line: String },
     /// Whether the page holds keyboard input (true after a press in the page, false after the
     /// next press in the app).
     Keys(bool),
     Close,
 }
+
+/// The page the web view holds: one frame with the site's page at `url` inside it. With a
+/// `width`, the frame is that many points wide and scaled by `scale`, centered on the `ground`
+/// with a `line` either side, so a page pulled back keeps its own layout: its viewport stays the
+/// real width and nothing rewraps. With none (0), the frame fills the view, unscaled. Loaded with
+/// the site's origin as its address, so its script reaches the frame's scroll. It waits for the
+/// server to answer before loading the page, and says each page the frame loads (`loaded: <url>`).
+pub fn frame_html(url: &str, width: f32, scale: f32, ground: &str, line: &str) -> String {
+    // A JSON string, with `<` escaped so nothing in it can close the script.
+    let js = |v: &str| serde_json::to_string(v).unwrap_or_else(|_| "\"\"".into()).replace('<', "\\u003c");
+    FRAME_HTML
+        .replace("__URL__", &js(url))
+        .replace("__WIDTH__", &format!("{width}"))
+        .replace("__SCALE__", &format!("{scale}"))
+        .replace("__GROUND__", &js(ground))
+        .replace("__LINE__", &js(line))
+}
+
+/// The origin a frame page is loaded at: `http://127.0.0.1:1415/` for any address on it.
+pub fn frame_origin(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("http://").or_else(|| url.strip_prefix("https://"))?;
+    let scheme = &url[..url.len() - rest.len()];
+    let host = rest.split('/').next().filter(|h| !h.is_empty())?;
+    Some(format!("{scheme}{host}/"))
+}
+
+/// The script call that sets the frame: `rubricFrame(width, scale, x, y)`.
+pub fn frame_call(width: f32, scale: f32, anchor: Option<(f32, f32)>) -> String {
+    match anchor {
+        Some((x, y)) => format!("window.rubricFrame&&rubricFrame({width},{scale},{x},{y})"),
+        None => format!("window.rubricFrame&&rubricFrame({width},{scale})"),
+    }
+}
+
+/// The script call that sets the ground and the sheet's hairline.
+pub fn colors_call(ground: &str, line: &str) -> String {
+    let js = |v: &str| serde_json::to_string(v).unwrap_or_else(|_| "\"\"".into());
+    format!("window.rubricColors&&rubricColors({},{})", js(ground), js(line))
+}
+
+const FRAME_HTML: &str = r#"<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+html,body{margin:0;height:100%;overflow-y:hidden}
+body{overflow-x:auto}
+body::-webkit-scrollbar{display:none}
+#w{height:100%;margin:0 auto;overflow:hidden}
+#f{border:0;display:block;transform-origin:0 0}
+</style></head>
+<body><div id="w"><iframe id="f"></iframe></div>
+<script>
+(() => {
+  const f = document.getElementById("f"), w = document.getElementById("w");
+  const se = document.scrollingElement;
+  let width = __WIDTH__, scale = __SCALE__, line = __LINE__;
+  // The sheet's left edge in the view, and the room either side of it.
+  const left = () => Math.max(0, (innerWidth - w.offsetWidth) / 2) - se.scrollLeft;
+  const lay = () => {
+    if (!width) {
+      w.style.width = "100%";
+      w.style.boxShadow = "none";
+      f.style.width = "100%";
+      f.style.height = "100%";
+      f.style.transform = "none";
+      return;
+    }
+    const sw = Math.round(width * scale);
+    w.style.width = sw + "px";
+    w.style.boxShadow = sw < innerWidth ? `-1px 0 0 ${line}, 1px 0 0 ${line}` : "none";
+    f.style.width = width + "px";
+    f.style.height = `calc(100vh / ${scale})`;
+    f.style.transform = `scale(${scale})`;
+  };
+  window.rubricColors = (ground, l) => {
+    document.documentElement.style.background = ground;
+    line = l;
+    lay();
+  };
+  window.rubricFrame = (nw, ns, ax, ay) => {
+    const was = scale, sameWidth = nw === width && width > 0 && was > 0;
+    let sy = null, cx = null;
+    if (ax !== undefined && sameWidth) {
+      try { const win = f.contentWindow; sy = win.scrollY + ay / was - ay / ns; } catch {}
+      cx = (ax - left()) / was;
+    }
+    const changed = nw !== width || ns !== scale;
+    width = nw;
+    scale = ns;
+    lay();
+    if (sy !== null) try { const win = f.contentWindow; win.scrollTo(win.scrollX, Math.max(0, sy)); } catch {}
+    if (cx !== null) se.scrollLeft = Math.max(0, cx * ns - ax);
+    else if (changed) { mid = 0.5; keep(); }
+  };
+  // Where in the sheet the view's middle is, kept when the sheet or the view changes size.
+  let mid = 0.5;
+  const keep = () => { se.scrollLeft = Math.max(0, mid * se.scrollWidth - se.clientWidth / 2); };
+  addEventListener("scroll", () => {
+    if (se.scrollWidth > se.clientWidth) mid = (se.scrollLeft + se.clientWidth / 2) / se.scrollWidth;
+  }, { passive: true });
+  addEventListener("resize", () => { lay(); keep(); });
+  // The wheel over the ground scrolls the page, as it does over the sheet.
+  addEventListener("wheel", (e) => {
+    if (e.ctrlKey || !width || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    try { f.contentWindow.scrollBy(0, e.deltaY / scale); } catch {}
+  }, { passive: true });
+  rubricColors(__GROUND__, line);
+  f.addEventListener("load", () => {
+    try { window.ipc.postMessage("loaded: " + f.contentWindow.location.href); } catch {}
+  });
+  const src = __URL__;
+  let tries = 40;
+  const go = () => fetch(src, { method: "HEAD", cache: "no-store" }).then(
+    () => { f.src = src; },
+    () => { if (tries-- > 0) setTimeout(go, 80); else f.src = src; },
+  );
+  go();
+})();
+</script></body></html>
+"#;
 
 /// How long after the page is loaded again a second death of its process stops it.
 pub const AGAIN_MS: u64 = 10_000;
@@ -65,6 +189,18 @@ impl Life {
     }
 }
 
+/// GDK's window scale for the page, from `window_scale`, the device pixels per point Rune draws
+/// the app's window at. Set in place of whatever `GDK_SCALE` says, so one CSS pixel in the page is
+/// one app point: with `GDK_SCALE=2` on a display at scale 1, WebKit would draw every CSS pixel
+/// as two device pixels, and the frame, its steps and the page's width, all given in points,
+/// would be twice their size. GDK takes whole scales only, so a fractional one is rounded down.
+pub fn gdk_window_scale(window_scale: f64) -> i32 {
+    if !window_scale.is_finite() {
+        return 1;
+    }
+    ((window_scale + 1e-3).floor() as i32).clamp(1, 32)
+}
+
 #[cfg(target_os = "linux")]
 pub use linux::Page;
 
@@ -74,13 +210,13 @@ mod linux {
     use std::rc::Rc;
     use std::sync::mpsc::{self, Receiver, Sender};
 
-    use gtk::{gdk, glib, prelude::*};
+    use gtk::{gdk, gio, glib, prelude::*};
     use raw_window_handle::{
         HandleError, HasWindowHandle, RawWindowHandle, WindowHandle, XlibWindowHandle,
     };
     use wry::dpi::{PhysicalPosition, PhysicalSize};
     use webkit2gtk::{SettingsExt, WebViewExt};
-    use wry::{PageLoadEvent, Rect, WebView, WebViewBuilder, WebViewExtUnix};
+    use wry::{Rect, WebView, WebViewBuilder, WebViewExtUnix};
 
     use super::PageCmd;
 
@@ -105,8 +241,12 @@ mod linux {
         view: WebView,
         rx: Receiver<PageCmd>,
         keys_held: Rc<Cell<bool>>,
-        load_target: Rc<RefCell<Option<(String, u32, u64)>>>,
-        load_gen: Cell<u64>,
+        /// The frame's width and scale last set, for a frame page loaded afresh.
+        frame: Cell<(f32, f32)>,
+        /// The ground and hairline last set.
+        colors: RefCell<(String, String)>,
+        /// The address the frame holds: the one last loaded in it, else the one asked for.
+        inner: RefCell<Option<String>>,
     }
 
     thread_local! {
@@ -121,9 +261,13 @@ mod linux {
         /// key event delivered to the page's X11 window while the page does not hold keys. While
         /// `covered` is set (something open over the window), a press in the page is the page's
         /// no longer: it and its release stop before WebKit, and `outside` is called instead.
+        /// `zoomed` is called for Ctrl+wheel over the page, which never reaches WebKit, with the
+        /// wheel's steps (down is positive) and the pointer in the view, in points. The page
+        /// draws at `window_scale`, the app window's own scale (`gdk_window_scale`).
         #[allow(clippy::too_many_arguments)]
         pub fn attach(
             parent_x11_window: u32,
+            window_scale: f64,
             url: &str,
             loaded: impl Fn(String) + Send + 'static,
             failed: impl FnOnce(String) + Send + 'static,
@@ -132,6 +276,7 @@ mod linux {
             key: impl Fn(rune::KeyEvent) + Send + 'static,
             covered: std::sync::Arc<std::sync::atomic::AtomicBool>,
             outside: impl Fn() + Send + 'static,
+            zoomed: impl Fn(f64, f64, f64) + Send + 'static,
         ) -> Page {
             let (tx, rx) = mpsc::channel();
             let url = url.to_string();
@@ -142,20 +287,31 @@ mod linux {
                         failed(format!("gtk::init: {e}"));
                         return;
                     }
+                    // The app window's scale, not GDK_SCALE's, before the web view is made. Fixed
+                    // for this thread's display only: the environment, and with it the server and
+                    // Hugo the app starts, is left as it was.
+                    if let Some(display) = gdk::Display::default().and_then(|d| d.downcast::<gdkx11::X11Display>().ok()) {
+                        display.set_window_scale(super::gdk_window_scale(window_scale));
+                    }
                     let built = WebViewBuilder::new()
                         .with_url(&url)
                         .with_bounds(Rect {
                             position: PhysicalPosition::new(0, 0).into(),
                             size: PhysicalSize::new(1u32, 1u32).into(),
                         })
-                        .with_ipc_handler(|req| {
-                            if let Some(rest) = req.body().strip_prefix("live: ") {
+                        // The frame page says each page its frame loads; the main frame's own loads
+                        // are the frame page's and say nothing about the site's page.
+                        .with_ipc_handler(move |req| {
+                            let body = req.body();
+                            if let Some(rest) = body.strip_prefix("live: ") {
                                 eprintln!("page: {rest}");
-                            }
-                        })
-                        .with_on_page_load_handler(move |event, url| {
-                            if matches!(event, PageLoadEvent::Finished) {
-                                loaded(url);
+                            } else if let Some(url) = body.strip_prefix("loaded: ") {
+                                OWNED.with(|o| {
+                                    if let Some(owned) = o.borrow().as_ref() {
+                                        *owned.inner.borrow_mut() = Some(url.to_string());
+                                    }
+                                });
+                                loaded(url.to_string());
                             }
                         })
                         .build_as_child(&Parent(parent_x11_window));
@@ -193,48 +349,42 @@ mod linux {
                                 }
                                 glib::Propagation::Proceed
                             });
-                            let load_target: Rc<RefCell<Option<(String, u32, u64)>>> = Rc::new(RefCell::new(None));
-                            let lt_fail = load_target.clone();
-                            webview.connect_load_failed(move |_, _, failed_uri, _| {
-                                let retry = {
-                                    let mut guard = lt_fail.borrow_mut();
-                                    match guard.as_mut() {
-                                        Some((target, left, g))
-                                            if *left > 0 && failed_uri.starts_with("http://127.0.0.1:") =>
-                                        {
-                                            *left -= 1;
-                                            Some((target.clone(), *g))
-                                        }
-                                        _ => None,
-                                    }
-                                };
-                                if let Some((target, g)) = retry {
-                                    glib::timeout_add_local_once(std::time::Duration::from_millis(80), move || {
-                                        OWNED.with(|o| {
-                                            if let Some(owned) = o.borrow().as_ref() {
-                                                let same = owned.load_target.borrow().as_ref().is_some_and(|(_, _, cur)| *cur == g);
-                                                if same {
-                                                    let _ = owned.view.load_url(&target);
-                                                }
-                                            }
-                                        });
-                                    });
-                                    return true;
+                            webview.connect_scroll_event(move |_, ev| {
+                                if !ev.state().contains(gdk::ModifierType::CONTROL_MASK) {
+                                    return glib::Propagation::Proceed;
                                 }
-                                false
+                                let dy = match ev.direction() {
+                                    gdk::ScrollDirection::Up => -1.0,
+                                    gdk::ScrollDirection::Down => 1.0,
+                                    gdk::ScrollDirection::Smooth => ev.delta().1,
+                                    _ => 0.0,
+                                };
+                                if dy != 0.0 {
+                                    let (x, y) = ev.position();
+                                    zoomed(dy, x, y);
+                                }
+                                glib::Propagation::Stop
                             });
-                            let lt_done = load_target.clone();
-                            webview.connect_load_changed(move |_, ev| {
-                                if ev == webkit2gtk::LoadEvent::Committed {
-                                    lt_done.borrow_mut().take();
+                            // A frame page loaded afresh before its frame was last set takes it.
+                            webview.connect_load_changed(move |wv, ev| {
+                                if ev == webkit2gtk::LoadEvent::Finished {
+                                    OWNED.with(|o| {
+                                        if let Some(owned) = o.borrow().as_ref() {
+                                            let (w, sc) = owned.frame.get();
+                                            let (ground, line) = owned.colors.borrow().clone();
+                                            let call = format!("{};{}", super::colors_call(&ground, &line), super::frame_call(w, sc, None));
+                                            wv.run_javascript(&call, None::<&gio::Cancellable>, |_| {});
+                                        }
+                                    });
                                 }
                             });
                             OWNED.with(|o| *o.borrow_mut() = Some(Owned {
                                 view,
                                 rx,
                                 keys_held,
-                                load_target,
-                                load_gen: Cell::new(0),
+                                frame: Cell::new((0.0, 1.0)),
+                                colors: RefCell::new(("#e8e6e1".into(), "#d9d6cf".into())),
+                                inner: RefCell::new(None),
                             }));
                         }
                         Err(e) => {
@@ -382,6 +532,19 @@ mod linux {
         Some(KeyEvent { key, mods })
     }
 
+    /// Loads the frame page holding `url`, at the frame last set. An address with no origin
+    /// (`about:blank`) is loaded as it is.
+    fn load_frame(owned: &Owned, url: &str) {
+        let (w, sc) = owned.frame.get();
+        let (ground, line) = owned.colors.borrow().clone();
+        match super::frame_origin(url) {
+            Some(origin) => owned.view.webview().load_html(&super::frame_html(url, w, sc, &ground, &line), Some(&origin)),
+            None => {
+                let _ = owned.view.load_url(url);
+            }
+        }
+    }
+
     /// Runs on the page's thread: carries out every command waiting.
     fn drain() {
         run_commands();
@@ -419,14 +582,8 @@ mod linux {
                             }
                         }
                         PageCmd::Load(url) => {
-                            let next_gen = owned.load_gen.get().wrapping_add(1);
-                            owned.load_gen.set(next_gen);
-                            *owned.load_target.borrow_mut() = if url.starts_with("http://127.0.0.1:") {
-                                Some((url.clone(), 40, next_gen))
-                            } else {
-                                None
-                            };
-                            let _ = owned.view.load_url(&url);
+                            *owned.inner.borrow_mut() = Some(url.clone());
+                            load_frame(owned, &url);
                         }
                         PageCmd::MediaOff => {
                             if let Some(settings) = WebViewExt::settings(&owned.view.webview()) {
@@ -435,10 +592,26 @@ mod linux {
                             }
                         }
                         PageCmd::Reload => {
-                            let _ = owned.view.reload();
+                            // Not the view's own reload: the frame page's address is the site's
+                            // origin, which would load the home page with no frame.
+                            let url = owned.inner.borrow().clone();
+                            match url {
+                                Some(url) => load_frame(owned, &url),
+                                None => {
+                                    let _ = owned.view.reload();
+                                }
+                            }
                         }
                         PageCmd::Zoom(z) => {
                             let _ = owned.view.zoom(z);
+                        }
+                        PageCmd::Frame { width, scale, anchor } => {
+                            owned.frame.set((width, scale));
+                            let _ = owned.view.evaluate_script(&super::frame_call(width, scale, anchor));
+                        }
+                        PageCmd::Colors { ground, line } => {
+                            let _ = owned.view.evaluate_script(&super::colors_call(&ground, &line));
+                            *owned.colors.borrow_mut() = (ground, line);
                         }
                         PageCmd::Keys(on) => {
                             owned.keys_held.set(on);
@@ -556,6 +729,7 @@ impl Page {
     #[allow(clippy::too_many_arguments)]
     pub fn attach(
         _parent_x11_window: u32,
+        _window_scale: f64,
         _url: &str,
         _loaded: impl Fn(String) + Send + 'static,
         failed: impl FnOnce(String) + Send + 'static,
@@ -564,10 +738,44 @@ impl Page {
         _key: impl Fn(rune::KeyEvent) + Send + 'static,
         _covered: std::sync::Arc<std::sync::atomic::AtomicBool>,
         _outside: impl Fn() + Send + 'static,
+        _zoomed: impl Fn(f64, f64, f64) + Send + 'static,
     ) -> Page {
         failed("no web view on this system yet".into());
         Page
     }
     pub fn send(&self, _cmd: PageCmd) {}
     pub fn close(self) {}
+}
+
+
+#[cfg(test)]
+mod frame_tests {
+    use super::{frame_html, frame_origin};
+
+    #[test]
+    fn the_frame_page_is_at_the_site_origin_and_holds_its_address_as_a_string() {
+        // Same origin as the site's page, so the frame page reaches its scroll.
+        assert_eq!(frame_origin("http://127.0.0.1:1415/posts/long/").as_deref(), Some("http://127.0.0.1:1415/"));
+        assert_eq!(frame_origin("http://127.0.0.1:1415").as_deref(), Some("http://127.0.0.1:1415/"));
+        assert_eq!(frame_origin("about:blank"), None);
+        // An address is a JSON string in the script: a quote in it cannot end the string.
+        let html = frame_html("http://127.0.0.1:1415/a\"b</script>/", 1200.0, 0.5, "#e8e6e1ff", "#d9d6cfff");
+        assert!(html.contains(r#"const src = "http://127.0.0.1:1415/a\"b\u003c/script>/";"#), "{html}");
+        assert_eq!(html.matches("</script>").count(), 1, "only the script's own end");
+        assert!(html.contains("let width = 1200, scale = 0.5"));
+    }
+
+    #[test]
+    fn the_page_draws_at_the_app_windows_whole_scale() {
+        use super::gdk_window_scale;
+        // A CSS pixel is an app point: the window's scale, whatever GDK_SCALE says.
+        assert_eq!(gdk_window_scale(1.0), 1);
+        assert_eq!(gdk_window_scale(2.0), 2);
+        // GDK takes whole scales: a fractional one rounds down, a near-whole one does not.
+        assert_eq!(gdk_window_scale(1.5), 1);
+        assert_eq!(gdk_window_scale(1.9999), 2);
+        // Never 0 or less, which GDK would refuse.
+        assert_eq!(gdk_window_scale(0.0), 1);
+        assert_eq!(gdk_window_scale(f64::NAN), 1);
+    }
 }
