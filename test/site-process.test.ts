@@ -278,6 +278,24 @@ test("rubric/page reports the open page's URL path and updates when front matter
   await leave({ conn, proc, notes: new Map() });
 }, 20_000);
 
+test("rubric/themes answers an editor's theme line as before, and the app with no document", async () => {
+  const root = join(tmp, "themes");
+  newSite(root);
+  const e = await editor(root);
+  pids.push(readServing(root)!.pid!);
+  const rubric = join(root, "rubric.md");
+  await open(e, rubric, "::: theme solarized cream\n");
+  type List = { themes: { name: string }[]; ranked?: string; current?: object; post?: boolean; sample?: string };
+  const line = await e.conn.sendRequest<List>("rubric/themes", { uri: pathToFileURL(rubric).href, line: 0 });
+  expect(line).toMatchObject({ ranked: "solarized cream", current: {} });
+  expect(line.themes[0]!.name).toBe("solarized-light");
+  expect("post" in line).toBe(false);
+  const site = await e.conn.sendRequest<List>("rubric/themes", { site: true, words: "solarized cream" });
+  expect(site).toMatchObject({ ranked: "solarized cream", current: { name: "paper" }, post: true });
+  expect(site.themes.length).toBe(line.themes.length);
+  await leave(e);
+}, 20_000);
+
 test("a click posted to the relay reaches only the editors with that page open, as its document and line", async () => {
   const root = join(tmp, "click");
   newSite(root);
