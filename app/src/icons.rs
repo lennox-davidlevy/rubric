@@ -225,13 +225,20 @@ lucide!(
     r#"<path d="m21 21-4.34-4.34" /><circle cx="11" cy="11" r="8" />"#
 );
 
+lucide!(
+    /// A Draft row's note: the drafter can be changed.
+    SLIDERS_HORIZONTAL,
+    "sliders-horizontal",
+    r#"<path d="M10 5H3" /><path d="M12 19H3" /><path d="M14 3v4" /><path d="M16 17v4" /><path d="M21 12h-9" /><path d="M21 19h-5" /><path d="M21 5h-7" /><path d="M8 10v4" /><path d="M8 12H3" />"#
+);
+
 /// The icon named `name` (`lucide-<name>`), for a row that names its icon.
 pub fn named(name: &str) -> Option<&'static Icon> {
     ALL.iter().copied().find(|ic| ic.name == name)
 }
 
 /// Every icon above, for the test that each draws.
-pub const ALL: &[&Icon] = &[&SETTINGS, &GLOBE, &PANEL_LEFT, &COLUMNS_2, &FILE_TEXT, &APP_WINDOW, &MONITOR, &SMARTPHONE, &CHEVRON_DOWN, &CHEVRON_LEFT, &EXTERNAL_LINK, &X, &PLUS, &MINUS, &ELLIPSIS, &FOLDER, &EYE, &PENCIL, &TRASH_2, &IMAGE, &SQUARE, &ROTATE_CW, &CHECK, &CALENDAR, &CHEVRON_RIGHT, &FLASK_CONICAL, &SQUARE_TERMINAL, &SEARCH];
+pub const ALL: &[&Icon] = &[&SETTINGS, &GLOBE, &PANEL_LEFT, &COLUMNS_2, &FILE_TEXT, &APP_WINDOW, &MONITOR, &SMARTPHONE, &CHEVRON_DOWN, &CHEVRON_LEFT, &EXTERNAL_LINK, &X, &PLUS, &MINUS, &ELLIPSIS, &FOLDER, &EYE, &PENCIL, &TRASH_2, &IMAGE, &SQUARE, &ROTATE_CW, &CHECK, &CALENDAR, &CHEVRON_RIGHT, &FLASK_CONICAL, &SQUARE_TERMINAL, &SEARCH, &SLIDERS_HORIZONTAL];
 
 #[cfg(test)]
 mod tests {

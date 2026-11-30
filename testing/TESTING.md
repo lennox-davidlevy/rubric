@@ -702,31 +702,37 @@ Start as for section U, on `sites/app-slice/pages/posts/long.md`, caret on its f
 | V9 | In Neovim, scroll the browser's page away from the caret, then type in the caret's line | The page comes back to the caret's block. Typing with the block in view does not move the page. |
 | V10 | In Neovim, at the end of a long page, type several paragraphs | The page stays put while the caret's block is in view, and moves when it would leave it. |
 
-## W. The drafter's chooser, sitting 12 (branch `shell-3`)
+## W. The drafter's chooser, sittings 12 and 13 (branch `shell-3`)
 
-Start as for section O (release app, fresh `$TMP_CFG`, the stub), on a post with a `::: new:` line near its top and one at its foot. With the stub the Draft row names the stand-in until a drafter is chosen for the line. Check W1–W6 and W16 in Paper and in Ink (`Ctrl+T`).
+Start as for section O (release app, fresh `$TMP_CFG`, the stub), on a post with a `::: new:` line near its top and one at its foot. With the stub the Draft row names the stand-in until a drafter is chosen for the line. Check W1, W2, W7, W14, W16 and W20 in Paper and in Ink (`Ctrl+T`).
 
 | # | Do | Expect |
 |---|---|---|
-| W1 | Caret on the top `::: new:` line, `Tab` | The Draft row ends with a flask and `Test`, no bars. Resting on it shows no tip. |
-| W2 | `Right` (or press the flask) | The chooser opens in the menu's place, whole in its first frame: `‹ Draft`; Claude Code and OpenCode at the left, each with its mark; the models at the right, the chosen one ticked; under them `Effort`, the bars and the step's name. |
+| W1 | Caret on the top `::: new:` line, `Tab` | The Draft row ends with a flask, `Test` and the sliders icon. No key cap on any row. Resting on it shows no tip. |
+| W2 | `Right` (or press the note) | The chooser opens in the menu's place, whole in its first frame: `‹ Draft`; Claude Code and OpenCode at the left, each with its mark, Claude Code shaded and ending with a check; the models at the right, the chosen one ticked; under them `Effort`, the bars and the step's name. |
 | W3 | `Down`, `Return` | Sonnet is ticked. The chooser stays. |
 | W4 | `Tab` until the bars are shaded, `Right` twice, then `Left` | Each press fills or empties one bar, and the name beside them follows. |
-| W5 | Rest the pointer on a bar | Its tip names its step. A press on it chooses it. |
-| W6 | `Esc` | Back to the menu. The Draft row shows Claude Code's mark, `Sonnet` and its bars. |
-| W7 | Open the chooser again; press OpenCode | `Loading` in the models' place, no bars. Then its models, a filter over them, the chosen model ticked and in view, that model's bars. |
-| W8 | Type `luna` | The typing goes to the filter, not the writing. Only matching models are left; the first is shaded. `Return` chooses it. |
-| W9 | Type letters that match nothing | One quiet row. |
-| W10 | Clear the filter, type `pickle`, `Return` | A model with no effort: no bars under the models, none on the Draft row. |
-| W11 | Press Claude Code | Its models at once, whole, ticked. |
-| W12 | Press anywhere outside the chooser | It closes, as `Esc` twice would. Nothing else happens. |
-| W13 | Caret on the `::: new:` line at the foot, `Tab`, `Right` | The chooser opens upward, whole, ending above the line. |
-| W14 | Narrow the window until the writing pane is under about 450 points; open the chooser | The tools are a row of marks above the models. Resting on a mark names it. The chooser stays inside the pane. |
-| W15 | `Ctrl+,` | Under `Drafting`, the same chooser. Settings keeps its size. |
-| W16 | In Settings press a model, a bar, then OpenCode; close and reopen Settings | Each choice was kept. OpenCode's list shows at once on the second visit. |
-| W17 | In Settings with OpenCode, type a filter, `Down`, `Return` | The filter takes the typing; the arrows move in the list; `Return` chooses. |
-| W18 | At the caret, in the chooser: `Left` until the tools are shaded, then `Left` again | Back to the menu. The caret has not moved. |
-| W19 | With OpenCode the drafter, open Settings and press `Return` | Only OpenCode is shaded among the tools; `Return` changes nothing. |
+| W5 | Rest the pointer on a bar, then press just inside its edge and near the row's foot | Its tip names its step. The press chooses it. |
+| W6 | `Esc` | Back to the menu. The Draft row shows Claude Code's mark, `Sonnet`, its bars and the sliders. |
+| W7 | Open the chooser again; press OpenCode | `Loading` in the models' place, no bars. Then its models with a filter, the model it offers first in view, none ticked, no bars. Claude Code keeps its check; OpenCode is shaded. |
+| W8 | `Esc` | Back to the menu. The Draft row still names `Sonnet`. |
+| W9 | Open the chooser; press OpenCode; type `luna` | The typing goes to the filter, not the writing. Only matching models are left; the first is shaded. `Return` chooses it: OpenCode now has the check, the model is ticked, its bars show the effort nearest the one held. |
+| W10 | Type letters that match nothing | One quiet row. |
+| W11 | Press Claude Code | Its models at once, whole, none ticked, no bars. OpenCode keeps its check. |
+| W12 | Press Sonnet, then OpenCode | Claude Code has the check again. OpenCode's list starts on the `luna` model chosen in W9, in view. |
+| W13 | Clear the filter, type `pickle`, `Return` | A model with no effort: no bars under the models, none on the Draft row. |
+| W14 | Press anywhere outside the chooser | It closes, as `Esc` twice would. Nothing else happens. |
+| W15 | Caret on the `::: new:` line at the foot, `Tab`, `Right` | The chooser opens upward, whole, ending above the line. |
+| W16 | Narrow the window until the writing pane is under about 450 points; open the chooser; `Up` until the marks are shaded, then `Right` | The tools are a row of marks above the models. The chosen tool's mark is ink, the other gray; the one looked at is shaded and its models show. Resting on a mark names it. The chooser stays inside the pane. |
+| W17 | Choose a model whose name is long (OpenCode, filter `lightning`), `Esc` | The Draft row shows the whole name; the menu widens to hold it. |
+| W18 | `Ctrl+,` | Under `Drafting`, the same chooser. Settings keeps its size. The chosen tool has the check. |
+| W19 | In Settings press OpenCode, then Claude Code; close and reopen Settings | Nothing changed: Claude Code has the check, its model ticked, its effort as before. `app.json` is as it was. |
+| W20 | In Settings press OpenCode, then one of its models | OpenCode has the check; the model is ticked; the effort is the step nearest the one held. Reopened, Settings shows it. |
+| W21 | In Settings with OpenCode, type a filter, `Down`, `Return` | The filter takes the typing; the arrows move in the list; `Return` chooses. |
+| W22 | At the caret, choose a drafter for the line; open Settings | Settings still shows its own drafter: a choice at the caret is for that line only. |
+| W23 | At the caret, in the chooser: `Left` until the tools are shaded, then `Left` again | Back to the menu. The caret has not moved. |
+| W24 | With OpenCode the drafter, open Settings and press `Return` | Only OpenCode is shaded among the tools; `Return` changes nothing. |
+| W25 | Open a part's menu, Insert part…, View, and a failed save's status line | No key caps in any row. Each key still acts. |
 
 ## Notes
 App starts well
@@ -978,3 +984,10 @@ I just realized you can press `right` and it opens that settings, which is cleve
 W16 - in settings, when i select a claude - sonnet - xhigh and then click opencode and go back, claude is back to opus, but effort stays. same with opencode. I think because this is a setting that can cost money, we should have a confirm in the settings when changed. 
 
 When i change the drafter from the caret via tab <right>, and i select opencode, it isnt transfered to settings, but i am wondering if thats how it should be? shoudl it be just for this draft? and our global settings should be consistent? this is ux stuff i guess. I am not sure. 
+
+
+## W notes
+
+takes from caret drafter. When there are three, the checkk mark doesnt stay on the selected compon3ent. if it is the last take, i move the selector up one, then two and the check goes to the second one instead of the staying on the 3rd one. Bug
+
+

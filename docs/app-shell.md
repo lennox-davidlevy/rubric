@@ -12,7 +12,7 @@ This file is long because it is the shell's whole record. A new planning and rev
 
 **Left in the shell, in order:**
 
-0. **Sitting 13**: David's notes on section W and the review's three faults ("Sitting 13"). Planned, not built.
+0. **Sitting 13**: David's notes on section W and the review's three faults ("Sitting 13"). Built on `shell-3`, not committed; section W of `testing/TESTING.md` is rewritten for David to run; the findings' "Sitting 13" has what was seen and measured.
 1. **The page view**: the page pulled back and moved about as a canvas, and a left click on a word or part in the page moving the writing there ("A behavior wanted, not yet planned"). Not planned. The plan starts with a check, headless, of whether the page scales cleanly below 50%.
 2. **The polish pass**: every "For the polish pass" section of this file, David's nits in the notes of `testing/TESTING.md` from section N on, less bold everywhere (16 places at weight 500 or more), the scroll bar's fade, hover one frame late, the drawer closing unlike the other menus on a press in the page, a right-click on another line while a menu is open, and `test/nvim.test.ts` moved to a slow suite so `bun test` is under 30 s (it is 50 s).
 
@@ -735,6 +735,17 @@ David ran section W; his notes are under "W notes" in `testing/TESTING.md`. The 
 8. Section W of `testing/TESTING.md` rewritten for what changed (W1, W2, W7, W11, W16, W19 at least), rows only; the record as in sitting 10.
 
 **Stop and report** if looking at a tool cannot be done without the server taking it as the choice.
+
+### Decisions the build made (sitting 13)
+
+- The chooser keeps the tool chosen (`tool`) and the tool shown (`shown`, empty for the chosen one), the chosen model (ticked only while its tool is shown) and `first`, where the keys start in a tool looked at. A model pressed clears `shown`. At the caret `shown` lives in the panel's chooser; in Settings in `SettingsState::shown`, cleared when Settings closes.
+- The keys moving to a tool (Up and Down, or Left and Right in the row of marks) look at it, as a press does; Return on the tool shown goes into its models.
+- The model last chosen for each tool is kept for the run, at the caret (`State::last_models`) and in Settings (`SettingsState::last_models`) apart: a choice at the caret is the line's, Settings holds the default.
+- Settings asks the main window for a tool's models with `on_tool_models` (`state::load_tool_models`, reusing the requests that fetch every tool's models as Settings opens), which chooses nothing. `query_settings_drafter` lost its `auto_apply`: nothing chooses a model for the writer any more. When its answer comes, an effort of none stays none unless the server names one, and one the model lacks becomes its nearest step (it had become the first step).
+- The bars are drawn 8 points wide, 8 apart, each taking a press across 16 points and the effort row's 40; the keys' shade sits behind them, 26 points tall.
+- The note's sliders are drawn in the note's second color, 14 points, after the bars. The menu's width is figured from the label and the note as measured (`Panel::drawn_width`), so it widens only for a name that needs it.
+- At the caret, an answer with a tool's models scrolls its starting model into view: before, that came from the tool press choosing a model.
+- A tool whose models cannot be listed shows the reason in the models' place when looked at in Settings (`tool_errors` in the main window, sent with the snapshot), never `Loading`.
 
 ### After sitting 11: David's notes on section U (2026-11-29)
 

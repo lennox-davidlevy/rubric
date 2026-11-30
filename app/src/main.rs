@@ -301,9 +301,16 @@ fn main() {
                 });
             }));
             let h3 = main_h.clone();
-            st.on_drafter_query = Some(Box::new(move |harness, model, auto_apply| {
+            st.on_drafter_query = Some(Box::new(move |harness, model| {
                 h3.update_if(move |s, _| {
-                    state::query_settings_drafter(s, harness, model, auto_apply);
+                    state::query_settings_drafter(s, harness, model);
+                    false
+                });
+            }));
+            let h8 = main_h.clone();
+            st.on_tool_models = Some(Box::new(move |tool| {
+                h8.update_if(move |s, _| {
+                    state::load_tool_models(s, tool);
                     false
                 });
             }));

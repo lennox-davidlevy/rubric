@@ -269,6 +269,19 @@ impl Panel {
         Panel { id: id.into(), name: name.into(), rows, active, width, from: None, wraps: false, list: false, chooser: None }
     }
 
+    /// Its drawn width: its own, widened to hold a drafter's note whole beside its row's label,
+    /// up to the chooser's width.
+    pub fn drawn_width(&self) -> f32 {
+        let need = self.rows.iter().filter_map(|r| match r {
+            Row::Item(i) => i.note_of.as_ref().map(|n| {
+                let more = if i.more { 8.0 + 6.0 } else { 0.0 };
+                2.0 * (PAD + BORDER) + 10.0 + crate::draft::ui_width(&i.label, 13.0).ceil() + 2.0 * 8.0 + n.width() + more + 8.0
+            }),
+            _ => None,
+        }).fold(0.0, f32::max);
+        self.width.max(need.min(crate::chooser::WIDTH))
+    }
+
     /// A list: at most `LIST_ROWS` rows tall under its leading rows, the rest scrolling.
     pub fn as_list(mut self) -> Panel {
         self.list = true;
@@ -487,7 +500,7 @@ pub fn place(mut line: [f32; 4], pane: [f32; 4], stack: &[Panel]) -> Placed {
     line[1] = line[1].min(pane[1] + pane[3] - line[3]).max(pane[1]);
     let fit = |w: f32| w.min(right - left).max(0.0);
     let x_at = |x: f32, w: f32| x.min(right - w).max(left);
-    let w1 = fit(first.width);
+    let w1 = fit(first.drawn_width());
     let x1 = x_at(line[0], w1);
     let (below, above) = (bottom - (line[1] + line[3] + GAP), line[1] - GAP - top);
     let h = first.height();
@@ -499,7 +512,7 @@ pub fn place(mut line: [f32; 4], pane: [f32; 4], stack: &[Panel]) -> Placed {
     };
     let mut rects = vec![[x1, y1, w1, h1]];
     let Some(second) = stack.get(1) else { return Placed { rects, replaced: false } };
-    let w2 = fit(second.width);
+    let w2 = fit(second.drawn_width());
     if x1 + w1 + GAP + w2 <= right {
         let at = second.from.map_or(0.0, |i| first.row_top(i) - BORDER - PAD);
         let h2 = second.height().min(bottom - top);

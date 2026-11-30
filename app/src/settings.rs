@@ -675,6 +675,8 @@ pub struct Snapshot {
     pub models_loading: bool,
     /// What each tool offers, kept once loaded.
     pub models_by_tool: std::collections::HashMap<String, crate::draft::Kept>,
+    /// Why a tool's models could not be listed, by tool.
+    pub tool_errors: std::collections::HashMap<String, String>,
     pub efforts: Vec<String>,
     pub drafter_error: Option<String>,
     /// Where the server's Jev key comes from, when it answered (`environment`, `file`, `none`).
@@ -716,13 +718,19 @@ pub struct SettingsState {
     /// What each tool offers, kept once loaded, so choosing a tool again shows its list whole
     /// at once.
     pub models_by_tool: std::collections::HashMap<String, crate::draft::Kept>,
+    /// Why a tool's models could not be listed, by tool: shown in place of a tool looked at's.
+    pub tool_errors: std::collections::HashMap<String, String>,
     pub efforts: Vec<String>,
     pub drafter_error: Option<String>,
     pub close_hover: bool,
     /// The tip that shows, if any (`tip.rs`).
     pub tips: crate::tip::Tips,
     pub theme_hover: Option<usize>,
-    pub model_hover: Option<usize>,
+    /// The tool looked at in the chooser, when it is not the chosen one: its models shown,
+    /// nothing chosen until a model is pressed.
+    pub shown: Option<String>,
+    /// The model last chosen for each tool in this run: where the keys start in a tool looked at.
+    pub last_models: std::collections::HashMap<String, String>,
     /// The drafter's chooser: what the keys and the pointer lit, its filter, and whether a key
     /// is being handled from the filter.
     pub nav: crate::chooser::Nav,
@@ -733,7 +741,9 @@ pub struct SettingsState {
     /// Callbacks wired to the main window's `AppHandle` (or recording closures in headless tests).
     pub on_theme: Option<Box<dyn Fn(ThemeChoice)>>,
     pub on_markdown: Option<Box<dyn Fn(MarkdownMode)>>,
-    pub on_drafter_query: Option<Box<dyn Fn(String, Option<String>, bool)>>,
+    pub on_drafter_query: Option<Box<dyn Fn(String, Option<String>)>>,
+    /// Asks the main window for a tool's models, choosing nothing.
+    pub on_tool_models: Option<Box<dyn Fn(String)>>,
     /// Tells the main window Settings closed.
     pub on_hidden: Option<Box<dyn Fn()>>,
     pub on_set_drafter: Option<Box<dyn Fn(String, Option<String>, Option<String>)>>,
@@ -771,12 +781,14 @@ impl Default for SettingsState {
             models: Vec::new(),
             models_loading: false,
             models_by_tool: std::collections::HashMap::new(),
+            tool_errors: std::collections::HashMap::new(),
             efforts: vec!["low".into(), "medium".into(), "high".into()],
             drafter_error: None,
             close_hover: false,
             tips: crate::tip::Tips::default(),
             theme_hover: None,
-            model_hover: None,
+            shown: None,
+            last_models: std::collections::HashMap::new(),
             nav: crate::chooser::Nav::default(),
             filter: TextEdit::new(""),
             in_filter: false,
@@ -784,6 +796,7 @@ impl Default for SettingsState {
             on_theme: None,
             on_markdown: None,
             on_drafter_query: None,
+            on_tool_models: None,
             on_hidden: None,
             on_set_drafter: None,
             on_new_sites_in: None,
@@ -822,12 +835,14 @@ impl SettingsState {
             models: Vec::new(),
             models_loading: false,
             models_by_tool: std::collections::HashMap::new(),
+            tool_errors: std::collections::HashMap::new(),
             efforts: vec!["low".into(), "medium".into(), "high".into()],
             drafter_error: None,
             close_hover: false,
             tips: crate::tip::Tips::default(),
             theme_hover: None,
-            model_hover: None,
+            shown: None,
+            last_models: std::collections::HashMap::new(),
             nav: crate::chooser::Nav::default(),
             filter: TextEdit::new(""),
             in_filter: false,
@@ -835,6 +850,7 @@ impl SettingsState {
             on_theme: None,
             on_markdown: None,
             on_drafter_query: None,
+            on_tool_models: None,
             on_hidden: None,
             on_set_drafter: None,
             on_new_sites_in: None,
@@ -844,7 +860,7 @@ impl SettingsState {
     /// What the window draws from a snapshot, to tell whether one changed anything.
     fn drawn(&self) -> String {
         format!("{:?} {:?}", (&self.look.palette, &self.look.name, self.look.follow_system, self.markdown, &self.new_sites_in, self.has_server, &self.tools, &self.harness, &self.model),
-            (&self.effort, &self.models, self.models_loading, &self.efforts, &self.drafter_error, &self.key_file, &self.key_source, self.key_revealed))
+            (&self.effort, &self.models, self.models_loading, &self.efforts, &self.drafter_error, &self.key_file, &self.key_source, self.key_revealed, &self.tool_errors))
     }
 
     /// Applies a snapshot pushed from the main window and refreshes the Jev key file from disk.
@@ -852,6 +868,8 @@ impl SettingsState {
     pub fn apply_snapshot(&mut self, snap: Snapshot, tx: &mut Tx) -> bool {
         let before = self.drawn();
         let moved = snap.model != self.model || snap.models != self.models;
+        // A tool looked at whose list just came: the keys put on its starting model, in view.
+        let came = self.shown.as_ref().filter(|t| !self.models_by_tool.contains_key(*t) && snap.models_by_tool.contains_key(*t)).is_some();
         self.look = snap.look;
         self.markdown = snap.markdown;
         self.new_sites_in = snap.new_sites_in;
@@ -868,6 +886,7 @@ impl SettingsState {
         self.models = snap.models;
         self.models_loading = snap.models_loading;
         self.models_by_tool = snap.models_by_tool;
+        self.tool_errors = snap.tool_errors;
         if !snap.efforts.is_empty() {
             self.efforts = snap.efforts;
         }
@@ -882,39 +901,70 @@ impl SettingsState {
             self.nav = c.nav;
             self.nav_started = true;
         }
-        if moved {
+        if came {
+            let zone = self.nav.zone;
+            let mut c = self.chooser();
+            c.start();
+            self.nav = crate::chooser::Nav { zone, ..c.nav };
+        }
+        if moved || came {
             self.reveal_model(tx);
         }
-        self.drawn() != before
+        self.drawn() != before || came
     }
 
-    /// Scrolls the model list so the chosen model's row sits in the middle of its 86-point
-    /// viewport (or the list's top when none is chosen), so a choice far down a long list shows.
+    /// Scrolls the model list so the model the keys start on (the chosen one, or in a tool
+    /// looked at the one last chosen there) is in view, or to the list's top when there is none.
     pub fn reveal_model(&self, tx: &mut Tx) {
-        match &self.model {
-            Some(m) if self.chooser().filtered().iter().any(|x| *x == m) => tx.scroll_into_view(crate::chooser::model_key(CHOOSER, &self.harness, m)),
+        let c = self.chooser();
+        match c.start_model() {
+            Some(m) if c.filtered().contains(&m) => tx.scroll_into_view(crate::chooser::model_key(CHOOSER, c.shown(), m)),
             _ => tx.scroll_to_y(crate::chooser::scroll_key(CHOOSER), 0.0),
         }
+    }
+
+    /// The tool whose models are shown.
+    fn shown_tool(&self) -> &str {
+        self.shown.as_deref().unwrap_or(&self.harness)
     }
 
     /// The drafter's chooser as Settings draws it.
     pub fn chooser(&self) -> crate::chooser::Chooser {
         let kept = self.models_by_tool.get(&self.harness);
-        let models = if !self.has_server || (!self.models_loading && self.models.is_empty()) {
+        let looked = self.shown.as_ref().filter(|t| **t != self.harness);
+        let models = if !self.has_server || (looked.is_none() && !self.models_loading && self.models.is_empty()) {
             Some(Vec::new())
+        } else if let Some(t) = looked {
+            // A tool looked at: its kept list, else its listing's error, else loading.
+            self.models_by_tool.get(t).map(|k| k.models.clone()).or_else(|| self.tool_errors.contains_key(t).then(Vec::new))
         } else if self.models_loading {
             None
         } else {
             Some(self.models.clone())
         };
-        // The model's own steps when kept, else what the last answer said; none while loading.
-        let steps = models.as_ref().map(|_| kept.and_then(|k| k.steps_for(self.model.as_deref())).cloned().unwrap_or_else(|| self.efforts.clone()));
-        let empty = if !self.has_server { Some("No site open".to_string()) } else { self.drafter_error.clone() };
+        let first = looked.and_then(|t| {
+            let list = models.as_ref()?;
+            self.last_models.get(t).filter(|m| list.contains(m)).cloned()
+                .or_else(|| self.models_by_tool.get(t).and_then(|k| k.pick(None).0))
+                .or_else(|| list.first().cloned())
+        });
+        // The chosen model's own steps when kept, else what the last answer said; none while
+        // the chosen tool's models load.
+        let steps = (!self.models_loading).then_some(()).map(|_| kept.and_then(|k| k.steps_for(self.model.as_deref())).cloned().unwrap_or_else(|| self.efforts.clone()));
+        let empty = if !self.has_server {
+            Some("No site open".to_string())
+        } else if let Some(t) = looked {
+            self.tool_errors.get(t).cloned()
+        } else {
+            self.drafter_error.clone()
+        };
         crate::chooser::Chooser {
             tools: self.tools.iter().map(|t| crate::draft::Tool { installed: t.installed && self.has_server, ..t.clone() }).collect(),
             tool: self.harness.clone(),
+            shown: looked.cloned().unwrap_or_default(),
             models,
             model: self.model.clone(),
+            first,
             steps: if self.has_server { steps } else { None },
             effort: self.effort.clone(),
             filter: self.filter.text.clone(),
@@ -936,7 +986,7 @@ impl SettingsState {
         self.folder_editing = false;
         self.close_hover = false;
         self.theme_hover = None;
-        self.model_hover = None;
+        self.shown = None;
         self.nav_started = false;
         self.filter = TextEdit::new("");
     }
@@ -979,61 +1029,51 @@ pub fn pick_markdown(s: &mut SettingsState, mode: MarkdownMode, tx: &mut Tx) {
     }
 }
 
-/// Selects a drafting tool (`"claude"` or `"opencode"`), queries the server for its model list,
-/// and applies it once the models arrive.
+/// Looks at a drafting tool: its models shown, at once when kept, else asked for and `Loading`
+/// meanwhile. Nothing is chosen, saved or sent as a choice until a model is pressed.
 pub fn pick_tool(s: &mut SettingsState, harness: &str, tx: &mut Tx) {
     tx.color_motion(Spring::NONE);
-    if !s.has_server || s.harness == harness {
+    if !s.has_server || s.shown_tool() == harness {
         return;
     }
     if !s.tools.iter().any(|t| t.name == harness && t.installed) {
         return;
     }
-    s.harness = harness.to_string();
-    s.model = None;
-    s.drafter_error = None;
+    s.shown = (harness != s.harness).then(|| harness.to_string());
     s.filter = TextEdit::new("");
-    s.nav.model_at = 0;
-    s.nav.tool_at = s.tools.iter().position(|t| t.name == harness).unwrap_or(0);
-    // At once, before the main window hears: this tool's list if kept, whole, with the model
-    // and effort its answer will choose, and that model in view; else none, loading. The last
-    // tool's are never shown under this one.
-    s.model_hover = None;
-    match s.models_by_tool.get(harness).cloned() {
-        Some(k) => {
-            let (model, effort) = k.pick(s.effort.as_deref());
-            s.models = k.models;
-            s.efforts = k.efforts;
-            s.model = model;
-            s.effort = effort;
-            s.models_loading = false;
-            s.reveal_model(tx);
-        }
-        None => {
-            s.models.clear();
-            s.models_loading = true;
-        }
+    let zone = s.nav.zone;
+    let mut c = s.chooser();
+    c.start();
+    s.nav = crate::chooser::Nav { zone, ..c.nav };
+    if !s.models_by_tool.contains_key(harness)
+        && harness != s.harness
+        && let Some(cb) = &s.on_tool_models
+    {
+        cb(harness.to_string());
     }
-    if let Some(cb) = &s.on_drafter_query {
-        cb(harness.to_string(), None, true);
-    }
+    s.reveal_model(tx);
 }
 
-/// The key of a model's row in Settings: its tool and its name, so one tool's rows never turn
-/// into another's.
-pub fn model_key(harness: &str, model: &str) -> String {
-    format!("settings-model-{harness}-{model}")
-}
-
-/// Selects a model for the active drafting tool, persists to `app.json`, and sends `rubric/setDrafter`.
+/// Chooses a model in the tool shown, which becomes the drafting tool: the effort the nearest
+/// step the model has to the one held (none stays none). Saved to `app.json` and sent with
+/// `rubric/setDrafter`.
 pub fn pick_model(s: &mut SettingsState, model: &str, tx: &mut Tx) {
     tx.color_motion(Spring::NONE);
-    if !s.has_server || s.model.as_deref() == Some(model) {
+    let tool = s.shown_tool().to_string();
+    if !s.has_server || (tool == s.harness && s.model.as_deref() == Some(model)) {
         return;
     }
+    if tool != s.harness
+        && let Some(k) = s.models_by_tool.get(&tool)
+    {
+        s.models = k.models.clone();
+        s.efforts = k.efforts.clone();
+        s.models_loading = false;
+    }
+    s.harness = tool.clone();
+    s.shown = None;
     s.model = Some(model.to_string());
-    // The effort the model offers: the one set if it has it, else its first; none for a model
-    // with no steps.
+    s.last_models.insert(tool, model.to_string());
     if let Some(steps) = s.models_by_tool.get(&s.harness).and_then(|k| k.steps.get(model)) {
         s.effort = crate::chooser::effort_for(steps, s.effort.as_deref());
     }
@@ -1048,7 +1088,7 @@ pub fn pick_model(s: &mut SettingsState, model: &str, tx: &mut Tx) {
         cb(s.harness.clone(), s.model.clone(), s.effort.clone());
     }
     if let Some(cb) = &s.on_drafter_query {
-        cb(s.harness.clone(), s.model.clone(), false);
+        cb(s.harness.clone(), s.model.clone());
     }
 }
 
@@ -1298,10 +1338,11 @@ fn chooser_key(s: &mut SettingsState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
     };
     settings_follow(s, tx);
+    let c = s.chooser();
     if s.nav.zone == crate::chooser::Zone::Models
-        && let Some(m) = s.chooser().filtered().get(s.nav.model_at)
+        && let Some(m) = c.filtered().get(s.nav.model_at)
     {
-        tx.scroll_into_view(crate::chooser::model_key(CHOOSER, &s.harness, m));
+        tx.scroll_into_view(crate::chooser::model_key(CHOOSER, c.shown(), m));
     }
     taken
 }

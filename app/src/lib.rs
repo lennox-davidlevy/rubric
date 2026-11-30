@@ -795,7 +795,8 @@ pub mod date_picker {
     pub const HEIGHT: f32 = 4.0 + HEAD + DOW + 6.0 * DAY + 5.0 + 6.0 + 2.0;
 }
 
-/// An item's row: its label, then any note, chip, check, key and "more" mark; its tip, if any.
+/// An item's row: its label, then any note, chip, check and "more" mark. Its key acts but is
+/// not drawn (David, 2026-11-29).
 fn item_view(c: &Palette, item: &Item, depth: usize, i: usize) -> El {
     let mut r = row().w_full().h(panel::ITEM).pl(10.0).pr(8.0).gap(8.0).center_y().radius(5.0)
         .child(text(item.label.clone()).font(fonts::ui(400.0)).color(if item.off { c.ink3 } else if item.danger { c.fail } else { c.ink }));
@@ -814,12 +815,12 @@ fn item_view(c: &Palette, item: &Item, depth: usize, i: usize) -> El {
             .label(note.name.clone())
             .cursor(Cursor::Pointer)
             .on_press_tx(move |s: &mut State, tx| look::chip_pressed(s, depth, i, tx))
-            .child(rune::icon(mark, 14.0).color(c.ink2))
-            .child(text(note.name.clone()).font(fonts::small(400.0)).color(c.ink2).truncate().shrink().max_w(120.0));
+            .child(rune::icon(mark, draft::NOTE_MARK).color(c.ink2))
+            .child(text(note.name.clone()).key(format!("chip-name-{depth}-{i}")).font(fonts::small(400.0)).color(c.ink2).truncate().shrink());
         if let Some(bars) = &note.bars {
             b = b.child(chooser::meter(c, bars, chooser::Size::Row).key(format!("chip-meter-{depth}-{i}")));
         }
-        r = r.child(b);
+        r = r.child(b.child(rune::icon(&icons::SLIDERS_HORIZONTAL, draft::NOTE_MARK).color(c.ink2)));
     } else if let Some(chip) = &item.chip {
         let b = row().key(format!("chip-{depth}-{i}")).radius(4.0).fill(c.hover)
             .role("button")
@@ -838,9 +839,6 @@ fn item_view(c: &Palette, item: &Item, depth: usize, i: usize) -> El {
     }
     if item.check {
         r = r.child(text("✓").font(fonts::caption(400.0)).color(c.ink));
-    }
-    if let Some(k) = &item.key {
-        r = r.child(row().px(5.0).py(3.0).radius(4.0).border(1.0, c.line).child(text(k.label()).font(fonts::key()).color(c.ink2)));
     }
     if item.more {
         r = r.child(text("›").font(fonts::ui(400.0)).color(c.ink2));
@@ -897,9 +895,7 @@ fn status(s: &State) -> Option<El> {
         .child(el().grow(1.0));
     if !said.actions.is_empty() {
         // Stop, Retry, Reload and Keep are icons; every action's name and key are in its tip,
-        // to its left inside the strip (above it would be under the page). A warning's fix in
-        // words keeps its key beside it.
-        let fix = said.tone == draft::Tone::Warn;
+        // to its left inside the strip (above it would be under the page).
         let mut actions = row().gap(6.0).center_y();
         for (i, (name, key)) in said.actions.into_iter().enumerate() {
             let elem_key = if i == 0 { "status-action".to_string() } else { format!("status-action-{i}") };
@@ -913,13 +909,7 @@ fn status(s: &State) -> Option<El> {
             let t = Tip::new(name.clone()).key_opt(key.as_ref().map(panel::Chord::label)).side(rune::Side::Left);
             btn = match draft::status_icon(&name) {
                 Some(ic) => btn.w(28.0).justify_center().child(rune::icon(ic, crate::icons::STATUS).color(p.ink)),
-                None => {
-                    let mut b = btn.px(8.0).child(text(name).font(fonts::caption(500.0)).color(p.ink));
-                    if fix && let Some(key) = key {
-                        b = b.child(row().px(5.0).py(2.0).radius(4.0).border(1.0, p.line).child(text(key.label()).font(fonts::key()).color(p.ink2)));
-                    }
-                    b
-                }
+                None => btn.px(8.0).child(text(name).font(fonts::caption(500.0)).color(p.ink)),
             };
             actions = actions.child(tip::with::<State>(btn, elem_key, t));
         }

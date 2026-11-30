@@ -307,7 +307,18 @@ pub struct Note {
     pub bars: Option<Vec<bool>>,
 }
 
+/// A Draft row's note's mark and its sliders, in points.
+pub const NOTE_MARK: f32 = 14.0;
+const NOTE_PAD: f32 = 6.0;
+const NOTE_GAP: f32 = 6.0;
+
 impl Note {
+    /// Its drawn width: the padding, the mark, the whole name, the bars and the sliders.
+    pub fn width(&self) -> f32 {
+        let bars = self.bars.as_ref().map_or(0.0, |b| NOTE_GAP + crate::chooser::meter_width(b.len(), crate::chooser::Size::Row));
+        2.0 * NOTE_PAD + NOTE_MARK + NOTE_GAP + ui_width(&self.name, 11.5).ceil() + bars + NOTE_GAP + NOTE_MARK
+    }
+
     /// The model's name, else the tool's as `tools` name it.
     fn of_parts(harness: &str, model: Option<&str>, effort: Option<&str>, steps: &[String], tools: &[Tool]) -> Note {
         let tool = tools.iter().find(|t| t.name == harness).map_or_else(|| tool_name(harness).to_string(), |t| t.label.clone());
@@ -840,6 +851,29 @@ pub fn writing_width(line: &str, scale: f32) -> f32 {
     TEXT.with(|t| t.borrow_mut().measure(line, crate::fonts::writing_at(scale), 1.0).0)
 }
 
+type Widths = (rune::text::TextSystem, std::collections::HashMap<(u32, String), f32>);
+
+/// Width of `label` in the interface's face at `size` points and regular weight, cached by
+/// string so idle views measure nothing.
+pub fn ui_width(label: &str, size: f32) -> f32 {
+    thread_local! {
+        static CACHE: std::cell::RefCell<Widths> =
+            std::cell::RefCell::new((crate::fonts::text_system(), std::collections::HashMap::new()));
+    }
+    CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        let k = (size.to_bits(), label.to_string());
+        if let Some(&w) = c.1.get(&k) {
+            return w;
+        }
+        let w = c.0.measure(label, rune::TextStyle::new(size, 400.0), 1.0).0;
+        if c.1.len() < 256 {
+            c.1.insert(k, w);
+        }
+        w
+    })
+}
+
 /// Width of a 12-point caption label, cached by string so idle/scrolling views measure nothing.
 pub fn caption_width(label: &str) -> f32 {
     thread_local! {
@@ -1150,20 +1184,20 @@ fn answer(s: &mut State, id: i64, asked: Asked, result: Result<Value, String>) {
             if s.view.as_ref().is_some_and(|o| o.offer.as_ref() == Some(&offer)) {
                 return;
             }
-            // A tool chosen with nothing kept for it starts with the model and effort it offers.
+            // A model chosen before its steps were known: an effort it lacks becomes its nearest.
             if let Some((text, c)) = s.choice.as_mut()
                 && *text == asked.text
                 && c.harness == offer.tool
-                && c.model.is_none()
-                && let Some(k) = s.tool_models.get(&offer.tool)
+                && let Some(st) = c.model.as_ref().and_then(|m| s.tool_models.get(&offer.tool)?.steps.get(m))
             {
-                (c.model, c.effort) = k.pick(c.effort.as_deref());
-                s.chooser_reveal = true;
+                c.effort = crate::chooser::effort_for(st, c.effort.as_deref());
             }
             if let Some(open) = s.view.as_mut() {
                 open.offer = Some(offer);
             }
             drafter_panel(s);
+            // A tool's models come after it was pressed: the keys' starting model in view.
+            s.chooser_reveal = true;
             refresh_menu(s);
         }
     }
@@ -1489,17 +1523,28 @@ fn drafter_panel(s: &mut State) {
     if !s.panels.first().is_some_and(|p| p.id == MENU || p.id == crate::part::PART || p.id == crate::insert::WORDS) {
         return;
     }
-    // Opening, it waits for the first answer; a tool chosen since draws at once.
+    // Opening, it waits for the first answer. What the line drafts with: its own choice as it
+    // is, else the writer's default; never the default's effort under the line's choice.
     let Some(c) = choice_for(s, &open.asked.text).cloned().or_else(|| open.offer.as_ref().map(|o| o.default.clone())) else { return };
-    let default = open.offer.as_ref().map(|o| o.default.clone()).filter(|d| d.harness == c.harness);
-    // The offer, when it is this tool's; never the last tool's models under this one.
-    let offer = open.offer.as_ref().filter(|o| o.tool == c.harness);
-    let models = offer.map(|o| o.models.clone()).or_else(|| s.tool_models.get(&c.harness).map(|k| k.models.clone()));
-    let model = c.model.clone().or_else(|| default.as_ref().and_then(|d| d.model.clone()));
-    let effort = c.effort.clone().or_else(|| default.as_ref().and_then(|d| d.effort.clone()));
-    let steps = models.as_ref().and_then(|_| steps_for(s, open, &c.harness, model.as_deref()).cloned());
+    // The tool looked at, kept from the chooser drawn; else the chosen one.
+    let old = s.panels.get(1).and_then(|q| q.chooser.as_deref());
+    let shown = old.map(|o| o.shown.clone()).filter(|t| *t != c.harness).unwrap_or_default();
+    let looked = if shown.is_empty() { c.harness.clone() } else { shown.clone() };
+    // The offer, when it is the shown tool's; never the last tool's models under this one.
+    let offer = open.offer.as_ref().filter(|o| o.tool == looked);
+    let kept = s.tool_models.get(&looked);
+    let models = offer.map(|o| o.models.clone()).or_else(|| kept.map(|k| k.models.clone()));
+    let steps = steps_for(s, open, &c.harness, c.model.as_deref()).cloned();
+    // In a tool looked at, the keys start on the model last chosen for it, else its first.
+    let first = if shown.is_empty() {
+        None
+    } else {
+        s.last_models.get(&shown).filter(|m| models.as_ref().is_some_and(|l| l.contains(m))).cloned()
+            .or_else(|| kept.and_then(|k| k.pick(None).0))
+            .or_else(|| models.as_ref().and_then(|l| l.first().cloned()))
+    };
     let narrow = narrow(s);
-    let mut fresh = crate::chooser::Chooser { tools, tool: c.harness.clone(), models, model, steps, effort, narrow, ..Default::default() };
+    let mut fresh = crate::chooser::Chooser { tools, tool: c.harness.clone(), shown, models, model: c.model.clone(), first, steps, effort: c.effort.clone(), narrow, ..Default::default() };
     // The row whose note opened it names the way back.
     let back = s.panels.iter().flat_map(|p| p.rows.iter()).find_map(|r| match r {
         Row::Item(i) if i.note_of.is_some() => Some(i.label.clone()),
@@ -1602,7 +1647,7 @@ fn reveal_lit(s: &mut State, tx: &mut Tx) {
     if c.nav.zone == crate::chooser::Zone::Models
         && let Some(m) = c.filtered().get(c.nav.model_at)
     {
-        tx.scroll_into_view(crate::chooser::model_key(PREFIX, &c.tool, m));
+        tx.scroll_into_view(crate::chooser::model_key(PREFIX, c.shown(), m));
     }
 }
 
@@ -1648,8 +1693,9 @@ pub fn filter_changed(s: &mut State, tx: &mut Tx) {
     tx.scroll_to_y(crate::chooser::scroll_key(PREFIX), 0.0);
 }
 
-/// A press, a hover or a key's choice in the chooser at the caret. A choice is kept for the
-/// line as it is made; the chooser stays.
+/// A press, a hover or a key's choice in the chooser at the caret. A tool pressed, or moved to
+/// with the keys, is only looked at: its models shown, nothing chosen. A model pressed chooses
+/// it and its tool for the line, at once; the chooser stays.
 pub fn chooser_act(s: &mut State, act: crate::chooser::Act, tx: &mut Tx) {
     use crate::chooser::{Act, Zone, effort_for};
     if let Some(c) = chooser_mut(s)
@@ -1672,31 +1718,43 @@ pub fn chooser_act(s: &mut State, act: crate::chooser::Act, tx: &mut Tx) {
             return;
         }
         Act::Tool(tool) => {
-            if c.harness == tool || !open.tools.as_ref().is_some_and(|t| t.iter().any(|t| t.name == tool && t.installed)) {
+            let shown = chooser_mut(s).map(|ch| ch.shown().to_string());
+            if shown.as_deref() == Some(tool.as_str()) || !open.tools.as_ref().is_some_and(|t| t.iter().any(|t| t.name == tool && t.installed)) {
                 return;
             }
-            // Its list whole at once when kept, with the model and effort it starts with; else
-            // `Loading` until its answer comes, which picks them.
-            let kept = s.tool_models.get(&tool).cloned();
-            let (model, effort) = kept.as_ref().map_or((None, None), |k| k.pick(c.effort.as_deref()));
-            c = Choice { harness: tool.clone(), model, effort };
-            if let Some(o) = &mut s.view {
-                let default = o.offer.as_ref().map(|f| f.default.clone()).unwrap_or_default();
-                o.offer = kept.map(|k| Offer { default, tool: tool.clone(), models: k.models, efforts: k.efforts, steps: k.steps });
-            }
-            s.choice = Some((text.clone(), c.clone()));
+            // Its list whole at once when kept; else `Loading` until its answer comes. The
+            // line's choice and the Draft row stay as they are.
             s.chooser_filter = TextEdit::new("");
             if let Some(ch) = chooser_mut(s) {
+                ch.shown = if tool == ch.tool { String::new() } else { tool.clone() };
                 ch.filter.clear();
-                ch.nav.model_at = 0;
             }
-            ask_offer(s, &c, line, &text);
+            if !s.tool_models.contains_key(&tool) {
+                ask_offer(s, &Choice { harness: tool, model: None, effort: None }, line, &text);
+            }
+            drafter_panel(s);
+            if let Some(ch) = chooser_mut(s) {
+                let zone = ch.nav.zone;
+                ch.start();
+                ch.nav.zone = zone;
+                ch.settle();
+            }
+            reveal_chosen(s, tx);
+            return;
         }
         Act::Model(model) => {
-            let steps = steps_for(s, &open, &c.harness, Some(&model)).cloned();
+            // Chosen in the tool shown: that tool and model, the effort the nearest step the
+            // model has to the one held (kept as it is until its steps are known).
+            let tool = chooser_mut(s).map_or_else(|| c.harness.clone(), |ch| ch.shown().to_string());
+            let steps = steps_for(s, &open, &tool, Some(&model)).cloned();
             c.effort = steps.as_ref().map_or(c.effort.clone(), |st| effort_for(st, c.effort.as_deref()));
-            c.model = Some(model);
+            c.harness = tool.clone();
+            c.model = Some(model.clone());
             s.choice = Some((text.clone(), c.clone()));
+            s.last_models.insert(tool, model);
+            if let Some(ch) = chooser_mut(s) {
+                ch.shown.clear();
+            }
             // Steps not kept for it (an older answer): asked.
             if steps.is_none() {
                 ask_offer(s, &c, line, &text);
@@ -1717,11 +1775,12 @@ pub fn chooser_act(s: &mut State, act: crate::chooser::Act, tx: &mut Tx) {
     reveal_chosen(s, tx);
 }
 
-/// The chosen model in view.
+/// The model the keys start on in the shown tool in view: the chosen one, or in a tool looked
+/// at the one last chosen there.
 pub fn reveal_chosen(s: &mut State, tx: &mut Tx) {
     let Some(c) = chooser_mut(s) else { return };
-    if let Some(m) = &c.model {
-        tx.scroll_into_view(crate::chooser::model_key(PREFIX, &c.tool, m));
+    if let Some(m) = c.start_model() {
+        tx.scroll_into_view(crate::chooser::model_key(PREFIX, c.shown(), m));
     }
 }
 

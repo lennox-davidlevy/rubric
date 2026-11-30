@@ -30,6 +30,10 @@ pub const FILTER: f32 = 36.0;
 pub const EFFORT: f32 = 41.0;
 /// The row of marks in a narrow pane, with its hairline.
 pub const MARKS: f32 = 41.0;
+/// A bar of the meter in the chooser, as drawn.
+pub const BAR_W: f32 = 8.0;
+/// A bar's pressable width (its height is the effort's row).
+pub const BAR_HIT: f32 = 16.0;
 
 /// Where the keys are in the chooser.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -55,6 +59,7 @@ pub struct Nav {
 pub enum Act {
     /// The lit row or zone changed; nothing chosen.
     Moved,
+    /// Look at a tool: its models shown, nothing chosen.
     Tool(String),
     Model(String),
     Effort(String),
@@ -76,9 +81,16 @@ pub struct Chooser {
     pub tools: Vec<Tool>,
     /// The chosen tool.
     pub tool: String,
-    /// Its models; none while they load.
+    /// The tool looked at, whose models are shown; empty for the chosen tool. Looking chooses
+    /// nothing: only a model pressed does.
+    pub shown: String,
+    /// The shown tool's models; none while they load.
     pub models: Option<Vec<String>>,
+    /// The chosen model, ticked only while its tool is shown.
     pub model: Option<String>,
+    /// Where the keys start in a tool looked at: the model last chosen for it in this run, else
+    /// the one it offers first.
+    pub first: Option<String>,
     /// The chosen model's efforts, least first; none until the tool's models and the model's
     /// steps are known, so another tool's are never drawn.
     pub steps: Option<Vec<String>>,
@@ -124,6 +136,26 @@ pub fn effort_for(steps: &[String], effort: Option<&str>) -> Option<String> {
 }
 
 impl Chooser {
+    /// The tool whose models are shown.
+    pub fn shown(&self) -> &str {
+        if self.shown.is_empty() { &self.tool } else { &self.shown }
+    }
+
+    /// Another tool than the chosen one is looked at.
+    pub fn looking(&self) -> bool {
+        self.shown() != self.tool
+    }
+
+    /// The model ticked: the chosen one, while its tool is shown.
+    pub fn ticked(&self) -> Option<&str> {
+        if self.looking() { None } else { self.model.as_deref() }
+    }
+
+    /// The model the keys start on in the shown tool.
+    pub fn start_model(&self) -> Option<&String> {
+        if self.looking() { self.first.as_ref() } else { self.model.as_ref() }
+    }
+
     /// The models that match the filter, by any part of `provider/model`, with their index in
     /// the whole list.
     pub fn filtered(&self) -> Vec<&String> {
@@ -141,8 +173,11 @@ impl Chooser {
         self.models.as_ref().is_some_and(|m| m.len() as f32 * ROW > self.room())
     }
 
-    /// The meter's bars, or none.
+    /// The meter's bars, or none; none while another tool is looked at.
     pub fn meter(&self) -> Option<Vec<bool>> {
+        if self.looking() {
+            return None;
+        }
         self.steps.as_deref().and_then(|s| fill(s, self.effort.as_deref()))
     }
 
@@ -161,11 +196,13 @@ impl Chooser {
         z
     }
 
-    /// Where the keys start: on the chosen model when the models are known, else on the tools.
+    /// Where the keys start: on the shown tool's start model when the models are known, else
+    /// on the tools.
     pub fn start(&mut self) {
-        self.nav.tool_at = self.tools.iter().position(|t| t.name == self.tool).unwrap_or(0);
+        let shown = self.shown().to_string();
+        self.nav.tool_at = self.tools.iter().position(|t| t.name == shown).unwrap_or(0);
         let list = self.filtered();
-        match self.model.as_ref().and_then(|m| list.iter().position(|x| *x == m)) {
+        match self.start_model().and_then(|m| list.iter().position(|x| *x == m)) {
             Some(i) => {
                 self.nav.model_at = i;
                 self.nav.zone = Zone::Models;
@@ -219,14 +256,16 @@ impl Chooser {
                         i = if fwd { i + 1 } else { i - 1 };
                         if self.tools[i].installed {
                             self.nav.tool_at = i;
-                            break;
+                            // The keys moving to a tool show its models.
+                            return Act::Tool(self.tools[i].name.clone());
                         }
                     }
                     return Act::Moved;
                 }
                 match &ev.key {
                     Key::Enter => match self.tools.get(self.nav.tool_at) {
-                        Some(t) if t.installed => Act::Tool(t.name.clone()),
+                        Some(t) if t.installed && t.name != self.shown() => Act::Tool(t.name.clone()),
+                        Some(t) if t.installed => self.into_models(),
                         _ => Act::Moved,
                     },
                     Key::Right | Key::Down => self.into_models(),
@@ -333,7 +372,7 @@ impl Chooser {
             self.nav.zone = Zone::Filter;
         } else if !self.filtered().is_empty() {
             self.nav.zone = Zone::Models;
-            self.nav.model_at = self.model.as_ref().and_then(|m| self.filtered().iter().position(|x| *x == m)).unwrap_or(0);
+            self.nav.model_at = self.start_model().and_then(|m| self.filtered().iter().position(|x| *x == m)).unwrap_or(0);
         }
         Act::Moved
     }
@@ -372,12 +411,22 @@ pub enum Size {
     Chooser,
 }
 
+fn bar(size: Size) -> (f32, f32, f32) {
+    match size {
+        Size::Row => (3.0, 10.0, 2.0),
+        Size::Chooser => (BAR_W, 14.0, 2.0),
+    }
+}
+
+/// The width of a meter of `n` bars.
+pub fn meter_width(n: usize, size: Size) -> f32 {
+    let (w, _, gap) = bar(size);
+    n as f32 * w + n.saturating_sub(1) as f32 * gap
+}
+
 /// `bars` as equal bars, filled in ink, the rest in the hairline's color.
 pub fn meter(p: &Palette, bars: &[bool], size: Size) -> El {
-    let (w, h, gap) = match size {
-        Size::Row => (3.0, 10.0, 2.0),
-        Size::Chooser => (5.0, 14.0, 2.0),
-    };
+    let (w, h, gap) = bar(size);
     let mut r = row().gap(gap).center_y();
     for &on in bars {
         r = r.child(el().w(w).h(h).radius(1.0).fill(if on { p.ink } else { p.line }));
@@ -394,19 +443,26 @@ pub fn view<S: Owner>(c: &Chooser, p: &Palette, filter: &TextEdit, h: f32, prefi
     let mut tools = if c.narrow { row().w_full().h(MARKS - 1.0).px(PAD).gap(2.0).center_y() } else { col().w(TOOLS).h_full().padding(PAD) };
     for (i, t) in c.tools.iter().enumerate() {
         let chosen = t.name == c.tool;
+        let shown = t.name == c.shown();
         let keyed = lit(Zone::Tools) && c.nav.tool_at == i;
         let ink = if t.installed { p.ink } else { p.ink3 };
-        let mark = icon(crate::marks::of(&t.name), 16.0).color(ink);
+        // In the row of marks the chosen tool's is ink and the others the second color.
+        let mark_ink = if !t.installed { p.ink3 } else if c.narrow && !chosen { p.ink2 } else { p.ink };
+        let mark = icon(crate::marks::of(&t.name), 16.0).color(mark_ink);
         let base = if c.narrow {
             row().w(32.0).h(ROW).center()
         } else {
             row().w_full().h(ROW).px(8.0).gap(8.0).center_y()
         };
         let mut r = base.key(format!("{prefix}-tool-{}", t.name)).radius(5.0)
-            .fill(if chosen || keyed { p.hover } else { p.pop.alpha(0.0) })
+            .fill(if shown || keyed { p.hover } else { p.pop.alpha(0.0) })
             .child(mark);
         if !c.narrow {
             r = r.child(text(t.label.clone()).font(fonts::ui(400.0)).color(ink).truncate().shrink());
+            if chosen {
+                // The chosen tool ends with the check its chosen model has.
+                r = r.child(el().grow(1.0)).child(icon(&crate::icons::CHECK, 14.0).key(format!("{prefix}-tool-check")).color(p.ink));
+            }
         }
         if t.installed {
             let name = t.name.clone();
@@ -450,7 +506,7 @@ pub fn view<S: Owner>(c: &Chooser, p: &Palette, filter: &TextEdit, h: f32, prefi
                 list = list.child(quiet(p, words).key(format!("{prefix}-models-none")));
             }
             for (i, m) in shown.into_iter().enumerate() {
-                let chosen = c.model.as_deref() == Some(m.as_str());
+                let chosen = c.ticked() == Some(m.as_str());
                 // While the filter is typed in, the row Return chooses is lit too.
                 let keyed = (lit(Zone::Models) || lit(Zone::Filter)) && c.nav.model_at == i;
                 let mut name = row().grow(1.0).min_w(0.0).center_y();
@@ -460,7 +516,7 @@ pub fn view<S: Owner>(c: &Chooser, p: &Palette, filter: &TextEdit, h: f32, prefi
                         .child(text(rest.to_string()).font(fonts::ui(400.0)).color(p.ink).truncate().shrink()),
                     None => name.child(text(readable(m)).font(fonts::ui(400.0)).color(p.ink).truncate().shrink()),
                 };
-                let mut r = row().key(model_key(prefix, &c.tool, m)).w_full().h(ROW).px(8.0).gap(8.0).center_y().radius(5.0)
+                let mut r = row().key(model_key(prefix, c.shown(), m)).w_full().h(ROW).px(8.0).gap(8.0).center_y().radius(5.0)
                     .fill(if keyed { p.hover } else { p.pop.alpha(0.0) })
                     .cursor(Cursor::Pointer)
                     .child(name);
@@ -479,14 +535,18 @@ pub fn view<S: Owner>(c: &Chooser, p: &Palette, filter: &TextEdit, h: f32, prefi
     models = models.child(rune_kit::scroll_bar(&kit, &format!("{prefix}-models"), &scroll_key(prefix), vp).w_full().grow(1.0).min_h(0.0));
 
     // The effort: the meter and its step's name, once the model's steps are known.
-    let mut effort = row().key(format!("{prefix}-effort")).w_full().h(EFFORT - 1.0).px(8.0).gap(12.0).center_y();
+    let mut effort = row().key(format!("{prefix}-effort")).w_full().h(EFFORT - 1.0).px(8.0).gap(8.0).center_y();
     if let (Some(bars), Some(steps)) = (c.meter(), c.steps.as_ref()) {
-        let mut m = row().key(format!("{prefix}-meter")).h(26.0).px(6.0).gap(2.0).center_y().radius(5.0)
-            .fill(if lit(Zone::Effort) { p.hover } else { p.pop.alpha(0.0) });
+        // Each bar takes a press across its 16 points and the row's height; the shade behind
+        // them is the keys' (`BAR_HIT` each, so the bars sit 8 points apart).
+        let n = bars.len() as f32;
+        let mut m = row().key(format!("{prefix}-meter")).h(EFFORT - 1.0).center_y()
+            .child(el().absolute(0.0, (EFFORT - 1.0 - 26.0) / 2.0).w(n * BAR_HIT).h(26.0).radius(5.0)
+                .fill(if lit(Zone::Effort) { p.hover } else { p.pop.alpha(0.0) }));
         for (i, (on, step)) in bars.iter().zip(steps).enumerate() {
             let pick = step.clone();
-            let bar = row().key(format!("{prefix}-bar-{i}")).w(7.0).h(22.0).center().cursor(Cursor::Pointer)
-                .child(el().w(5.0).h(14.0).radius(1.0).fill(if *on { p.ink } else { p.line }))
+            let bar = row().key(format!("{prefix}-bar-{i}")).w(BAR_HIT).h(EFFORT - 1.0).center().cursor(Cursor::Pointer)
+                .child(el().w(BAR_W).h(14.0).radius(1.5).fill(if *on { p.ink } else { p.line }))
                 .on_press_tx(move |s: &mut S, tx| S::act(s, Act::Effort(pick.clone()), tx));
             m = m.child(tip::with::<S>(bar, format!("{prefix}-bar-{i}"), Tip::new(step.clone()).side(Side::Top)));
         }
@@ -621,14 +681,28 @@ mod tests {
     }
 
     #[test]
-    fn the_tools_pass_over_one_not_installed() {
+    fn the_keys_moving_to_a_tool_look_at_it_and_pass_over_one_not_installed() {
         let mut c = many();
         c.nav = Nav { zone: Zone::Tools, tool_at: 0, model_at: 0 };
-        c.key(&ev(Key::Down));
-        assert_eq!(c.nav.tool_at, 2, "Codex is not installed");
-        assert_eq!(c.key(&ev(Key::Enter)), Act::Tool("opencode".into()));
-        c.key(&ev(Key::Up));
-        assert_eq!(c.key(&ev(Key::Enter)), Act::Tool("claude".into()));
+        assert_eq!(c.key(&ev(Key::Down)), Act::Tool("opencode".into()), "Codex is not installed");
+        assert_eq!(c.nav.tool_at, 2);
+        assert_eq!(c.key(&ev(Key::Up)), Act::Tool("claude".into()));
+        assert_eq!(c.key(&ev(Key::Up)), Act::Moved, "at the top");
+    }
+
+    #[test]
+    fn a_tool_looked_at_ticks_nothing_and_draws_no_meter_and_its_keys_start_on_its_first() {
+        let mut c = many();
+        c.tool = "claude".into();
+        c.shown = "opencode".into();
+        c.first = Some("openai/model-12".into());
+        assert!(c.looking());
+        assert_eq!((c.ticked(), c.meter()), (None, None));
+        c.start();
+        assert_eq!((c.nav.tool_at, c.filtered()[c.nav.model_at].as_str()), (2, "openai/model-12"));
+        c.shown = "claude".into();
+        assert!(!c.looking());
+        assert_eq!(c.ticked(), Some("anthropic/model-7"));
     }
 
     #[test]
