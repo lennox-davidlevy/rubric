@@ -94,12 +94,24 @@ Build:
 
 Checks: `bun run typecheck`, `bun test`, `bun run test:slow` (the answers to an editor change). Stop and report if the sample cannot be served without writing into the writer's folders, or if step 1 needs a watcher the server does not have.
 
+### Sitting 18, as built (2026-11-30)
+
+- **The request.** `rubric/themes { site: true, words?: string }` answers `{ themes, palette, pairing, scale, current: { name, palette?, pairing?, scale? }, post: boolean, sample?: "/posts/rubric-sample/", ranked?, error? }`. `current` is the theme line's, else `hugo.toml`'s, else `paper`. A palette is a name, a scheme and eight colors; the app draws five of them. The form with a document answers as before.
+- **A change to `rubric.md` on disk restyles the site** through the watcher, with no editor holding it. Nothing was built for it.
+- **No frame in the old theme on choosing:** when the list closes and no editor holds `rubric.md`, the server reads it from disk before it redraws. So the app writes `rubric.md` first, whole and by rename, and only then sends `rubric/previewTheme` with no theme.
+- **The sample** is `content/posts/rubric-sample/` (a page and a picture), drawn on the first `site` request while the site has no post, never listed, and removed when a post exists, when the server stops and by `rubric build`. It stays while the site has no post, not only while the picker is open, which is what sitting 20 wants.
+- **The names** were read and nothing renamed; the report is in "The themes' names" below.
+
+### The themes' names (sitting 18's report; David's to decide)
+
+The 72 names are the imported themes' own, and many say nothing to a writer or mislead: `m10c`, `xmin`, `hextra`, `geekdoc`, `loveit`, `anatole`, `yinyang`, `base16-*`; `book` (a documentation layout), `coder` (nothing code-like), `schematic` (a book serif); `paper`, `papermod` and `papercolor-*` look nothing alike; twenty Risotto themes (`dracula`, `gruvbox-*`, `catppuccin-*`) are one monospace layout; `windows-95` is the dark one; `github`, `windows-95` and `material` are brands. Two sentences read "a ochre" and "a olive". A rename changes what Jev reads and what a site's `rubric.md` says, so it bumps the catalog's version and needs the old names kept as aliases. Recommended: its own short run before launch, after the picker shows the list for what it is.
+
 ### Sitting 19: the picker (app; review by risk, except the write to `rubric.md`)
 
 1. The palette icon in the drawer's foot, left of the gear; `Ctrl+Shift+T`. Its tip is `Theme`.
 2. The screen in the writing pane's place: the switch, the field, the list as drawn, the check, the shaded row. Up, Down, Page Up, Page Down, Home and End walk it; the pointer over a row does not restyle, a press chooses.
 3. Looking: the row walked to is sent with `rubric/previewTheme`, the last one wins, and the page keeps its last look until the new one is drawn. Esc, the toolbar's close or any way out sends it with no theme.
-4. Choosing: the app writes the theme line (`settings.rs`, beside `write_hugo_lines`), the screen goes, the writing and its caret are back as they were. A failed write says so in the status line and the site is left as it was.
+4. Choosing: the app writes the theme line (`settings.rs`, beside `write_hugo_lines`; whole, by rename), then sends `rubric/previewTheme` with no theme, in that order; the screen goes, the writing and its caret are back as they were. A failed write says so in the status line and the site is left as it was.
 5. The field: the filter, the order by fit, nothing matching, the order that could not be asked with `Retry`.
 6. Tests: the line written for a site with no theme line, with one, with one that has a palette swap and with other lines around it, byte for byte; Esc sends the preview off and writes nothing; a late answer to an older query is dropped; the caret and the text are untouched by a visit.
 
