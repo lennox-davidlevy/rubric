@@ -8,10 +8,11 @@ This file is long because it is the shell's whole record. A new planning and rev
 
 **Built and committed on branch `shell-3`** (last commit `43f7619`, not merged to `main`): sitting 10, sitting 11 whole (Lucide icons, tips, the date picker, the stepper's end, the Draft strip), the server stopping when the app closes, nothing fading, a press outside closing what is open, the fixes from David's notes on section U (any reasonable date, ink instead of the accent, `Keep` and `Remove` in the key's row), and the page holding still when a post's details change (`src/server/hold.ts`, `rubric-live.js`). David passed sections U and V by hand on 2026-11-29.
 
-**Built, not committed:** sitting 12, the drafter's chooser ("The fourth round, reviewed, and sitting 12: the drafter", and its "Decisions the build made"). Section W of `testing/TESTING.md` is David's to run; the findings' "Sitting 12" has what was seen and measured.
+**Committed since (`56300c0`):** sitting 12, the drafter's chooser ("The fourth round, reviewed, and sitting 12: the drafter", and its "Decisions the build made"). David ran section W on 2026-11-29; the findings' "Sitting 12" has what was seen and measured.
 
 **Left in the shell, in order:**
 
+0. **Sitting 13**: David's notes on section W and the review's three faults ("Sitting 13"). Planned, not built.
 1. **The page view**: the page pulled back and moved about as a canvas, and a left click on a word or part in the page moving the writing there ("A behavior wanted, not yet planned"). Not planned. The plan starts with a check, headless, of whether the page scales cleanly below 50%.
 2. **The polish pass**: every "For the polish pass" section of this file, David's nits in the notes of `testing/TESTING.md` from section N on, less bold everywhere (16 places at weight 500 or more), the scroll bar's fade, hover one frame late, the drawer closing unlike the other menus on a press in the page, a right-click on another line while a menu is open, and `test/nvim.test.ts` moved to a slow suite so `bun test` is under 30 s (it is 50 s).
 
@@ -704,6 +705,36 @@ The designer's answer is version `1795971873-bef2` (pictures in `reference/rubri
 - The filter has Lucide's `search` and no placeholder word. A list with no match is one quiet row, `No match`; a tool that lists no models says `Default model`; Settings with no site says `No site open`.
 - In Settings the chooser is drawn full width under a `Drafting` caption, in place of the Tool, Model and Effort rows, and Settings keeps its one size. Settings gives the arrows, Return and typing to the chooser while no key or folder field is open, the keys starting on the chosen tool's chosen model each time Settings opens; Tab and Esc stay Settings' own.
 - The marks are compiled in (`include_str!`, `app/src/marks.rs`); a file that names a color, a gradient, a mask or a `url()` is refused and the tool draws `square-terminal`. All eleven in `app/marks/` pass.
+
+### Sitting 13: David's notes on section W, and the review's faults (2026-11-29)
+
+David ran section W; his notes are under "W notes" in `testing/TESTING.md`. The review of sitting 12 left three faults. One sitting, by an Opus session on `shell-3`, under "Rules for every sitting".
+
+**Decisions (David's, 2026-11-29, but where marked).**
+
+| Decision | Choice |
+|---|---|
+| Key caps | No key is drawn in any menu or popover row, anywhere in the app: the draft menus, a part's menu, Insert, View's rows and steppers, the status line. The keys still work. A key is shown only in a tip that already shows one. They come back only if David misses them |
+| The Draft row's note | The tool's mark, the model, the bars, then Lucide `sliders-horizontal` in the second color. No tip. With the cap gone the note is no longer cut at 120 points: a model's name shows whole (without its provider, as now) and the menu widens to hold it, up to the chooser's width |
+| Looking is not choosing | A press on a tool (or the keys moving to it) only shows that tool's models. Nothing is saved, sent as a choice or changed on the Draft row until a model is pressed. This holds at the caret and in Settings |
+| What shows the chosen tool | The chosen tool's row ends with the ink check its chosen model has. The tool being looked at is shaded, as a keyed row is. While another tool is looked at none of its models is ticked and no meter is drawn. In the narrow row of marks the chosen tool's mark is ink and the others the second color; the one looked at is shaded. No word says which is chosen. (The planner's; David sees it in W.) |
+| A model pressed in a tool looked at | That tool and model become the choice; the effort is the nearest step that model has to the one held (`chooser::effort_for`), none staying none |
+| Where a tool's list starts | The keys start on the model last chosen for that tool in this run, else the one the tool offers first, in view. Nothing is kept in `app.json` for it |
+| A choice at the caret | For that line only; Settings holds the default (the planner's recommendation; David is trying it) |
+| The meter's bars | Each bar's pressable area is at least 16 points wide and the row's height, the drawn bar wider than today's 5 points to match. No minus and plus (the planner's; David may ask for them after W) |
+
+**Files.** `app/src/chooser.rs`, `draft.rs`, `settings.rs`, `panel.rs`, `look.rs`, `toolbar.rs`, `part.rs`, `insert.rs`, `icons.rs`, `app/tests/headless.rs`; `testing/TESTING.md`; the findings; this file; `CLAUDE.md`. No server change is expected: say so in the report if one is needed, before making it.
+
+1. **Key caps out.** Remove the drawing, not the keys: every `Item.key`, `Row::Step` key and `IconChoice` key still acts. A test that a row's width no longer reserves room for a cap is not wanted; a test that each key still acts already exists and must still pass.
+2. **The Draft row's note** as decided, wherever `note_of` is drawn. A headless test that a 28-character model name is not cut in the row.
+3. **Looking is not choosing**, in `chooser_act` and `settings_act`/`pick_tool`. The chooser needs two things it has as one today: the tool chosen and the tool shown. Tests, each failing on today's code: in Settings a press on a second tool sends no `rubric/setDrafter` and leaves `app.json` as it was, and a press back on the first shows its model ticked and its effort as before; at the caret the same press leaves the line's choice and the Draft row's note as they were; a model pressed in the tool looked at sets tool, model and the nearest effort in one choice; closing and opening the chooser shows the chosen tool again.
+4. **The chosen tool's check and the narrow row's ink**, with a test that exactly one tool is marked chosen while another is looked at.
+5. **The review's faults.** (a) A model chosen in a tool whose models were not kept when it was pressed keeps the line's effort (it was dropped: `chooser_act` set none before the answer came); step 3 may make this fall out, and the test is still wanted. (b) `drafter_panel` fills the chooser's effort from the default drafter when the line's choice has none: the chooser shows what the line will draft with. (c) Remove `model_hover` and `settings::model_key` if nothing uses them, and correct the comment on `pick_model`.
+6. **The bars' press area.**
+7. **Pictures.** On a private Xvfb with the stub, kept in the session's scratch folder and named in the report: the menu with the Draft row for a long OpenCode model; the chooser looking at OpenCode while Claude Code is chosen, wide and narrow; Settings the same; each in Paper and Ink.
+8. Section W of `testing/TESTING.md` rewritten for what changed (W1, W2, W7, W11, W16, W19 at least), rows only; the record as in sitting 10.
+
+**Stop and report** if looking at a tool cannot be done without the server taking it as the choice.
 
 ### After sitting 11: David's notes on section U (2026-11-29)
 

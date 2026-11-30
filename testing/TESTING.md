@@ -968,3 +968,13 @@ So for the date picker. We can't just have a particular format of date and also 
 i tried 06/20/26 which didnt work. you know? So either we have a catch for all potential dates (i am unsure rust has an equivalent date package like node, but there was one that could guess all reasonable dates based on input), or we do something different.
 
 Pressing drraft makes the rendered page jump and and down like its trying to scroll up or down and then stop. removing it same thing. Dunno whats going on there. 
+
+## W notes
+
+Make the draft menu over the caret after tab wider, for opencode openai/got-6-s.... its all cut off. I feel like the hot key is not necessary... but we may have to rework what feels comfortable for a user. The hot key is def not necessary, almost anywhere tbh, other than a tool tip. i want to get rid of all of them, and if i am missing them, we can put them back. Its also not immediately clear that a user can click on the `test` to change the harness/model/effort. Maybe that is where we have some kind of lucide `sliders-horizontal` icon to say hey you can click this if you want to change this.
+
+I just realized you can press `right` and it opens that settings, which is clever, but is it obvious? we will have to discuss this, but i like the behavior if not the key itself, and the fact i didnt know i could do it
+
+W16 - in settings, when i select a claude - sonnet - xhigh and then click opencode and go back, claude is back to opus, but effort stays. same with opencode. I think because this is a setting that can cost money, we should have a confirm in the settings when changed. 
+
+When i change the drafter from the caret via tab <right>, and i select opencode, it isnt transfered to settings, but i am wondering if thats how it should be? shoudl it be just for this draft? and our global settings should be consistent? this is ux stuff i guess. I am not sure. 
