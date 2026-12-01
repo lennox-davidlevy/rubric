@@ -141,10 +141,11 @@ test.skipIf(!hugo)("a site with posts gets the catalog's sample: served in the t
   }
 
   // Never published, and nowhere in what is.
-  expect(await buildSite(await openSite(root), () => {})).toEqual({ public: join(root, "public") });
+  expect(await buildSite(await openSite(root), { say: () => {} })).toMatchObject({ out: join(root, "public") });
   expect(readFileSync(join(root, "public/index.xml"), "utf8")).toContain("/posts/first/");
   expect(everything(join(root, "public"))).not.toContain("rubric-sample");
-  expect(existsSync(sample)).toBe(false);
+  // The preview's own sample is the server's: a build leaves it alone.
+  expect(existsSync(sample)).toBe(true);
 
   // Drawn again when asked, and gone when the server stops.
   await ws.siteThemes();
@@ -204,8 +205,8 @@ test.skipIf(!hugo)("a build keeps a writer's own page at the sample's address", 
   newSite(root);
   mkdirSync(join(root, "pages", SAMPLE_DIR), { recursive: true });
   writeFileSync(join(root, "pages", SAMPLE_DIR, "index.md"), OWN);
-  expect(await buildSite(await openSite(root), () => {})).toEqual({ public: join(root, "public") });
-  expect(readFileSync(join(root, "content", SAMPLE_DIR, "index.md"), "utf8")).toContain("Written by the writer.");
+  expect(await buildSite(await openSite(root), { say: () => {} })).toMatchObject({ out: join(root, "public") });
+  expect(readFileSync(join(root, ".rubric/publish/content", SAMPLE_DIR, "index.md"), "utf8")).toContain("Written by the writer.");
   expect(readFileSync(join(root, "public", SAMPLE_DIR, "index.html"), "utf8")).toContain("Written by the writer.");
 });
 

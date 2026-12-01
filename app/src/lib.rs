@@ -23,6 +23,7 @@ pub mod position;
 pub mod post;
 pub mod posts;
 pub mod problems;
+pub mod publish;
 pub mod settings;
 pub mod site_theme;
 pub mod sites;
@@ -460,10 +461,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .on_window_focus(|s: &mut State, focused, tx| state::window_focused(s, focused, tx))
 }
 
-/// While Settings is open, a press anywhere in this window closes it and does nothing else; the
-/// wheel still scrolls the writing.
+/// While Settings or Publish is open, a press anywhere in this window closes it and does nothing
+/// else; the wheel still scrolls the writing.
 fn settings_scrim(s: &State) -> Option<El> {
-    s.settings_open.then(|| {
+    (s.settings_open || s.publish.open).then(|| {
         rune_kit::scrim_tx("settings-scrim", |s: &mut State, tx| {
             state::pressed_outside(s, tx);
         })

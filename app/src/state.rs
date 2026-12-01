@@ -285,6 +285,9 @@ pub struct State {
     pub site_theme: crate::site_theme::Picker,
     /// Layout: what is around the writing (`layout.rs`).
     pub layout: crate::layout::Layout,
+    /// Publish's window: whether it is open, the address, the last time, the problems, and how
+    /// the last run went.
+    pub publish: crate::publish::Publish,
     /// When Return/click started switching to another post, until the frame that draws it.
     pub switched: std::cell::Cell<Option<std::time::Instant>>,
     /// The web view, once the window exists (task 2).
@@ -605,7 +608,7 @@ impl State {
             path, post, title_edit, edit, quiet_rect: [0.0; 4], quiet_hover: false, req_shift: HashMap::new(),
             version: 1, saved: text, disk, disk_conflict: false, unsaved_kept, unsaved_remove_on_save: None, split: 0.5, left_cover: 0.0, last_range: (0, 0), uri, spans,
             save_error: None, save_arm: false, save_due: None, shut_done: false, waiting_for_page: false, pages_req: None, site_pages: None,
-            drawer: crate::drawer::Drawer::default(), site_theme: crate::site_theme::Picker::default(), layout: crate::layout::Layout::default(), switched: std::cell::Cell::new(None),
+            drawer: crate::drawer::Drawer::default(), site_theme: crate::site_theme::Picker::default(), layout: crate::layout::Layout::default(), publish: crate::publish::Publish::default(), switched: std::cell::Cell::new(None),
             page: None, width: 0.0,
             bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_url: None, page_problem: None, hugo_retrying: false, page_path: None, ghost: None, starters: Vec::new(), links: crate::links::Sync::default(), asked: None, height: 0.0,
             view: None, choice: None, drafts: Vec::new(), jev_errors: Vec::new(), problems: Vec::new(), problems_len, jev_refused: false, flash: None, now_ms: draft::now_ms(),
@@ -902,11 +905,13 @@ pub fn retry_hugo(s: &mut State) -> bool {
     true
 }
 
-/// Pushes current state to an open Settings window, if wired.
+/// Pushes current state to an open Settings window, if wired, and the look to an open Publish
+/// window.
 pub fn sync_settings(s: &State) {
     if let Some(cb) = &s.on_sync_settings {
         cb(s);
     }
+    crate::publish::sync(s);
 }
 
 /// Opens Settings (`Ctrl+,`), querying `rubric/harnesses` and `rubric/drafter` if connected.
@@ -2045,6 +2050,9 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
                 return true;
             }
             if crate::layout::answered(s, id, &result) {
+                return true;
+            }
+            if crate::publish::answered(s, id, &result) {
                 return true;
             }
             if let Some((req_id, target)) = s.check_key_req
@@ -3335,7 +3343,7 @@ pub fn attached_bounds(s: &State, scale: f32) -> Option<(i32, i32, u32, u32)> {
 /// the drawer, its post menu or the site's form. The page swallows its press then. The site's
 /// theme picker too, though a press in the page leaves it open: the page is its preview.
 pub fn covered(s: &State) -> bool {
-    s.settings_open || s.jev_key_sheet.is_some() || !s.panels.is_empty() || s.drawer.open || s.sites.sheet.is_some() || s.site_theme.open
+    s.settings_open || s.publish.open || s.jev_key_sheet.is_some() || !s.panels.is_empty() || s.drawer.open || s.sites.sheet.is_some() || s.site_theme.open
 }
 
 /// A press outside what is open: it closes, as its Esc closes it, and the press goes no further.
@@ -3345,6 +3353,10 @@ pub fn pressed_outside(s: &mut State, tx: &mut Tx) -> bool {
     tx.color_motion(rune::Spring::NONE);
     if s.settings_open {
         close_settings(s);
+        return true;
+    }
+    if s.publish.open {
+        crate::publish::close(s);
         return true;
     }
     if s.drawer.open {

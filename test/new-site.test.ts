@@ -38,21 +38,21 @@ test.skipIf(!hugoPath())("a new site builds to public/, with its post drawn in t
   const root = join(tmp, "built");
   newSite(root);
   writeFileSync(join(root, "pages/posts/first.md"), "---\ntitle: The first post\n---\n\n::: quote size=large\nSaid once.\n:::\n");
-  const built = await buildSite(await openSite(root), () => {});
-  expect(built).toEqual({ public: join(root, "public") });
+  const built = await buildSite(await openSite(root), { say: () => {} });
+  expect(built).toMatchObject({ out: join(root, "public") });
   const html = readFileSync(join(root, "public/posts/first/index.html"), "utf8");
   expect(html).toContain("part-quote");
   expect(html).toMatch(/paper-[^"]*\.css/);
   // The draft area and Rubric's config stay out of what is published.
   expect(existsSync(join(root, "public/rubric-frame"))).toBe(false);
-  expect(existsSync(join(root, ".rubric/hugo.toml"))).toBe(true);
+  expect(existsSync(join(root, ".rubric/publish/hugo.toml"))).toBe(true);
 });
 
 test.skipIf(!hugoPath())("a build draws the site in rubric.md's theme", async () => {
   const root = join(tmp, "themed");
   newSite(root);
   writeFileSync(join(root, "rubric.md"), "::: theme terminal\n");
-  expect(await buildSite(await openSite(root), () => {})).toEqual({ public: join(root, "public") });
+  expect(await buildSite(await openSite(root), { say: () => {} })).toMatchObject({ out: join(root, "public") });
   const html = readFileSync(join(root, "public/posts/first/index.html"), "utf8");
   expect(html).toMatch(/terminal-[^"]*\.css/);
   expect(html).not.toMatch(/paper-[^"]*\.css/);
@@ -61,7 +61,7 @@ test.skipIf(!hugoPath())("a build draws the site in rubric.md's theme", async ()
 test.skipIf(!hugoPath())("a built page finds its styles and scripts from wherever public/ is opened", async () => {
   const root = join(tmp, "portable");
   newSite(root);
-  expect(await buildSite(await openSite(root), () => {})).toEqual({ public: join(root, "public") });
+  expect(await buildSite(await openSite(root), { say: () => {} })).toMatchObject({ out: join(root, "public") });
   const html = readFileSync(join(root, "public/posts/first/index.html"), "utf8");
   // Relative to the page, so it works under any path or from disk, where a
   // browser also refuses a file that carries an integrity check.
@@ -84,7 +84,7 @@ test("a new site writes rubric.md with theme, header and footer, and home with p
 test.skipIf(!hugoPath())("a new site's home page draws exactly one post list, plus the header and footer parts", async () => {
   const root = join(tmp, "home-once");
   newSite(root);
-  expect(await buildSite(await openSite(root), () => {})).toEqual({ public: join(root, "public") });
+  expect(await buildSite(await openSite(root), { say: () => {} })).toMatchObject({ out: join(root, "public") });
   const html = readFileSync(join(root, "public/index.html"), "utf8");
   expect(html.match(/class="?post-list\b/g)?.length).toBe(1);
   expect(html).toContain("part-header");
@@ -97,7 +97,7 @@ test.skipIf(!hugoPath())("a legacy home page without ::: posts still draws the l
   const root = join(tmp, "home-legacy");
   newSite(root);
   writeFileSync(join(root, "pages/_index.md"), '---\ntitle: "Legacy"\n---\n\nWelcome.\n');
-  expect(await buildSite(await openSite(root), () => {})).toEqual({ public: join(root, "public") });
+  expect(await buildSite(await openSite(root), { say: () => {} })).toMatchObject({ out: join(root, "public") });
   const html = readFileSync(join(root, "public/index.html"), "utf8");
   expect(html.match(/class="?post-list\b/g)?.length).toBe(1);
   expect(html).toContain("The first post");
@@ -107,7 +107,7 @@ test.skipIf(!hugoPath())("a site's own relativeURLs decides how a build links", 
   const root = join(tmp, "absolute");
   newSite(root);
   writeFileSync(join(root, "hugo.toml"), `relativeURLs = false\n${readFileSync(join(root, "hugo.toml"), "utf8")}`);
-  expect(await buildSite(await openSite(root), () => {})).toEqual({ public: join(root, "public") });
+  expect(await buildSite(await openSite(root), { say: () => {} })).toMatchObject({ out: join(root, "public") });
   expect(readFileSync(join(root, "public/posts/first/index.html"), "utf8")).toMatch(/href="?\/css\//);
 });
 

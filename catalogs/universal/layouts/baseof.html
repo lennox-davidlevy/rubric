@@ -7,6 +7,10 @@
 {{- with .Description | default .Summary | plainify }}
 <meta name="description" content="{{ . | truncate 160 }}">
 {{- end }}
+{{- /* Only in a build of a site with an address (src/hugo-config.ts). */}}
+{{- if and site.Params.rubricCanonical (ne .Kind "404") }}
+<link rel="canonical" href="{{ .Permalink }}">
+{{- end }}
 {{- /* A theme is a palette, a pairing and a scale (themes.yaml); which one,
      and any piece swapped, is worked out in rubric/theme.html. */}}
 {{- $catalog := .Params.rubric.catalog | default false }}

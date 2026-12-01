@@ -3,7 +3,8 @@
 //
 //   rubric [site]              the site's process here: the page, and editors attach to it
 //   rubric new <folder>        a new site: a title, one post, nothing else
-//   rubric build [site]        the finished site in public/, with the pinned Hugo
+//   rubric build [site] [--out <folder>]
+//                              the finished site in public/ or the folder, with the pinned Hugo
 //   rubric stop [site]         stops the site's process, Hugo with it
 //   rubric watch [site]        every call to Jev as it happens, a row each, and a sum at the end
 //   rubric lsp [--stub] [--harness claude|opencode|codex|antigravity|pi] [--model <model>] [--effort <level>] [--drafting fast|tools]
@@ -15,7 +16,7 @@
 // until an editor with the server open resolves them.
 
 import { realpathSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { buildSite } from "./build.ts";
 import { newSite } from "./new-site.ts";
 import { HARNESSES, MODES, type Drafter, type HarnessName, type Mode } from "./server/harness.ts";
@@ -24,12 +25,12 @@ import { alive, running, runSite } from "./server/site-process.ts";
 import { findSiteRoot, openSite } from "./site.ts";
 import { watch } from "./watch.ts";
 
-const USAGE = "usage: rubric [site] | new <folder> | build [site] | stop [site] | watch [site] | lsp [--stub]";
+const USAGE = "usage: rubric [site] | new <folder> | build [site] [--out <folder>] | stop [site] | watch [site] | lsp [--stub]";
 const [command, ...args] = process.argv.slice(2);
 
-// The site named, or the one the current folder is in.
+// The site named, or the one the current folder is in, as a whole path.
 function siteRoot(named: string | undefined): string {
-  const root = findSiteRoot(named ?? process.cwd());
+  const root = findSiteRoot(resolve(named ?? process.cwd()));
   if (!root) {
     console.error(`${named ?? process.cwd()} is not in a Rubric site: no rubric.md`);
     process.exit(1);
@@ -75,12 +76,19 @@ if (command === "lsp") {
   }
   console.log(made.root);
 } else if (command === "build") {
-  const built = await buildSite(await openSite(siteRoot(args[0])));
+  const at = args.indexOf("--out");
+  const out = at === -1 ? undefined : args[at + 1];
+  if (at !== -1 && !out) {
+    console.error(USAGE);
+    process.exit(2);
+  }
+  const named = args.filter((_, i) => at === -1 || (i !== at && i !== at + 1))[0];
+  const built = await buildSite(await openSite(siteRoot(named)), out === undefined ? {} : { out: resolve(out) });
   if ("error" in built) {
     console.error(built.error);
     process.exit(1);
   }
-  console.log(built.public);
+  console.log(built.out);
 } else if (command === "watch") {
   watch(siteRoot(args[0]));
 } else if (command === "stop") {
