@@ -981,3 +981,80 @@ fn a_click_posted_to_the_relay_moves_the_apps_caret_to_that_line() {
     assert_eq!(s.edit.text, before);
     rubric_app::state::shut(&mut s);
 }
+
+/// Every message from the server handed to the app until `done` holds, within 20 s.
+fn pump_until(rt: &mut rune::Runtime<rubric_app::state::State>, rx: &mpsc::Receiver<Incoming>, what: &str, done: impl Fn(&rubric_app::state::State) -> bool) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !done(&rt.state) {
+        assert!(Instant::now() < end, "timed out waiting for {what}");
+        if let Ok(m) = rx.recv_timeout(Duration::from_millis(50)) {
+            rt.update(|s, tx| {
+                rubric_app::state::incoming(s, m);
+                rubric_app::state::follow_up(s, tx);
+            });
+        }
+    }
+}
+
+#[test]
+#[ignore = "starts Bun, a site process and Hugo"]
+fn a_new_page_joins_the_header_follows_its_name_and_leaves_when_deleted() {
+    let site = std::env::temp_dir().join(format!("rubric-app-s27-pages-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&site);
+    std::fs::create_dir_all(&site).unwrap();
+    let _cleanup = Cleanup(site.clone());
+    copy_site(&site);
+    let rubric = site.join("rubric.md");
+    let start = "::: theme paper\n\n::: header\n- [Posts](/posts/)\n:::\n\n<!-- kept -->\n\n::: footer\n- [RSS](/index.xml)\n:::\n";
+    std::fs::write(&rubric, start).unwrap();
+    let with = |links: &str| format!("::: theme paper\n\n::: header\n- [Posts](/posts/){links}\n:::\n\n<!-- kept -->\n\n::: footer\n- [RSS](/index.xml)\n:::\n");
+    let read = |p: &Path| std::fs::read_to_string(p).unwrap_or_default();
+    let long = site.join("pages/posts/long.md");
+
+    let (tx, rx) = mpsc::channel::<Incoming>();
+    let client = Client::start(&repo(), &site, true, move |m| {
+        let _ = tx.send(m);
+    })
+    .expect("the server starts");
+    let pid = client.pid().unwrap();
+    let mut s = rubric_app::state::State::open(long.clone(), read(&long));
+    s.width = 1000.0;
+    s.height = 700.0;
+    rubric_app::state::connected(&mut s, client);
+    let mut rt = rune::Runtime::with_text(s, rubric_app::view, (1000.0, 700.0), rune::Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.frame(0.0);
+
+    // New page: a draft under pages/ with no date, in the header as Untitled.
+    rt.update(|s, tx| assert!(rubric_app::posts::new_page(s, tx)));
+    let untitled = site.join("pages/untitled.md");
+    assert_eq!(rt.state.path, untitled);
+    let want = with("\n- [Untitled](/untitled/)");
+    pump_until(&mut rt, &rx, "the new page in the header", |_| read(&rubric) == want);
+
+    // Named and left: the file moves to its name and its link follows.
+    rt.update(|s, tx| {
+        s.post.front_matter_mut().unwrap().set_title("About");
+        rubric_app::state::details_changed(s, tx);
+    });
+    let back = long.clone();
+    rt.update(move |s, tx| assert!(rubric_app::state::switch_document(s, back, tx)));
+    let about = site.join("pages/about.md");
+    assert!(about.is_file() && !untitled.exists());
+    let want = with("\n- [About](/about/)");
+    pump_until(&mut rt, &rx, "the link moved to /about/", |_| read(&rubric) == want);
+
+    // Renamed from its menu (the file stays): the label follows.
+    let p = about.clone();
+    rt.update(move |s, tx| assert!(rubric_app::posts::rename_post(s, p, "About me", tx)));
+    let want = with("\n- [About me](/about/)");
+    pump_until(&mut rt, &rx, "the label follows the title", |_| read(&rubric) == want);
+
+    // Deleted: its link goes, and rubric.md is as it was, byte for byte.
+    let p = about.clone();
+    rt.update(move |s, tx| assert!(rubric_app::posts::delete_post(s, p, tx)));
+    pump_until(&mut rt, &rx, "the link gone", |_| read(&rubric) == start);
+
+    rubric_app::state::shut(&mut rt.state);
+    wait_for("the server's process to end", || !alive(pid));
+}

@@ -125,26 +125,47 @@ impl DiskStamp {
     }
 }
 
-/// One page returned by `rubric/pages`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// One page returned by `rubric/pages`, or one of its tags (kind `tag`, uri `tag:<slug>`), so
+/// the drawer's keys move over tags as over pages.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PageEntry {
     pub uri: String,
     pub kind: String,
     pub title: String,
     pub date: Option<String>,
     pub draft: bool,
+    /// A post's tags, as written.
+    pub tags: Vec<String>,
 }
 
-/// The site's name and its pages from `rubric/pages`.
+impl PageEntry {
+    /// A tag's slug, from its `tag:<slug>` uri.
+    pub fn tag_slug(&self) -> Option<&str> {
+        self.uri.strip_prefix("tag:").filter(|_| self.kind == "tag")
+    }
+}
+
+/// A tag's slug, as the server makes it (`tagSlug` in `src/server/pages.ts`) and Hugo's address
+/// for it reads: trimmed, lowercase, each run of spaces one `-`.
+pub fn tag_slug(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join("-").to_lowercase()
+}
+
+/// The site's name, its pages and its tags from `rubric/pages`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SitePages {
     pub site: String,
     pub pages: Vec<PageEntry>,
+    /// The tags posts carry, in the server's order, as `tag` entries.
+    pub tags: Vec<PageEntry>,
 }
 
 impl SitePages {
     pub fn parse(v: &serde_json::Value) -> Option<SitePages> {
         let site = v.get("site")?.as_str()?.to_string();
+        let strings = |p: &serde_json::Value, k: &str| p.get(k).and_then(|t| t.as_array())
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+            .unwrap_or_default();
         let pages = v.get("pages")?.as_array()?.iter().filter_map(|p| {
             Some(PageEntry {
                 uri: p.get("uri")?.as_str()?.to_string(),
@@ -152,9 +173,21 @@ impl SitePages {
                 title: p.get("title")?.as_str()?.to_string(),
                 date: p.get("date").and_then(|d| d.as_str()).map(str::to_string),
                 draft: p.get("draft").and_then(|d| d.as_bool()).unwrap_or(false),
+                tags: strings(p, "tags"),
             })
         }).collect();
-        Some(SitePages { site, pages })
+        // A tag no post carries any more (only its own page is left) is not listed.
+        let tags = v.get("tags").and_then(|t| t.as_array()).map(|a| a.iter().filter_map(|t| {
+            let count = t.get("count").and_then(serde_json::Value::as_u64).unwrap_or(0);
+            (count > 0).then_some(())?;
+            Some(PageEntry {
+                uri: format!("tag:{}", t.get("slug")?.as_str()?),
+                kind: "tag".into(),
+                title: t.get("name")?.as_str()?.to_string(),
+                ..PageEntry::default()
+            })
+        }).collect()).unwrap_or_default();
+        Some(SitePages { site, pages, tags })
     }
 }
 
@@ -275,6 +308,10 @@ pub struct State {
     pub page_path: Option<String>,
     /// The pick shown after the caret (task 4).
     pub ghost: Option<crate::ghost::Ghost>,
+    /// The open page's empty blocks and their parts' starters, from `rubric/starters`.
+    pub starters: Vec<crate::starters::Starter>,
+    /// Changes waiting to reach the header's links in `rubric.md`.
+    pub links: crate::links::Sync,
     /// The inlineCompletion asked last: its id, the document version and the line.
     pub asked: Option<(i64, i32, u32)>,
     /// The window's height in points, for the menu's place.
@@ -568,7 +605,7 @@ impl State {
             save_error: None, save_arm: false, save_due: None, shut_done: false, waiting_for_page: false, pages_req: None, site_pages: None,
             drawer: crate::drawer::Drawer::default(), site_theme: crate::site_theme::Picker::default(), switched: std::cell::Cell::new(None),
             page: None, width: 0.0,
-            bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_url: None, page_problem: None, hugo_retrying: false, page_path: None, ghost: None, asked: None, height: 0.0,
+            bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_url: None, page_problem: None, hugo_retrying: false, page_path: None, ghost: None, starters: Vec::new(), links: crate::links::Sync::default(), asked: None, height: 0.0,
             view: None, choice: None, drafts: Vec::new(), jev_errors: Vec::new(), problems: Vec::new(), problems_len, jev_refused: false, flash: None, now_ms: draft::now_ms(),
             pending: HashMap::new(), looked: std::cell::Cell::new(None), looked_sent: None, looked_server_ms: 0.0, sent_at: HashMap::new(), ticker: None, look, title, pane: [0.0; 4],
             panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, setting: false, insert: None, drafter: None, drafter_tool: None, drafter_note: None, chooser_filter: TextEdit::new(""), chooser_filter_live: false, chooser_reveal: false, focus_field: false, focus_editor: false, reveal_caret: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, band_synced: false, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), page_frame_sent: std::cell::Cell::new((0.0, 1.0)), page_free: None, page_colors_sent: std::cell::RefCell::new(None), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_models_loading: false, tool_models: HashMap::new(), tool_models_reqs: HashMap::new(), tool_errors: HashMap::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_close_settings: None, settings_open: false, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
@@ -1043,6 +1080,7 @@ pub fn open_document(s: &mut State, path: PathBuf, text: String) {
     s.cursor_line = None;
     s.page_path = None;
     s.ghost = None;
+    s.starters.clear();
     s.asked = None;
     s.view = None;
     s.choice = None;
@@ -1951,6 +1989,9 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
             if crate::site_theme::answered(s, id, &result) {
                 return true;
             }
+            if crate::links::answered(s, id, &result) {
+                return true;
+            }
             if let Some((req_id, target)) = s.check_key_req
                 && req_id == id
             {
@@ -2220,6 +2261,18 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
             }
             false
         }
+        Incoming::Notification { method, params } if method == "rubric/starters" => {
+            let for_me = params.get("uri").and_then(|u| u.as_str()).map(unescaped) == Some(unescaped(&s.uri));
+            if !for_me {
+                return false;
+            }
+            let next = crate::starters::parse(&params, line_shift(s));
+            if next == s.starters {
+                return false;
+            }
+            s.starters = next;
+            true
+        }
         Incoming::Notification { method, params } if method == "rubric/drafted" => {
             let for_me = params.get("uri").and_then(|u| u.as_str()).is_none_or(|u| unescaped(u) == unescaped(&s.uri));
             if !for_me {
@@ -2409,6 +2462,12 @@ pub fn tab(s: &mut State, tx: &mut Tx) {
                 return;
             }
         }
+    }
+    if let Some(st) = crate::starters::at(&s.edit.text, s.edit.focus, &s.starters).cloned()
+        && crate::starters::fill(&mut s.edit, &st)
+    {
+        changed(s);
+        return;
     }
     if draft::problem_status_active(s) && crate::problems::apply_fix(s) {
         return;

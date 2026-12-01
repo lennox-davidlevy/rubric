@@ -11,11 +11,17 @@ export function titleOf(folder: string): string {
   return words.length ? words.map((w) => w[0]!.toUpperCase() + w.slice(1)).join(" ") : "A New Site";
 }
 
+// The writer's own calendar day (local time), not UTC's: an evening site is never dated tomorrow.
+export function localDay(at: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
+}
+
 export function newSite(folder: string, today = new Date()): { root: string } | { error: string } {
   const root = resolve(folder);
   if (existsSync(root) && readdirSync(root).length > 0) return { error: `${root} is not empty` };
   const title = titleOf(root);
-  const date = today.toISOString().slice(0, 10);
+  const date = localDay(today);
   const files: Record<string, string> = {
     "rubric.md": [
       "::: theme paper",

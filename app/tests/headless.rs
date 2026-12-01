@@ -9561,3 +9561,226 @@ fn real_stub_server_underlines_and_fixes_problems_end_to_end() {
     let _ = std::process::Command::new("bun").arg(repo.join("src/cli.ts")).arg("stop").arg(&site).current_dir(&repo).output();
     let _ = std::fs::remove_dir_all(&site);
 }
+
+/// A starter sent for an empty block below front matter is drawn at the end of its opening line,
+/// Tab puts it in, and a typed character leaves none behind.
+#[test]
+fn an_empty_blocks_starter_is_drawn_and_tab_puts_it_in() {
+    let text = "---\ntitle: \"A\"\n---\n\nIntro\n::: steps\n:::\n";
+    let mut rt = runtime(text, 0);
+    let body_len = "Intro\n::: steps".len();
+    rt.state.edit.set_caret(body_len);
+    let uri = rt.state.uri.clone();
+    let note = rubric_app::lsp::Incoming::Notification {
+        method: "rubric/starters".into(),
+        params: serde_json::json!({ "uri": uri, "starters": [
+            { "line": 5, "close": 6, "opener": "::: steps", "part": "steps", "body": ["### The first step", "", "What to do."] },
+        ], "own": [] }),
+    };
+    assert!(rubric_app::state::incoming(&mut rt.state, note));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("starter").is_some(), "drawn at the end of `::: steps`");
+
+    press(&mut rt, Key::Tab);
+    assert_eq!(rt.state.edit.text, "Intro\n::: steps\n### The first step\n\nWhat to do.\n:::\n");
+    assert!(rt.find("starter").is_none());
+
+    // Undone, then a character typed on the opening line: nothing drawn, Tab fills nothing.
+    rt.state.edit.undo();
+    rt.state.edit.set_caret(body_len);
+    rt.ime(Ime::Commit("s".into()));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("starter").is_none());
+    press(&mut rt, Key::Tab);
+    assert!(!rt.state.edit.text.contains("The first step"));
+}
+
+// Sitting 27: pages, tags, and the header's links.
+
+/// The next message the app sent with `method`, skipping the rest.
+fn sent_method(sent: &std::sync::mpsc::Receiver<Value>, method: &str) -> Value {
+    std::iter::from_fn(|| sent.try_recv().ok()).find(|m| m["method"] == method).unwrap_or_else(|| panic!("no {method} sent"))
+}
+
+/// A site with Home, About, and three posts, two tagged Cooking, one Raising kids.
+fn tagged_site(name: &str) -> (Runtime<State>, std::sync::mpsc::Receiver<Value>, PathBuf, Vec<PathBuf>) {
+    let (mut rt, sent, dir, home, first, second) = site_runtime(name);
+    let about = dir.join("pages/about.md");
+    let third = dir.join("pages/posts/third.md");
+    std::fs::write(&about, "---\ntitle: About\n---\n\nMe.\n").unwrap();
+    std::fs::write(&first, "---\ntitle: First walk\ntags: [Cooking]\n---\n\nFirst body.\n").unwrap();
+    std::fs::write(&second, "---\n# kept\ntitle: Second walk\ntags: [cooking, Raising kids]\ndate: 2025-11-04\n---\n\nSecond body.\n").unwrap();
+    std::fs::write(&third, "---\ntitle: Third walk\n---\n\nThird body.\n").unwrap();
+    let uri = rubric_app::state::file_uri;
+    let reply = json!({
+        "site": "Low Tide",
+        "pages": [
+            { "uri": uri(&home), "kind": "home", "title": "Low Tide", "draft": false },
+            { "uri": uri(&about), "kind": "page", "title": "About", "draft": false },
+            { "uri": uri(&first), "kind": "post", "title": "First walk", "date": "2026-06-12", "draft": false, "tags": ["Cooking"] },
+            { "uri": uri(&second), "kind": "post", "title": "Second walk", "date": "2025-11-04", "draft": false, "tags": ["cooking", "Raising kids"] },
+            { "uri": uri(&third), "kind": "post", "title": "Third walk", "date": "2025-01-01", "draft": false },
+        ],
+        "tags": [
+            { "name": "Cooking", "slug": "cooking", "count": 2 },
+            { "name": "Raising kids", "slug": "raising-kids", "count": 1 },
+        ],
+    });
+    cmd_key(&mut rt, 'o', false);
+    settle(&mut rt);
+    let req = sent_method(&sent, "rubric/pages");
+    answer(&mut rt, &req, reply);
+    settle(&mut rt);
+    (rt, sent, dir, vec![home, about, first, second, third])
+}
+
+fn shown_titles(rt: &Runtime<State>) -> Vec<String> {
+    rubric_app::drawer::rows(&rt.state).iter().map(|e| e.title.clone()).collect()
+}
+
+#[test]
+fn a_tag_pressed_shows_only_its_posts_and_pressed_again_shows_all() {
+    let (mut rt, _sent, dir, _) = tagged_site("s27-tag-filter");
+    assert_eq!(shown_titles(&rt), ["Low Tide", "About", "Cooking", "Raising kids", "First walk", "Second walk", "Third walk"]);
+
+    // Cooking is row 2.
+    let (x, y) = rt.find("drawer-row-2").unwrap();
+    tap(&mut rt, x, y);
+    settle(&mut rt);
+    assert!(rt.state.drawer.open, "a tag pressed keeps the drawer");
+    assert_eq!(rt.state.drawer.tag.as_deref(), Some("cooking"));
+    let posts: Vec<_> = rubric_app::drawer::rows(&rt.state).iter().filter(|e| e.kind == "post").map(|e| e.title.clone()).collect();
+    assert_eq!(posts, ["First walk", "Second walk"]);
+    let weight = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.text_style).map(|t| t.weight).unwrap();
+    assert!(weight("drawer-title-2") > weight("drawer-title-3"), "the pressed tag is told apart");
+
+    let (x, y) = rt.find("drawer-row-2").unwrap();
+    tap(&mut rt, x, y);
+    settle(&mut rt);
+    assert_eq!(rt.state.drawer.tag, None);
+    assert_eq!(rubric_app::drawer::rows(&rt.state).iter().filter(|e| e.kind == "post").count(), 3);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_site_with_no_tags_has_no_tags_group() {
+    let (rt, dir, _) = drawer_open("s27-no-tags");
+    assert!(rubric_app::drawer::rows(&rt.state).iter().all(|e| e.kind != "tag"));
+    assert!(named(&rt, "New page").is_some(), "Pages keeps its + with no pages");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn renaming_a_tag_rewrites_it_in_every_post_that_has_it_and_in_the_header() {
+    let (mut rt, sent, dir, files) = tagged_site("s27-tag-rename");
+    let (first, second, third) = (&files[2], &files[3], &files[4]);
+    let third_before = std::fs::read_to_string(third).unwrap();
+    rt.update(|s, tx| rubric_app::drawer::open_post_menu(s, 2, tx));
+    settle(&mut rt);
+    assert_eq!(top(&rt).as_deref(), Some(rubric_app::drawer::TAG_MENU));
+    rt.update(|s, tx| rubric_app::drawer::act(s, rubric_app::drawer::TAG_MENU, rubric_app::panel::Taken::Chose("rename".into()), tx));
+    settle(&mut rt);
+    assert_eq!(rt.state.drawer.renaming_uri.as_deref(), Some("tag:cooking"));
+    rt.update(|s, tx| {
+        s.drawer.rename_edit = rune::TextEdit::new("Baking");
+        rubric_app::drawer::commit_rename(s, tx);
+    });
+    settle(&mut rt);
+
+    // The open post (First walk) is saved; the other is rewritten on disk; the third is untouched.
+    assert_eq!(std::fs::read_to_string(first).unwrap(), "---\ntitle: First walk\ntags: [Baking]\n---\n\nFirst body.\n");
+    assert_eq!(std::fs::read_to_string(second).unwrap(), "---\n# kept\ntitle: Second walk\ntags: [Baking, Raising kids]\ndate: 2025-11-04\n---\n\nSecond body.\n");
+    assert_eq!(std::fs::read_to_string(third).unwrap(), third_before);
+
+    // The header: its links asked for, the tag's link moved and renamed, the rest kept in order.
+    let frame = sent_method(&sent, "rubric/frame");
+    answer(&mut rt, &frame, json!({ "uri": "", "page": [], "post": [], "links": [
+        { "label": "Cooking", "url": "/tags/cooking/" }, { "label": "Posts", "url": "/posts/" },
+    ] }));
+    let edit = sent_method(&sent, "rubric/frameEdit");
+    assert_eq!(edit["params"], json!({ "part": "header", "links": [
+        { "label": "Baking", "url": "/tags/baking/" }, { "label": "Posts", "url": "/posts/" },
+    ] }));
+    let text = "::: header\n- [Baking](/tags/baking/)\n- [Posts](/posts/)\n:::\n";
+    answer(&mut rt, &edit, json!({ "text": text }));
+    assert_eq!(std::fs::read_to_string(dir.join("rubric.md")).unwrap(), text);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn an_open_rubric_md_takes_the_new_header_in_its_writing_and_its_file_is_untouched() {
+    let (mut rt, sent, dir, _, _, _) = site_runtime("s27-open-rubric");
+    let rubric = dir.join("rubric.md");
+    let on_disk = "::: theme paper\n\n::: header\n- [Posts](/posts/)\n:::\n";
+    std::fs::write(&rubric, on_disk).unwrap();
+    let path = rubric.clone();
+    rt.update(move |s, tx| assert!(rubric_app::state::switch_document(s, path, tx)));
+    settle(&mut rt);
+    while sent.try_recv().is_ok() {}
+
+    rt.update(|s, _| rubric_app::links::queue(s, rubric_app::links::Op::Add { label: "About".into(), url: "/about/".into() }));
+    let frame = sent_method(&sent, "rubric/frame");
+    answer(&mut rt, &frame, json!({ "links": [{ "label": "Posts", "url": "/posts/" }] }));
+    let edit = sent_method(&sent, "rubric/frameEdit");
+    let next = "::: theme paper\n\n::: header\n- [Posts](/posts/)\n- [About](/about/)\n:::\n";
+    answer(&mut rt, &edit, json!({ "text": next }));
+
+    assert_eq!(rubric_app::state::full_text(&rt.state), next);
+    assert_eq!(std::fs::read_to_string(&rubric).unwrap(), on_disk, "never written under the open document");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn new_page_makes_a_dateless_draft_under_pages_and_adds_it_to_the_header() {
+    let (mut rt, sent, dir, home, first, second) = site_runtime("s27-new-page");
+    cmd_key(&mut rt, 'o', false);
+    settle(&mut rt);
+    let req = sent_method(&sent, "rubric/pages");
+    answer(&mut rt, &req, pages_reply(&home, &first, &second));
+    settle(&mut rt);
+    let (x, y) = named(&rt, "New page").unwrap();
+    tap(&mut rt, x, y);
+    settle(&mut rt);
+    let page = dir.join("pages/untitled.md");
+    assert_eq!(rt.state.path, page);
+    let text = std::fs::read_to_string(&page).unwrap();
+    assert!(text.contains("draft: true") && !text.contains("date:"), "{text:?}");
+    assert!(!rt.state.drawer.open);
+
+    let frame = sent_method(&sent, "rubric/frame");
+    answer(&mut rt, &frame, json!({ "links": [{ "label": "Posts", "url": "/posts/" }] }));
+    let edit = sent_method(&sent, "rubric/frameEdit");
+    assert_eq!(edit["params"]["links"], json!([{ "label": "Posts", "url": "/posts/" }, { "label": "Untitled", "url": "/untitled/" }]));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_page_or_tag_row_keeps_its_height_when_its_menu_button_shows() {
+    let (mut rt, _sent, dir, _) = tagged_site("s27-row-height");
+    for idx in [1usize, 2] {
+        let key = format!("drawer-row-{idx}");
+        let before = rect_of(&rt, &key);
+        rt.update(move |s, _| s.drawer.hovered = Some(idx));
+        settle(&mut rt);
+        assert!(rt.find(&format!("drawer-more-{idx}")).is_some(), "row {idx} shows its menu button");
+        assert_eq!(rect_of(&rt, &key)[3], before[3], "row {idx} keeps its height");
+        rt.update(|s, _| s.drawer.hovered = None);
+        settle(&mut rt);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_page_rename_that_fails_leaves_the_header_alone() {
+    let (mut rt, sent, dir, files) = tagged_site("s27-rename-fails");
+    let about = files[1].clone();
+    let raw = "+++\ntitle = \"About\"\n+++\n\nMe.\n";
+    std::fs::write(&about, raw).unwrap();
+    while sent.try_recv().is_ok() {}
+    let path = about.clone();
+    rt.update(move |s, tx| assert!(!rubric_app::posts::rename_post(s, path, "Who", tx)));
+    settle(&mut rt);
+    assert_eq!(std::fs::read_to_string(&about).unwrap(), raw);
+    assert!(std::iter::from_fn(|| sent.try_recv().ok()).all(|m| m["method"] != "rubric/frame"), "no header change asked for");
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -110,3 +110,17 @@ test.skipIf(!hugoPath())("a site's own relativeURLs decides how a build links", 
   expect(await buildSite(await openSite(root), () => {})).toEqual({ public: join(root, "public") });
   expect(readFileSync(join(root, "public/posts/first/index.html"), "utf8")).toMatch(/href="?\/css\//);
 });
+
+test("a new site's first post is dated the writer's own day, not UTC's", () => {
+  const before = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    const root = join(tmp, "evening");
+    // 03:00 UTC on 28 November is the evening of the 27th in New York.
+    newSite(root, new Date("2026-11-28T03:00:00Z"));
+    expect(readFileSync(join(root, "pages/posts/first.md"), "utf8")).toContain("date: 2026-11-27");
+  } finally {
+    if (before === undefined) delete process.env.TZ;
+    else process.env.TZ = before;
+  }
+});

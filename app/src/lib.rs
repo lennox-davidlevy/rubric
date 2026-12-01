@@ -10,6 +10,7 @@ pub mod fonts;
 pub mod ghost;
 pub mod icons;
 pub mod insert;
+pub mod links;
 pub mod look;
 pub mod lsp;
 pub mod markdown;
@@ -25,6 +26,8 @@ pub mod settings;
 pub mod site_theme;
 pub mod sites;
 pub mod split;
+pub mod starters;
+pub mod tags;
 pub mod state;
 pub mod theme;
 pub mod tip;
@@ -302,6 +305,28 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         window = window.child(
             text(ghost::line(&g.pick.show).to_string()).key("ghost").font(fonts::writing_at(wz)).color(p.ink3).absolute(x + w, y),
         );
+    }
+    // An empty block's starter, faded, laid over the lines under its opening line while the
+    // caret is at that line's end; it covers only as many lines as it has, inside the pane.
+    if !s.site_theme.open
+        && s.panels.is_empty()
+        && s.split > 0.0
+        && let Some(st) = starters::shown(&s.edit.text, s.edit.focus, &s.starters)
+        && let Some([_, y, _, h]) = cx.caret("editor")
+        && let Some(ed) = cx.layout("editor")
+    {
+        let top = y + h;
+        let pane_bottom = if s.pane[3] > 0.0 { s.pane[1] + s.pane[3] } else { s.height };
+        let bottom = pane_bottom - if draft::line(s).is_some() { STATUS } else { 0.0 };
+        let room = ((bottom - top) / h.max(1.0)).floor().max(0.0) as usize;
+        let mut over = col().key("starter").absolute(ed[0], top).w(ed[2]).fill(p.pane);
+        for (i, l) in starters::lines(&s.edit.text, st).into_iter().take(room).enumerate() {
+            over = over.child(
+                row().key(format!("starter-{i}")).w_full().h(h).center_y()
+                    .child(text(l).font(fonts::writing_at(wz)).color(p.ink3).truncate().shrink()),
+            );
+        }
+        window = window.child(over);
     }
     let mut layer = Vec::new();
     // The drawer sits below the toolbar over the left 300 points, sliding in and out in 140 ms.

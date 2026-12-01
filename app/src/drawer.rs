@@ -1,8 +1,10 @@
-//! The site's drawer (Ctrl+O or the toolbar button): lists pages and posts from `rubric/pages`
-//! over the left 300 points of the window, sliding in and out in 140 ms. Its top is the site's
-//! name (which opens the site's form) and the Sites icon; `+` beside `Posts` makes a new post
-//! (Ctrl+N); the foot is the gear, which opens Settings. A per-post menu (Rename, Duplicate,
-//! Delete… with its confirmation step) opens inside the drawer, and Rename edits in place.
+//! The site's drawer (Ctrl+O or the toolbar button): lists Home, pages, tags and posts from
+//! `rubric/pages` over the left 300 points of the window, sliding in and out in 140 ms. Its top is
+//! the site's name (which opens the site's form) and the Sites icon; `+` beside `Pages` makes a
+//! new page and `+` beside `Posts` a new post (Ctrl+N); a tag pressed shows only its posts; the
+//! foot is the gear, which opens Settings. A page's or post's menu (Rename, Duplicate, Delete…
+//! with its confirmation step) and a tag's (Rename) open inside the drawer, and Rename edits in
+//! place.
 
 use std::collections::HashMap;
 
@@ -32,6 +34,7 @@ pub const FORM_WIDTH: f32 = WIDTH - 16.0;
 /// Panel IDs for a post's menu and its Delete confirmation step inside the drawer.
 pub const POST_MENU: &str = "drawer-post-menu";
 pub const POST_DELETE: &str = "drawer-post-delete";
+pub const TAG_MENU: &str = "drawer-tag-menu";
 
 /// Which post row's menu (or Delete confirmation step) is currently open inside the drawer.
 #[derive(Clone, Debug, PartialEq)]
@@ -67,6 +70,10 @@ pub struct Drawer {
     pub more_hover: Option<usize>,
     /// Whether the pointer is hovering over `+` beside `Posts`.
     pub new_hover: bool,
+    /// Whether the pointer is hovering over `+` beside `Pages`.
+    pub new_page_hover: bool,
+    /// The tag pressed (its slug): Posts shows only its posts.
+    pub tag: Option<String>,
     /// Whether the pointer is hovering over the site's form button at the top.
     pub site_hover: bool,
     /// Whether the pointer is hovering over the Sites icon at the top.
@@ -103,6 +110,8 @@ impl Default for Drawer {
             hovered: None,
             more_hover: None,
             new_hover: false,
+            new_page_hover: false,
+            tag: None,
             site_hover: false,
             sites_hover: false,
             foot_hover: false,
@@ -121,7 +130,7 @@ impl Default for Drawer {
 
 /// Whether `id` is a panel owned by the drawer (post menu or Delete confirmation step).
 pub fn owns_panel(id: &str) -> bool {
-    id == POST_MENU || id == POST_DELETE
+    id == POST_MENU || id == POST_DELETE || id == TAG_MENU
 }
 
 /// Whether a post menu or its Delete confirmation step is currently open inside the drawer.
@@ -134,13 +143,15 @@ pub fn row_key(i: usize) -> String {
     format!("drawer-row-{i}")
 }
 
-/// Selectable rows in display order (Pages first, then Posts), preserving the server's order
-/// within each section.
+/// Selectable rows in display order (Home, pages, tags, then posts, only the pressed tag's when
+/// one is), preserving the server's order within each section.
 pub fn rows(s: &State) -> Vec<&PageEntry> {
     let Some(site) = &s.site_pages else { return Vec::new() };
-    let pages = site.pages.iter().filter(|p| p.kind == "home" || p.kind == "page");
-    let posts = site.pages.iter().filter(|p| p.kind == "post");
-    pages.chain(posts).collect()
+    let home = site.pages.iter().filter(|p| p.kind == "home");
+    let pages = site.pages.iter().filter(|p| p.kind == "page");
+    let tag = s.drawer.tag.as_deref();
+    let posts = site.pages.iter().filter(move |p| p.kind == "post" && tag.is_none_or(|t| crate::tags::carries(p, t)));
+    home.chain(pages).chain(site.tags.iter()).chain(posts).collect()
 }
 
 /// Index in `rows(s)` of the currently open document, or 0 if not listed.
@@ -154,6 +165,12 @@ pub fn open_index(s: &State) -> usize {
 
 /// Keeps `s.drawer.selected` valid after `rubric/pages` updates `s.site_pages`.
 pub fn sync_selection(s: &mut State) {
+    // A pressed tag no post carries any more lets go.
+    if let Some(t) = &s.drawer.tag
+        && !s.site_pages.as_ref().is_some_and(|sp| sp.tags.iter().any(|e| e.tag_slug() == Some(t.as_str())))
+    {
+        s.drawer.tag = None;
+    }
     let uris: Vec<String> = rows(s).into_iter().map(|e| e.uri.clone()).collect();
     if uris.is_empty() {
         s.drawer.selected = 0;
@@ -305,6 +322,15 @@ pub fn open_row(s: &mut State, index: usize, tx: &mut Tx) {
     if menu_open(s) {
         crate::look::close_panels(s);
     }
+    // A tag is pressed, or let go: the drawer stays.
+    if let Some(slug) = rows(s).get(index).and_then(|e| e.tag_slug()).map(str::to_string) {
+        s.drawer.tag = if s.drawer.tag.as_deref() == Some(slug.as_str()) { None } else { Some(slug) };
+        s.drawer.at = At::Row;
+        s.drawer.selected = index;
+        s.drawer.moved = true;
+        sync_selection(s);
+        return;
+    }
     let uri = rows(s).get(index).map(|e| e.uri.clone());
     let Some(uri) = uri else {
         close(s, tx);
@@ -346,6 +372,16 @@ pub fn post_menu_panel(raw: bool) -> Panel {
     rows.push(Row::Sep);
     rows.push(Row::Item(Item::new("delete", "Delete…").key(delete_key()).danger()));
     Panel::new(POST_MENU, "Post", MENU_WIDTH, rows)
+}
+
+/// Builds a tag's menu panel (Rename).
+pub fn tag_menu_panel() -> Panel {
+    Panel::new(TAG_MENU, "Tag", MENU_WIDTH, vec![Row::Item(Item::new("rename", "Rename"))])
+}
+
+/// Whether a row of this kind has a menu: a page, a post or a tag; Home has none.
+fn has_menu(kind: &str) -> bool {
+    matches!(kind, "page" | "post" | "tag")
 }
 
 /// Builds the Delete confirmation step panel (Keep first with Esc, Delete in the failed color).
@@ -391,10 +427,10 @@ pub fn current_menu_rect(s: &State) -> [f32; 4] {
     menu_rect(row_rect, drawer_h, menu_h)
 }
 
-/// Opens the post menu for `rows(s)[idx]` (posts only; pages have no menu).
+/// Opens the menu for `rows(s)[idx]`: a page's or a post's, or a tag's (Home has none).
 pub fn open_post_menu(s: &mut State, idx: usize, tx: &mut Tx) {
     let Some(entry) = rows(s).get(idx).map(|e| (*e).clone()) else { return };
-    if entry.kind != "post" {
+    if !has_menu(&entry.kind) {
         return;
     }
     tx.color_motion(Spring::NONE);
@@ -410,6 +446,11 @@ pub fn open_post_menu(s: &mut State, idx: usize, tx: &mut Tx) {
         draft: entry.draft,
         row_rect,
     });
+    if entry.kind == "tag" {
+        s.panels = vec![tag_menu_panel()];
+        tx.blur();
+        return;
+    }
     let is_open = !s.waiting_for_page && state::unescaped(&entry.uri) == state::unescaped(&s.uri);
     let raw = if is_open { !s.post.is_managed() } else { state::uri_path(&entry.uri).is_some_and(|p| crate::posts::opens_raw(&p)) };
     s.panels = vec![post_menu_panel(raw)];
@@ -420,7 +461,7 @@ pub fn open_post_menu(s: &mut State, idx: usize, tx: &mut Tx) {
 /// navigating the drawer).
 pub fn open_delete_for_row(s: &mut State, idx: usize, tx: &mut Tx) {
     let Some(entry) = rows(s).get(idx).map(|e| (*e).clone()) else { return };
-    if entry.kind != "post" {
+    if entry.kind != "post" && entry.kind != "page" {
         return;
     }
     tx.color_motion(Spring::NONE);
@@ -451,7 +492,10 @@ pub fn close_menu(s: &mut State, tx: &mut Tx) {
 /// Begins in-place Rename for `uri` in the drawer.
 pub fn start_rename(s: &mut State, uri: String, tx: &mut Tx) {
     close_menu(s, tx);
-    let initial = if !s.waiting_for_page && !s.uri.is_empty() && state::unescaped(&uri) == state::unescaped(&s.uri) {
+    let tag = rows(s).iter().find(|e| e.kind == "tag" && e.uri == uri).map(|e| e.title.clone());
+    let initial = if let Some(name) = tag {
+        name
+    } else if !s.waiting_for_page && !s.uri.is_empty() && state::unescaped(&uri) == state::unescaped(&s.uri) {
         s.post.details().map(|d| d.title.clone()).unwrap_or_default()
     } else if let Some(path) = state::uri_path(&uri)
         && let Ok(raw) = std::fs::read_to_string(&path)
@@ -477,7 +521,9 @@ pub fn commit_rename(s: &mut State, tx: &mut Tx) {
     let Some(uri) = s.drawer.renaming_uri.take() else { return };
     let new_title = crate::post::sanitize_single_line(&s.drawer.rename_edit.text);
     tx.blur();
-    if let Some(path) = state::uri_path(&uri) {
+    if let Some(slug) = uri.strip_prefix("tag:") {
+        crate::tags::rename(s, slug, &new_title, tx);
+    } else if let Some(path) = state::uri_path(&uri) {
         crate::posts::rename_post(s, path, &new_title, tx);
     }
 }
@@ -544,6 +590,9 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
             }
             _ => close_menu(s, tx),
         },
+        (TAG_MENU, Taken::Chose(row)) if row == "rename" => {
+            start_rename(s, menu.uri, tx);
+        }
         (POST_DELETE, Taken::Chose(row)) => match row.as_str() {
             "confirm-delete" => {
                 close_menu(s, tx);
@@ -624,7 +673,7 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if is_duplicate_chord(ev) {
         if let Some(entry) = rows(s).get(s.drawer.selected).map(|e| (*e).clone())
-            && entry.kind == "post"
+            && (entry.kind == "post" || entry.kind == "page")
             && let Some(path) = state::uri_path(&entry.uri)
         {
             crate::posts::duplicate_post(s, path, tx);
@@ -832,29 +881,34 @@ pub fn view(s: &State) -> Vec<El> {
         .child(sites_btn);
 
     let mut list = col().w_full();
-    if let Some(site) = &s.site_pages {
-        let mut idx = 0usize;
-        let pages: Vec<&PageEntry> = site.pages.iter().filter(|e| e.kind == "home" || e.kind == "page").collect();
-        let posts: Vec<&PageEntry> = site.pages.iter().filter(|e| e.kind == "post").collect();
+    if s.site_pages.is_some() {
+        let all = rows(s);
+        let of = |kind: &str| all.iter().enumerate().filter(|(_, e)| e.kind == kind).map(|(i, e)| (i, *e)).collect::<Vec<_>>();
+        let (home, pages, tags, posts) = (of("home"), of("page"), of("tag"), of("post"));
 
-        if !pages.is_empty() {
-            list = list.child(section_head("Pages", &p));
-            for entry in pages {
+        for (idx, entry) in home {
+            list = list.child(row_el(s, entry, idx, open_uri.as_deref(), None, &p));
+        }
+        list = list.child(add_head(s, "Pages", true, &p));
+        for (idx, entry) in pages {
+            list = list.child(row_el(s, entry, idx, open_uri.as_deref(), None, &p));
+        }
+        if !tags.is_empty() {
+            list = list.child(section_head("Tags", &p));
+            for (idx, entry) in tags {
                 list = list.child(row_el(s, entry, idx, open_uri.as_deref(), None, &p));
-                idx += 1;
             }
         }
-        list = list.child(posts_head(s, &p));
+        list = list.child(add_head(s, "Posts", false, &p));
         if posts.is_empty() {
             list = list.child(
                 row().key("drawer-no-posts").w_full().py(7.0).px(10.0)
                     .child(text("No posts").font(fonts::ui(400.0)).color(p.ink3)),
             );
         } else {
-            for entry in posts {
+            for (idx, entry) in posts {
                 let sub = post_sub(entry, this_year);
                 list = list.child(row_el(s, entry, idx, open_uri.as_deref(), sub, &p));
-                idx += 1;
             }
         }
     }
@@ -952,25 +1006,39 @@ fn section_head(name: &str, p: &crate::theme::Palette) -> El {
         .child(text(name.to_string()).font(fonts::caption(400.0)).color(p.ink2))
 }
 
-/// The `Posts` heading, with `+` at its right for a new post.
-fn posts_head(s: &State, p: &crate::theme::Palette) -> El {
-    let add = row().key("drawer-new-post").w(26.0).h(22.0).radius(5.0).center()
+/// The `Pages` or `Posts` heading, with `+` at its right for a new page or post.
+fn add_head(s: &State, name: &str, page: bool, p: &crate::theme::Palette) -> El {
+    let (key, label, hover) = if page {
+        ("drawer-new-page", "New page", s.drawer.new_page_hover)
+    } else {
+        ("drawer-new-post", "New post", s.drawer.new_hover)
+    };
+    let add = row().key(key).w(26.0).h(22.0).radius(5.0).center()
         .role("button")
-        .label("New post")
-        .fill(if s.drawer.new_hover { p.hover } else { p.pop.alpha(0.0) })
+        .label(label)
+        .fill(if hover { p.hover } else { p.pop.alpha(0.0) })
         .cursor(Cursor::Pointer)
         .preserve_focus_on_press(true)
-        .on_hover_change(|s: &mut State, on, tx| {
+        .on_hover_change(move |s: &mut State, on, tx| {
             tx.color_motion(Spring::NONE);
-            s.drawer.new_hover = on;
+            if page {
+                s.drawer.new_page_hover = on;
+            } else {
+                s.drawer.new_hover = on;
+            }
         })
-        .on_press_tx(|s: &mut State, tx| {
-            crate::posts::new_post(s, tx);
+        .on_press_tx(move |s: &mut State, tx| {
+            if page {
+                crate::posts::new_page(s, tx);
+            } else {
+                crate::posts::new_post(s, tx);
+            }
         })
         .child(icon(&crate::icons::PLUS, crate::icons::DRAWER).color(p.ink));
-    let add = tip::with::<State>(add, "drawer-new-post", Tip::new("New post").key(crate::toolbar::chord(crate::toolbar::Shortcut::NewPost).label()).side(rune::Side::Left));
+    let tip_of = if page { Tip::new(label) } else { Tip::new(label).key(crate::toolbar::chord(crate::toolbar::Shortcut::NewPost).label()) };
+    let add = tip::with::<State>(add, key, tip_of.side(rune::Side::Left));
     row().w_full().pt(10.0).pl(10.0).pr(2.0).pb(2.0).items_end()
-        .child(text("Posts").font(fonts::caption(400.0)).color(p.ink2).pb(4.0))
+        .child(text(name.to_string()).font(fonts::caption(400.0)).color(p.ink2).pb(4.0))
         .child(el().grow(1.0))
         .child(add)
 }
@@ -984,8 +1052,10 @@ fn row_el(
     p: &crate::theme::Palette,
 ) -> El {
     let entry_bytes = state::unescaped(&entry.uri);
-    let is_open = open_uri.is_some_and(|u| entry_bytes == u);
-    let is_post = entry.kind == "post";
+    // The open page, or the tag pressed, is its title at weight 500.
+    let is_open = open_uri.is_some_and(|u| entry_bytes == u)
+        || entry.tag_slug().is_some_and(|t| s.drawer.tag.as_deref() == Some(t));
+    let is_post = has_menu(&entry.kind);
     let is_selected = s.drawer.selected == idx;
     let has_menu = s.drawer.menu.as_ref().is_some_and(|m| state::unescaped(&m.uri) == entry_bytes);
     let is_renaming = s.drawer.renaming_uri.as_ref().is_some_and(|u| state::unescaped(u) == entry_bytes);
@@ -997,7 +1067,7 @@ fn row_el(
     if is_renaming {
         let input = text_input(&s.drawer.rename_edit, fonts::ui(if is_open { 500.0 } else { 400.0 }))
             .key("drawer-rename")
-            .label("Rename post")
+            .label("Rename")
             .w_full()
             .color(p.ink)
             .caret(p.accent, p.accent.alpha(0.25))
@@ -1029,6 +1099,8 @@ fn row_el(
                 .shrink(),
         );
     }
+    // A row of one line keeps its height when its `···` shows.
+    let one_line = sub.is_none();
     if let Some(sub) = sub {
         content = content.child(text(sub).font(fonts::caption(400.0)).color(p.ink2).truncate().shrink());
     }
@@ -1047,7 +1119,8 @@ fn row_el(
     let uri_for_layout = entry.uri.clone();
     let mut r = row().key(row_key(idx))
         .w_full()
-        .py(7.0)
+        .py(if one_line { 3.0 } else { 7.0 })
+        .min_h(if one_line { 30.0 } else { 0.0 })
         .pr(if is_post { 6.0 } else { 10.0 })
         .gap(4.0)
         .radius(6.0)
@@ -1114,6 +1187,7 @@ mod tests {
             title: "Walk".into(),
             date: date.map(str::to_string),
             draft,
+            ..PageEntry::default()
         };
         assert_eq!(post_sub(&entry("post", Some("2026-06-12"), true), 2026).as_deref(), Some("12 June · Draft"));
         assert_eq!(post_sub(&entry("post", Some("2026-06-12"), false), 2026).as_deref(), Some("12 June"));

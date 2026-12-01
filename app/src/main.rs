@@ -60,6 +60,40 @@ fn init() -> State {
     s
 }
 
+/// For `--snap`: the drawer open on a cooking site with an About page, three tags and posts, the
+/// Cooking tag pressed when `tag`.
+fn site_scene(s: &mut State, tag: bool) {
+    let page = |kind: &str, title: &str, date: Option<&str>, tags: &[&str]| rubric_app::state::PageEntry {
+        uri: format!("file:///scene/{}.md", title.to_lowercase().replace(' ', "-")),
+        kind: kind.into(),
+        title: title.into(),
+        date: date.map(str::to_string),
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+        ..Default::default()
+    };
+    let tag_row = |name: &str| rubric_app::state::PageEntry {
+        uri: format!("tag:{}", rubric_app::state::tag_slug(name)),
+        kind: "tag".into(),
+        title: name.into(),
+        ..Default::default()
+    };
+    s.site_pages = Some(rubric_app::state::SitePages {
+        site: "First Kitchen".into(),
+        pages: vec![
+            page("home", "First Kitchen", None, &[]),
+            page("page", "About", None, &[]),
+            page("post", "Burnt rice, again", Some("2026-11-28"), &["Cooking"]),
+            page("post", "Teaching a four-year-old to crack eggs", Some("2026-11-24"), &["Raising kids", "Cooking"]),
+            page("post", "A recipe app that reads aloud", Some("2026-11-03"), &["Technology"]),
+            page("post", "Soup for a week", Some("2026-10-16"), &["Cooking"]),
+        ],
+        tags: vec![tag_row("Cooking"), tag_row("Raising kids"), tag_row("Technology")],
+    });
+    s.drawer.open = true;
+    s.drawer.tag = tag.then(|| "cooking".into());
+    s.left_cover = rubric_app::drawer::WIDTH;
+}
+
 /// The window's X11 id, copied out of the raw handle (a plain number, safe to keep).
 fn x11_id(window: &rune::WindowHandle) -> Option<u32> {
     use raw_window_handle::RawWindowHandle;
@@ -249,6 +283,28 @@ fn main() {
                     t.installed = false;
                 }
                 s.draft_marks = rubric_app::draft::marks(s);
+                s.spans = state::spans(s);
+            }),
+            ("site-drawer", |s: &mut State| site_scene(s, false)),
+            ("site-drawer-tag", |s: &mut State| site_scene(s, true)),
+            ("tag-menu", |s: &mut State| {
+                site_scene(s, false);
+                s.drawer.menu = Some(rubric_app::drawer::PostMenu { uri: "tag:cooking".into(), title: "Cooking".into(), draft: false, row_rect: [8.0, 260.0, rubric_app::drawer::MENU_WIDTH, 30.0] });
+                s.panels = vec![rubric_app::drawer::tag_menu_panel()];
+            }),
+            ("starter", |s: &mut State| {
+                s.site_failed = false;
+                s.post = rubric_app::post::Post::Raw;
+                s.edit = rune::TextEdit::new("Three things went wrong with the rice.\n\n::: steps\n:::\n\nAnd then it was fine.\n");
+                s.edit.set_caret("Three things went wrong with the rice.\n\n::: steps".len());
+                s.edit.focused = true;
+                s.starters = vec![rubric_app::starters::Starter {
+                    line: 2,
+                    close: 3,
+                    opener: "::: steps".into(),
+                    part: "steps".into(),
+                    body: vec!["### The first step".into(), "".into(), "What to do, in a sentence or two.".into()],
+                }];
                 s.spans = state::spans(s);
             }),
             ("hugo-error", |s: &mut State| {
