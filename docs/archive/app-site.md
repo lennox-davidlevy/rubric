@@ -1,6 +1,6 @@
 # The site: pages, tags and what is around the writing
 
-Roadmap step 5 ([roadmap.md](roadmap.md)). Planned 2026-11-30 with David. Done when a new site has a header with links, a footer and a home page worth publishing, and each can be changed without a terminal. Worked per [workflow.md](workflow.md), with one change: **a design round comes first**, and its review may change the sittings below before any is built.
+Roadmap step 5 ([roadmap.md](../roadmap.md)). Planned 2026-11-30 with David. Done when a new site has a header with links, a footer and a home page worth publishing, and each can be changed without a terminal. Worked per [workflow.md](../workflow.md), with one change: **a design round comes first**, and its review may change the sittings below before any is built.
 
 Not everything here is built in this step. The step builds the ground so that the rest is added later without redrawing a screen or moving where something is stored. "Later, on this ground" at the end lists what waits.
 
@@ -30,7 +30,7 @@ Three places a writer changes things, one job each:
 
 | Place | Holds | State |
 |---|---|---|
-| Theme | How the site looks | Built ([archive/app-theme.md](archive/app-theme.md)) |
+| Theme | How the site looks | Built ([app-theme.md](app-theme.md)) |
 | The list of what is around the writing | What every page and every post has | This step |
 | A page's details | Title, date, tags, and what this one page leaves out | Built, but for the last |
 
@@ -199,7 +199,7 @@ Build: a writer's own part may be `place: site`, with `for:` naming the built-in
 
 ### Rules for these sittings
 
-Work Step 5 on one step branch (commit each sitting cleanly on it, then merge once when Step 5 is done) and follow [docs/workflow.md](workflow.md): the app started with `--stub` or `RUBRIC_STUB=1`; never read `.env`; no real drafts except Sitting 29's one when authorized; no window on David's display; nothing committed by the builder.
+Work Step 5 on one step branch (commit each sitting cleanly on it, then merge once when Step 5 is done) and follow [docs/workflow.md](../workflow.md): the app started with `--stub` or `RUBRIC_STUB=1`; never read `.env`; no real drafts except Sitting 29's one when authorized; no window on David's display; nothing committed by the builder.
 
 ## Later, on this ground
 

@@ -4,8 +4,8 @@ Writers put `::: words` directives in Markdown; Jev (TypeSafe's model) picks a p
 
 ## State
 
-- **On `main`.** Steps 0–8: language server, Neovim plugin (`editors/nvim/`), universal catalog (`catalogs/universal/`), 72 themes, drafted parts (`::: new:`), variants (`Change…`), `rubric` CLI. Desktop app (`app/`, Rust on Rune + wry web view): shell (PR #19) and roadmap steps 1–4 (theme picker, real by default, Codex/Antigravity/Pi drafters, first run; PRs #20–#21).
-- **Now.** Roadmap step 5, **The site** (`docs/app-site.md`), on branch `site-26`. Active findings go in `docs/findings.md`; finished step plans and old logs live in `docs/archive/`.
+- **On `main`.** Steps 0–8: language server, Neovim plugin (`editors/nvim/`), universal catalog (`catalogs/universal/`), 72 themes, drafted parts (`::: new:`), variants (`Change…`), `rubric` CLI. Desktop app (`app/`, Rust on Rune + wry web view): shell (PR #19) and roadmap steps 1–5 (theme picker, real by default, Codex/Antigravity/Pi drafters, first run, the site; PRs #20–#23).
+- **Now.** Roadmap step 6, **Publish**, next up on `main`. Active findings go in `docs/findings.md`; finished step plans and old logs live in `docs/archive/`.
 - **Testing.** `testing/TESTING.md` holds active manual test rows and David's notes. David runs the app on his own display; sessions never open a window there.
 - **Costs money, ask first:** real drafts, `scripts/probe.ts`, `scripts/bench.ts`, `run-nested.sh --real`. The app runs the real server by default: sessions always start it with `--stub` or `RUBRIC_STUB=1`, except for at most one bounded live check per sitting on a private display (Jev picks only, <= 20 calls, counted in the report).
 - **Principles, in order:** fast, efficient, beautiful, simple (`docs/plan.md`, Principles).

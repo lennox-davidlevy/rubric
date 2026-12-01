@@ -4,7 +4,7 @@ Written 2026-11-30, when the shell was finished ([archive/app-shell.md](archive/
 
 ## Where it is
 
-The app opens a site, lists its posts, makes and changes them, saves by itself, shows the page beside the writing at any size, follows a click in the page, drafts new parts with Claude Code, OpenCode, Codex, Antigravity or Pi, picks a theme, and has Settings and Sites. It runs on Linux from the repo, against the real Jev unless started with `--stub`.
+The app opens a site, lists its home page, pages, tags and posts, makes and changes them, saves by itself, shows the page beside the writing at any size, follows a click in the page, drafts new parts with Claude Code, OpenCode, Codex, Antigravity or Pi, picks a theme, edits site layout (header links, frame blocks, Leave out), and has Settings and Sites. It runs on Linux from the repo, against the real Jev unless started with `--stub`.
 
 ## What "ready to show" means
 
@@ -18,9 +18,9 @@ Someone on Linux or a Mac installs one thing, makes a site, picks how it looks, 
 | 2 | Real by default (done 2026-11-30) | The app starts the real server and asks Jev unless told to use the stand-in. One paid live session, asked first. | A typed `:::` line is picked by Jev in the app. |
 | 3 | More drafting tools (done 2026-11-30; [archive/app-tools.md](archive/app-tools.md)) | Codex, Antigravity (`agy`) and Pi beside Claude Code and OpenCode: each run headless by the server (`src/server/harness.ts`), listed with its models and efforts in the chooser, shown as not installed when it is missing. One paid draft a tool, asked first. | A writer with any one of the five can draft a part. |
 | 4 | First run (done 2026-11-30; [archive/app-first-run.md](archive/app-first-run.md)) | The Jev key and the drafting tool asked for as an introduction, not met as an error. Problems in the writing: the underline, the message, its one fix. | A stranger's first five minutes need no help. |
-| 5 | The site ([app-site.md](app-site.md); added 2026-11-30) | Pages beside posts, tags, a home page the writer can see and change, and what is around every page and every post (header and its links, footer, sidebar, comments) switched on and off in the app. A design round first. | A new site has a header with links, a footer and a home page worth publishing, and each can be changed without a terminal. |
+| 5 | The site (done 2026-12-01; [archive/app-site.md](archive/app-site.md)) | Pages beside posts, tags, a home page the writer can see and change, and what is around every page and every post (header and its links, footer, sidebar, comments) switched on and off in the app. | A new site has a header with links, a footer and a home page worth publishing, and each can be changed without a terminal. |
 | 6 | Publish | Build the site to a folder. No host built in. | The folder opens as the site from any static host. |
-| 7 | Parts | The catalog and the writer's own parts as a screen: see them, insert one, find one drafted last month. | Every part can be found without knowing its name. |
+| 7 | Parts | The catalog and the writer's own parts as a screen: see them, insert one, find one drafted last month, and draft new parts or change existing ones (both writing parts and layout/frame parts like header, footer and sidebar). | Every part can be found, drafted, or changed without knowing its name or opening a terminal. |
 | 8 | Package for Linux | One install with no list of things to get first: the Bun server as one compiled file (no Bun on the machine), the pinned Hugo inside it and not downloaded, the fonts, and the web view with its media plugins either inside the package or pulled in by it. The Neovim plugin ships apart and connects to the same server. The compiled server's size and start time are measured here; a bad number moves the Rust rewrite up from "Later". | It runs on a machine that has never seen the repo, with nothing installed by hand but a drafting tool. |
 | 9 | The Mac | The build, the page beside the writing (attached on Linux only today), its package. | The same app, installed on a Mac. |
 | 10 | Launch | Below. | |
@@ -34,6 +34,7 @@ A full pass over the app's look and feel, after Parts and before the package (Da
 - **Suggestions while typing a setting** (David, 2026-11-30). Neovim lists a part's settings and their values as they are typed (the server's `completionProvider`); the app does not yet, though Tab shows them all. Bring the same list into the app as the writer types a key or a value.
 - **A problem's message at the word** (David, 2026-11-30). An unknown setting, or any underlined problem, says what is wrong in a tip beside the word when the caret is on it, not only in the status line at the bottom. The fix stays one key away.
 - **Vim motions in the app** (David, 2026-11-30). A way to move and edit with Vim's keys in the writing, efficient enough that someone used to Neovim does not miss it.
+- **Layout UX and feel** (David, 2026-12-01). Revisit the Layout screen's ergonomics and visual polish once Publish and Parts are in place so all side panels share one cohesive feel.
 - From step 4: a `:::` line shown becoming a part in the key sheet; the sheet's `Picks parts from ::: lines.` and the status line's `Parts are not suggested.` cut or kept; the messages "Cached pick … no longer fits" and "Incomplete setting (key=value)"; a dotted underline if Rune gains one.
 
 ## Launch
