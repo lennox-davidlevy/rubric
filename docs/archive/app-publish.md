@@ -1,6 +1,6 @@
 # Publish: the site as a folder
 
-Roadmap step 6 ([roadmap.md](roadmap.md)). Planned 2026-12-01 with David. Done when the folder opens as the site from any static host. No host is built in. One sitting on branch `publish`, worked per [workflow.md](workflow.md), reviewed as high-risk (it touches the server).
+Roadmap step 6 ([roadmap.md](../roadmap.md)). Planned 2026-12-01 with David. Done when the folder opens as the site from any static host. No host is built in. One sitting on branch `publish`, worked per [workflow.md](../workflow.md), reviewed as high-risk (it touches the server).
 
 ## What is known, checked 2026-12-01
 
@@ -33,7 +33,7 @@ Roadmap step 6 ([roadmap.md](roadmap.md)). Planned 2026-12-01 with David. Done w
 | When it finishes | The popover shows the time and `Open folder`. A failure shows Hugo's error and `Retry`. The time is kept in `.rubric/` |
 | Styling | The current rules and the app's existing buttons, not the design's weights: regular weight, the primary button as other primary actions in the app |
 | `Unpublished changes` on drawer rows | Not this step |
-| Unused fonts in the output | Not this step; recorded in [findings.md](findings.md) |
+| Unused fonts in the output | Not this step; recorded in [findings.md](../findings.md) |
 
 No design round: the design's frames plus the existing panel rows cover every state.
 
