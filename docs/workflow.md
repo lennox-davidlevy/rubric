@@ -4,12 +4,12 @@ Standing rules for every planning, building, and reviewing session. Keep this fi
 
 ## Roles and flow
 
-- **Planner / reviewer:** writes a standalone sitting plan in `docs/`, reviews builder diffs and David's notes, and does not build slice-sized work itself. Small, well-specified fixes David asks for directly can be made in-session.
-- **Builder:** builds one cohesive sitting from the plan on its own branch off `main` (e.g. `site-26`), stops if the previous sitting's branch is not merged yet, and never commits.
+- **Planner / reviewer:** writes a standalone plan in `docs/`, reviews builder diffs and David's notes, and does not build slice-sized work itself. Make trivial doc/link fixes and small fixes David asks for directly in-session without extra round-trips.
+- **Builder:** builds one cohesive sitting from the plan on the current roadmap step's branch (one branch per roadmap step, e.g. `site`, with one commit per sitting and one merge to `main` when the step finishes) and never commits.
 - **No duplicate internal review:** builder sessions do not spawn an internal `reviewer` subagent when a separate planning/review session reviews the diff.
 - **Try it first:** a builder stops when the feature runs and tests pass, says how to start it, and writes no `testing/TESTING.md` rows, findings, or records yet. David tests it; the reviewer records what he keeps once.
 - **Feel goes to the interface pass:** notes about how something feels go on the list in `docs/roadmap.md`. Only broken behavior blocks the next sitting.
-- **Batch cohesive work:** one sitting covers one cohesive feature or batched fix set — avoid splitting one sitting into multi-session micro-runs.
+- **Batch cohesive work:** size each roadmap step to 1–2 cohesive sittings (not 5–6 micro-sittings) and batch coupled UI/server changes into one builder run.
 - **No silent extrapolations:** never record or enforce an unapproved scope expansion or "my reading" rule; ask David directly when a rule or product choice is open.
 
 ## Rules for every sitting

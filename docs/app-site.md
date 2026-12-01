@@ -1,6 +1,6 @@
 # The site: pages, tags and what is around the writing
 
-Roadmap step 5 ([roadmap.md](roadmap.md)). Planned 2026-11-30 with David. Done when a new site has a header with links, a footer and a home page worth publishing, and each can be changed without a terminal. Worked as "How the work is done" in [app-shell.md](app-shell.md) says, with one change: **a design round comes first**, and its review may change the sittings below before any is built.
+Roadmap step 5 ([roadmap.md](roadmap.md)). Planned 2026-11-30 with David. Done when a new site has a header with links, a footer and a home page worth publishing, and each can be changed without a terminal. Worked per [workflow.md](workflow.md), with one change: **a design round comes first**, and its review may change the sittings below before any is built.
 
 Not everything here is built in this step. The step builds the ground so that the rest is added later without redrawing a screen or moving where something is stored. "Later, on this ground" at the end lists what waits.
 
@@ -30,7 +30,7 @@ Three places a writer changes things, one job each:
 
 | Place | Holds | State |
 |---|---|---|
-| Theme | How the site looks | Built ([app-theme.md](app-theme.md)) |
+| Theme | How the site looks | Built ([archive/app-theme.md](archive/app-theme.md)) |
 | The list of what is around the writing | What every page and every post has | This step |
 | A page's details | Title, date, tags, and what this one page leaves out | Built, but for the last |
 
@@ -173,25 +173,25 @@ Build:
 
 Tests (`bun test`): each fallback gone when hidden; the unknown name's problem; `post-list` still drawn as `posts`; a new site's home with one list; a card with and without a cover; `frameEdit` on, off, a setting, links, and a switch between two headers, with a comment and a typed block kept byte for byte; tags counted from open text. `bun run test:slow`, since what the server answers an editor grew. Full review.
 
-### Sitting 27: pages and the header's links (app)
+### Sitting 27: date fix, starters, pages, and tags (server + app)
 
-First, starters in the app ("Starters" above): an empty block's starter drawn faded from `rubric/starters`, filled on the accept key, gone once the block holds anything. Tests assert the text after accepting and that a typed character leaves no starter behind.
+1. **Local date fix:** fix `src/new-site.ts:18` to format today's date in local time instead of UTC (`toISOString`), with a test.
+2. **Starters in the app** ("Starters" above): an empty block's starter drawn faded from `rubric/starters`, filled on the accept key, gone once the block holds anything. Tests assert the text after accepting and that a typed character leaves no starter behind.
+3. **Pages:** `New page` (+ by Pages) makes a page under `pages/` with no date and adds it to the header through `frameEdit`. Deleting a page removes its link; a rename that moves the file rewrites it. Tests assert what `rubric.md` holds after each, and that an open `rubric.md` is changed in memory, never under an open document.
+4. **Tags:** tags in the drawer from `rubric/pages`; pressing a tag makes it bold and filters Posts to its posts; `Rename` rewrites the tag in every post that has it and in the header. Tests assert the posts shown for a tag, every file a rename changes, and the header's lines.
 
-Then: `New page` (+ by Pages) makes a page under `pages/` with no date, and it joins the header through `frameEdit`. The header's links screen as drawn: in it, not in it, order by dragging, `+ Address`, `‹ Layout` in the bar. Deleting a page removes its link; a rename that moves the file rewrites it. Tests assert what `rubric.md` holds after each, and that an open `rubric.md` is changed in memory, never under an open document.
+### Sitting 28: Layout, header links, Leave out, and frame block editing (app)
 
-### Sitting 28: Layout, and one page that differs (app)
+1. **Layout screen:** `Layout` at the drawer's foot (Lucide `panels-top-left`, no shortcut hint shown) in the writing pane's place, over `rubric/frame` and `frameEdit`; the page redrawn on each change; the two-way switches; comments' `No service`; `Keep` and `Turn off` for a part that holds writing. The theme picker changes the open text when `rubric.md` is open.
+2. **Header links screen:** reached from the header row in Layout — `In the header` (pages and tags with icons, dragged to order, `−` to take out), `Not in it` (pages and tags with `+`), `+ Address`, `‹ Layout` in the bar.
+3. **One page that differs:** `Leave out` in a page's details, writing `hide`, showing only what is on and only `Every page` for a page that is not a post.
+4. **What holds writing:** banner, footer, sidebar, author, and profiles opened from › in the writing pane as a block document titled with the part's name, no details, saved back into its block in `rubric.md` as a post saves (check line shift model in `post.rs:984` and disk conflict with Neovim holding the file; page stays on the one last shown).
 
-Layout at the drawer's foot (⌘⇧L) in the writing pane's place, over `rubric/frame` and `frameEdit`; the page redrawn on each change; the two-way switches; comments' `No service`; `Keep` and `Turn off` for a part that holds writing. `Leave out` in a page's details, writing `hide`, showing only what is on and only `Every page` for a page that is not a post. The theme picker changes the open text when `rubric.md` is open. Tests: on and off reach `rubric.md` and nothing else changes; `Leave out` lists only what is on; `hide` survives a save with the other front matter untouched.
+Tests: on/off and header link edits reach `rubric.md` with every other byte untouched; `Leave out` lists only what is on and `hide` survives a save with other front matter untouched; block editing changes only that block, asks `:::` lines only about writing parts, and writes nothing outside the block.
 
-### Sitting 29: what holds writing (app)
+### Later (after Publish): Sitting 29 — changing and drafting frame parts (server and app)
 
-The banner, footer, sidebar, author and profiles opened from › in the writing pane: the block's body as a document of its own kind, titled with the part's name, no details, saved back into its block in `rubric.md` as a post saves. Find out first how the app holds one block of a file as a document (the line shift front matter has, `post.rs:984`, is the model), and the disk conflict with Neovim holding the file. The page stays on the one last shown. Tests: only that block changes; a `:::` line typed in it is asked only about the writing (the stub); nothing is written into `rubric.md` outside the block.
-
-### Sitting 30: tags (app)
-
-Tags in the drawer from `rubric/pages`; a tag pressed is bold and Posts shows its posts; a tag joins and leaves the header from the links screen. `Rename` rewrites the tag in every post that has it and in the header. Tests assert the posts shown for a tag, every file a rename changes, and the header's lines.
-
-### Sitting 31: changing and drafting frame parts (server and app)
+Deferred until after Publish so a site is ready to show first.
 
 Find out first: what the drafter needs to draw a frame part (the slot it is drawn in, the page it is around, the header's links as its body) and one stub draft of a header that reads the links; whether `Change…` on a frame part needs anything the writing's variants do not.
 
@@ -199,7 +199,7 @@ Build: a writer's own part may be `place: site`, with `for:` naming the built-in
 
 ### Rules for these sittings
 
-Each sitting is built on a branch of its own, `site-<n>` (`site-26`, `site-27`…), made from `main` once the sitting before it is merged; a builder that finds the last sitting's branch not yet in `main` stops and says so. Then those of `docs/app-shell.md`, "Rules for every sitting": the app started with `--stub` or `RUBRIC_STUB=1`; never read `.env`; no draft but sitting 31's one, asked first; no window on David's display; nothing committed.
+Work Step 5 on one step branch (commit each sitting cleanly on it, then merge once when Step 5 is done) and follow [docs/workflow.md](workflow.md): the app started with `--stub` or `RUBRIC_STUB=1`; never read `.env`; no real drafts except Sitting 29's one when authorized; no window on David's display; nothing committed by the builder.
 
 ## Later, on this ground
 
