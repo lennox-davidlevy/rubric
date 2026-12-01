@@ -37,13 +37,14 @@ export interface Site {
   shared: Catalog;
 }
 
-// `theme` is the one rubric.md names, which comes before hugo.toml's.
-export async function openSite(root: string, theme?: string): Promise<Site> {
+// `theme` is the one rubric.md names, which comes before hugo.toml's. With
+// `drafts: false`, no draft is among the site's parts: the site as published.
+export async function openSite(root: string, theme?: string, drafts = true): Promise<Site> {
   const config = readConfig(root);
   const themeDir = siteThemeDir(root, config);
   const params = rubricParams(config);
   const skin = await skinned(themeDir, theme ?? (typeof params.theme === "string" ? params.theme : "paper"));
-  const { own, problems } = readOwn(root, skin.catalog, skin.shared, themeDir);
+  const { own, problems } = readOwn(root, skin.catalog, skin.shared, themeDir, drafts);
   return {
     root,
     pages: join(root, "pages"),

@@ -2690,9 +2690,9 @@ fn at_760_wide_open_in_browser_moves_to_view_popover_and_title_does_not_cross_an
     rt.pointer_up(vx, vy);
     settle(&mut rt);
     let rows = &rt.state.panels[0].rows;
-    let n = rows.len();
-    assert!(matches!(rows[n - 2], rubric_app::panel::Row::Sep));
-    assert_eq!(rows[n - 1].id(), Some("open"), "Open in browser is last, under a hairline");
+    let last_sep = rows.iter().rposition(|r| matches!(r, rubric_app::panel::Row::Sep)).unwrap();
+    let under: Vec<_> = rows[last_sep + 1..].iter().filter_map(|r| r.id()).collect();
+    assert!(under.contains(&"open"), "Open in browser is under the last hairline: {under:?}");
 
     let (ox, oy) = rt.find("row-view-open").unwrap();
     rt.pointer_down(ox, oy);
@@ -4479,8 +4479,8 @@ fn starting_with_nothing_picks_last_valid_site_or_opens_empty_sites_screen_witho
     // With a missing newest site and a valid older site, startup_site picks the valid site.
     let valid = make_temp_site(&root, "low-tide", "Low Tide", "paper", "Coast walk");
     let list = vec![
-        rubric_app::sites::SiteRecord { path: root.join("gone"), name: "Gone".into(), opened: 200 },
-        rubric_app::sites::SiteRecord { path: valid.clone(), name: "Low Tide".into(), opened: 100 },
+        rubric_app::sites::SiteRecord { path: root.join("gone"), name: "Gone".into(), opened: 200, publish: None },
+        rubric_app::sites::SiteRecord { path: valid.clone(), name: "Low Tide".into(), opened: 100, publish: None },
     ];
     assert_eq!(rubric_app::sites::startup_site(&list), Some(valid));
 
@@ -10192,4 +10192,284 @@ fn a_change_the_server_refuses_says_layout_not_saved_and_writes_nothing() {
     assert!(rt.state.flash.is_some());
     assert_eq!(std::fs::read_to_string(dir.join("rubric.md")).unwrap(), S28_RUBRIC);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A site with a post open, a recorded server, and its own `sites.json`.
+fn publish_runtime(name: &str, size: (f32, f32)) -> (Runtime<State>, std::sync::mpsc::Receiver<Value>, PathBuf, PathBuf) {
+    let site = std::env::temp_dir().join(format!("rubric-app-publish-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&site);
+    std::fs::create_dir_all(site.join("pages/posts")).unwrap();
+    std::fs::write(site.join("rubric.md"), "").unwrap();
+    std::fs::write(site.join("hugo.toml"), "baseURL = \"/\"\n").unwrap();
+    let post = site.join("pages/posts/walk.md");
+    std::fs::write(&post, "---\ntitle: Walk\n---\n\nBody.\n").unwrap();
+    std::fs::write(site.join("pages/posts/coast.md"), "---\ntitle: Coast\n---\n\n::: a quote\n").unwrap();
+    let (client, sent) = rubric_app::lsp::Client::recording();
+    let mut s = State::open(post.clone(), std::fs::read_to_string(&post).unwrap());
+    s.width = size.0;
+    s.height = size.1;
+    s.sites.config_dir = Some(site.join("config"));
+    rubric_app::state::connected(&mut s, client);
+    let mut rt = Runtime::with_text(s, rubric_app::view, size, Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.poll = Some(rubric_app::state::poll);
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.frame(0.0);
+    while sent.try_recv().is_ok() {}
+    (rt, sent, site, post)
+}
+
+/// The requests sent for `method`, in order.
+fn requests(sent: &std::sync::mpsc::Receiver<Value>, method: &str) -> Vec<Value> {
+    sent.try_iter().filter(|m| m["method"] == method && m.get("id").is_some()).collect()
+}
+
+/// Opens Publish from the toolbar and answers its state.
+fn open_publish(rt: &mut Runtime<State>, sent: &std::sync::mpsc::Receiver<Value>, state: Value) {
+    click(rt, "toolbar-publish");
+    assert!(rubric_app::publish::open(&rt.state));
+    let asked = requests(sent, "rubric/publishState");
+    assert_eq!(asked.len(), 1, "opening Publish asks for its state");
+    answer(rt, &asked[0], state);
+}
+
+/// What the Publish window asks, as the main window would take it.
+fn ask(rt: &mut Runtime<State>, a: rubric_app::publish::Ask) {
+    rt.update(move |s, tx| rubric_app::publish::asked(s, a, tx));
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn publish_saves_the_writing_before_it_asks_and_a_failed_save_asks_nothing() {
+    let (mut rt, sent, site, post) = publish_runtime("save", (1000.0, 700.0));
+    rt.ime(Ime::Commit("Typed. ".into()));
+    rt.frame(1.0 / 60.0);
+    open_publish(&mut rt, &sent, json!({ "address": null, "at": null, "problems": [] }));
+    ask(&mut rt, rubric_app::publish::Ask::Publish(None));
+    assert!(std::fs::read_to_string(&post).unwrap().contains("Typed. "), "saved before it is published");
+    let asked = requests(&sent, "rubric/publish");
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0]["params"]["out"], json!(site.join("public").display().to_string()));
+    assert!(rt.state.publish.running());
+    std::fs::remove_dir_all(&site).unwrap();
+
+    // A post in a site whose folder is gone cannot be saved: nothing is asked.
+    let dir = std::env::temp_dir().join(format!("rubric-app-publish-nosave-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("pages")).unwrap();
+    std::fs::write(dir.join("rubric.md"), "").unwrap();
+    let mut s = State::open(dir.join("pages/missing/post.md"), "# Walk\n".into());
+    s.width = 1000.0;
+    s.height = 700.0;
+    let (client, sent) = rubric_app::lsp::Client::recording();
+    rubric_app::state::connected(&mut s, client);
+    let mut rt = Runtime::with_text(s, rubric_app::view, (1000.0, 700.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.frame(0.0);
+    rt.ime(Ime::Commit("!".into()));
+    rt.frame(1.0 / 60.0);
+    click(&mut rt, "toolbar-publish");
+    ask(&mut rt, rubric_app::publish::Ask::Publish(None));
+    assert!(requests(&sent, "rubric/publish").is_empty(), "a failed save sends nothing");
+    assert_eq!(rubric_app::state::save_state(&rt.state), rubric_app::state::SaveState::Failed);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn publish_opens_its_window_and_a_press_in_the_main_window_closes_it() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (mut rt, sent, site, _post) = publish_runtime("window", (1000.0, 700.0));
+    let opened = std::sync::Arc::new(AtomicUsize::new(0));
+    let closed = std::sync::Arc::new(AtomicUsize::new(0));
+    let (o, c) = (opened.clone(), closed.clone());
+    rt.update(move |s, _| {
+        s.publish.on_open = Some(Box::new(move |_| { o.fetch_add(1, Ordering::SeqCst); }));
+        s.publish.on_close = Some(Box::new(move || { c.fetch_add(1, Ordering::SeqCst); }));
+    });
+    open_publish(&mut rt, &sent, json!({ "address": null, "at": null, "problems": [] }));
+    assert_eq!(opened.load(Ordering::SeqCst), 1);
+    assert!(rt.state.panels.is_empty(), "no panel in the writing");
+    assert_eq!(rt.state.left_cover, 0.0, "the page keeps its place");
+    click(&mut rt, "editor");
+    assert!(!rubric_app::publish::open(&rt.state));
+    assert_eq!(closed.load(Ordering::SeqCst), 1);
+    std::fs::remove_dir_all(&site).unwrap();
+}
+
+#[test]
+fn a_problem_row_opens_its_page_in_the_writing_and_no_address_opens_site_settings() {
+    let (mut rt, sent, site, _post) = publish_runtime("outcomes", (1000.0, 700.0));
+    let coast = site.join("pages/posts/coast.md");
+    let coast_uri = rubric_app::state::file_uri(&coast);
+    open_publish(&mut rt, &sent, json!({ "address": null, "at": null, "problems": [{ "uri": coast_uri, "title": "Coast" }] }));
+    assert_eq!(rt.state.publish.problems.len(), 1);
+    rt.update(|s, _| s.layout.open = true);
+    ask(&mut rt, rubric_app::publish::Ask::Page(coast_uri.clone()));
+    assert!(!rubric_app::publish::open(&rt.state));
+    assert!(!rt.state.layout.open, "the page is not behind Layout");
+    assert_eq!(rt.state.path, coast);
+
+    click(&mut rt, "toolbar-publish");
+    ask(&mut rt, rubric_app::publish::Ask::Address);
+    assert!(!rubric_app::publish::open(&rt.state));
+    assert!(rt.state.site_settings.open);
+    std::fs::remove_dir_all(&site).unwrap();
+}
+
+#[test]
+fn the_servers_answers_become_the_windows_outcome() {
+    use rubric_app::publish::Outcome;
+    let (mut rt, sent, site, _post) = publish_runtime("answers", (1000.0, 700.0));
+    open_publish(&mut rt, &sent, json!({ "address": "https://example.org/", "at": null, "problems": [] }));
+    for (answer_with, want) in [
+        (json!({ "error": "Hugo could not build it: ERROR render failed: boom" }), Outcome::Failed("Boom".into())),
+        (json!({ "error": "not empty and not built by Rubric: /x", "refused": true }), Outcome::Refused),
+        (json!({ "out": "/x", "at": "2026-12-01T10:00:00.000Z", "problems": [] }), Outcome::Done),
+    ] {
+        ask(&mut rt, rubric_app::publish::Ask::Publish(None));
+        let asked = requests(&sent, "rubric/publish");
+        answer(&mut rt, &asked[0], answer_with);
+        assert_eq!(rt.state.publish.outcome, want);
+        assert!(!rt.state.publish.running());
+    }
+    assert_eq!(rt.state.publish.at.as_deref(), Some("2026-12-01T10:00:00.000Z"));
+    std::fs::remove_dir_all(&site).unwrap();
+}
+
+/// The Publish window alone, showing `snap`, with what it asks collected.
+fn publish_window(snap: rubric_app::publish::Snapshot) -> (Runtime<rubric_app::publish::PublishWindow>, std::sync::mpsc::Receiver<rubric_app::publish::Ask>) {
+    let (to, asked) = std::sync::mpsc::channel();
+    let mut w = rubric_app::publish::PublishWindow::default();
+    w.apply(snap);
+    w.to_main = Some(Box::new(move |a| { let _ = to.send(a); }));
+    let size = (rubric_app::publish::WINDOW_WIDTH, rubric_app::publish::WINDOW_HEIGHT);
+    let mut rt = Runtime::with_text(w, rubric_app::publish::view, size, Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.on_key = Some(rubric_app::publish::key);
+    rt.frame(0.0);
+    (rt, asked)
+}
+
+fn press_in<T: 'static>(rt: &mut Runtime<T>, key: &str) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is drawn"));
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+}
+
+fn labeled<T: 'static>(rt: &Runtime<T>, name: &str) -> bool {
+    rt.elements().into_iter().any(|e| e.role == "button" && e.label.as_deref() == Some(name))
+}
+
+#[test]
+fn the_window_asks_to_publish_offers_retry_and_change_and_opens_a_problem_page() {
+    use rubric_app::publish::{Ask, Outcome, Problem, Snapshot};
+    let folder = std::path::PathBuf::from("/x/site/public");
+    let (mut rt, asked) = publish_window(Snapshot { folder: Some(folder.clone()), problems: vec![Problem { uri: "file:///x/coast.md".into(), title: "Coast".into() }], ..Snapshot::default() });
+    press_in(&mut rt, "publish-go");
+    assert_eq!(asked.try_recv().ok(), Some(Ask::Publish(None)));
+    press_in(&mut rt, "publish-page:file:///x/coast.md");
+    assert_eq!(asked.try_recv().ok(), Some(Ask::Page("file:///x/coast.md".into())));
+    // Return publishes too.
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(asked.try_recv().ok(), Some(Ask::Publish(None)));
+    assert!(labeled(&rt, "No address"));
+
+    rt.update(|w, _| w.apply(Snapshot { outcome: Outcome::Failed("Boom".into()), folder: Some(folder.clone()), ..Snapshot::default() }));
+    rt.frame(1.0 / 60.0);
+    assert!(labeled(&rt, "Retry"));
+    assert!(!labeled(&rt, "Open folder"), "nothing to open after a failure");
+
+    rt.update(|w, _| w.apply(Snapshot { outcome: Outcome::Refused, folder: Some(folder.clone()), ..Snapshot::default() }));
+    rt.frame(1.0 / 60.0);
+    assert!(labeled(&rt, "Change…"));
+
+    rt.update(|w, _| w.apply(Snapshot { outcome: Outcome::Done, folder: Some(folder.clone()), ..Snapshot::default() }));
+    rt.frame(1.0 / 60.0);
+    press_in(&mut rt, "publish-open-folder");
+    assert_eq!(asked.try_recv().ok(), Some(Ask::OpenFolder));
+
+    rt.update(|w, _| w.apply(Snapshot { running: true, folder: Some(folder), ..Snapshot::default() }));
+    rt.frame(1.0 / 60.0);
+    press_in(&mut rt, "publish-go");
+    assert!(asked.try_recv().is_err(), "a run going takes no second press");
+}
+
+#[test]
+fn a_typed_folder_not_yet_taken_is_the_one_published_to_and_esc_closes_the_window() {
+    use rubric_app::publish::{Ask, Snapshot};
+    let (mut rt, asked) = publish_window(Snapshot { folder: Some("/x/site/public".into()), ..Snapshot::default() });
+    let hidden = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let h = hidden.clone();
+    rt.update(move |w, tx| {
+        w.on_hidden = Some(Box::new(move || h.store(true, std::sync::atomic::Ordering::SeqCst)));
+        w.type_folder(tx);
+        w.folder_edit = rune::TextEdit::new("/x/elsewhere");
+    });
+    rt.frame(1.0 / 60.0);
+    press_in(&mut rt, "publish-go");
+    assert_eq!(asked.try_recv().ok(), Some(Ask::Publish(Some("/x/elsewhere".into()))));
+    assert!(!rt.state.typing);
+
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    rt.frame(1.0 / 60.0);
+    assert!(hidden.load(std::sync::atomic::Ordering::SeqCst), "Esc closes the window and says so");
+}
+
+#[test]
+fn a_typed_folder_is_kept_for_the_site() {
+    let (mut rt, sent, site, _post) = publish_runtime("typed", (1000.0, 700.0));
+    open_publish(&mut rt, &sent, json!({ "address": null, "at": null, "problems": [] }));
+    let typed = site.join("typed-out");
+    ask(&mut rt, rubric_app::publish::Ask::Publish(Some(typed.clone())));
+    let asked = requests(&sent, "rubric/publish");
+    assert_eq!(asked[0]["params"]["out"], json!(typed.display().to_string()));
+    assert_eq!(rubric_app::publish::folder(&rt.state), Some(typed));
+    std::fs::remove_dir_all(&site).unwrap();
+}
+
+#[test]
+fn at_the_narrow_width_publish_is_a_row_in_view() {
+    let (mut rt, sent, site, _post) = publish_runtime("narrow", (700.0, 700.0));
+    assert!(rt.find("toolbar-publish").is_none());
+    click(&mut rt, "toolbar-view");
+    click(&mut rt, "row-view-publish");
+    assert!(rubric_app::publish::open(&rt.state));
+    assert!(rt.state.panels.is_empty(), "View closes behind it");
+    assert_eq!(requests(&sent, "rubric/publishState").len(), 1);
+    std::fs::remove_dir_all(&site).unwrap();
+}
+
+#[test]
+fn with_no_site_open_publish_does_nothing() {
+    let mut rt = runtime("# Walk\n", 0);
+    let (client, sent) = rubric_app::lsp::Client::recording();
+    rubric_app::state::connected(&mut rt.state, client);
+    while sent.try_recv().is_ok() {}
+    click(&mut rt, "toolbar-publish");
+    assert!(!rubric_app::publish::open(&rt.state));
+    assert!(requests(&sent, "rubric/publishState").is_empty());
+}
+
+#[test]
+fn another_site_starts_with_nothing_of_the_last_ones_publish() {
+    let (mut rt, sent, site, _post) = publish_runtime("switch-a", (1000.0, 700.0));
+    open_publish(&mut rt, &sent, json!({ "address": "https://a.example/", "at": "2026-12-01T10:00:00Z", "problems": [] }));
+    ask(&mut rt, rubric_app::publish::Ask::Publish(None));
+    assert!(rt.state.publish.running());
+    let other = std::env::temp_dir().join(format!("rubric-app-publish-switch-b-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&other);
+    std::fs::create_dir_all(other.join("pages/posts")).unwrap();
+    std::fs::write(other.join("rubric.md"), "").unwrap();
+    rt.update(|s, tx| {
+        assert!(rubric_app::sites::switch_to_site(s, other.clone(), tx));
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.publish.running());
+    assert!(!rubric_app::publish::open(&rt.state));
+    assert_eq!(rt.state.publish.address, None);
+    assert_eq!(rt.state.publish.at, None);
+    std::fs::remove_dir_all(&site).unwrap();
+    std::fs::remove_dir_all(&other).unwrap();
 }

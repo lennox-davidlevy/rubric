@@ -142,7 +142,8 @@ export function changeable(shared: Catalog, name: string, themeDir?: string): bo
 // take every setting the part does; it is never the catalog's own name.
 // `shared` is the catalog as catalog.yaml has it; `themeDir`, when given, is
 // where its drawings are read from.
-export function readOwn(root: string, catalog: Catalog, shared: Catalog = catalog, themeDir?: string): { own: Record<string, Own>; problems: string[] } {
+// `drafts: false` leaves out every draft, finished or not: what is published.
+export function readOwn(root: string, catalog: Catalog, shared: Catalog = catalog, themeDir?: string, drafts = true): { own: Record<string, Own>; problems: string[] } {
   const own: Record<string, Own> = {};
   const problems: string[] = [];
   const add = (dir: string, origin: "site" | "draft") => {
@@ -174,9 +175,10 @@ export function readOwn(root: string, catalog: Catalog, shared: Catalog = catalo
   // Only the take on screen for each line: takes of the same words may share
   // a name. Another take of a site's part is drawn in its place; a new
   // variant's, only on its line; a line's part as it was, as itself.
-  const drafts = readDrafts(root);
-  for (const key of new Set(drafts.map(draftKey))) {
-    const shown = shownTake(drafts, key);
+  if (!drafts) return { own, problems };
+  const states = readDrafts(root);
+  for (const key of new Set(states.map(draftKey))) {
+    const shown = shownTake(states, key);
     if (!shown) continue;
     if (shown.variant !== undefined) {
       if (!shown.original) add(join(root, DRAFTS, shown.id), "draft");
@@ -233,12 +235,12 @@ export function hugoFiles(own: Record<string, Own>): Record<string, string> {
   return files;
 }
 
-// Writes .rubric/hugo/ for these parts, each file whole, and takes away what
-// is no longer there unless `prune` is false: a page may still call a part
-// that's going until it is drawn again. Unchanged files are left alone, so
-// Hugo rebuilds only for a real change.
-export async function writeHugoTree(root: string, own: Record<string, Own>, prune = true): Promise<void> {
-  const base = join(root, HUGO_TREE);
+// Writes .rubric/hugo/ (or `tree`, under the site) for these parts, each file
+// whole, and takes away what is no longer there unless `prune` is false: a
+// page may still call a part that's going until it is drawn again. Unchanged
+// files are left alone, so Hugo rebuilds only for a real change.
+export async function writeHugoTree(root: string, own: Record<string, Own>, prune = true, tree = HUGO_TREE): Promise<void> {
+  const base = join(root, tree);
   const tmp = join(root, ".rubric/tmp");
   // Every folder, even empty: Hugo leaves out a mounted folder that isn't
   // there when it starts, and never sees what is written there later.

@@ -50,7 +50,7 @@ describe("hidden fallbacks in Hugo", () => {
         join(root, "pages/posts/hidden.md"),
         '---\ntitle: Hidden\ndate: 2026-11-10\ntags: [cooking]\ncover: /images/pot.jpg\nhide: [header, footer, post-meta, tags, cover]\n---\n\nBody.\n',
       );
-      expect(await buildSite(await openSite(root), () => {}), label).toEqual({ public: join(root, "public") });
+      expect(await buildSite(await openSite(root), { say: () => {} }), label).toMatchObject({ out: join(root, "public") });
 
       const shown = readFileSync(join(root, "public/posts/shown/index.html"), "utf8");
       const hidden = readFileSync(join(root, "public/posts/hidden/index.html"), "utf8");
@@ -138,7 +138,7 @@ describe("post-list alias and card covers", () => {
     expect(pre.diagnostics).toEqual([]);
     expect(pre.content).toBe('{{< posts style="cards" count="2" />}}\n');
 
-    expect(await buildSite(site, () => {})).toEqual({ public: join(root, "public") });
+    expect(await buildSite(site, { say: () => {} })).toMatchObject({ out: join(root, "public") });
     const legacyHtml = readFileSync(join(root, "public/legacy/index.html"), "utf8");
     const homeHtml = readFileSync(join(root, "public/index.html"), "utf8");
 

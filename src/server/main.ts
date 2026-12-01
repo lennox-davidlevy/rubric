@@ -16,6 +16,8 @@ import {
 import { TextDocument } from "vscode-languageserver-textdocument";
 import { atPlace, Cache, type Catalog, type PageKind, type ThemeChoice } from "../core/index.ts";
 import { ask, checkKey, jevKeySource, rankThemes, refine, traits, warm } from "../jev.ts";
+import { buildSite, lastPublished, pageProblems } from "../build.ts";
+import { readConfig, siteAddress } from "../hugo-config.ts";
 import { openSite, type Site } from "../site.ts";
 import { brief as shortName, DEFAULT_DRAFTER, defaultDrafter, describe, efforts, fastDrafter, HARNESSES, installed, modelProblem, modeFor, models, MODES, note, steps, STUB_NAME, suggested, TOOL_NAMES, toolHarness, tools, type Drafter, type HarnessName, type Mode } from "./harness.ts";
 import { stubCheckKey, stubHarness, stubRefiner, stubResolver, stubThemeRanker } from "./stub.ts";
@@ -58,6 +60,8 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
   const cache = await Cache.load(first.cache);
   let workspace!: Workspace;
   let ranker: ThemeRanker | undefined;
+  // The build running, which a second Publish waits on instead of starting another.
+  let publishing: Promise<object> | undefined;
   // Which tool drafts new parts, with which model and effort: from the
   // editor's setup, and changed for the session from the editor's lists.
   // A draft may be made by another, chosen for it alone. One for the site:
@@ -334,6 +338,31 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
     connection.onRequest("rubric/retryHugo", () => {
       opts.retryHugo?.();
       return { ok: true };
+    });
+
+    // What Publish shows before it runs: the address, when it last ran, and
+    // the pages that would be published with problems. Never asks Jev.
+    connection.onRequest("rubric/publishState", async (): Promise<object> => {
+      // As published: without the drafts the site's process shows.
+      const site = await openSite(workspace.site.root, workspace.site.theme, false);
+      return { address: siteAddress(readConfig(site.root)), at: (await lastPublished(site.root))?.at ?? null, problems: await pageProblems(site, cache) };
+    });
+
+    // Builds the site into `out` (<site>/public unless named) from this
+    // process's cache, never asking Jev. One build at a time: a request while
+    // one runs gets its answer.
+    connection.onRequest("rubric/publish", (params?: { out?: string }): Promise<object> => {
+      publishing ??= (async () => {
+        try {
+          const built = await buildSite(workspace.site, { cache, say: () => {}, ...(typeof params?.out === "string" && params.out ? { out: params.out } : {}) });
+          return "error" in built ? built : { out: built.out, at: built.at, problems: built.problems };
+        } catch (err) {
+          return { error: (err as Error).message };
+        } finally {
+          publishing = undefined;
+        }
+      })();
+      return publishing;
     });
 
     // The editor is done with this site (the app switching to another): when it is the last

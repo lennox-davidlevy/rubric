@@ -30,6 +30,9 @@ pub struct SiteRecord {
     pub name: String,
     /// Unix timestamp in seconds when last opened.
     pub opened: u64,
+    /// The folder Publish builds into, when one was chosen; `public/` in the site otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publish: Option<PathBuf>,
 }
 
 /// Visual preview data for one site tile, read directly from disk without starting a server.
@@ -300,7 +303,7 @@ pub fn upsert_site(sites: &mut Vec<SiteRecord>, path: PathBuf, name: String, ope
         }
         existing.opened = opened.max(existing.opened);
     } else {
-        sites.push(SiteRecord { path: norm, name, opened });
+        sites.push(SiteRecord { path: norm, name, opened, publish: None });
     }
     dedup_and_sort(sites);
 }
@@ -834,6 +837,27 @@ pub fn remember_site(s: &mut State, site: &Path) {
     let _ = save_list(cfg.as_deref(), &s.sites.list);
 }
 
+/// The folder kept for Publish for `site` in `sites.json`, if one was chosen.
+pub fn publish_folder(s: &State, site: &Path) -> Option<PathBuf> {
+    let from = |list: &[SiteRecord]| list.iter().find(|r| same_path(&r.path, site)).and_then(|r| r.publish.clone());
+    if s.sites.list.is_empty() { from(&load_list(s.sites.config_dir.as_deref())) } else { from(&s.sites.list) }
+}
+
+/// Keeps `folder` as `site`'s Publish folder in `sites.json`.
+pub fn set_publish_folder(s: &mut State, site: &Path, folder: PathBuf) {
+    let cfg = s.sites.config_dir.clone();
+    if s.sites.list.is_empty() {
+        s.sites.list = load_list(cfg.as_deref());
+    }
+    if !s.sites.list.iter().any(|r| same_path(&r.path, site)) {
+        upsert_site(&mut s.sites.list, site.to_path_buf(), read_site_name(site), now_secs());
+    }
+    if let Some(r) = s.sites.list.iter_mut().find(|r| same_path(&r.path, site)) {
+        r.publish = Some(folder);
+    }
+    let _ = save_list(cfg.as_deref(), &s.sites.list);
+}
+
 /// Opens a folder in the OS file manager (`xdg-open` on Linux, `open` on macOS).
 pub fn show_folder(path: &Path) {
     let cmd = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
@@ -1002,6 +1026,8 @@ pub fn switch_to_site(s: &mut State, target_site: PathBuf, tx: &mut Tx) -> bool 
     s.site_pages = None;
     crate::links::reset(s);
     crate::layout::reset(s);
+    // The old site's address, time, problems and any answer still owed are its own.
+    crate::publish::reset(s);
     s.drawer.tag = None;
     s.page_url = None;
     s.page_problem = None;
@@ -1967,6 +1993,19 @@ mod tests {
     }
 
     #[test]
+    fn a_list_without_a_publish_folder_reads_and_one_with_it_round_trips() {
+        let cfg = temp_dir("publish");
+        std::fs::write(cfg.join("sites.json"), r#"[{"path":"/x/site","name":"Old","opened":5}]"#).unwrap();
+        let mut list = load_list(Some(&cfg));
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].publish, None);
+        list[0].publish = Some(PathBuf::from("/x/out"));
+        save_list(Some(&cfg), &list).unwrap();
+        assert_eq!(load_list(Some(&cfg))[0].publish, Some(PathBuf::from("/x/out")));
+        std::fs::remove_dir_all(&cfg).unwrap();
+    }
+
+    #[test]
     fn a_sites_list_that_cannot_be_read_is_never_written_over() {
         use std::os::unix::fs::PermissionsExt;
         let cfg = temp_dir("list-unreadable");
@@ -2020,7 +2059,7 @@ mod tests {
         std::fs::write(site.join("pages/posts/p1.md"), "---\ntitle: \"Three days\"\ndate: 2026-06-12\n---\n\nHi.\n").unwrap();
 
         let catalog = repo_root().join("catalogs/universal");
-        let rec = SiteRecord { path: site.clone(), name: "Low Tide".into(), opened: 1 };
+        let rec = SiteRecord { path: site.clone(), name: "Low Tide".into(), opened: 1, publish: None };
         let tile = preview_of(&rec, Some(&catalog));
         assert!(!tile.missing);
         assert_eq!(tile.name, "Low Tide");
@@ -2030,7 +2069,7 @@ mod tests {
         assert!(tile.bg.r < 0.25 && tile.bg.g < 0.25 && tile.bg.b < 0.25, "terminal palette bg: {:?}", tile.bg);
 
         // A missing folder is marked missing, and says so under its name.
-        let gone = SiteRecord { path: root.join("deleted-site"), name: "Gone".into(), opened: 1 };
+        let gone = SiteRecord { path: root.join("deleted-site"), name: "Gone".into(), opened: 1, publish: None };
         let gone_tile = preview_of(&gone, Some(&catalog));
         assert!(gone_tile.missing);
         assert!(!gone_tile.updated.is_empty());

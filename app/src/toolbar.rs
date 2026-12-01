@@ -110,6 +110,8 @@ pub const NARROW: f32 = 760.0;
 /// the middle of the title's lowercase letters.
 pub const EDITED_DOT: f32 = 6.0;
 pub const EDITED_DOT_LIFT: f32 = 5.0;
+/// The Publish button's width in points, as its word draws it.
+pub const PUBLISH_W: f32 = 64.0;
 /// Maximum title widths in wide and narrow windows, in points.
 pub const TITLE_MAX: f32 = 520.0;
 pub const TITLE_MIN: f32 = 300.0;
@@ -120,6 +122,7 @@ pub enum Hover {
     Drawer,
     View,
     Open,
+    Publish,
     Gear,
     Close,
 }
@@ -219,21 +222,26 @@ pub fn shortcut(ev: &KeyEvent) -> Option<Shortcut> {
     None
 }
 
-/// Computes whether Open in browser fits and the widest the centered title can grow without
-/// crossing any button. `title_max` shrinks smoothly as the window narrows, with no jump at 760.
+/// Computes whether Open in browser and Publish fit and the widest the centered title can grow
+/// without crossing any button. `title_max` shrinks smoothly as the window narrows, with no jump
+/// at 760.
 pub fn layout(width: f32, linux: bool) -> Layout {
     // Left controls: 12 pad + 28 drawer + 4 gap + 40 view = 84; plus 12 breathing room.
     let left_clear = 96.0f32;
     // Right controls: 12 pad + (24 close + 6 gap + 28 gear + 14 gap on Linux) + 28 open; plus 12
-    // breathing room.
-    let right_open = if linux { 112.0 } else { 40.0 } + 12.0;
+    // breathing room. With Publish, 8 gap + its width more.
+    let base = if linux { 112.0 } else { 40.0 } + 12.0;
+    let full = base + 8.0 + PUBLISH_W;
     // Room reserved beside the title for the 10-point gap and the widest saved state ("Not saved").
     let saved_reserve = 74.0f32;
-    // The same clearance whether Open in browser shows or not, so the title never jumps when it
-    // hides (on Linux the right side, with the gear, is the wider one).
-    let clear = left_clear.max(right_open);
+    // Publish's room is kept for a while below 760 after it hides, and let go at half the rate
+    // the window narrows, so the title never jumps when the buttons hide and never grows as the
+    // window narrows (on Linux the right side, with the gear, is the wider one).
+    let ramp = 2.0 * (full - base);
+    let right = if width > NARROW { full } else { base + (full - base) * ((width - (NARROW - ramp)) / ramp).clamp(0.0, 1.0) };
+    let clear = left_clear.max(right);
     let avail_open = (width - 2.0 * clear - saved_reserve).max(0.0);
-    let show_open = width > NARROW && avail_open >= TITLE_MIN;
+    let show_open = width > NARROW && avail_open > 0.0;
     let avail = (width - 2.0 * clear - saved_reserve).max(0.0);
     let title_max = avail.min(TITLE_MAX);
     Layout { show_open, title_max }
@@ -315,7 +323,7 @@ pub fn view_open(s: &State) -> bool {
 }
 
 /// The View popover's rows (picture 89 & 96): pane choices, Writing and Page zoom steppers,
-/// Desktop/Phone width choices, and (when narrow) Open in browser under a hairline.
+/// Desktop/Phone width choices, and (when narrow) Open in browser and Publish under a hairline.
 pub fn view_panel(s: &State) -> Panel {
     let cur = panes(s);
     let choice = |id: &str, name: &str, sc: Shortcut| IconChoice { id: id.into(), name: name.into(), key: Some(chord(sc)) };
@@ -375,6 +383,8 @@ pub fn view_panel(s: &State) -> Panel {
         }
         rows.push(Row::Sep);
         rows.push(Row::Item(open));
+        let publish = Item::new("publish", "Publish");
+        rows.push(Row::Item(if crate::publish::ready(s) { publish } else { publish.off() }));
     }
     let mut p = Panel::new(VIEW, "View", VIEW_WIDTH, rows);
     p.focus("panes");
@@ -493,6 +503,13 @@ pub fn act(s: &mut State, taken: Taken, tx: &mut Tx) {
             "phone" => {
                 crate::state::set_page_width(s, PageWidth::Phone, tx.scale());
                 refresh_view_panel(s);
+            }
+            // The Publish window, View closed behind it.
+            "publish" => {
+                let prev_cover = s.left_cover;
+                crate::look::close_panels(s);
+                crate::state::begin_cover_slide(s, tx.scale(), false, prev_cover);
+                crate::publish::toggle(s);
             }
             "open" => {
                 let prev_cover = s.left_cover;
@@ -699,6 +716,29 @@ fn hover_handler(which: Hover) -> impl Fn(&mut State, bool, &mut Tx) + 'static {
     }
 }
 
+/// Publish, at the toolbar's right: opens its window. Filled while hovered or open.
+pub fn publish_button(s: &State) -> El {
+    let p = s.look.palette;
+    let ready = crate::publish::ready(s);
+    let on = ready && (s.toolbar_hover == Some(Hover::Publish) || crate::publish::open(s));
+    let mut b = row().key("toolbar-publish").w(PUBLISH_W).h(26.0).radius(6.0).center()
+        .role("button")
+        .label("Publish")
+        .fill(if on { p.hover } else { p.bg.alpha(0.0) })
+        .border(1.0, p.line)
+        .no_window_drag()
+        .preserve_focus_on_press(true)
+        .child(text("Publish").font(fonts::caption(400.0)).color(if ready { p.ink } else { p.ink3 }));
+    b = if ready {
+        b.cursor(Cursor::Pointer)
+            .on_hover_change(hover_handler(Hover::Publish))
+            .on_press(|s: &mut State| crate::publish::toggle(s))
+    } else {
+        b.disabled(true).on_press(|_: &mut State| {})
+    };
+    tip::with::<State>(b, "toolbar-publish", Tip::new("Publish").side(Side::Left))
+}
+
 /// The Linux toolbar's gear, left of close: opens Settings, with its tip to its left.
 pub fn settings_gear(s: &State) -> El {
     let p = s.look.palette;
@@ -828,7 +868,8 @@ pub fn bar(s: &State) -> El {
                     open_in_browser(s, tx);
                 });
         }
-        right_group = right_group.child(tip::with::<State>(open_btn, "toolbar-open", Tip::new("Open in browser").key(chord(Shortcut::OpenInBrowser).label()).side(Side::Left)));
+        let open_btn = tip::with::<State>(open_btn, "toolbar-open", Tip::new("Open in browser").key(chord(Shortcut::OpenInBrowser).label()).side(Side::Left));
+        right_group = right_group.child(row().gap(8.0).center_y().child(open_btn).child(publish_button(s)));
     }
     if linux {
         right_group = right_group.child(row().gap(6.0).center_y().child(settings_gear(s)).child(close_button(s)));

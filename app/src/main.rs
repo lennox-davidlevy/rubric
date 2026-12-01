@@ -589,6 +589,77 @@ fn main() {
         });
     }
 
+    // Publish, a window of its own as Settings is: centered over the main window, one size, and
+    // closed by a press in the main window.
+    let publish_app = App::new(AppSpec::<rubric_app::publish::PublishWindow> {
+        fonts: rubric_app::fonts::FONTS,
+        families: rubric_app::fonts::FAMILIES,
+        on_key: Some(rubric_app::publish::key),
+        scenes: rubric_app::publish::SCENES,
+        ..AppSpec::new(
+            "Publish",
+            (rubric_app::publish::WINDOW_WIDTH, rubric_app::publish::WINDOW_HEIGHT),
+            rubric_app::publish::PublishWindow::default,
+            rubric_app::publish::view,
+        )
+    })
+    .windowless()
+    .on_close(|w, _| w.on_closed());
+    let publish_size = (rubric_app::publish::WINDOW_WIDTH, rubric_app::publish::WINDOW_HEIGHT);
+    let publish_opts = rune::WindowOptions {
+        borderless: cfg!(target_os = "linux"),
+        resizable: false,
+        visible: false,
+        min_size: Some(publish_size),
+        max_size: Some(publish_size),
+        ..Default::default()
+    };
+    let (publish_handle, publish_win) = app.window(rune::WindowSpec::from_app("publish", publish_app).options(publish_opts));
+    {
+        let open_h = publish_handle.clone();
+        let close_h = publish_handle.clone();
+        let sync_h = publish_handle.clone();
+        let main_win = main_window.clone();
+        app.handle().update(move |s, _| {
+            let oh = open_h.clone();
+            let main_win = main_win.clone();
+            let publish_win = publish_win.clone();
+            s.publish.on_open = Some(Box::new(move |s: &State| {
+                let snap = rubric_app::publish::snapshot(s);
+                oh.update(move |w, _| w.apply(snap));
+                if let Some(pl) = main_win.lock().ok().and_then(|w| w.as_ref().and_then(rune::WindowHandle::placement)) {
+                    publish_win.set_position(rubric_app::publish::centered_over(pl.content_position, pl.content_size, pl.scale));
+                }
+                oh.open();
+            }));
+            let ch = close_h.clone();
+            s.publish.on_close = Some(Box::new(move || {
+                ch.update(|w, tx| {
+                    w.on_closed();
+                    tx.close_window();
+                });
+            }));
+            let sh = sync_h.clone();
+            s.publish.on_sync = Some(Box::new(move |s: &State| {
+                if sh.is_visible() {
+                    let snap = rubric_app::publish::snapshot(s);
+                    sh.update(move |w, _| w.apply(snap));
+                }
+            }));
+        });
+        let main_h = app.handle();
+        publish_handle.update(move |w, _| {
+            let h1 = main_h.clone();
+            w.to_main = Some(Box::new(move |ask| {
+                h1.update(move |s, tx| rubric_app::publish::asked(s, ask, tx));
+            }));
+            let h2 = main_h.clone();
+            w.on_hidden = Some(Box::new(move || {
+                h2.update_if(|s, _| std::mem::replace(&mut s.publish.open, false));
+            }));
+        });
+    }
+
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("app/ is in the repo").to_path_buf();
     // Wire site switching (and Retry): starts the new site's server.
     {

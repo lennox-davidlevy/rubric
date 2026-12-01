@@ -88,6 +88,34 @@ fn the_stub_server_writes_the_page_and_offers_a_pick_with_a_pin() {
     wait_for("the server's process to end", || !alive(pid));
 }
 
+#[test]
+#[ignore = "starts Bun, a site process and Hugo"]
+fn publish_with_the_stub_builds_the_site_into_the_folder_asked() {
+    let site = std::env::temp_dir().join(format!("rubric-app-publish-{}", std::process::id()));
+    std::fs::create_dir_all(&site).unwrap();
+    let _cleanup = Cleanup(site.clone());
+    copy_site(&site);
+    let out = site.join("elsewhere");
+
+    let (tx, rx) = mpsc::channel::<Incoming>();
+    let client = Client::start(&repo(), &site, true, move |m| {
+        let _ = tx.send(m);
+    })
+    .expect("the server starts");
+    let pid = client.pid().unwrap();
+    let id = client.request("rubric/publish", json!({ "out": out.display().to_string() }));
+    let answer = next(&rx, "an answer to rubric/publish", |m| match m {
+        Incoming::Response { id: got, result } if *got == id => Some(result.clone()),
+        _ => None,
+    })
+    .unwrap();
+    assert_eq!(answer["out"], json!(out.display().to_string()), "{answer}");
+    assert!(out.join("index.html").is_file());
+
+    client.stop();
+    wait_for("the server's process to end", || !alive(pid));
+}
+
 /// The next message `want` picks out, within 20 s.
 fn next<T>(rx: &mpsc::Receiver<Incoming>, what: &str, mut want: impl FnMut(&Incoming) -> Option<T>) -> T {
     let end = Instant::now() + Duration::from_secs(20);
