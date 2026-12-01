@@ -199,7 +199,7 @@ Build: a writer's own part may be `place: site`, with `for:` naming the built-in
 
 ### Rules for these sittings
 
-Those of `docs/app-shell.md`, "Rules for every sitting": the app started with `--stub` or `RUBRIC_STUB=1`; never read `.env`; no draft but sitting 31's one, asked first; no window on David's display; nothing committed.
+Each sitting is built on a branch of its own, `site-<n>` (`site-26`, `site-27`…), made from `main` once the sitting before it is merged; a builder that finds the last sitting's branch not yet in `main` stops and says so. Then those of `docs/app-shell.md`, "Rules for every sitting": the app started with `--stub` or `RUBRIC_STUB=1`; never read `.env`; no draft but sitting 31's one, asked first; no window on David's display; nothing committed.
 
 ## Later, on this ground
 
