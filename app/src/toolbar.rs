@@ -165,6 +165,8 @@ pub enum Shortcut {
     PostDetails,
     NewPost,
     Sites,
+    /// Layout (`layout.rs`): what is around the writing.
+    Layout,
 }
 
 /// The single source of truth for window-wide shortcuts: `(action, key, shift, alt)`.
@@ -190,6 +192,7 @@ pub const SHORTCUTS: &[(Shortcut, char, bool, bool)] = &[
     (Shortcut::PostDetails, 'i', true, false),
     (Shortcut::NewPost, 'n', false, false),
     (Shortcut::Sites, 'o', true, false),
+    (Shortcut::Layout, 'l', true, false),
 ];
 
 fn make_chord(ch: char, shift: bool, alt: bool) -> Chord {
@@ -297,7 +300,13 @@ pub fn set_panes(s: &mut State, mode: Panes, tx: &mut Tx) {
 /// What has the keys in the writing pane's place: the theme picker's field while it is open, else
 /// the writing.
 pub fn writing_keys(s: &State) -> &'static str {
-    if s.site_theme.open { crate::site_theme::FIELD } else { "editor" }
+    if s.site_theme.open {
+        crate::site_theme::FIELD
+    } else if s.layout.open {
+        "layout"
+    } else {
+        "editor"
+    }
 }
 
 /// Whether the View popover is open.
@@ -433,6 +442,8 @@ pub fn sync_cover(s: &mut State) {
         crate::drawer::WIDTH
     } else if crate::site_theme::in_column(s) {
         crate::site_theme::COLUMN
+    } else if crate::layout::in_column(s) {
+        crate::layout::COLUMN
     } else if view_open(s) {
         let r = view_rect(s);
         LEFT_COVER.max(r[0] + r[2])
@@ -631,6 +642,10 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             crate::site_theme::toggle(s, tx);
             true
         }
+        Some(Shortcut::Layout) if !s.sites.open => {
+            crate::layout::toggle(s, tx);
+            true
+        }
         Some(Shortcut::Settings) => {
             crate::state::open_settings(s);
             true
@@ -658,6 +673,7 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Some(
             Shortcut::Themes
             | Shortcut::SiteTheme
+            | Shortcut::Layout
             | Shortcut::ReloadPage
             | Shortcut::PostDetails
             | Shortcut::WritingZoomOut
@@ -738,15 +754,8 @@ pub fn bar(s: &State) -> El {
     let drawer_btn = tip::with::<State>(drawer_btn, "toolbar-drawer", Tip::new("Posts and pages").key(chord(Shortcut::Drawer).label()).side(Side::Right));
 
     // View button (height 26, 6 horizontal padding, icon + chevron; Lucide's chevron carries its
-    // own space either side, so no gap). Filled while hovered,
-    // popover open, one pane hidden, either pane zoomed, or Phone width active.
-    let view_on = s.toolbar_hover == Some(Hover::View)
-        || view_open(s)
-        || panes(s) != Panes::Both
-        || s.writing_zoom != 100
-        || s.page_zoom != PageZoom::Percent(100)
-        || s.page_free.is_some()
-        || s.page_width != PageWidth::Desktop;
+    // own space either side, so no gap). Filled while hovered or its popover is open.
+    let view_on = s.toolbar_hover == Some(Hover::View) || view_open(s);
     let view_bg = if view_on { p.hover } else { p.bg.alpha(0.0) };
     let view_btn = row().key("toolbar-view").h(26.0).px(6.0).radius(6.0).center_y()
         .fill(view_bg)
@@ -767,16 +776,25 @@ pub fn bar(s: &State) -> El {
     // (`tip_shown`).
     let view_btn = tip::with::<State>(view_btn, "toolbar-view", Tip::new("View").side(Side::Right));
 
-    let left_group = row().key("toolbar-left").gap(4.0).center_y().no_window_drag()
+    let mut left_group = row().key("toolbar-left").gap(4.0).center_y().no_window_drag()
         .child(drawer_btn)
         .child(view_btn);
+    if let Some(back) = crate::layout::bar_back(s) {
+        left_group = left_group.child(el().w(8.0)).child(back);
+    }
 
     // Centered title and saved state: nothing when saved, a dot when edited, words when not saved.
     // While the theme picker is open the title is the screen's, and says nothing of saving.
-    let title = if s.site_theme.open { "Theme".to_string() } else { s.title.clone() };
+    let title = if s.site_theme.open {
+        "Theme".to_string()
+    } else if let Some(t) = crate::layout::title(s) {
+        t.to_string()
+    } else {
+        s.title.clone()
+    };
     let mut words = row().key("title-group").gap(8.0).items_end()
         .child(text(title).key("title").font(fonts::ui(400.0)).color(p.ink).max_w(lay.title_max).truncate().shrink());
-    if !s.waiting_for_page && !s.site_theme.open {
+    if !s.waiting_for_page && !s.site_theme.open && !s.layout.open {
         match crate::state::save_state(s) {
             crate::state::SaveState::Saved => {}
             crate::state::SaveState::Edited => {

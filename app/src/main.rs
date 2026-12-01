@@ -94,7 +94,70 @@ fn site_scene(s: &mut State, tag: bool) {
     s.left_cover = rubric_app::drawer::WIDTH;
 }
 
-/// The window's X11 id, copied out of the raw handle (a plain number, safe to keep).
+/// For `--snap`: Layout open on the cooking site: header (Stays), footer, sidebar (Right),
+/// profiles, cover, date, author, tags, next and previous, and comments with no service on.
+fn layout_scene(s: &mut State) {
+    site_scene(s, false);
+    s.drawer.open = false;
+    s.left_cover = 0.0;
+    let part = |name: &str, label: &str, on: bool, writing: bool, settings: serde_json::Value| {
+        serde_json::json!({ "name": name, "label": label, "on": on, "holdsWriting": writing, "settings": settings, "line": 3, "close": 5 })
+    };
+    let choice = |name: &str, values: &[&str], value: &str| serde_json::json!([{ "name": name, "type": "choice", "values": values, "default": values[0], "value": value }]);
+    let none = serde_json::json!([]);
+    let v = serde_json::json!({
+        "page": [
+            part("header", "Header", true, true, choice("sticky", &["scrolls", "stays"], "stays")),
+            part("banner", "Banner", false, true, none.clone()),
+            part("footer", "Footer", true, true, none.clone()),
+            part("sidebar", "Sidebar", true, true, choice("side", &["left", "right"], "right")),
+            part("breadcrumbs", "Breadcrumbs", false, false, none.clone()),
+            part("search", "Search", false, false, none.clone()),
+            part("theme-switch", "Light and dark", false, false, none.clone()),
+            part("social", "Profiles", true, true, none.clone()),
+            part("page-contents", "Contents", false, false, none.clone()),
+            part("reading-progress", "Progress", false, false, none.clone()),
+        ],
+        "post": [
+            part("cover", "Cover", true, false, none.clone()),
+            part("post-meta", "Date", true, false, none.clone()),
+            part("author", "Author", true, true, none.clone()),
+            part("tags", "Tags", true, false, none.clone()),
+            part("share", "Share", false, false, none.clone()),
+            part("related", "Related", false, false, none.clone()),
+            part("pager", "Next and previous", true, false, none.clone()),
+            part("comments", "Comments", true, false, serde_json::json!([{ "name": "service", "type": "text" }])),
+        ],
+        "links": [
+            { "label": "About", "url": "/about/" }, { "label": "Cooking", "url": "/tags/cooking/" },
+            { "label": "Raising kids", "url": "/tags/raising-kids/" }, { "label": "Technology", "url": "/tags/technology/" },
+            { "label": "Posts", "url": "/posts/" },
+        ],
+    });
+    s.layout.frame = rubric_app::layout::Frame::parse(&v);
+    s.layout.open = true;
+}
+
+/// For `--snap`: a post's details with its Leave out open, Comments left out.
+fn leave_scene(s: &mut State) {
+    layout_scene(s);
+    s.layout.open = false;
+    if let Some(fm) = s.post.front_matter_mut() {
+        fm.set_hide(vec!["comments".into()]);
+    }
+    if let Some(mut first) = rubric_app::post::panel(s) {
+        first.focus("leave");
+        let mut leave = rubric_app::post::leave_panel(s);
+        leave.from = Some(first.active);
+        leave.focus("comments");
+        s.panels = vec![first, leave];
+        // Laid out as the window draws it, so the snap's first frame places the panels.
+        s.pane = [0.0, rubric_app::TITLE, 600.0, 730.0];
+        s.quiet_rect = [58.0, 120.0, 180.0, 24.0];
+    }
+}
+
+/// The window's X11 id, copied out of the raw handle/// The window's X11 id, copied out of the raw handle (a plain number, safe to keep).
 fn x11_id(window: &rune::WindowHandle) -> Option<u32> {
     use raw_window_handle::RawWindowHandle;
     window.with_raw_handle(|h| match h.as_raw() {
@@ -306,6 +369,30 @@ fn main() {
                     body: vec!["### The first step".into(), "".into(), "What to do, in a sentence or two.".into()],
                 }];
                 s.spans = state::spans(s);
+            }),
+            ("layout", layout_scene),
+            ("post-leave", leave_scene),
+            ("layout-links", |s: &mut State| {
+                layout_scene(s);
+                s.layout.screen = rubric_app::layout::Screen::Links;
+            }),
+            ("layout-address", |s: &mut State| {
+                layout_scene(s);
+                s.layout.screen = rubric_app::layout::Screen::Links;
+                s.layout.address = Some(rubric_app::layout::Address {
+                    name: rune::TextEdit::new("Instagram"),
+                    url: rune::TextEdit::new("instagram.com/firstkitchen"),
+                });
+            }),
+            ("block", |s: &mut State| {
+                s.site_failed = false;
+                let text = "::: theme paper\n\n::: banner\nChristmas menus are up: three dinners under ten pounds.\n:::\n";
+                if let Some((b, body)) = rubric_app::post::split_block(text, "banner", "Banner", 2, 4) {
+                    s.post = rubric_app::post::Post::Block(b);
+                    s.edit = rune::TextEdit::new(body);
+                    s.title = "Banner".into();
+                    s.spans = state::spans(s);
+                }
             }),
             ("hugo-error", |s: &mut State| {
                 s.page_problem = Some("Hugo 0.169.0 not downloaded: offline".into());

@@ -3985,10 +3985,12 @@ fn up_from_the_first_row_reaches_the_sites_name_and_tab_reaches_the_gear() {
     press(&mut rt, Key::Escape);
     assert!(!rt.state.site_settings.open && rt.state.drawer.open);
 
-    // Tab goes to the palette, then the gear, where Return opens Settings; Tab again goes back
-    // to the rows.
+    // Tab goes to the palette, then Layout, then the gear, where Return opens Settings; Tab
+    // again goes back to the rows.
     press(&mut rt, Key::Tab);
     assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Palette);
+    press(&mut rt, Key::Tab);
+    assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Layout);
     press(&mut rt, Key::Tab);
     assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Gear);
     press(&mut rt, Key::Enter);
@@ -7132,11 +7134,16 @@ fn the_drawers_keyed_controls_are_shaded_and_never_ringed() {
     assert_eq!(fill(&rt, "drawer-site"), p.hover);
     assert_ne!(fill(&rt, "drawer-row-0"), p.hover, "the row left is no longer shaded");
     no_accent(&rt);
-    // The palette, then the gear.
+    // The palette, Layout, then the gear.
     press(&mut rt, Key::Tab);
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Palette);
     assert_eq!(fill(&rt, "drawer-theme"), p.hover);
+    no_accent(&rt);
+    press(&mut rt, Key::Tab);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Layout);
+    assert_eq!(fill(&rt, "drawer-layout"), p.hover);
     no_accent(&rt);
     press(&mut rt, Key::Tab);
     rt.frame(1.0 / 60.0);
@@ -9782,5 +9789,407 @@ fn a_page_rename_that_fails_leaves_the_header_alone() {
     settle(&mut rt);
     assert_eq!(std::fs::read_to_string(&about).unwrap(), raw);
     assert!(std::iter::from_fn(|| sent.try_recv().ok()).all(|m| m["method"] != "rubric/frame"), "no header change asked for");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// Sitting 28: Layout, the header's links, Leave out, and a block of rubric.md in the writing.
+
+const S28_RUBRIC: &str = "::: theme paper\n\n# mine\n::: header\n- [Posts](/posts/)\n:::\n\n::: banner\nChristmas menus are up.\n:::\n\n::: comments\n";
+
+/// `rubric/frame`'s answer for `S28_RUBRIC`: header (Stays off), banner and comments (no service)
+/// on; a page part off; Date off.
+fn s28_frame() -> Value {
+    let part = |name: &str, label: &str, on: bool, writing: bool, settings: Value, lines: Option<(u32, u32)>| {
+        let mut p = json!({ "name": name, "label": label, "on": on, "holdsWriting": writing, "settings": settings });
+        if let Some((l, c)) = lines {
+            p["line"] = json!(l);
+            if writing {
+                p["close"] = json!(c);
+            }
+        }
+        p
+    };
+    json!({
+        "uri": "",
+        "page": [
+            part("header", "Header", true, true, json!([{ "name": "sticky", "type": "choice", "values": ["scrolls", "stays"], "default": "scrolls" }]), Some((3, 5))),
+            part("banner", "Banner", true, true, json!([]), Some((7, 9))),
+            part("sidebar", "Sidebar", false, true, json!([{ "name": "side", "type": "choice", "values": ["left", "right"], "default": "left" }]), None),
+            part("breadcrumbs", "Breadcrumbs", false, false, json!([]), None),
+        ],
+        "post": [
+            part("post-meta", "Date", false, false, json!([]), None),
+            part("comments", "Comments", true, false, json!([{ "name": "service", "type": "text" }]), Some((11, 11))),
+        ],
+        "links": [{ "label": "Posts", "url": "/posts/" }],
+    })
+}
+
+/// A site whose rubric.md is `S28_RUBRIC`, with Layout open on its answered frame.
+fn s28_layout(name: &str) -> (Runtime<State>, std::sync::mpsc::Receiver<Value>, PathBuf, PathBuf) {
+    let (mut rt, sent, dir, home, first, second) = site_runtime(name);
+    std::fs::write(dir.join("rubric.md"), S28_RUBRIC).unwrap();
+    let about = dir.join("pages/about.md");
+    std::fs::write(&about, "---\ntitle: About\n---\n\nMe.\n").unwrap();
+    let mut reply = pages_reply(&home, &first, &second);
+    reply["pages"].as_array_mut().unwrap().insert(1, json!({ "uri": rubric_app::state::file_uri(&about), "kind": "page", "title": "About", "draft": false }));
+    reply["tags"] = json!([{ "name": "Cooking", "slug": "cooking", "count": 1 }]);
+    rt.update(move |s, _| s.site_pages = rubric_app::state::SitePages::parse(&reply));
+    cmd_key(&mut rt, 'l', true);
+    settle(&mut rt);
+    assert!(rt.state.layout.open, "Ctrl+Shift+L opens Layout");
+    let req = sent_method(&sent, "rubric/frame");
+    answer(&mut rt, &req, s28_frame());
+    settle(&mut rt);
+    (rt, sent, dir, first)
+}
+
+/// Whether the part whose checkbox is `key` (`layout-check-<part>`) is on, as Layout draws it.
+fn checked(rt: &Runtime<State>, key: &str) -> Option<bool> {
+    rt.find(key)?;
+    let name = key.strip_prefix("layout-check-")?;
+    rt.state.layout.frame.as_ref()?.part(name).map(|p| p.on)
+}
+
+#[test]
+fn layout_takes_the_writings_place_and_the_drawers_foot_opens_it() {
+    let (mut rt, _sent, dir, _) = s28_layout("s28-open");
+    assert!(rt.find("layout").is_some());
+    assert_eq!(text_of(&rt, "title").as_deref(), Some("Layout"));
+    assert_eq!(checked(&rt, "layout-check-header"), Some(true));
+    assert_eq!(checked(&rt, "layout-check-breadcrumbs"), Some(false));
+    // A part's one choice shows while it is on; Comments with no service says so.
+    assert!(rt.find("layout-switch-header").is_some());
+    assert!(rt.find("layout-switch-sidebar").is_none(), "off, no switch");
+    assert!(rt.find("layout-warn-comments").is_some());
+    press(&mut rt, Key::Escape);
+    settle(&mut rt);
+    assert!(!rt.state.layout.open);
+    assert!(rt.find("layout").is_none());
+
+    cmd_key(&mut rt, 'o', false);
+    settle(&mut rt);
+    press_named(&mut rt, "Layout");
+    settle(&mut rt);
+    assert!(rt.state.layout.open, "Layout at the drawer's foot opens it");
+    assert!(!rt.state.drawer.open);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn switching_a_part_on_asks_for_the_new_rubric_md_and_writes_the_answer_whole() {
+    let (mut rt, sent, dir, _) = s28_layout("s28-on");
+    click(&mut rt, "layout-check-breadcrumbs");
+    assert_eq!(checked(&rt, "layout-check-breadcrumbs"), Some(true), "checked at once");
+    let edit = sent_method(&sent, "rubric/frameEdit");
+    assert_eq!(edit["params"], json!({ "part": "breadcrumbs", "on": true }));
+    let next = format!("{S28_RUBRIC}\n::: breadcrumbs\n");
+    answer(&mut rt, &edit, json!({ "text": next }));
+    assert_eq!(std::fs::read_to_string(dir.join("rubric.md")).unwrap(), next);
+    // The frame is asked again for its new lines.
+    let asked = sent_method(&sent, "rubric/frame");
+    answer(&mut rt, &asked, s28_frame());
+
+    // A two-way switch writes its setting; the switch shows it at once.
+    click(&mut rt, "layout-switch-header-stays");
+    let edit = sent_method(&sent, "rubric/frameEdit");
+    assert_eq!(edit["params"], json!({ "part": "header", "settings": { "sticky": "stays" } }));
+    let header = rt.state.layout.frame.as_ref().unwrap().part("header").unwrap().clone();
+    assert_eq!(header.setting("sticky").and_then(rubric_app::layout::Setting::current), Some("stays"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn changes_are_asked_one_at_a_time_in_order() {
+    let (mut rt, sent, dir, _) = s28_layout("s28-order");
+    click(&mut rt, "layout-check-breadcrumbs");
+    click(&mut rt, "layout-switch-header-stays");
+    let msgs: Vec<Value> = std::iter::from_fn(|| sent.try_recv().ok()).filter(|m| m["method"] == "rubric/frameEdit").collect();
+    assert_eq!(msgs.len(), 1, "the second waits for the first's answer");
+    answer(&mut rt, &msgs[0], json!({ "text": S28_RUBRIC }));
+    let second = sent_method(&sent, "rubric/frameEdit");
+    assert_eq!(second["params"], json!({ "part": "header", "settings": { "sticky": "stays" } }));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn turning_off_a_part_turns_it_off_directly_and_close_leaves_layout() {
+    let (mut rt, sent, dir, _) = s28_layout("s28-off");
+    // Even with non-default page zoom, View does not highlight while Layout is open.
+    rt.update(|s, _| s.page_zoom = rubric_app::toolbar::PageZoom::Fit);
+    settle(&mut rt);
+    let view_fill = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("toolbar-view") && !e.exiting).unwrap().fill;
+    assert_eq!(view_fill, rt.state.look.palette.bg.alpha(0.0));
+
+    // Toggling off a part that holds writing turns it off directly with no confirmation panel.
+    click(&mut rt, "layout-check-banner");
+    assert!(rt.state.panels.is_empty());
+    assert_eq!(checked(&rt, "layout-check-banner"), Some(false));
+    let edit = sent_method(&sent, "rubric/frameEdit");
+    assert_eq!(edit["params"], json!({ "part": "banner", "on": false }));
+
+    // ‹ Layout carries no redundant Back tooltip.
+    click(&mut rt, "layout-open-header");
+    let (bx, by) = rt.find("layout-back").unwrap();
+    rt.pointer_move(bx, by);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.tips.over.is_none());
+
+    // The close button closes Layout cleanly, and View stays unhighlighted at rest even on Fit.
+    click(&mut rt, "layout-close");
+    assert!(!rt.state.layout.open);
+    assert!(rt.find("layout").is_none());
+    let view_fill_closed = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("toolbar-view") && !e.exiting).unwrap().fill;
+    assert_eq!(view_fill_closed, rt.state.look.palette.bg.alpha(0.0));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// An edit answered and written, and the frame asked after it answered with `links`.
+fn s28_written(rt: &mut Runtime<State>, sent: &std::sync::mpsc::Receiver<Value>, edit: &Value, links: Value) {
+    answer(rt, edit, json!({ "text": S28_RUBRIC }));
+    let asked = sent_method(sent, "rubric/frame");
+    let mut frame = s28_frame();
+    frame["links"] = links;
+    answer(rt, &asked, frame);
+}
+
+#[test]
+fn the_headers_links_are_taken_out_added_dragged_and_typed_in_one_place() {
+    let (mut rt, sent, dir, _) = s28_layout("s28-links");
+    click(&mut rt, "layout-open-header");
+    assert_eq!(rt.state.layout.screen, rubric_app::layout::Screen::Links);
+    assert_eq!(text_of(&rt, "title").as_deref(), Some("Header"));
+    assert!(rt.find("layout-back").is_some(), "‹ Layout in the bar");
+    // Not in it: Home, About and the tag, never Posts (in it already).
+    let out: Vec<String> = rubric_app::layout::not_in(&rubric_app::layout::candidates(&rt.state), &rt.state.layout.frame.as_ref().unwrap().links)
+        .into_iter().map(|(l, _)| l.url).collect();
+    assert_eq!(out, ["/", "/about/", "/tags/cooking/"]);
+
+    press_named(&mut rt, "Add About");
+    let edit = sent_method(&sent, "rubric/frameEdit");
+    assert_eq!(edit["params"], json!({ "part": "header", "links": [{ "label": "Posts", "url": "/posts/" }, { "label": "About", "url": "/about/" }] }));
+    answer(&mut rt, &edit, json!({ "text": S28_RUBRIC }));
+    let asked = sent_method(&sent, "rubric/frame");
+
+    // About dragged above Posts, before the frame is answered: the change waits for it.
+    let (x, y) = rt.find("layout-grip-1").unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_move(x, y - rubric_app::layout::ROW);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(text_of(&rt, "layout-link-label-0").as_deref(), Some("About"), "it moves while dragged");
+    rt.pointer_up(x, y - rubric_app::layout::ROW);
+    rt.frame(1.0 / 60.0);
+    assert!(std::iter::from_fn(|| sent.try_recv().ok()).all(|m| m["method"] != "rubric/frameEdit"));
+    let mut frame = s28_frame();
+    frame["links"] = json!([{ "label": "Posts", "url": "/posts/" }, { "label": "About", "url": "/about/" }]);
+    answer(&mut rt, &asked, frame);
+    assert_eq!(text_of(&rt, "layout-link-label-0").as_deref(), Some("About"), "an answer older than the change does not undo it");
+    let edit = sent_method(&sent, "rubric/frameEdit");
+    assert_eq!(edit["params"]["links"], json!([{ "label": "About", "url": "/about/" }, { "label": "Posts", "url": "/posts/" }]));
+    s28_written(&mut rt, &sent, &edit, json!([{ "label": "About", "url": "/about/" }, { "label": "Posts", "url": "/posts/" }]));
+
+    press_named(&mut rt, "Take out Posts");
+    let edit = sent_method(&sent, "rubric/frameEdit");
+    assert_eq!(edit["params"]["links"], json!([{ "label": "About", "url": "/about/" }]));
+    s28_written(&mut rt, &sent, &edit, json!([{ "label": "About", "url": "/about/" }]));
+
+    press_named(&mut rt, "Address");
+    type_text(&mut rt, "Instagram");
+    press(&mut rt, Key::Enter);
+    type_text(&mut rt, "instagram.com/firstkitchen");
+    press(&mut rt, Key::Enter);
+    let edit = sent_method(&sent, "rubric/frameEdit");
+    assert_eq!(edit["params"]["links"], json!([{ "label": "About", "url": "/about/" }, { "label": "Instagram", "url": "https://instagram.com/firstkitchen" }]));
+    assert!(rt.state.layout.address.is_none());
+
+    // Esc goes back to the list, then closes.
+    press(&mut rt, Key::Escape);
+    assert_eq!(rt.state.layout.screen, rubric_app::layout::Screen::List);
+    assert!(rt.state.layout.open);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_blocks_writing_saves_into_its_block_and_nothing_else_of_rubric_md() {
+    let (mut rt, sent, dir, first) = s28_layout("s28-block");
+    let rubric = dir.join("rubric.md");
+    click(&mut rt, "layout-open-banner");
+    settle(&mut rt);
+    assert!(!rt.state.layout.open);
+    assert_eq!(rt.state.path, rubric);
+    assert_eq!(rt.state.edit.text, "Christmas menus are up.", "only the block's inside is written");
+    assert_eq!(text_of(&rt, "title").as_deref(), Some("Banner"));
+    assert!(rt.find("post-title").is_none() && rt.find("post-quiet").is_none(), "no title line and no details");
+    assert!(rt.find("layout-back").is_some());
+    let open = sent_method(&sent, "textDocument/didOpen");
+    assert_eq!(open["params"]["textDocument"]["text"], S28_RUBRIC, "the server holds the whole file");
+    assert_eq!(rubric_app::state::line_shift(&rt.state), 8);
+
+    // Typed at the end and saved: the block changes, every other byte stays.
+    type_text(&mut rt, " Book now.");
+    rt.update(|s, _| assert!(rubric_app::state::save(s)));
+    assert_eq!(std::fs::read_to_string(&rubric).unwrap(), S28_RUBRIC.replace("are up.", "are up. Book now."));
+
+    // Changed on disk around it (Neovim), clean here: the block is held again where it went.
+    let moved = format!("::: footer\n- [RSS](/index.xml)\n:::\n\n{}", std::fs::read_to_string(&rubric).unwrap());
+    std::fs::write(&rubric, &moved).unwrap();
+    rt.update(|s, tx| { rubric_app::state::sync_from_disk(s, Some(tx)); });
+    assert_eq!(rt.state.edit.text, "Christmas menus are up. Book now.");
+    assert_eq!(rubric_app::state::full_text(&rt.state), moved);
+
+    // Esc goes back to Layout; Layout's close opens the post again.
+    press(&mut rt, Key::Escape);
+    settle(&mut rt);
+    assert!(rt.state.layout.open);
+    let req = sent_method(&sent, "rubric/frame");
+    answer(&mut rt, &req, s28_frame());
+    press(&mut rt, Key::Escape);
+    settle(&mut rt);
+    assert!(!rt.state.layout.open);
+    assert_eq!(rt.state.path, first);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn an_open_parts_arrow_switches_it_on_then_opens_its_block() {
+    let (mut rt, sent, dir, _) = s28_layout("s28-arrow-off");
+    let rubric = dir.join("rubric.md");
+    click(&mut rt, "layout-open-sidebar");
+    let edit = sent_method(&sent, "rubric/frameEdit");
+    assert_eq!(edit["params"], json!({ "part": "sidebar", "on": true }));
+    let next = format!("{S28_RUBRIC}\n::: sidebar\n### A heading\n:::\n");
+    answer(&mut rt, &edit, json!({ "text": next }));
+    let req = sent_method(&sent, "rubric/frame");
+    let mut frame = s28_frame();
+    frame["page"][2]["on"] = json!(true);
+    frame["page"][2]["line"] = json!(13);
+    frame["page"][2]["close"] = json!(15);
+    answer(&mut rt, &req, frame);
+    settle(&mut rt);
+    assert_eq!(rt.state.path, rubric);
+    assert_eq!(rt.state.edit.text, "### A heading");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_theme_picker_changes_an_open_rubric_md_in_its_writing_and_not_under_it() {
+    let (mut rt, sent, dir, _) = s28_layout("s28-theme-open");
+    let rubric = dir.join("rubric.md");
+    click(&mut rt, "layout-open-banner");
+    settle(&mut rt);
+    while sent.try_recv().is_ok() {}
+    rt.update(|s, tx| rubric_app::site_theme::open(s, tx));
+    let list = sent_method(&sent, "rubric/themes");
+    answer(&mut rt, &list, json!({ "themes": [{ "name": "paper" }, { "name": "lantern" }], "current": { "name": "paper" } }));
+    rt.update(|s, tx| {
+        s.site_theme.at = s.site_theme.rows.iter().position(|&i| s.site_theme.themes[i].name == "lantern");
+        rubric_app::site_theme::choose(s, tx);
+    });
+    assert!(rubric_app::state::full_text(&rt.state).starts_with("::: theme lantern\n"));
+    assert_eq!(rt.state.edit.text, "Christmas menus are up.", "the block is still the one held");
+    assert_eq!(std::fs::read_to_string(&rubric).unwrap(), S28_RUBRIC, "the file under it is not written");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn leave_out_lists_only_what_is_on_and_writes_hide_with_the_rest_kept() {
+    let (mut rt, sent, dir, first) = s28_layout("s28-leave");
+    press(&mut rt, Key::Escape);
+    settle(&mut rt);
+    std::fs::write(&first, "---\n# kept\ntitle: First walk\ndate: 2026-06-12\n---\n\nFirst body.\n").unwrap();
+    rt.update(|s, tx| { rubric_app::state::sync_from_disk(s, Some(tx)); });
+    while sent.try_recv().is_ok() {}
+    rt.update(|s, tx| rubric_app::post::open_panel(s, tx));
+    let req = sent_method(&sent, "rubric/frame");
+    answer(&mut rt, &req, s28_frame());
+    assert!(rows(&rt).contains(&"leave".to_string()));
+    rt.update(|s, tx| { s.panels[0].focus("leave"); rubric_app::look::act(s, rubric_app::post::PANEL, rubric_app::panel::Taken::Chose("leave".into()), tx); });
+    assert_eq!(top(&rt).as_deref(), Some(rubric_app::post::LEAVE));
+    // A post: both groups, only what is on.
+    assert_eq!(rows(&rt), ["header", "banner", "comments"]);
+    // In a pane too narrow for both, it takes the details' place with a way back to them.
+    settle(&mut rt);
+    assert!(rt.find("panel-1").is_some() && rt.find("panel-back").is_some() && rt.find("panel-0").is_none());
+
+    rt.update(|s, tx| rubric_app::look::act(s, rubric_app::post::LEAVE, rubric_app::panel::Taken::Chose("comments".into()), tx));
+    rt.update(|s, _| assert!(rubric_app::state::save(s)));
+    assert_eq!(std::fs::read_to_string(&first).unwrap(), "---\n# kept\ntitle: First walk\ndate: 2026-06-12\nhide: [comments]\n---\n\nFirst body.\n");
+    // Brought back: checked again, and `hide` goes.
+    rt.update(|s, tx| rubric_app::look::act(s, rubric_app::post::LEAVE, rubric_app::panel::Taken::Chose("comments".into()), tx));
+    rt.update(|s, _| assert!(rubric_app::state::save(s)));
+    assert_eq!(std::fs::read_to_string(&first).unwrap(), "---\n# kept\ntitle: First walk\ndate: 2026-06-12\n---\n\nFirst body.\n");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_page_that_is_not_a_post_leaves_out_only_every_page_and_with_nothing_on_has_no_row() {
+    let (mut rt, sent, dir, _) = s28_layout("s28-leave-page");
+    press(&mut rt, Key::Escape);
+    let about = dir.join("pages/about.md");
+    let path = about.clone();
+    rt.update(move |s, tx| assert!(rubric_app::state::switch_document(s, path, tx)));
+    settle(&mut rt);
+    while sent.try_recv().is_ok() {}
+    rt.update(|s, tx| rubric_app::post::open_panel(s, tx));
+    let req = sent_method(&sent, "rubric/frame");
+    answer(&mut rt, &req, s28_frame());
+    rt.update(|s, tx| rubric_app::look::act(s, rubric_app::post::PANEL, rubric_app::panel::Taken::Chose("leave".into()), tx));
+    assert_eq!(rows(&rt), ["header", "banner"]);
+    rt.update(|s, _| rubric_app::look::close_panels(s));
+
+    let mut none_on = s28_frame();
+    for g in ["page", "post"] {
+        for p in none_on[g].as_array_mut().unwrap() {
+            p["on"] = json!(false);
+        }
+    }
+    rt.update(|s, _| s.layout.frame = None);
+    rt.update(|s, tx| rubric_app::post::open_panel(s, tx));
+    let req = sent_method(&sent, "rubric/frame");
+    answer(&mut rt, &req, none_on);
+    assert!(!rows(&rt).contains(&"leave".to_string()));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_theme_picker_opened_over_layout_closes_it() {
+    let (mut rt, _sent, dir, _) = s28_layout("s28-theme-over");
+    rt.update(|s, tx| rubric_app::site_theme::open(s, tx));
+    assert!(rt.state.site_theme.open && !rt.state.layout.open);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_block_opened_from_page_only_brings_the_writing_back_and_page_only_returns_with_layouts_close() {
+    let (mut rt, sent, dir, first) = s28_layout("s28-page-only");
+    rt.update(|s, tx| rubric_app::toolbar::set_panes(s, rubric_app::toolbar::Panes::Page, tx));
+    settle(&mut rt);
+    assert!(rt.state.split <= 0.0 && rt.state.layout.open);
+    click(&mut rt, "layout-open-banner");
+    settle(&mut rt);
+    assert!(rt.state.split > 0.0, "the writing shows");
+    assert!(editor_focused(&rt));
+    assert_eq!(rt.state.edit.text, "Christmas menus are up.");
+    press(&mut rt, Key::Escape);
+    let req = sent_method(&sent, "rubric/frame");
+    answer(&mut rt, &req, s28_frame());
+    press(&mut rt, Key::Escape);
+    settle(&mut rt);
+    assert!(!rt.state.layout.open && rt.state.split <= 0.0);
+    assert_eq!(rt.state.path, first);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_change_the_server_refuses_says_layout_not_saved_and_writes_nothing() {
+    let (mut rt, sent, dir, _) = s28_layout("s28-refused");
+    click(&mut rt, "layout-check-breadcrumbs");
+    let edit = sent_method(&sent, "rubric/frameEdit");
+    answer(&mut rt, &edit, json!({ "error": "no frame part" }));
+    assert!(rt.state.flash.is_some());
+    assert_eq!(std::fs::read_to_string(dir.join("rubric.md")).unwrap(), S28_RUBRIC);
     let _ = std::fs::remove_dir_all(dir);
 }

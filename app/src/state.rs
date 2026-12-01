@@ -283,6 +283,8 @@ pub struct State {
     pub drawer: crate::drawer::Drawer,
     /// The site's theme picker (`site_theme.rs`).
     pub site_theme: crate::site_theme::Picker,
+    /// Layout: what is around the writing (`layout.rs`).
+    pub layout: crate::layout::Layout,
     /// When Return/click started switching to another post, until the frame that draws it.
     pub switched: std::cell::Cell<Option<std::time::Instant>>,
     /// The web view, once the window exists (task 2).
@@ -603,7 +605,7 @@ impl State {
             path, post, title_edit, edit, quiet_rect: [0.0; 4], quiet_hover: false, req_shift: HashMap::new(),
             version: 1, saved: text, disk, disk_conflict: false, unsaved_kept, unsaved_remove_on_save: None, split: 0.5, left_cover: 0.0, last_range: (0, 0), uri, spans,
             save_error: None, save_arm: false, save_due: None, shut_done: false, waiting_for_page: false, pages_req: None, site_pages: None,
-            drawer: crate::drawer::Drawer::default(), site_theme: crate::site_theme::Picker::default(), switched: std::cell::Cell::new(None),
+            drawer: crate::drawer::Drawer::default(), site_theme: crate::site_theme::Picker::default(), layout: crate::layout::Layout::default(), switched: std::cell::Cell::new(None),
             page: None, width: 0.0,
             bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_url: None, page_problem: None, hugo_retrying: false, page_path: None, ghost: None, starters: Vec::new(), links: crate::links::Sync::default(), asked: None, height: 0.0,
             view: None, choice: None, drafts: Vec::new(), jev_errors: Vec::new(), problems: Vec::new(), problems_len, jev_refused: false, flash: None, now_ms: draft::now_ms(),
@@ -1033,6 +1035,9 @@ pub fn request(s: &mut State, method: &str, params: serde_json::Value) -> Option
 /// Title shown in the top row: front matter's `title` (`Untitled` when empty) for managed posts,
 /// or `title_of` (front matter, then first heading, then file name) for unreadable `Raw` posts.
 pub fn display_title_for(path: &std::path::Path, post: &crate::post::Post, body: &str) -> String {
+    if let Some(b) = post.block() {
+        return b.label.clone();
+    }
     match post.details() {
         Some(d) => {
             let t = d.title.trim();
@@ -1129,6 +1134,52 @@ pub fn open_document(s: &mut State, path: PathBuf, text: String) {
         s.cursor_line = Some(0);
     }
     ask(s);
+}
+
+/// Opens `rubric.md`'s block of `part` (its opening at `line`, its closing at `close`) in the
+/// writing pane: only its inside is written, under `label`, with no details, and it saves into
+/// the file as a post does. The page stays on the one it shows. With `rubric.md` already open the
+/// same text is held as that block; else the open post is left as a switch leaves it.
+pub fn open_block(s: &mut State, part: &str, label: &str, line: u32, close: u32, tx: &mut Tx) -> bool {
+    let Some(site) = crate::posts::site_root(s) else { return false };
+    let path = site.join("rubric.md");
+    let page_path = s.page_path.clone();
+    let open = !s.waiting_for_page && !s.uri.is_empty() && unescaped(&file_uri(&path)) == unescaped(&s.uri);
+    if !open && !switch_document(s, path, tx) {
+        return false;
+    }
+    let full = full_text(s);
+    let Some((block, body)) = crate::post::split_block(&full, part, label, line, close) else { return false };
+    let shift_before = line_shift(s);
+    s.post = crate::post::Post::Block(block);
+    let mut edit = TextEdit::new(body);
+    edit.focused = s.split > 0.0;
+    edit.set_caret(edit.text.len());
+    s.edit = edit;
+    s.title_edit = TextEdit::new("");
+    s.problems.clear();
+    s.problems_len = s.edit.text.len();
+    s.req_shift.clear();
+    s.ghost = None;
+    s.asked = None;
+    s.starters.clear();
+    s.last_range = s.edit.range();
+    s.spans = spans(s);
+    s.draft_marks = draft::marks(s);
+    s.draft_boxes.clear();
+    s.draft_boxes_for = (0, 0, 0, s.writing_zoom, 0);
+    s.title = display_title(s);
+    s.page_path = page_path;
+    let at = line_shift(s) + position::line_char(&s.edit.text, s.edit.focus).0;
+    if s.client.is_some() && (at != shift_before || s.cursor_line != Some(at)) {
+        notify(s, "rubric/cursor", json!({ "uri": s.uri, "line": at }));
+        s.cursor_line = Some(at);
+    }
+    tx.scroll_to_y("writing", 0.0);
+    if s.split > 0.0 {
+        tx.focus("editor", false);
+    }
+    true
 }
 
 /// Switches from the open post to `path`: syncs clean external disk edits first, saves any unsaved
@@ -1230,7 +1281,7 @@ pub fn discard_unsaved_kept(s: &mut State) {
 /// Replaces the writing with `text` from disk, keeping the caret's line where it can when
 /// `keep_line` is true.
 fn apply_disk_text(s: &mut State, text: String, stamp: Option<DiskStamp>, keep_line: bool) {
-    let (post, body) = crate::post::split(&text);
+    let (post, body) = s.post.resplit(&text);
     let (target_line, caret) = if keep_line {
         let (line, col) = position::line_char(&s.edit.text, s.edit.focus);
         let max_line = body.bytes().filter(|&b| b == b'\n').count() as u32;
@@ -1573,6 +1624,7 @@ pub fn schedule_save(s: &mut State, tx: &mut Tx) {
 pub fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     let mut changed = crate::insert::poll(s, clock, tx);
     changed |= crate::site_theme::poll(s, clock, tx);
+    changed |= crate::layout::poll(s, tx);
     changed |= crate::drawer::left(s, clock, tx);
     if s.save_arm {
         s.save_arm = false;
@@ -1835,8 +1887,8 @@ pub fn status_shown(tx: &mut Tx, caret: usize) {
 /// come back to the writing and it shows the line. The text is not touched. A line in the front
 /// matter or past the end does nothing. Answers whether anything changed.
 pub fn page_clicked(s: &mut State, file_line: u32) -> bool {
-    // Under the theme picker the writing is hidden, and the sample is no one's writing.
-    if s.waiting_for_page || s.site_theme.open {
+    // Under the theme picker or Layout the writing is hidden, and the sample is no one's writing.
+    if s.waiting_for_page || s.site_theme.open || s.layout.open {
         return false;
     }
     let Some(line) = file_line.checked_sub(line_shift(s)) else { return false };
@@ -1990,6 +2042,9 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
                 return true;
             }
             if crate::links::answered(s, id, &result) {
+                return true;
+            }
+            if crate::layout::answered(s, id, &result) {
                 return true;
             }
             if let Some((req_id, target)) = s.check_key_req

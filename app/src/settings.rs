@@ -350,17 +350,7 @@ pub fn write_hugo_lines(site: &Path, name: Option<&str>, address: Option<&str>) 
 /// nothing changes. A site with no `rubric.md` gets one holding the line. A name or piece that
 /// is not one word of letters, digits, `-`, `_` or `.` is refused and nothing is written.
 pub fn write_theme_line(site: &Path, name: &str, pieces: &[(String, String)]) -> io::Result<()> {
-    let word = |w: &str| !w.is_empty() && w.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
-    if !word(name) {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a theme's name"));
-    }
-    let mut words = name.to_string();
-    for (key, value) in pieces {
-        if !matches!(key.as_str(), "palette" | "pairing" | "scale") || !word(value) {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a theme's piece"));
-        }
-        words.push_str(&format!(" {key}={value}"));
-    }
+    let words = theme_words(name, pieces)?;
     let path = site.join("rubric.md");
     let old = match std::fs::read_to_string(&path) {
         Ok(text) => text,
@@ -372,6 +362,23 @@ pub fn write_theme_line(site: &Path, name: &str, pieces: &[(String, String)]) ->
         crate::markdown::save(&path, &new)?;
     }
     Ok(())
+}
+
+/// The theme line's words for `name` and its swapped pieces (`lantern palette=moss`), or an
+/// error when either is not a word the line can hold.
+pub fn theme_words(name: &str, pieces: &[(String, String)]) -> io::Result<String> {
+    let word = |w: &str| !w.is_empty() && w.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    if !word(name) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a theme's name"));
+    }
+    let mut words = name.to_string();
+    for (key, value) in pieces {
+        if !matches!(key.as_str(), "palette" | "pairing" | "scale") || !word(value) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a theme's piece"));
+        }
+        words.push_str(&format!(" {key}={value}"));
+    }
+    Ok(words)
 }
 
 /// `text`, a site's `rubric.md`, with its theme line reading `::: theme <name>` (`name` may carry

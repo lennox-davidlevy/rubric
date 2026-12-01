@@ -46,13 +46,14 @@ pub struct PostMenu {
 }
 
 /// Where the drawer's keyboard focus is: a row (`Drawer::selected`), the site's form button at
-/// the top (Up from the first row), or the palette and the gear at the foot (Tab).
+/// the top (Up from the first row), or the palette, Layout and the gear at the foot (Tab).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum At {
     #[default]
     Row,
     Header,
     Palette,
+    Layout,
     Gear,
 }
 
@@ -82,6 +83,8 @@ pub struct Drawer {
     pub foot_hover: bool,
     /// Whether the pointer is hovering over the palette (the site's theme) in the drawer's foot.
     pub palette_hover: bool,
+    /// Whether the pointer is over Layout at the foot.
+    pub layout_hover: bool,
     /// Where the keyboard focus is: a row, the site's form button or the gear.
     pub at: At,
     /// The drawer's top row, as laid out (window points), for hanging the site's form.
@@ -116,6 +119,7 @@ impl Default for Drawer {
             sites_hover: false,
             foot_hover: false,
             palette_hover: false,
+            layout_hover: false,
             at: At::Row,
             header_rect: [0.0; 4],
             moved: false,
@@ -221,6 +225,7 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     s.drawer.sites_hover = false;
     s.drawer.foot_hover = false;
     s.drawer.palette_hover = false;
+    s.drawer.layout_hover = false;
     s.drawer.at = At::Row;
     s.drawer.menu = None;
     s.drawer.renaming_uri = None;
@@ -668,6 +673,10 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 crate::site_theme::open(s, tx);
                 true
             }
+            Shortcut::Layout => {
+                crate::layout::open(s, tx);
+                true
+            }
             Shortcut::Themes | Shortcut::ReloadPage | Shortcut::PostDetails => true,
         };
     }
@@ -699,10 +708,18 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.drawer.moved = true;
         }
         (Key::Tab, At::Palette) | (Key::Right, At::Palette) => {
+            s.drawer.at = At::Layout;
+            s.drawer.moved = true;
+        }
+        (Key::Tab, At::Layout) | (Key::Right, At::Layout) => {
             s.drawer.at = At::Gear;
             s.drawer.moved = true;
         }
-        (Key::Tab, _) | (Key::Left, At::Gear) => {
+        (Key::Left, At::Gear) => {
+            s.drawer.at = At::Layout;
+            s.drawer.moved = true;
+        }
+        (Key::Tab, _) | (Key::Left, At::Layout) => {
             s.drawer.at = At::Palette;
             s.drawer.moved = true;
         }
@@ -710,7 +727,7 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.drawer.at = At::Header;
             s.drawer.moved = true;
         }
-        (Key::Up, At::Gear | At::Palette) if len > 0 => {
+        (Key::Up, At::Gear | At::Palette | At::Layout) if len > 0 => {
             s.drawer.at = At::Row;
             s.drawer.moved = true;
             s.drawer.selected = len - 1;
@@ -737,6 +754,9 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         (Key::Enter, At::Palette) => {
             crate::site_theme::open(s, tx);
+        }
+        (Key::Enter, At::Layout) => {
+            crate::layout::toggle(s, tx);
         }
         (Key::Enter, At::Gear) => {
             crate::state::open_settings(s);
@@ -916,8 +936,9 @@ pub fn view(s: &State) -> Vec<El> {
     let viewport = col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).instant_changes().child(list);
     let scrolled = crate::scroll_bar(&kit, "drawer-scroll", viewport).w_full().grow(1.0).min_h(0.0);
 
-    // The foot: a hairline, the palette at the left, which opens the site's theme, and the gear
-    // at the right, which opens Settings. Parts is not drawn until its screen exists.
+    // The foot: a hairline, the palette at the left, which opens the site's theme, Layout beside
+    // it, and the gear at the right, which opens Settings. Parts is not drawn until its screen
+    // exists.
     let palette_on = s.drawer.at == At::Palette;
     let palette = row().key("drawer-theme").w(34.0).h(30.0).radius(6.0).center()
         .role("button")
@@ -932,6 +953,20 @@ pub fn view(s: &State) -> Vec<El> {
         .on_press_tx(|s: &mut State, tx| crate::site_theme::open(s, tx))
         .child(icon(&crate::icons::PALETTE, crate::icons::DRAWER).color(p.ink));
     let palette = tip::with::<State>(palette, "drawer-theme", Tip::new("Theme").side(rune::Side::Right));
+    let layout_on = s.drawer.at == At::Layout;
+    let layout = row().key("drawer-layout").w(34.0).h(30.0).radius(6.0).center()
+        .role("button")
+        .label("Layout")
+        .fill(if s.drawer.layout_hover || layout_on { p.hover } else { p.pop.alpha(0.0) })
+        .cursor(Cursor::Pointer)
+        .preserve_focus_on_press(true)
+        .on_hover_change(|s: &mut State, on, tx| {
+            tx.color_motion(Spring::NONE);
+            s.drawer.layout_hover = on;
+        })
+        .on_press_tx(|s: &mut State, tx| crate::layout::toggle(s, tx))
+        .child(icon(&crate::icons::PANELS_TOP_LEFT, crate::icons::DRAWER).color(p.ink));
+    let layout = tip::with::<State>(layout, "drawer-layout", Tip::new("Layout").side(rune::Side::Right));
     let gear_on = s.drawer.at == At::Gear;
     let gear = row().key("drawer-gear").w(34.0).h(30.0).radius(6.0).center()
         .role("button")
@@ -949,6 +984,8 @@ pub fn view(s: &State) -> Vec<El> {
     let foot = row().key("drawer-foot").w_full().pt(6.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], p.line)
         .child(palette)
+        .child(el().w(2.0))
+        .child(layout)
         .child(el().grow(1.0))
         .child(gear);
 

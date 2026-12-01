@@ -1058,3 +1058,69 @@ fn a_new_page_joins_the_header_follows_its_name_and_leaves_when_deleted() {
     rubric_app::state::shut(&mut rt.state);
     wait_for("the server's process to end", || !alive(pid));
 }
+
+#[test]
+#[ignore = "starts Bun, a site process and Hugo"]
+fn layout_turns_parts_on_and_off_and_a_blocks_writing_saves_into_rubric_md() {
+    let site = std::env::temp_dir().join(format!("rubric-app-s28-layout-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&site);
+    std::fs::create_dir_all(&site).unwrap();
+    let _cleanup = Cleanup(site.clone());
+    copy_site(&site);
+    let rubric = site.join("rubric.md");
+    let start = "::: theme paper\n\n::: header\n- [Posts](/posts/)\n:::\n\n<!-- kept -->\n\n::: banner\nA notice.\n:::\n";
+    std::fs::write(&rubric, start).unwrap();
+    let read = |p: &Path| std::fs::read_to_string(p).unwrap_or_default();
+    let long = site.join("pages/posts/long.md");
+
+    let (tx, rx) = mpsc::channel::<Incoming>();
+    let client = Client::start(&repo(), &site, true, move |m| {
+        let _ = tx.send(m);
+    })
+    .expect("the server starts");
+    let pid = client.pid().unwrap();
+    let mut s = rubric_app::state::State::open(long.clone(), read(&long));
+    s.width = 1000.0;
+    s.height = 700.0;
+    rubric_app::state::connected(&mut s, client);
+    let mut rt = rune::Runtime::with_text(s, rubric_app::view, (1000.0, 700.0), rune::Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.poll = Some(rubric_app::state::poll);
+    rt.frame(0.0);
+
+    rt.update(|s, tx| rubric_app::layout::open(s, tx));
+    pump_until(&mut rt, &rx, "the frame", |s| s.layout.frame.is_some());
+    let banner = rt.state.layout.frame.as_ref().unwrap().part("banner").unwrap().clone();
+    assert!(banner.on && banner.holds_writing);
+
+    // Breadcrumbs on: its line at the end, every byte before it kept.
+    rt.update(|s, tx| rubric_app::layout::toggle_part(s, "breadcrumbs", tx));
+    pump_until(&mut rt, &rx, "breadcrumbs written", |_| read(&rubric).contains("::: breadcrumbs"));
+    assert!(read(&rubric).starts_with(start));
+    pump_until(&mut rt, &rx, "the frame again", |s| s.layout.frame.as_ref().and_then(|f| f.part("breadcrumbs")).is_some_and(|p| p.line.is_some()));
+
+    // The banner's block opened in the writing, written, saved: only its inside changes.
+    rt.update(|s, tx| rubric_app::layout::open_part(s, "banner", tx));
+    assert_eq!(rt.state.path, rubric);
+    assert_eq!(rt.state.edit.text, "A notice.");
+    rt.update(|s, _| {
+        s.edit.set_caret(s.edit.text.len());
+        s.edit.insert(" Read more.");
+        rubric_app::state::changed(s);
+        assert!(rubric_app::state::save(s));
+    });
+    let saved = read(&rubric);
+    assert_eq!(saved, format!("{start}\n::: breadcrumbs\n").replace("A notice.", "A notice. Read more."));
+
+    // Back in Layout with rubric.md open: Breadcrumbs off changes the open text, not the file.
+    rt.update(|s, tx| rubric_app::layout::open(s, tx));
+    pump_until(&mut rt, &rx, "the frame of the open text", |s| s.layout.frame.is_some() && s.layout.open);
+    rt.update(|s, tx| rubric_app::layout::toggle_part(s, "breadcrumbs", tx));
+    pump_until(&mut rt, &rx, "breadcrumbs gone from the open text", |s| !rubric_app::state::full_text(s).contains("breadcrumbs"));
+    assert_eq!(read(&rubric), saved, "never written under the open document");
+    assert_eq!(rt.state.edit.text, "A notice. Read more.", "the block is still the one held");
+
+    rubric_app::state::shut(&mut rt.state);
+    assert!(!read(&rubric).contains("breadcrumbs"), "saved when the app shuts");
+    wait_for("the server's process to end", || !alive(pid));
+}

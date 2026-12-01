@@ -411,6 +411,7 @@ pub fn open(s: &mut State, tx: &mut Tx) {
         return;
     }
     tx.color_motion(Spring::NONE);
+    crate::layout::leave(s, tx);
     crate::drawer::close_no_focus(s, tx);
     crate::look::close_panels(s);
     s.date_picker = None;
@@ -508,7 +509,20 @@ pub fn choose(s: &mut State, tx: &mut Tx) {
     let piece = |k: &str| choice.get(k).and_then(Value::as_str).map(str::to_string);
     let name = piece("name").unwrap_or_default();
     let pieces: Vec<(String, String)> = ["palette", "pairing", "scale"].iter().filter_map(|&k| piece(k).map(|v| (k.to_string(), v))).collect();
-    if let Err(e) = crate::settings::write_theme_line(&site, &name, &pieces) {
+    // With `rubric.md` open, the line changes in its open text, saved as any writing is; the file
+    // under it is never written.
+    let rubric = site.join("rubric.md");
+    let held = !s.waiting_for_page && !s.uri.is_empty() && s.path == rubric;
+    let written = if held {
+        crate::settings::theme_words(&name, &pieces).map(|words| {
+            let next = crate::settings::with_theme_line(&state::full_text(s), &words);
+            crate::links::write(s, &next);
+            state::schedule_save(s, tx);
+        })
+    } else {
+        crate::settings::write_theme_line(&site, &name, &pieces)
+    };
+    if let Err(e) = written {
         crate::draft::flash(s, "Theme not saved", crate::draft::Tone::Warn, format!("rubric.md: {}", e.kind()));
         return;
     }
@@ -590,7 +604,7 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             // panes in the writing's place; writing only does nothing while it is open.
             Shortcut::BothPanes | Shortcut::WritingOnly | Shortcut::PageOnly => toolbar::key(s, ev, tx),
             Shortcut::PageZoomIn | Shortcut::PageZoomOut | Shortcut::PageZoomReset | Shortcut::TogglePageWidth | Shortcut::OpenInBrowser | Shortcut::Save | Shortcut::Settings => toolbar::key(s, ev, tx),
-            Shortcut::CloseWindow | Shortcut::Drawer | Shortcut::NewPost | Shortcut::Sites | Shortcut::ReloadPage => {
+            Shortcut::CloseWindow | Shortcut::Drawer | Shortcut::NewPost | Shortcut::Sites | Shortcut::ReloadPage | Shortcut::Layout => {
                 leave(s, tx);
                 toolbar::key(s, ev, tx);
                 true

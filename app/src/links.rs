@@ -154,12 +154,17 @@ fn rubric_md(s: &State) -> Option<PathBuf> {
 /// The new `rubric.md`: the open text when the app holds it, never the file under it; else the
 /// file, whole, and only when it changes.
 pub fn write(s: &mut State, text: &str) {
+    write_titled(s, text, "Header not updated");
+}
+
+/// `write`, saying `failed` when the file cannot be written.
+pub fn write_titled(s: &mut State, text: &str, failed: &str) {
     let Some(path) = rubric_md(s) else { return };
     if !s.waiting_for_page && !s.uri.is_empty() && s.path == path {
         if state::full_text(s) == text {
             return;
         }
-        let (post, body) = crate::post::split(text);
+        let (post, body) = s.post.resplit(text);
         s.post = post;
         replace_all(&mut s.edit, &body);
         state::changed(s);
@@ -170,7 +175,7 @@ pub fn write(s: &mut State, text: &str) {
     }
     if let Err(e) = crate::markdown::save(&path, text) {
         eprintln!("write {} failed: {e}", path.display());
-        crate::draft::flash(s, "Header not updated", crate::draft::Tone::Warn, state::save_error_sentence(&e));
+        crate::draft::flash(s, failed, crate::draft::Tone::Warn, state::save_error_sentence(&e));
     }
 }
 
