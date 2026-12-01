@@ -61,6 +61,12 @@ export interface Part {
   // Where the editor lists it among the catalog's parts ("Media"), one of
   // the catalog's `groups`. Jev is never sent it.
   group?: string;
+  // Earlier names this part had in the catalog, read as this part for one
+  // version after a rename so existing pages keep drawing. Jev never sees it.
+  formerly?: string[];
+  // For a site's own frame part (`place: site`), the built-in frame part it
+  // stands in for (such as `header`). Switching it on switches that one off.
+  for?: string;
 }
 
 export interface Catalog {
@@ -70,6 +76,8 @@ export interface Catalog {
   groups?: string[];
   slots: string[];
   parts: Record<string, Part>;
+  // Old part names mapped to their current name (from `formerly:`).
+  aliases: Record<string, string>;
   // Settings every part in the writing has, the same for all of them: how it
   // looks (a shadow, a border, its corners, its size). Each skin draws them.
   look: Record<string, Setting>;
@@ -108,9 +116,12 @@ export class CatalogError extends Error {}
 // The parts that can be chosen in one place: a `:::` line in a page is never
 // asked about the frame, nor a line in rubric.md about blocks.
 export function atPlace(catalog: Catalog, place: Place): Catalog {
+  const parts = Object.fromEntries(Object.entries(catalog.parts).filter(([, p]) => p.place === place && p.origin !== "draft"));
+  const aliases = Object.fromEntries(Object.entries(catalog.aliases).filter(([, target]) => Object.hasOwn(parts, target)));
   return {
     ...catalog,
-    parts: Object.fromEntries(Object.entries(catalog.parts).filter(([, p]) => p.place === place && p.origin !== "draft")),
+    parts,
+    aliases,
     look: place === "writing" ? catalog.look : {},
   };
 }
@@ -281,11 +292,18 @@ export function parseCatalog(text: string): Catalog {
   }
   if (Object.keys(parts).length === 0) throw new CatalogError("parts must name at least one part");
   const groups = root.groups === undefined ? undefined : array(root.groups, "groups").map((g, i) => string(g, `groups[${i}]`));
+  const aliases: Record<string, string> = {};
   for (const [partName, p] of Object.entries(parts)) {
     if (p.group !== undefined && !groups?.includes(p.group)) throw new CatalogError(`parts.${partName}.group: "${p.group}" is not one of groups`);
+    for (const old of p.formerly ?? []) {
+      if (Object.hasOwn(parts, old) || Object.hasOwn(aliases, old)) {
+        throw new CatalogError(`parts.${partName}.formerly: "${old}" is already a part name`);
+      }
+      aliases[old] = partName;
+    }
   }
 
-  return { name, version, ...(groups ? { groups } : {}), slots, parts, look, elsewhere: { parts: {}, settings: {} } };
+  return { name, version, ...(groups ? { groups } : {}), slots, parts, aliases, look, elsewhere: { parts: {}, settings: {} } };
 }
 
 function parsePart(rawPart: unknown, at: string): Part {
@@ -309,7 +327,21 @@ function parsePart(rawPart: unknown, at: string): Part {
     already: Object.fromEntries(Object.entries(record(part.already, `${at}.already`)).map(([k, v]) => [k, string(v, `${at}.already.${k}`)])),
   };
   const group = part.group === undefined ? {} : { group: string(part.group, `${at}.group`) };
-  return { description: string(part.description, `${at}.description`), place, ...body, ...group, children, ...(empty ? { empty: true as const } : {}), script, settings, ...(part.drafted === true ? { drafted: true as const } : {}), ...already };
+  const formerly = part.formerly === undefined ? {} : {
+    formerly: (Array.isArray(part.formerly) ? part.formerly : [part.formerly]).map((v, i) => {
+      const s = string(v, `${at}.formerly[${i}]`);
+      named(s, `${at}.formerly[${i}]`);
+      return s;
+    }),
+  };
+  let standsFor: { for: string } | Record<string, never> = {};
+  if (part.for !== undefined) {
+    const f = string(part.for, `${at}.for`);
+    named(f, `${at}.for`);
+    if (place !== "site") throw new CatalogError(`${at}.for is only for frame parts (place: site)`);
+    standsFor = { for: f };
+  }
+  return { description: string(part.description, `${at}.description`), place, ...body, ...group, ...formerly, ...standsFor, children, ...(empty ? { empty: true as const } : {}), script, settings, ...(part.drafted === true ? { drafted: true as const } : {}), ...already };
 }
 
 function setting(raw: unknown, at: string): Setting {

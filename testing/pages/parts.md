@@ -350,9 +350,9 @@ Get new posts by email.
 
 ## The latest posts
 
-::: post-list count=2
+::: posts count=2
 
-::: post-list style=cards tag=water
+::: posts style=cards tag=water
 
 ::: divider style=ornament
 

@@ -539,7 +539,7 @@ describe("the checks", () => {
   test("refuse an auto margin on the outer element, and allow one inside it", async () => {
     const d = join(tmp, "check-margin");
     mkdirSync(d, { recursive: true });
-    writeFileSync(join(d, "part.yaml"), "name: lone-frame\ndescription: A frame on its own.\nchildren: true\n");
+    writeFileSync(join(d, "part.yaml"), "name: lone-frame\ndescription: A frame on its own.\nchildren: true\nbody: Words.\n");
     writeFileSync(join(d, "part.html"), `<div class="part part-lone-frame"><div class="lone-frame-stage">{{ .inner }}</div></div>\n`);
     writeFileSync(join(d, "part.css"), ".part-lone-frame { color: var(--ink); margin-inline: auto; }\n.part-lone-frame .lone-frame-stage { margin-inline: auto; }\n");
     expect((await checkDraft(ws.site, d)).problems.filter((p) => p.includes("auto margin"))).toHaveLength(1);
@@ -550,7 +550,7 @@ describe("the checks", () => {
   test("take a custom property the HTML sets inline as the part's own, and refuse one set nowhere", async () => {
     const d = join(tmp, "check-inline");
     mkdirSync(d, { recursive: true });
-    writeFileSync(join(d, "part.yaml"), "name: orbiters\ndescription: Things in orbit.\nchildren: true\n");
+    writeFileSync(join(d, "part.yaml"), "name: orbiters\ndescription: Things in orbit.\nchildren: true\nbody: Words.\n");
     writeFileSync(join(d, "part.html"), `<div class="part part-orbiters"><span style="--angle: 40deg"></span>{{ .inner }}</div>\n`);
     writeFileSync(join(d, "part.css"), ".part-orbiters span { rotate: var(--angle); color: var(--ink); }\n");
     expect((await checkDraft(ws.site, d)).problems).toEqual([]);
@@ -558,6 +558,20 @@ describe("the checks", () => {
     const { problems } = await checkDraft(ws.site, d);
     expect(problems).toHaveLength(1);
     expect(problems[0]).toContain("--reach");
+  });
+
+  test("refuse a draft that holds writing with no body starter, and allow an empty one", async () => {
+    const d = join(tmp, "check-no-body");
+    mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, "part.yaml"), "name: bare-box\ndescription: A box without a starter.\nchildren: true\n");
+    writeFileSync(join(d, "part.html"), `<div class="part part-bare-box">{{ .inner }}</div>\n`);
+    writeFileSync(join(d, "part.css"), ".part-bare-box { color: var(--ink); }\n");
+    const bad = await checkDraft(ws.site, d);
+    expect(bad.problems.some((p) => p.includes("body"))).toBe(true);
+
+    writeFileSync(join(d, "part.yaml"), "name: bare-box\ndescription: A mark taking nothing inside.\nempty: true\n");
+    writeFileSync(join(d, "part.html"), `<hr class="part part-bare-box">\n`);
+    expect((await checkDraft(ws.site, d)).problems).toEqual([]);
   });
 });
 
@@ -1103,7 +1117,7 @@ describe("a take", () => {
     const { brief, runDraft } = await import("../src/server/draft.ts");
     const prev = join(tmp, "prev-take");
     mkdirSync(prev, { recursive: true });
-    writeFileSync(join(prev, "part.yaml"), "name: kite-tails\ndescription: Kite tails.\nchildren: true\n");
+    writeFileSync(join(prev, "part.yaml"), "name: kite-tails\ndescription: Kite tails.\nchildren: true\nbody: A line.\n");
     writeFileSync(join(prev, "part.html"), `<div class="part part-kite-tails">{{ .inner }}</div>\n`);
     writeFileSync(join(prev, "part.css"), ".part-kite-tails { color: var(--ink); }\n");
     const first = brief(ws.site, { words: "kite tails", inside: "" });
@@ -1223,7 +1237,7 @@ describe("a fast draft", () => {
   const kite = () => {
     const prev = join(tmp, "prev-fast");
     mkdirSync(prev, { recursive: true });
-    writeFileSync(join(prev, "part.yaml"), "name: kite-tails\ndescription: Kite tails.\nchildren: true\n");
+    writeFileSync(join(prev, "part.yaml"), "name: kite-tails\ndescription: Kite tails.\nchildren: true\nbody: A line.\n");
     writeFileSync(join(prev, "part.html"), `<div class="part part-kite-tails">{{ .inner }}</div>\n`);
     writeFileSync(join(prev, "part.css"), ".part-kite-tails { color: var(--ink); }\n");
     return prev;

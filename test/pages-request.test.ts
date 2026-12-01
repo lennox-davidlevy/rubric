@@ -1,7 +1,7 @@
 // What the server answers for `rubric/pages` on a temporary copy of `testing/`.
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -119,4 +119,46 @@ test("rubric/pages reads an open document's unsaved editor text and falls back t
   const withUntitled = await ws.pages();
   expect(withUntitled.pages.find((p) => p.uri === pathToFileURL(untitled).href)?.title).toBe("Untitled");
   rmSync(untitled);
+});
+
+test("rubric/pages counts tags from open text and attaches tag _index.md pages under tags with kind tag", async () => {
+  const walk = join(dir, "pages/posts/walk.md");
+  const original = readFileSync(walk, "utf8");
+
+  // Create a tag page for `water` and verify it is NOT in `pages`, and IS attached to the `water` tag with kind "tag".
+  mkdirSync(join(dir, "pages/tags/water"), { recursive: true });
+  const waterPage = join(dir, "pages/tags/water/_index.md");
+  writeFileSync(waterPage, "---\ntitle: Water & Streams\n---\n\nNotes near water.\n");
+
+  try {
+    const before = await ws.pages();
+    expect(before.pages.some((p) => p.uri === pathToFileURL(waterPage).href)).toBe(false);
+    const water = before.tags.find((t) => t.slug === "water");
+    expect(water).toBeDefined();
+    expect(water!.count).toBeGreaterThanOrEqual(1);
+    expect(water!.page).toEqual({
+      uri: pathToFileURL(waterPage).href,
+      kind: "tag",
+      title: "Water & Streams",
+      draft: false,
+    });
+
+    // Edit an open post in memory (never saved to disk) to add a new tag and verify count reflects open text.
+    const edited = original.replace(/^tags:.*$/m, 'tags: [water, "raising kids", cooking]');
+    await ws.open(walk, edited);
+    const openRes = await ws.pages();
+    expect(openRes.tags.find((t) => t.slug === "raising-kids")).toEqual({
+      name: "raising kids",
+      slug: "raising-kids",
+      count: 1,
+    });
+    expect(openRes.tags.find((t) => t.slug === "cooking")?.count).toBe(1);
+    await ws.close(walk);
+
+    // Closing restores disk counts.
+    const closedRes = await ws.pages();
+    expect(closedRes.tags.find((t) => t.slug === "raising-kids")).toBeUndefined();
+  } finally {
+    rmSync(join(dir, "pages/tags"), { recursive: true, force: true });
+  }
 });

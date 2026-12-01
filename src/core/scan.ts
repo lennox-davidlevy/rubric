@@ -4,7 +4,7 @@
 
 import type { Catalog } from "./catalog.ts";
 import type { Diagnostic } from "./diagnostic.ts";
-import { isPlain, parsePlain, validatePlain, type PlainForm } from "./plain.ts";
+import { isPlain, parsePlain, resolveAlias, validatePlain, type PlainForm } from "./plain.ts";
 import { isThemeLine, parseThemeLine, type ThemeLine } from "./theme-line.ts";
 
 // A theme line (`::: theme paper`, rubric.md only) chooses the site's theme;
@@ -107,7 +107,8 @@ export function scan(text: string, catalog: Catalog): Scan {
     // A part that takes nothing inside opens no block. Words open one until
     // they are a part: what they'll be isn't known yet.
     // So does one with a setting still being typed (`::: divider style=`).
-    const named = d.plain?.part ?? (d.problems[0]?.code === "unfinished-setting" ? m[2]!.split(/\s+/)[0] : undefined);
+    const rawNamed = d.plain?.part ?? (d.problems[0]?.code === "unfinished-setting" ? m[2]!.split(/\s+/)[0] : undefined);
+    const named = rawNamed && Object.hasOwn(catalog.aliases, rawNamed) ? catalog.aliases[rawNamed] : rawNamed;
     if (named !== undefined && Object.hasOwn(catalog.parts, named) && catalog.parts[named]!.empty) d.alone = true;
     directives.push({ ...d, ...(parent === undefined ? {} : { parent }) });
     if (!d.alone) open.push(directives.length - 1);
@@ -124,7 +125,8 @@ function classify(text: string, col: number, line: number, catalog: Catalog): Di
   const split = splitRefine(text, col);
   const plain = parsePlain(split.plain, col);
   if (isPlain(plain, catalog)) {
-    return { line, kind: "plain", plain, ...(split.refine ? { refine: split.refine } : {}), problems: validatePlain(plain, catalog, line) };
+    const form = resolveAlias(plain, catalog);
+    return { line, kind: "plain", plain: form, ...(split.refine ? { refine: split.refine } : {}), problems: validatePlain(form, catalog, line) };
   }
   const unfinished = unfinishedPlain(text, col, line, catalog);
   if (unfinished) return { line, kind: "plain", problems: [unfinished] };
@@ -154,7 +156,7 @@ function unfinishedPlain(text: string, col: number, line: number, catalog: Catal
   if (tokens.length === 1 && names.some((n) => n.startsWith(first))) {
     return { ...whole, code: "unfinished-part", message: `Unknown part "${first}"` };
   }
-  if (Object.hasOwn(catalog.parts, first) && tokens.some((t) => t.includes("="))) {
+  if ((Object.hasOwn(catalog.parts, first) || Object.hasOwn(catalog.aliases, first)) && tokens.some((t) => t.includes("="))) {
     return { ...whole, code: "unfinished-setting", message: "Incomplete setting (key=value)" };
   }
   return undefined;

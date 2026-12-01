@@ -70,6 +70,39 @@ test.skipIf(!hugoPath())("a built page finds its styles and scripts from whereve
   expect(html).not.toContain("integrity=");
 });
 
+test("a new site writes rubric.md with theme, header and footer, and home with posts", () => {
+  const root = join(tmp, "starter-ground");
+  newSite(root);
+  const rubric = readFileSync(join(root, "rubric.md"), "utf8");
+  expect(rubric).toContain("::: theme paper");
+  expect(rubric).toContain("::: header\n- [Posts](/posts/)\n:::");
+  expect(rubric).toContain("::: footer\n- [RSS](/index.xml)\n:::");
+  const home = readFileSync(join(root, "pages/_index.md"), "utf8");
+  expect(home).toContain("::: posts");
+});
+
+test.skipIf(!hugoPath())("a new site's home page draws exactly one post list, plus the header and footer parts", async () => {
+  const root = join(tmp, "home-once");
+  newSite(root);
+  expect(await buildSite(await openSite(root), () => {})).toEqual({ public: join(root, "public") });
+  const html = readFileSync(join(root, "public/index.html"), "utf8");
+  expect(html.match(/class="?post-list\b/g)?.length).toBe(1);
+  expect(html).toContain("part-header");
+  expect(html).toContain("part-footer");
+  expect(html).not.toMatch(/class="?masthead"?/);
+  expect(html).not.toMatch(/class="?site-footer"?/);
+});
+
+test.skipIf(!hugoPath())("a legacy home page without ::: posts still draws the layout's fallback post list", async () => {
+  const root = join(tmp, "home-legacy");
+  newSite(root);
+  writeFileSync(join(root, "pages/_index.md"), '---\ntitle: "Legacy"\n---\n\nWelcome.\n');
+  expect(await buildSite(await openSite(root), () => {})).toEqual({ public: join(root, "public") });
+  const html = readFileSync(join(root, "public/index.html"), "utf8");
+  expect(html.match(/class="?post-list\b/g)?.length).toBe(1);
+  expect(html).toContain("The first post");
+});
+
 test.skipIf(!hugoPath())("a site's own relativeURLs decides how a build links", async () => {
   const root = join(tmp, "absolute");
   newSite(root);

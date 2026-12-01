@@ -13,7 +13,7 @@ export function copyTestingSite(to: string): void {
   const ls = Bun.spawnSync(["git", "ls-files", "-z", "testing"], { cwd: repo });
   if (ls.exitCode !== 0) throw new Error(`git ls-files failed: ${ls.stderr.toString()}`);
   for (const path of ls.stdout.toString().split("\0")) {
-    if (!path || /^testing\/(content|\.rubric|public|resources)\//.test(path)) continue;
+    if (!path || /^testing\/((content|\.rubric|public|resources)\/|TESTING)/.test(path)) continue;
     const dest = join(to, path.slice("testing/".length));
     mkdirSync(dirname(dest), { recursive: true });
     copyFileSync(join(repo, path), dest);

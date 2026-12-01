@@ -30,6 +30,8 @@ parts:
   section:
     description: A box or a band across the page that sets the writing inside it apart from the rest of the page.
     children: true
+    body: |
+      Writing set apart from the rest of the page.
     settings:
       tone:
         type: choice
@@ -56,6 +58,10 @@ parts:
   hero:
     description: A big opening at the top of a page, with a title and a line or two under it.
     children: true
+    body: |
+      # Title
+
+      A line or two under it.
     settings:
       size:
         type: choice
@@ -75,6 +81,8 @@ parts:
   quote:
     description: A quotation of words someone said or wrote.
     children: true
+    body: |
+      Words worth quoting.
     settings:
       size:
         type: choice
@@ -94,6 +102,8 @@ parts:
   callout:
     description: A short note for the reader, set off from the main prose, such as a tip or a warning.
     children: true
+    body: |
+      A short note set apart from the writing.
     settings:
       kind:
         type: choice
@@ -106,6 +116,10 @@ parts:
   figure:
     description: One picture with a caption under it.
     children: true
+    body: |
+      ![Describe the picture](/images/)
+
+      A caption under it.
     settings:
       width:
         type: choice
@@ -118,6 +132,9 @@ parts:
   gallery:
     description: A set of pictures shown together.
     children: true
+    body: |
+      ![First picture](/images/)
+      ![Second picture](/images/)
     script: true
     settings:
       columns:
@@ -153,6 +170,8 @@ parts:
   buttons:
     description: One or two links shown as buttons, the first one stronger.
     children: true
+    body: |
+      [Main action](#) [Secondary](#)
     settings:
       align:
         type: choice
@@ -180,6 +199,8 @@ parts:
   fold:
     description: A section that stays closed until the reader opens it.
     children: true
+    body: |
+      What is inside when opened.
     settings:
       summary:
         type: text

@@ -25,6 +25,8 @@ export type Code =
   | "second-theme"
   // Front matter that does not parse, as while a line of it is half typed.
   | "bad-front-matter"
+  // A name in front matter `hide` that is no frame part in the catalog.
+  | "unknown-hide"
   // Workspace diagnostics: drafting lines, missing files/settings, and Jev answers.
   | "new-part"
   | "drafting"

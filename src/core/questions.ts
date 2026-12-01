@@ -45,7 +45,7 @@ export const THRESHOLDS = {
 };
 
 // "site" is rubric.md, where the frame around every page is chosen.
-export type PageKind = "home" | "post" | "page" | "site";
+export type PageKind = "home" | "post" | "page" | "tag" | "site";
 
 // A type, not an interface, so it matches the SDK's JSON object type.
 export type State = {

@@ -1,8 +1,12 @@
 {{ define "main" }}
+{{- if or (.HasShortcode "posts") (.HasShortcode "post-list") }}
+{{ partial "rubric/content.html" . }}
+{{- else }}
 {{- with partial "rubric/content.html" . }}
 <div class="intro">
 {{ . }}
 </div>
 {{- end }}
 {{ partial "rubric/post-list.html" (dict "pages" (where site.RegularPages "Section" "posts") "style" "dated") }}
+{{- end }}
 {{ end }}

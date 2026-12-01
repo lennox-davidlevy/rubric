@@ -17,9 +17,20 @@ export function newSite(folder: string, today = new Date()): { root: string } | 
   const title = titleOf(root);
   const date = today.toISOString().slice(0, 10);
   const files: Record<string, string> = {
-    "rubric.md": "",
+    "rubric.md": [
+      "::: theme paper",
+      "",
+      "::: header",
+      "- [Posts](/posts/)",
+      ":::",
+      "",
+      "::: footer",
+      "- [RSS](/index.xml)",
+      ":::",
+      "",
+    ].join("\n"),
     "hugo.toml": `baseURL = "/"\ntitle = ${JSON.stringify(title)}\n\n[params]\n`,
-    "pages/_index.md": `---\ntitle: ${JSON.stringify(title)}\n---\n`,
+    "pages/_index.md": `---\ntitle: ${JSON.stringify(title)}\n---\n\n::: posts\n`,
     "pages/posts/first.md": `---\ntitle: "The first post"\ndate: ${date}\n---\n`,
     ".gitignore": "content/\npublic/\n.rubric/\nresources/_gen/\n.hugo_build.lock\n",
   };

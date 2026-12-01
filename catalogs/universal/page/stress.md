@@ -137,10 +137,10 @@ A caption under a full-width picture, long enough to wrap onto a second line.
 ![A gallery of one picture](/images/gallery/sample-1.jpg)
 {{< /gallery >}}
 
-{{< post-list style="cards" >}}
-{{< /post-list >}}
+{{< posts style="cards" >}}
+{{< /posts >}}
 
-{{< post-list style="dated" >}}
-{{< /post-list >}}
+{{< posts style="dated" >}}
+{{< /posts >}}
 
 [^note]: A footnote, smaller, with a [link](#) back.

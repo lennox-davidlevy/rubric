@@ -106,8 +106,8 @@
 - { directive: a link to grab the slides as a file, want: download }
 
 # lists of posts, contents, divider
-- { directive: the latest posts as cards, want: post-list style=cards }
-- { directive: my recent writing, want: post-list }
+- { directive: the latest posts as cards, want: posts style=cards }
+- { directive: my recent writing, want: posts }
 - { directive: a table of contents, want: contents }
 - { directive: what's on this page, want: contents }
 - { directive: a break with a little ornament, want: divider style=ornament }

@@ -164,11 +164,11 @@ Build:
 6. `post-list` renamed `posts` (catalog version 14), the old name read as the new for one version; the CSS class kept.
 7. Home: `rubric new` writes `::: posts` into `pages/_index.md`; `home.html` draws its own list only when the page has none.
 8. A card draws the post's cover when it has one.
-9. The header part: links that do not fit go under `More`, in the page's own HTML and CSS, no script where CSS does it.
+9. The header part: links that do not fit wrap onto a second row aligned with the first (`risotto.css` pushes it right today). No `More`: find-out 1 (2026-11-30) found five links on one row at 768 and 1280 in every skin but Risotto, and two rows at 360 in all, which a blog's header commonly does; `More` waits for a site with more links than that.
 10. `rubric new` writes `rubric.md`: the theme line, a header with `Posts`, a footer with `RSS`, in plain form.
 11. `rubric/frame`: the frame's parts in the two groups, each with its readable name, whether it is on, its settings and values, whether it holds writing, its lines in `rubric.md`, and the writer's own frame parts with what each stands for. From the open text when an editor holds the file, else from disk.
 12. `rubric/frameEdit { part, on?, settings?, links? }`: answers the whole new text of `rubric.md` and writes nothing. On adds the block in plain form with its starter body (a header's, the current links); off removes the block and nothing else; switching to a part that stands for another moves the body and switches the other off. Every other byte kept.
-13. `rubric/pages` also answers the tags, each with its count of posts.
+13. `rubric/pages` also answers the tags, each with its count of posts. A tag's own page (`pages/tags/<slug>/_index.md`, which Hugo already draws with its title and words above the posts, find-out 2) is kind `tag`, sent with its tag and not among the pages.
 14. The catalog's check fails a part that holds writing and has no `body`; a draft with none is refused.
 
 Tests (`bun test`): each fallback gone when hidden; the unknown name's problem; `post-list` still drawn as `posts`; a new site's home with one list; a card with and without a cover; `frameEdit` on, off, a setting, links, and a switch between two headers, with a comment and a typed block kept byte for byte; tags counted from open text. `bun run test:slow`, since what the server answers an editor grew. Full review.
@@ -215,5 +215,4 @@ Each of these is added without moving a store or redrawing the list, which is wh
 
 ## Open, David's to give
 
-1. After find-out 1 of sitting 26: whether the header part stands in for the plain header in every theme.
-2. Whether sitting 31 (drafting frame parts) is inside this step or rides after Publish. Recommended: after Publish; a site is ready to show without its own header.
+1. Whether sitting 31 (drafting frame parts) is inside this step or rides after Publish. Recommended: after Publish; a site is ready to show without its own header.

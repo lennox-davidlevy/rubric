@@ -64,17 +64,26 @@ export function parsePlain(text: string, offset = 0): PlainForm | undefined {
   return { part: first.bare, partSpan: first.span, settings };
 }
 
+// Resolves a renamed part (`formerly:` in catalog.yaml) to its current name,
+// keeping the source span where the writer typed it.
+export function resolveAlias(form: PlainForm, catalog: Catalog): PlainForm {
+  if (Object.hasOwn(catalog.parts, form.part)) return form;
+  const target = Object.hasOwn(catalog.aliases, form.part) ? catalog.aliases[form.part] : undefined;
+  return target && Object.hasOwn(catalog.parts, target) ? { ...form, part: target } : form;
+}
+
 // A directive line is plain form when its first token is a part in the
-// catalog, or in another skin's, and every remaining token is key=value.
-// Anything else is words.
+// catalog, a recent alias of one, or in another skin's, and every remaining
+// token is key=value. Anything else is words.
 export function isPlain(form: PlainForm | undefined, catalog: Catalog): form is PlainForm {
-  return form !== undefined && (Object.hasOwn(catalog.parts, form.part) || Object.hasOwn(catalog.elsewhere.parts, form.part));
+  return form !== undefined && (Object.hasOwn(catalog.parts, form.part) || Object.hasOwn(catalog.aliases, form.part) || Object.hasOwn(catalog.elsewhere.parts, form.part));
 }
 
 // Problems with a plain form. A part or a setting another skin adds is an
 // "other-skin" note, not a mistake: switching skins never breaks a page.
 // A draft is drawn only on its own `new:` line (`draft`), until it is kept.
 export function validatePlain(form: PlainForm, catalog: Catalog, line: number, draft = false): Diagnostic[] {
+  form = resolveAlias(form, catalog);
   const part = Object.hasOwn(catalog.parts, form.part) ? catalog.parts[form.part] : undefined;
   if (part?.origin === "draft" && !draft) {
     return [{ line, ...form.partSpan, code: "unknown-part", message: `${form.part} is an unkept draft` }];

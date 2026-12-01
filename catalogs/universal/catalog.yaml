@@ -1,5 +1,5 @@
 name: universal
-version: 13
+version: 14
 
 # Every component a website needs, as contracts only: what each part is,
 # its settings and what it expects inside. Nothing here is drawn yet. Drawn
@@ -630,7 +630,8 @@ parts:
 
       What is in it.
 
-  post-list:
+  posts:
+    formerly: post-list
     group: Lists and steps
     description: A list of posts or articles from this site, such as the latest ones.
     empty: true
