@@ -280,7 +280,7 @@ The long one. Start a new page if you'd rather: `:e testing/pages/posts/parts-by
 | `::: a final pitch with a sign-up button` | `call-to-action` | |
 | `::: two buttons, read more and about, centered` | `buttons align=center` | |
 | `::: a downloadable zip of the source` | `download` | Use `[The route](/files/route.gpx)`. Shows GPX and its size |
-| `::: the latest posts as cards` | `post-list style=cards` | Add `tag=water` to the pin: only the reservoir |
+| `::: the latest posts as cards` | `posts style=cards` | Add `tag=water` to the pin: only the reservoir |
 | `::: a section break` | `divider` | |
 | `::: a newsletter signup` | `subscribe` | See section 14 |
 | `::: a contact form` | `contact-form` | See section 14 |

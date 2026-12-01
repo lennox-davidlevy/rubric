@@ -8,7 +8,7 @@
 {{- end }}
 <header class="page-header">
 <h1>{{ .Title }}</h1>
-{{- if and (eq .Section "posts") (not (partial "rubric/frame-has.html" (dict "page" . "part" "post-meta"))) }}
+{{- if and (eq .Section "posts") (not (partial "rubric/frame-has.html" (dict "page" . "part" "post-meta"))) (not (in (.Params.hide | default slice) "post-meta")) }}
 <p class="byline">
   <time datetime="{{ .Date.Format "2006-01-02" }}">{{ .Date.Format "January 2, 2006" }}</time>
   <span aria-hidden="true">·</span> {{ .ReadingTime }} min read
@@ -17,7 +17,7 @@
 {{ partial "rubric/frame.html" (dict "page" . "slot" "after-title") }}
 </header>
 {{ partial "rubric/content.html" . }}
-{{- if not (partial "rubric/frame-has.html" (dict "page" . "part" "tags")) }}
+{{- if and (not (partial "rubric/frame-has.html" (dict "page" . "part" "tags"))) (not (in (.Params.hide | default slice) "tags")) }}
 {{- with .GetTerms "tags" }}
 <p class="tags">
   {{- range . }}<a href="{{ .RelPermalink }}">{{ .LinkTitle }}</a>{{ end }}

@@ -1,38 +1,34 @@
 # Rubric
 
-Writers put `::: words` directives in Markdown; Jev (TypeSafe's model) picks a part from a human-designed catalog; Hugo renders it. Read `docs/plan.md` for the product and the order of work, and `docs/lsp.md` for the slice that is built: the language server, the Neovim plugin, what the live Jev probe found, and what the live test found.
+Writers put `::: words` directives in Markdown; Jev (TypeSafe's model) picks a part from a human-designed catalog; Hugo renders it. Read `docs/roadmap.md` for what is active and `docs/workflow.md` for how sittings, builders, and reviews work. Detailed architecture lives in `docs/plan.md` and `docs/lsp.md` (open on demand).
 
 ## State
 
-- **What it is.** Writers put `::: words` in Markdown, Jev picks a part from the catalog, Hugo draws it. `docs/plan.md` has the product and the order of work.
-- **On `main`.** Steps 0 to 8: the language server and the Neovim plugin (`docs/lsp.md`), the universal catalog (`catalogs/universal/`, 59 parts) with its themes, new parts drafted by Claude Code or OpenCode (`::: new:`), variants (`Change…`), and the `rubric` command (one process per site, the pinned Hugo). The app's slices 1 to 4 and its whole shell (`app/`, Rust on Rune, the page in a wry web view; `docs/app-shell.md`).
-- **Now.** Step 9, the app. `docs/roadmap.md` has the order from here to launch and what is done; `docs/app-shell.md`, "How the work is done", how each sitting is worked; `docs/app-theme.md` the theme picker (built); `docs/app-slice-findings.md` what each sitting found and measured.
-- **Testing.** `testing/TESTING.md` holds David's rows and, at the bottom, his notes. David runs the app on his own display; a session opens no window there.
-- **Costs money, ask first:** real drafts, `scripts/probe.ts`, `scripts/bench.ts`, `run-nested.sh --real`. The app runs the real server by default: a session always starts it with `--stub` or `RUBRIC_STUB=1`, but for one live check a sitting on a private display, Jev's picks only, twenty calls at most, counted in the report.
-- The principles, in order: fast, efficient, beautiful, simple (`docs/plan.md`, Principles).
+- **On `main`.** Steps 0–8: language server, Neovim plugin (`editors/nvim/`), universal catalog (`catalogs/universal/`), 72 themes, drafted parts (`::: new:`), variants (`Change…`), `rubric` CLI. Desktop app (`app/`, Rust on Rune + wry web view): shell (PR #19) and roadmap steps 1–4 (theme picker, real by default, Codex/Antigravity/Pi drafters, first run; PRs #20–#21).
+- **Now.** Roadmap step 5, **The site** (`docs/app-site.md`), on branch `site-26`. Active findings go in `docs/findings.md`; finished step plans and old logs live in `docs/archive/`.
+- **Testing.** `testing/TESTING.md` holds active manual test rows and David's notes. David runs the app on his own display; sessions never open a window there.
+- **Costs money, ask first:** real drafts, `scripts/probe.ts`, `scripts/bench.ts`, `run-nested.sh --real`. The app runs the real server by default: sessions always start it with `--stub` or `RUBRIC_STUB=1`, except for at most one bounded live check per sitting on a private display (Jev picks only, <= 20 calls, counted in the report).
+- **Principles, in order:** fast, efficient, beautiful, simple (`docs/plan.md`, Principles).
 
-History is in git and the docs above. Do not add to this section each sitting; change a line only when it stops being true.
+Do not append history here; change a line only when it stops being true.
 
 ## Commands
 
-- `bun test` is the everyday run (25 s). `bun run test:slow` runs the real headless Neovim (`test/nvim.slow.ts`, 28 s, with the stub resolver) and `bun run test:all` both; run the slow one when `editors/nvim/` or the server's answers to an editor change. `UPDATE=1 bun test test/fixtures.test.ts` rewrites fixture expectations.
-- `bun run typecheck`.
-- `rubric` is on the PATH through `bun link` (the package's `bin`). Opening a page of `testing/` in Neovim starts its process, which serves it at http://127.0.0.1:1415 with the cursor relay on 1416; `rubric` in a terminal does the same in front, `rubric stop` stops it, `rubric watch` prints every call to Jev as a table, `rubric new <folder>` makes a site and `rubric build` publishes one into `public/`. `testing/README.md` has the keys. The tests run site processes with `RUBRIC_HUGO` (a stand-in), `RUBRIC_IDLE_MS` and their own `XDG_RUNTIME_DIR`.
-- `bun scripts/theme.ts build|check|look|new` builds a catalog's themes from their pieces in `themes/`, checks them, draws them in a browser at three widths (pictures in `catalogs/<catalog>/shots/index.html`; all 71 take about 10 minutes, `look <theme>…` draws fewer), and starts new pieces. `RUBRIC_CATALOG` names the catalog, universal by default. Never edit `assets/css/palettes|pairings|scales/`; they are generated. Parts and `base.css` read slots only. The plan's "How a theme is made" has the design.
-- `bun scripts/probe.ts [lines.yaml]` runs lines against the live Jev API and saves each run under `probe/runs/`. Ask before running it; it costs money and uses the key.
-- `bun scripts/bench.ts run|draw` drafts the requests in `bench/requests.txt` with several drafters (`--drafters opus:low,openai/gpt-6.1-sol:low`; a model with a provider in its name goes through OpenCode, which reports no cost on a plan) and draws them side by side in `bench/runs/<run>/index.html`, with time, cost and Jev's look at each picture; use it to measure a change to the brief, its examples or the default drafter. A run costs about $1: ask first. `draw <run>` redraws one for cents.
-- `bun scripts/pause.ts` replays the writer's typing (`testing/.rubric/keys.jsonl`, logged while `rubric watch` runs) and compares pauses before a line is asked: calls, half-typed calls, and the wait.
-- `bun scripts/live-repro.ts [blocks] [msPerKey]` types blocks through the user's real Neovim config and compares the buffer, the server's text, `content/` and what Hugo serves. `RUBRIC_HOLD=<ms>` keeps the page up for a browser check. It reads the page's port from `testing/.rubric/serve.json`.
+- `bun test` — everyday suite (under 30 s). `bun run test:slow` runs headless Neovim (`test/nvim.slow.ts`, ~28 s, stub resolver); `bun run test:all` runs both. Run `test:slow` when `editors/nvim/` or LSP responses change. `UPDATE=1 bun test test/fixtures.test.ts` updates fixture expectations.
+- `bun run typecheck` — TypeScript check.
+- `cargo test` in `app/` — Rust unit + headless tests (< 1 s); `cargo test -- --ignored` runs stub-server integration tests.
+- `rubric` (on PATH via `bun link`): serves a site at `http://127.0.0.1:1415` (cursor relay on 1416), `rubric stop`, `rubric watch`, `rubric new <folder>`, `rubric build`. Tests isolate site processes with `RUBRIC_HUGO`, `RUBRIC_IDLE_MS`, and a temp `XDG_RUNTIME_DIR`.
+- `bun scripts/theme.ts build|check|look|new` — builds/checks/screenshots catalog themes (`RUBRIC_CATALOG`, default `universal`). Never edit generated `assets/css/palettes|pairings|scales/`; parts and `base.css` read slots only.
+- Paid / diagnostic scripts (ask before paid runs): `bun scripts/probe.ts`, `bun scripts/bench.ts run|draw`, `bun scripts/pause.ts`, `bun scripts/live-repro.ts`.
 
 ## Rules
 
-- Write American English everywhere: code, catalog values and descriptions, CSS classes, docs, tests, sample writing, commit messages (`center`, `color`, `gray`, `behavior`, `-ize`, `flashlight`, `sidewalk`). A spelling in a catalog value or description is part of what Jev reads, so changing one bumps the catalog's version.
-- `.env` holds `TYPESAFE_API_KEY`. Never read, print or commit it. The server runs with the repo as its working directory so Bun loads it.
-- Jev is pinned to `jev-1.14.0` in `src/core/questions.ts`. Question wording and thresholds live there and nowhere else. The TypeSafe SDK is used for types only; calls go through `fetch` in `src/jev.ts` because the SDK breaks under Bun.
-- The server works from the editor's text, never the saved file, and writes only `content/` and `.rubric/`, with one exception: when the writer keeps a drafted part, it writes the site's `parts/<name>/`, or, for every theme, the catalog (`src/parts.ts`). Files are written whole, through `src/core/write.ts`.
-- Text the writer sees (menu entries, notes, notices, ghost text) states the action or the fact in as few words as carry it: "Reroll", "Similar parts (4)", "no log yet". It never talks to the writer: no "Just …", "Yes, …", "Look at the ones you already have", "your", "please", questions, or advice on what to do meanwhile.
-- Diagnostics carry a `Code` from `src/core/diagnostic.ts`; add to that union before using a new one.
-- The Neovim plugin is `editors/nvim/`, loaded by the user's dotfiles from this path. Do not edit the dotfiles repo without being asked.
-- `testing/TESTING.md` is the user's live-test checklist. Update it in the same change as anything they could test by hand: what is new, what to try, what should happen.
-- What is tracked in `testing/` is the fixture the tests copy. The user's own test writing stays local: new parts in `testing/parts/`, their pictures and `moms-blog.md` are ignored, and their edits to `testing/pages/posts/walk.md` and `testing/rubric.md` are hidden with `git update-index --skip-worktree` (undo with `--no-skip-worktree` to commit a change to either). Never add those to a commit unasked.
-- The user tests by hand in Neovim and writes findings in the Notes section at the bottom of `testing/TESTING.md`. Reproduce a reported problem through the real config before theorizing; `scripts/live-repro.ts` is the pattern.
+- **American English everywhere:** code, catalog values/descriptions, CSS, docs, tests, sample writing, commit messages (`center`, `color`, `gray`, `behavior`, `-ize`). Changing a catalog value or description bumps the catalog version.
+- **Never read, print, or commit `.env`.** It holds `TYPESAFE_API_KEY`; the server loads it when run from the repo root.
+- **Jev & server boundaries:** Jev is pinned to `jev-1.14.0` in `src/core/questions.ts` (single source of question wording/thresholds); calls go through `fetch` in `src/jev.ts` (SDK is types-only under Bun). The server works from editor text, never the saved file, and writes only `content/` and `.rubric/` (plus `parts/<name>/` or the catalog on explicit keep via `src/parts.ts`), always whole through `src/core/write.ts`.
+- **Catalog & assets:** vendor third-party JS/assets pinned inside the catalog with license/hash (never load from a CDN). Never add per-part regex rules to fill text settings from natural-language words.
+- **Writer-facing text & UI:** state the action or fact in as few words as carry it (`Reroll`, `Similar parts (4)`, `no log yet`); never talk to the writer (`Just…`, `Yes,…`, `your`, `please`, questions, advice). See `docs/workflow.md` for desktop UI rules (Lucide icons, instant feedback, no colored borders, no shortcut key caps).
+- **Diagnostics:** every code must be in the `Code` union in `src/core/diagnostic.ts`.
+- **Neovim plugin:** `editors/nvim/` is loaded by David's dotfiles; do not edit the dotfiles repo unasked.
+- **Test fixtures & local writing:** keep `testing/TESTING.md` short and current for hand-testable changes. Reproduce Neovim reports through the real config before theorizing (`scripts/live-repro.ts`). Tracked files in `testing/` and `sites/app-slice/` are test fixtures; never commit David's local edits (`testing/pages/posts/walk.md` and `testing/rubric.md` use `--skip-worktree`) or ad-hoc drafted parts under `testing/parts/` or `sites/app-slice/parts/`.
+- **Workflow & review:** follow `docs/workflow.md`. Builder sessions must not spawn an internal `reviewer` subagent when a separate planning/review session reviews the diff.

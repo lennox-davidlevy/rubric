@@ -1,4 +1,4 @@
-/* post-list: the dated style lives in base.css, since the home page uses it. */
+/* posts: the dated style lives in base.css, since the home page uses it. */
 .post-list.style-titles li + li { margin-top: var(--space-1); }
 
 .post-list.style-cards { display: grid; gap: var(--space-2); }
@@ -11,6 +11,13 @@
   transition: border-color 120ms, box-shadow 120ms;
 }
 .post-list.style-cards li:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--rule)); box-shadow: var(--shadow-soft); }
+.post-list.style-cards .post-list-cover {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: calc(var(--radius) * 0.5);
+  margin-bottom: var(--space-2);
+}
 .post-list.style-cards a {
   font-family: var(--font-display);
   font-size: var(--step-1);

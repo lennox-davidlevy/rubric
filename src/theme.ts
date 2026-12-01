@@ -12,6 +12,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
+import { parseCatalog } from "./core/catalog.ts";
 
 export type Kind = "palettes" | "pairings" | "scales";
 export const KINDS: Kind[] = ["palettes", "pairings", "scales"];
@@ -621,6 +622,14 @@ export function check(cat: Catalog): Problem[] {
     const filled = new Set([...defined(paletteCss(pal)), ...defined(pairingCss(pai)), ...defined(scaleCss(sca))]);
     for (const s of cat.slots) if (!filled.has(s)) out.push({ where: "catalog.yaml", level: "error", message: `no piece fills the slot "${s}"` });
     for (const s of filled) if (!cat.slots.includes(s)) out.push({ where: "catalog.yaml", level: "error", message: `"${s}" is filled by a theme but is not listed in slots` });
+  }
+
+  // Every part that holds writing must carry a starter `body`.
+  const parsed = parseCatalog(readFileSync(join(cat.dir, "catalog.yaml"), "utf8"));
+  for (const [partName, part] of Object.entries(parsed.parts)) {
+    if (!part.empty && part.children && !part.body) {
+      out.push({ where: "catalog.yaml", level: "error", message: `${partName} holds writing and has no body` });
+    }
   }
 
   const cssDir = join(cat.dir, "assets/css");

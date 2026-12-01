@@ -2,6 +2,8 @@
 // themes, which must be built and fit to ship.
 
 import { describe, expect, test } from "bun:test";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { check, checkPairing, checkPalette, contrast, cssString, fluid, hex, lint, load, pairingCss, paletteCss, parsePairing, parsePalette, scaleCss } from "../src/theme.ts";
 
@@ -143,5 +145,19 @@ describe("checks", () => {
     const cat = { ...load(blog) };
     const css = '.a::before { content: "/*"; }\n.b { color: black; }\n.c { background: url(https://example.com/a.png); }\n@import "x.css";\n/* end */';
     expect(lint(cat, { "x.css": css }).map((p) => p.where)).toEqual(["x.css:2", "x.css:3", "x.css:4"]);
+  });
+
+  test("the catalog check fails a part that holds writing and has no body", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rubric-cat-check-"));
+    try {
+      cpSync(blog, dir, { recursive: true });
+      const file = join(dir, "catalog.yaml");
+      const raw = readFileSync(file, "utf8").replace("    body: |\n      Words worth quoting.\n", "");
+      writeFileSync(file, raw);
+      const errors = check(load(dir)).filter((p) => p.level === "error");
+      expect(errors.some((p) => p.where === "catalog.yaml" && p.message.includes("quote"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

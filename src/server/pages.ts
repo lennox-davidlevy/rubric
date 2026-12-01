@@ -1,9 +1,9 @@
-// A site's pages, read fresh on each `rubric/pages` request (keeping nothing):
-// every `.md` under `pages/`, taking an open document's unsaved editor text
-// when open and reading the file otherwise.
+// A site's pages and tags, read fresh on each `rubric/pages` request (keeping
+// nothing): every `.md` under `pages/`, taking an open document's unsaved
+// editor text when open and reading the file otherwise.
 
 import { readdir, readFile } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { basename, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parse } from "yaml";
 import { lines as splitLines } from "../core/scan.ts";
@@ -11,21 +11,37 @@ import { pageKind, type Site } from "../site.ts";
 
 export interface SitePage {
   uri: string;
-  kind: "home" | "page" | "post";
+  kind: "home" | "page" | "post" | "tag";
   title: string;
   date?: string;
   draft: boolean;
+  tags?: string[];
+}
+
+export interface SiteTag {
+  name: string;
+  slug: string;
+  count: number;
+  // Present when `pages/tags/<slug>/_index.md` exists: kept out of `pages` and
+  // sent with its tag instead.
+  page?: SitePage;
 }
 
 export interface SitePages {
   site: string;
   pages: SitePage[];
+  tags: SiteTag[];
+}
+
+export function tagSlug(name: string): string {
+  return name.trim().toLowerCase().replace(/\s+/g, "-");
 }
 
 // Lists every `.md` under `site.pages`: home first, then pages by title, then
-// posts newest first by date with undated posts last by title. `site` is the
-// home page's title (when it has a front matter title or heading) or the site
-// folder's name.
+// posts newest first by date with undated posts last by title. Tag pages
+// (`pages/tags/<slug>/_index.md`) get kind `"tag"` and are sent with their tag
+// under `tags`, not among `pages`. `site` is the home page's title (when it
+// has a front matter title or heading) or the site folder's name.
 export async function listSitePages(
   site: Site,
   openText: (file: string) => string | undefined,
@@ -34,6 +50,8 @@ export async function listSitePages(
     .filter((rel) => rel.endsWith(".md"));
 
   const pages: SitePage[] = [];
+  const tagCounts = new Map<string, { name: string; count: number }>();
+  const tagPages = new Map<string, SitePage>();
   let siteTitle: string | undefined;
 
   for (const rel of entries) {
@@ -52,19 +70,57 @@ export async function listSitePages(
     if (kind === "home" && meta.fromContent) {
       siteTitle = meta.title;
     }
+    if (kind === "tag") {
+      const slug = tagSlug(rel.split(sep)[1] ?? "");
+      if (slug) {
+        tagPages.set(slug, {
+          uri: pathToFileURL(full).href,
+          kind: "tag",
+          title: meta.title,
+          draft: meta.draft,
+        });
+      }
+      continue;
+    }
+    if (kind === "post" && meta.tags.length > 0) {
+      for (const tag of meta.tags) {
+        const slug = tagSlug(tag);
+        if (!slug) continue;
+        const prev = tagCounts.get(slug);
+        if (prev) prev.count++;
+        else tagCounts.set(slug, { name: tag, count: 1 });
+      }
+    }
     pages.push({
       uri: pathToFileURL(full).href,
       kind,
       title: meta.title,
       ...(meta.date ? { date: meta.date } : {}),
       draft: meta.draft,
+      ...(kind === "post" && meta.tags.length > 0 ? { tags: meta.tags } : {}),
     });
   }
 
   pages.sort(comparePages);
+
+  const allSlugs = new Set([...tagCounts.keys(), ...tagPages.keys()]);
+  const tags: SiteTag[] = [];
+  for (const slug of allSlugs) {
+    const counted = tagCounts.get(slug);
+    const page = tagPages.get(slug);
+    tags.push({
+      name: counted?.name ?? page?.title ?? slug,
+      slug,
+      count: counted?.count ?? 0,
+      ...(page ? { page } : {}),
+    });
+  }
+  tags.sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }) || a.slug.localeCompare(b.slug));
+
   return {
     site: siteTitle || basename(site.root),
     pages,
+    tags,
   };
 }
 
@@ -74,6 +130,7 @@ interface PageMeta {
   fromContent: boolean;
   date?: string;
   draft: boolean;
+  tags: string[];
 }
 
 // Sitting 1's title rule: front matter `title`, else the first ATX heading
@@ -88,6 +145,7 @@ export function parsePageMeta(file: string, text: string): PageMeta {
   let emptyFmTitle = false;
   let date: string | undefined;
   let draft = false;
+  let tags: string[] = [];
 
   if (delim === "---" || delim === "+++") {
     let end = -1;
@@ -99,7 +157,7 @@ export function parsePageMeta(file: string, text: string): PageMeta {
       }
     }
     if (end === -1) {
-      return { title: fallback, fromContent: false, draft: false };
+      return { title: fallback, fromContent: false, draft: false, tags: [] };
     }
     bodyStart = end + 1;
     const raw = src.slice(1, end).join("\n");
@@ -107,10 +165,10 @@ export function parsePageMeta(file: string, text: string): PageMeta {
     try {
       data = delim === "---" ? parse(raw) : Bun.TOML.parse(raw);
       if (data !== null && data !== undefined && (typeof data !== "object" || Array.isArray(data))) {
-        return { title: fallback, fromContent: false, draft: false };
+        return { title: fallback, fromContent: false, draft: false, tags: [] };
       }
     } catch {
-      return { title: fallback, fromContent: false, draft: false };
+      return { title: fallback, fromContent: false, draft: false, tags: [] };
     }
     if (data && typeof data === "object") {
       const rec = data as Record<string, unknown>;
@@ -120,21 +178,37 @@ export function parsePageMeta(file: string, text: string): PageMeta {
       }
       date = formatDate(rec.date);
       draft = rec.draft === true;
+      tags = parseTags(rec.tags);
     }
   }
 
   if (fmTitle) {
-    return { title: fmTitle, fromContent: true, ...(date ? { date } : {}), draft };
+    return { title: fmTitle, fromContent: true, ...(date ? { date } : {}), draft, tags };
   }
   if (emptyFmTitle) {
-    return { title: "Untitled", fromContent: false, ...(date ? { date } : {}), draft };
+    return { title: "Untitled", fromContent: false, ...(date ? { date } : {}), draft, tags };
   }
 
   const heading = firstHeading(src, bodyStart);
   if (heading) {
-    return { title: heading, fromContent: true, ...(date ? { date } : {}), draft };
+    return { title: heading, fromContent: true, ...(date ? { date } : {}), draft, tags };
   }
-  return { title: fallback, fromContent: false, ...(date ? { date } : {}), draft };
+  return { title: fallback, fromContent: false, ...(date ? { date } : {}), draft, tags };
+}
+
+function parseTags(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of v) {
+    if (typeof item !== "string" && typeof item !== "number") continue;
+    const trimmed = String(item).trim();
+    const slug = tagSlug(trimmed);
+    if (!trimmed || !slug || seen.has(slug)) continue;
+    seen.add(slug);
+    out.push(trimmed);
+  }
+  return out;
 }
 
 function formatDate(v: unknown): string | undefined {
@@ -167,7 +241,7 @@ function firstHeading(src: string[], from: number): string | undefined {
   return undefined;
 }
 
-const KIND_ORDER: Record<SitePage["kind"], number> = { home: 0, page: 1, post: 2 };
+const KIND_ORDER: Record<SitePage["kind"], number> = { home: 0, page: 1, post: 2, tag: 3 };
 
 function comparePages(a: SitePage, b: SitePage): number {
   const ko = KIND_ORDER[a.kind] - KIND_ORDER[b.kind];

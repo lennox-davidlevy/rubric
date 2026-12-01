@@ -17,6 +17,11 @@
   {{- if eq $.style "dated" }}
   <time datetime="{{ .Date.Format "2006-01-02" }}">{{ .Date.Format "Jan 2, 2006" }}</time>
   {{- end }}
+  {{- if eq $.style "cards" }}
+  {{- with .Params.cover | default .Params.image }}
+  <img class="post-list-cover" src="{{ . | relURL }}" alt="" loading="lazy">
+  {{- end }}
+  {{- end }}
   <a href="{{ .RelPermalink }}">{{ .LinkTitle }}</a>
   {{- if eq $.style "cards" }}
   {{- $summary := .Description }}

@@ -1,6 +1,6 @@
 # Roadmap: from the shell to people using it
 
-Written 2026-11-30, when the shell was finished ([app-shell.md](app-shell.md)). One page. It replaces the order in [plan.md](plan.md), step 9, from its point 3 on. Each step gets its own plan in `docs/` when it starts, and is worked the way "How the work is done" in `app-shell.md` says.
+Written 2026-11-30, when the shell was finished ([archive/app-shell.md](archive/app-shell.md)). One page. It replaces the order in [plan.md](plan.md), step 9, from its point 3 on. Each step gets its own plan in `docs/` when it starts, and is worked per [workflow.md](workflow.md).
 
 ## Where it is
 
@@ -14,10 +14,10 @@ Someone on Linux or a Mac installs one thing, makes a site, picks how it looks, 
 
 | # | Step | What it is | Done when |
 |---|---|---|---|
-| 1 | Theme picker (done 2026-11-30) | The writer picks one of 72 themes, then its colors, with their own page restyled as they look ([app-theme.md](app-theme.md); the design round is done). Starts with the server's sample page for a site with nothing written, and a pass over the themes' names. | A new site gets its look without a terminal. |
+| 1 | Theme picker (done 2026-11-30) | The writer picks one of 72 themes, then its colors, with their own page restyled as they look ([archive/app-theme.md](archive/app-theme.md); the design round is done). Starts with the server's sample page for a site with nothing written, and a pass over the themes' names. | A new site gets its look without a terminal. |
 | 2 | Real by default (done 2026-11-30) | The app starts the real server and asks Jev unless told to use the stand-in. One paid live session, asked first. | A typed `:::` line is picked by Jev in the app. |
-| 3 | More drafting tools (done 2026-11-30; [app-tools.md](app-tools.md)) | Codex, Antigravity (`agy`) and Pi beside Claude Code and OpenCode: each run headless by the server (`src/server/harness.ts`), listed with its models and efforts in the chooser, shown as not installed when it is missing. One paid draft a tool, asked first. | A writer with any one of the five can draft a part. |
-| 4 | First run (done 2026-11-30; [app-first-run.md](app-first-run.md)) | The Jev key and the drafting tool asked for as an introduction, not met as an error. Problems in the writing: the underline, the message, its one fix. | A stranger's first five minutes need no help. |
+| 3 | More drafting tools (done 2026-11-30; [archive/app-tools.md](archive/app-tools.md)) | Codex, Antigravity (`agy`) and Pi beside Claude Code and OpenCode: each run headless by the server (`src/server/harness.ts`), listed with its models and efforts in the chooser, shown as not installed when it is missing. One paid draft a tool, asked first. | A writer with any one of the five can draft a part. |
+| 4 | First run (done 2026-11-30; [archive/app-first-run.md](archive/app-first-run.md)) | The Jev key and the drafting tool asked for as an introduction, not met as an error. Problems in the writing: the underline, the message, its one fix. | A stranger's first five minutes need no help. |
 | 5 | The site ([app-site.md](app-site.md); added 2026-11-30) | Pages beside posts, tags, a home page the writer can see and change, and what is around every page and every post (header and its links, footer, sidebar, comments) switched on and off in the app. A design round first. | A new site has a header with links, a footer and a home page worth publishing, and each can be changed without a terminal. |
 | 6 | Publish | Build the site to a folder. No host built in. | The folder opens as the site from any static host. |
 | 7 | Parts | The catalog and the writer's own parts as a screen: see them, insert one, find one drafted last month. | Every part can be found without knowing its name. |
@@ -41,7 +41,7 @@ A full pass over the app's look and feel, after Parts and before the package (Da
 There is no audience yet, so it borrows them, quiet first and loud once.
 
 - **From step 8, quietly:** five to ten people David picks, on Linux, with the package. What they trip on goes into steps 4 and 9.
-- **Before the loud day:** one page that shows it in thirty seconds (a short clip of a `:::` line becoming a part, an install line, a link to the repo); and two write-ups that stand on their own: what a small typed-question model is good for (Jev picking parts, with the numbers from `docs/lsp.md`), and a native editor on Rune with a web view in its window (the measurements in `app-slice-findings.md`).
+- **Before the loud day:** one page that shows it in thirty seconds (a short clip of a `:::` line becoming a part, an install line, a link to the repo); and two write-ups that stand on their own: what a small typed-question model is good for (Jev picking parts, with the numbers from `docs/lsp.md`), and a native editor on Rune with a web view in its window (the measurements in `archive/app-slice-findings.md`).
 - **The loud day, after step 9:** Show HN; the Hugo forum; TypeSafe's and Rune's own channels, since it is a showcase for both; the Claude Code and OpenCode communities for drafting parts; r/neovim for the plugin, which works today.
 - The same page and write-up pattern serves Pathlight.
 

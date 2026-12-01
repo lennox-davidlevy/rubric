@@ -6,7 +6,8 @@
 
 import type { Catalog, Place } from "./catalog.ts";
 import type { Diagnostic } from "./diagnostic.ts";
-import { aloneShortcode, closeShortcode, formatPlain, openShortcode, validatePlain, type PlainForm } from "./plain.ts";
+import { hideProblems } from "./frontmatter.ts";
+import { aloneShortcode, closeShortcode, formatPlain, openShortcode, resolveAlias, validatePlain, type PlainForm } from "./plain.ts";
 import { scan, type Directive, type Kind } from "./scan.ts";
 import { formatThemeLine, type ThemeChoice } from "./theme-line.ts";
 import { drawnForm, PLAIN, VARIANT } from "./variant.ts";
@@ -52,7 +53,7 @@ export function preprocess(text: string, catalog: Catalog, resolve: Resolve = ()
   const set = (i: number, line: string) => (out[i] = raw[i]!.endsWith("\r") ? `${line}\r` : line);
   const whole = (i: number) => ({ line: i, start: 0, end: raw[i]!.replace(/\r$/, "").length });
 
-  const diagnostics: Diagnostic[] = [];
+  const diagnostics: Diagnostic[] = place === "writing" ? hideProblems(text, catalog) : [];
   const forms: (PlainForm | undefined)[] = [];
   const entries: Entry[] = [];
   let theme: ThemeChoice | undefined;
@@ -85,6 +86,7 @@ export function preprocess(text: string, catalog: Catalog, resolve: Resolve = ()
     let problems = d.problems;
     if (!form && (d.kind === "words" || d.kind === "new") && d.words !== undefined) {
       form = resolve(d.words, d.kind);
+      if (form) form = resolveAlias(form, catalog);
       // A cached pick the catalog no longer allows. Its spans point into the
       // cached text, not the line, so the whole line is marked instead.
       if (form) {

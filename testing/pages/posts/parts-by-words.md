@@ -119,7 +119,7 @@ Why it is worth doing.
 bullshit tbh
 :::
 
-::: post-list style=cards tag=water
+::: posts style=cards tag=water
 
 ::: divider
 

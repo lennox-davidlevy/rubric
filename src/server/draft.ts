@@ -356,6 +356,9 @@ export async function checkDraft(site: Site, dir: string, words?: string, of?: s
     else if (splitVariant(name)) problems.push(`part.yaml: "--" in a name is for a part's variants; choose another name`);
   }
   if (!NAME.test(name)) problems.push(`part.yaml: ${name} is not a name`);
+  if (!parsed.part.empty && parsed.part.children && !parsed.part.body) {
+    problems.push("part.yaml: add a body starter showing what goes inside this part, or set empty: true if it takes nothing inside");
+  }
 
   const html = await readFile(join(dir, "part.html"), "utf8").catch(() => undefined);
   if (html === undefined) problems.push("there is no part.html");

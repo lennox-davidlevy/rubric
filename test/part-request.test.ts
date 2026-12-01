@@ -39,7 +39,7 @@ beforeAll(async () => {
     "::: boulder-list",                                             // 6
     ":::",
     "Plain writing.",                                               // 8
-    "::: post-list style=titles",                                   // 9
+    "::: posts style=titles",                                       // 9
     "",                                                             // 10
     "",
   ].join("\n");
@@ -80,9 +80,9 @@ test("a value or a setting the part does not have is refused", async () => {
 
 test("a text and a number setting are set, and a number that is none is refused", async () => {
   const text = (await ws.part(page, 9, { name: "tag", value: "travel notes" })) as { replace: string };
-  expect(text.replace).toBe('::: post-list style=titles tag="travel notes"');
+  expect(text.replace).toBe('::: posts style=titles tag="travel notes"');
   const number = (await ws.part(page, 9, { name: "count", value: "5" })) as { replace: string };
-  expect(number.replace).toBe("::: post-list style=titles count=5");
+  expect(number.replace).toBe("::: posts style=titles count=5");
   expect(await ws.part(page, 9, { name: "count", value: "five" })).toHaveProperty("error");
   const cleared = (await ws.part(page, 3, { name: "cite", value: "" })) as { replace: string };
   expect(cleared.replace).toBe("::: quote size=large align=center : bigger");

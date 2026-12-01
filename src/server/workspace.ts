@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { appendFile, copyFile, mkdir, readFile, readdir, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   applyRefine, atPlace, Cache, fixesFor, frontMatterProblem, liveContent, settingsOf, formatPlain, frame, FRAME_PAGE, framePage, parsePlain, preprocess, refineWords, scan, lines as splitLines,
   formatThemeLine, PIECES, THEME, THRESHOLDS, writeWhole, type Fix, type Piece, drawnForm, PLAIN, VARIANT, type DrawAs,
@@ -19,6 +20,7 @@ import { brief as shortDrafter, type Drafter, type HarnessName, type Mode, type 
 import { themeList, type SiteThemeList, type ThemeList, type ThemeRanker } from "./themes.ts";
 import { removeSample, SAMPLE_URL, writeSample } from "./sample.ts";
 import { fileExists, isSiteAddress, pictures } from "./files.ts";
+import { editSiteFrame, readSiteFrame, type FrameEditRequest, type SiteFrame } from "./frame.ts";
 import { listSitePages, type SitePages } from "./pages.ts";
 
 export type Resolver = (directive: string, page: PageKind) => Promise<{ resolution: Resolution; model: string }>;
@@ -1035,6 +1037,24 @@ export class Workspace {
   // unsaved text and the rest from disk on each call.
   async pages(): Promise<SitePages> {
     return listSitePages(this.site, (file) => this.#docs.get(file)?.text);
+  }
+
+  // The frame around every page and every post, from rubric.md (open editor
+  // text when held, else disk).
+  async frame(): Promise<SiteFrame> {
+    const file = this.#rubric;
+    const doc = this.#docs.get(file);
+    const text = doc?.text ?? (await readFile(file, "utf8").catch(() => ""));
+    return readSiteFrame(pathToFileURL(file).href, text, this.site.catalog, this.#resolve("site", doc?.chosen));
+  }
+
+  // Works out an edit to rubric.md (on/off, settings, or header links) and
+  // returns the whole new text without writing to disk.
+  async frameEdit(req: FrameEditRequest): Promise<{ text: string } | { error: string }> {
+    const file = this.#rubric;
+    const doc = this.#docs.get(file);
+    const text = doc?.text ?? (await readFile(file, "utf8").catch(() => ""));
+    return editSiteFrame(text, this.site.catalog, this.#resolve("site", doc?.chosen), req);
   }
 
   // The parts a writer can put on a line of the page: the site's own first,

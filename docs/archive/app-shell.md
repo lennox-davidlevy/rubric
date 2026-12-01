@@ -45,6 +45,7 @@ David decides and tests by hand in his own window. A planning session writes a p
 - **Feel goes to the polish list.** A note about how something feels is added to the polish pass. Only something broken is fixed before the next sitting, as that sitting's first step.
 - **Review by risk.** The full review above is for a sitting that touches the server, saving or anything that can lose writing. Otherwise: read the diff, run the app's tests, look at the builder's pictures.
 - **Who starts the builder.** For a small, well-specified fix the planning session starts an Opus subagent itself and reviews what it returns. A big sitting is David's own Opus session, so he can steer it. On trial since 2026-11-29.
+- **A branch a sitting (from 2026-11-30).** The builder makes a new branch from `main` for each sitting, after the last sitting's branch is merged, named by the step and the sitting (`site-26`). It stops and says so when the last one is not in `main` yet.
 - **`CLAUDE.md` is not a record.** Its State section is a few lines that change only when one stops being true; no sitting adds to it.
 - No session opens a window on David's display, calls Jev, or runs a real draft.
 

@@ -41,7 +41,7 @@
 - { directive: "a final pitch with a sign-up button", want: "call-to-action" }
 - { directive: "a button that says get started", want: "buttons" }
 - { directive: "a downloadable zip of the source", want: "download" }
-- { directive: "the five newest posts", want: "post-list" }
+- { directive: "the five newest posts", want: "posts" }
 - { directive: "an index of the sections on this page", want: "contents" }
 - { directive: "a section break", want: "divider" }
 - { directive: "a form to get in touch", want: "contact-form" }

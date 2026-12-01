@@ -95,7 +95,7 @@
 {{- /* The frame around the writing, from rubric.md; with no header or footer
      there, the plain ones. */}}
 {{ partial "rubric/frame.html" (dict "page" . "slot" "top") }}
-{{- if not (partial "rubric/frame-has.html" (dict "page" . "part" "header")) }}
+{{- if and (not (partial "rubric/frame-has.html" (dict "page" . "part" "header"))) (not (in (.Params.hide | default slice) "header")) }}
 <header class="masthead">
   <a class="masthead-title" href="{{ "/" | relURL }}"{{ if .IsHome }} aria-current="page"{{ end }}>{{ site.Title }}</a>
   {{- with site.Menus.main }}
@@ -118,7 +118,7 @@
 {{ $right }}
 </div>
 {{ partial "rubric/frame.html" (dict "page" . "slot" "bottom") }}
-{{- if not (partial "rubric/frame-has.html" (dict "page" . "part" "footer")) }}
+{{- if and (not (partial "rubric/frame-has.html" (dict "page" . "part" "footer"))) (not (in (.Params.hide | default slice) "footer")) }}
 <footer class="site-footer">
   {{- with site.Params.footer }}<p>{{ . | markdownify }}</p>{{ end }}
   <p>© {{ now.Year }} {{ site.Params.author | default site.Title }}{{ with site.Home.OutputFormats.Get "rss" }} · <a href="{{ .RelPermalink }}">RSS</a>{{ end }}</p>

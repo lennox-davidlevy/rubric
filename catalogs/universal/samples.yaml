@@ -46,7 +46,7 @@ gallery:
     ![A heron, too far away](/images/gallery/sample-5.jpg)
     ![The last bus stop](/images/gallery/sample-6.jpg)
 
-post-list: {}
+posts: {}
 
 buttons:
   md: |

@@ -111,5 +111,8 @@ export function pagePath(site: Site, file: string): string | undefined {
 export function pageKind(rel: string): PageKind {
   if (rel === "rubric.md") return "site";
   if (rel === "_index.md") return "home";
-  return rel.split(sep)[0] === "posts" ? "post" : "page";
+  const parts = rel.split(sep);
+  if (parts[0] === "posts") return "post";
+  if (parts.length === 3 && parts[0] === "tags" && parts[2] === "_index.md") return "tag";
+  return "page";
 }

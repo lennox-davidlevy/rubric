@@ -19,6 +19,7 @@ import { ask, checkKey, jevKeySource, rankThemes, refine, traits, warm } from ".
 import { openSite, type Site } from "../site.ts";
 import { brief as shortName, DEFAULT_DRAFTER, defaultDrafter, describe, efforts, fastDrafter, HARNESSES, installed, modelProblem, modeFor, models, MODES, note, steps, STUB_NAME, suggested, TOOL_NAMES, toolHarness, tools, type Drafter, type HarnessName, type Mode } from "./harness.ts";
 import { stubCheckKey, stubHarness, stubRefiner, stubResolver, stubThemeRanker } from "./stub.ts";
+import type { FrameEditRequest } from "./frame.ts";
 import type { ThemeRanker } from "./themes.ts";
 import { Workspace, type Refiner, type Resolver, type Severity } from "./workspace.ts";
 
@@ -447,10 +448,22 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       return workspace.parts(f, params.words);
     });
 
-    // The site's pages: home first, pages by title, posts newest first.
+    // The site's pages and tags: home first, pages by title, posts newest first.
     connection.onRequest("rubric/pages", async (): Promise<object | null> => {
       if (!workspace) return null;
       return workspace.pages();
+    });
+
+    // The site's frame parts in the two groups, from rubric.md (open or disk).
+    connection.onRequest("rubric/frame", async (): Promise<object | null> => {
+      if (!workspace) return null;
+      return workspace.frame();
+    });
+
+    // Computes the whole new text of rubric.md for a frame edit without writing.
+    connection.onRequest("rubric/frameEdit", async (params: FrameEditRequest): Promise<object | null> => {
+      if (!workspace || typeof params?.part !== "string") return { error: "no part named" };
+      return workspace.frameEdit(params);
     });
 
     // The tool and model that draft new parts, and what each tool offers, for

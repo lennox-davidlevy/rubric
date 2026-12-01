@@ -183,6 +183,20 @@ export function fixesFor(text: string, catalog: Catalog, place: Place, d: Diagno
       }];
     }
 
+    case "unknown-hide": {
+      const typed = line.slice(d.start, d.end);
+      const frameParts = Object.entries(catalog.parts)
+        .filter(([, p]) => p.place === "site" && p.origin !== "draft")
+        .map(([name]) => name);
+      const near = closest(typed, frameParts);
+      if (!near) return [];
+      return [{
+        title: `Use ${near}`,
+        preferred: true,
+        edit: { startLine: d.line, startChar: d.start, endLine: d.line, endChar: d.end, newText: near },
+      }];
+    }
+
     default:
       return [];
   }

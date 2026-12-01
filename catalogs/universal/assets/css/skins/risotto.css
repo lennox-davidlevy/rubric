@@ -21,6 +21,7 @@ h4:where(:not(.part *))::before { content: "#### "; opacity: 0.6; }
 .part-header-nav ul, .masthead nav { font-size: var(--step-0); text-transform: lowercase; }
 .part-header-nav a, .masthead nav a { color: var(--link); }
 .part-header-nav a::before, .masthead nav a::before { content: "./"; color: var(--muted); }
+.part-header.layout-split .part-header-nav { margin-left: 0; }
 .part-header.sticky-stays { border-bottom: 0; }
 
 .flow a:not([class]) { color: var(--link); }
