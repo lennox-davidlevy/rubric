@@ -5,20 +5,24 @@
 //! (`rubric/frameEdit`); the app writes the answer, into the open text when `rubric.md` is open,
 //! else whole to disk (`links::write_titled`). One change is asked at a time, in order.
 //!
-//! A part's row: its checkbox, its name, and › when it holds writing. The header's › opens its
-//! links (`Screen::Links`); the others open their block in the writing pane
-//! (`state::open_block`).
+//! A part's row: its checkbox, its name, `···` when the site can have its own drawing of it, and
+//! › when it holds writing. The header's › opens its links (`Screen::Links`); the others open
+//! their block in the writing pane (`state::open_block`). `···` offers Change… (a variant, from
+//! the part's line in `rubric.md`) and New… (a `::: new:` block at `rubric.md`'s end, whose words
+//! start with the part's name). The bar's `Edit rubric.md` opens the whole file
+//! (`state::open_rubric`).
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 
 use rune::{Cursor, El, Key, KeyEvent, Phase, ScrollSpec, Spring, TextEdit, Tx, col, el, icon, row, text, text_input};
 use serde_json::{Value, json};
 
 use crate::links::Link;
+use crate::panel::{Item, Panel, Row, Taken};
 use crate::state::{self, State};
 use crate::toolbar::{self, Shortcut};
-use crate::{fonts, icons};
+use crate::{fonts, icons, position};
 
 /// A row's height, in points.
 pub const ROW: f32 = 30.0;
@@ -28,6 +32,10 @@ pub const COLUMN: f32 = crate::toolbar::LEFT_COVER;
 
 /// The list's key, for its scroll bar.
 pub const LIST: &str = "layout-list";
+
+/// The row menu's panels: Change… and New…, and New…'s words.
+pub const MENU: &str = "layout-menu";
+pub const NEW: &str = "layout-new";
 
 /// The Address form's two fields.
 pub const NAME_FIELD: &str = "layout-address-name";
@@ -69,11 +77,18 @@ pub struct Part {
     pub close: Option<u32>,
     /// The built-in part a writer's own part stands for.
     pub stands_for: Option<String>,
+    /// The site can have its own drawing of it.
+    pub changeable: bool,
 }
 
 impl Part {
     pub fn setting(&self, name: &str) -> Option<&Setting> {
         self.settings.iter().find(|s| s.name == name)
+    }
+
+    /// The built-in part it is, or stands for.
+    pub fn family(&self) -> &str {
+        self.stands_for.as_deref().unwrap_or(&self.name)
     }
 }
 
@@ -104,6 +119,7 @@ impl Frame {
                     line: p.get("line").and_then(Value::as_u64).map(|n| n as u32),
                     close: p.get("close").and_then(Value::as_u64).map(|n| n as u32),
                     stands_for: p.get("for").and_then(Value::as_str).map(str::to_string),
+                    changeable: p.get("changeable").and_then(Value::as_bool).unwrap_or(false),
                 })
             }).collect())
         };
@@ -172,6 +188,20 @@ pub struct Layout {
     /// and then once the next frame starts (`poll`).
     open_after: Option<String>,
     open_now: Option<String>,
+    /// The part whose row menu is open, and where each row's `···` is.
+    pub menu: Option<String>,
+    pub more_rects: HashMap<String, [f32; 4]>,
+    /// Change… on a part switched on by it, once the frame has its line; then, the next frame,
+    /// Change… or the draft menu on the caret's line of `rubric.md`.
+    change_after: Option<String>,
+    then: Option<Then>,
+}
+
+/// What opens on the caret's line of `rubric.md` the frame after it opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Then {
+    Change,
+    Draft,
 }
 
 /// Whether `ev` is the key that opens and closes Layout.
@@ -301,6 +331,9 @@ pub fn answered(s: &mut State, id: i64, result: &Result<Value, String>) -> bool 
         }
         if s.layout.pending.is_empty() && s.layout.edit_req.is_none() {
             s.layout.open_now = s.layout.open_after.take();
+            if let Some(name) = s.layout.change_after.take() {
+                s.layout.open_now = Some(format!("{CHANGE}{name}"));
+            }
         }
         kick(s);
         return true;
@@ -327,14 +360,37 @@ pub fn answered(s: &mut State, id: i64, result: &Result<Value, String>) -> bool 
     false
 }
 
-/// At the start of each frame (`AppSpec::poll`): a part switched on by its › opens.
+/// At the start of each frame (`AppSpec::poll`): a part switched on by its › opens; a part
+/// switched on by Change… opens in `rubric.md`; in `rubric.md` opened by Change… or New…, the
+/// caret's line opens its menu.
 pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    if let Some(then) = s.layout.then.take() {
+        if in_rubric(s) {
+            match then {
+                Then::Change => {
+                    crate::part::tab(s, true, tx);
+                }
+                Then::Draft => {
+                    crate::draft::tab(s);
+                }
+            }
+        }
+        return true;
+    }
     let Some(part) = s.layout.open_now.take() else { return false };
-    if s.layout.open {
+    if !s.layout.open {
+        return true;
+    }
+    if let Some(name) = part.strip_prefix(CHANGE) {
+        change_in_rubric(s, name, tx);
+    } else {
         open_part(s, &part, tx);
     }
     true
 }
+
+/// Marks a deferred Change… in `open_now`, which otherwise names a part.
+const CHANGE: &str = "\0change:";
 
 /// Opens Layout in the writing pane's place and asks for the frame. A hidden pane comes back for
 /// it, as it does for the theme picker.
@@ -357,6 +413,7 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     }
     let l = &mut s.layout;
     l.open = true;
+    l.menu = None;
     l.screen = Screen::List;
     l.drag = None;
     l.address = None;
@@ -394,10 +451,16 @@ pub fn leave(s: &mut State, tx: &mut Tx) {
     let prev_cover = s.left_cover;
     let l = &mut s.layout;
     l.open = false;
+    l.menu = None;
     l.screen = Screen::List;
     l.drag = None;
     l.address = None;
     l.hover = None;
+    // What was waiting on the server is dropped with Layout.
+    l.open_after = None;
+    l.open_now = None;
+    l.change_after = None;
+    l.then = None;
     if prev_cover > 0.0 && s.split <= 0.0 {
         toolbar::sync_cover(s);
         state::begin_cover_slide(s, tx.scale(), false, prev_cover);
@@ -519,6 +582,175 @@ pub fn open_part(s: &mut State, name: &str, tx: &mut Tx) {
 
 fn in_rubric_path(s: &State, path: &std::path::Path) -> bool {
     crate::posts::site_root(s).is_some_and(|site| path == site.join("rubric.md"))
+}
+
+/// Layout gives the writing pane to `rubric.md`, whole, with the caret on `line`: from page only
+/// the writing comes back, and page only with Layout's close.
+fn to_rubric(s: &mut State, line: Option<u32>, tx: &mut Tx) -> bool {
+    if s.split <= 0.0 {
+        s.layout.split_before.get_or_insert(s.split);
+        toolbar::set_panes(s, toolbar::Panes::Both, tx);
+    }
+    let path = s.path.clone();
+    if !state::open_rubric(s, line, tx) {
+        return false;
+    }
+    if !in_rubric_path(s, &path) && !s.uri.is_empty() {
+        s.layout.return_to.get_or_insert(path);
+    }
+    crate::look::close_panels(s);
+    s.layout.open = false;
+    s.layout.menu = None;
+    let prev_cover = s.left_cover;
+    toolbar::sync_cover(s);
+    if (s.left_cover - prev_cover).abs() > 0.5 {
+        state::begin_cover_slide(s, tx.scale(), false, prev_cover);
+    }
+    tx.focus("editor", false);
+    true
+}
+
+/// `Edit rubric.md` in the bar: the whole file in the writing pane, `‹ Layout` in the bar.
+pub fn edit_rubric(s: &mut State, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    if !s.layout.pending.is_empty() || s.layout.edit_req.is_some() {
+        return;
+    }
+    to_rubric(s, None, tx);
+}
+
+/// A row's `···`: its menu, Change… and New….
+pub fn open_menu(s: &mut State, name: &str, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    let Some(p) = s.layout.frame.as_ref().and_then(|f| f.part(name)) else { return };
+    let rows = vec![Row::Item(Item::new("change", "Change…")), Row::Item(Item::new("new", "New…"))];
+    s.panels = vec![Panel::new(MENU, p.label.clone(), MENU_WIDTH, rows)];
+    s.layout.menu = Some(name.to_string());
+}
+
+/// The row menu's width, in points.
+pub const MENU_WIDTH: f32 = 200.0;
+
+pub fn owns_panel(id: &str) -> bool {
+    matches!(id, MENU | NEW)
+}
+
+/// Whether a row's menu is open over Layout.
+pub fn menu_open(s: &State) -> bool {
+    s.layout.open && s.layout.menu.is_some() && s.panels.first().is_some_and(|p| owns_panel(&p.id))
+}
+
+/// Closes the row menu; Layout has the keys again.
+pub fn close_menu(s: &mut State, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    crate::look::close_panels(s);
+    s.layout.menu = None;
+    tx.focus("layout", false);
+}
+
+/// Where the row menu opens: under its row's `···`, its right edge on the button's, inside the
+/// window.
+pub fn menu_rect(s: &State) -> [f32; 4] {
+    let h = s.panels.first().map_or(0.0, Panel::height);
+    let w = s.panels.first().map_or(MENU_WIDTH, |p| p.width);
+    let at = s.layout.menu.as_ref().and_then(|m| s.layout.more_rects.get(m)).copied().unwrap_or([COLUMN - 40.0, crate::TITLE + 40.0, 26.0, 24.0]);
+    let x = (at[0] + at[2] - w).clamp(4.0, (s.width - w - 4.0).max(4.0));
+    let below = at[1] + at[3] + 2.0;
+    let y = if below + h <= s.height - 4.0 { below } else { (at[1] - 2.0 - h).max(crate::TITLE) };
+    [x, y, w, h]
+}
+
+/// What the row menu answered.
+pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
+    let Some(name) = s.layout.menu.clone() else {
+        crate::look::close_panels(s);
+        return;
+    };
+    match (id, taken) {
+        (MENU, Taken::Chose(row)) if row == "change" => {
+            close_menu(s, tx);
+            change_part(s, &name, tx);
+        }
+        (MENU, Taken::Chose(row)) if row == "new" => {
+            tx.color_motion(Spring::NONE);
+            // Words that start with the built-in it stands for, which the drafter reads first.
+            let family = s.layout.frame.as_ref().and_then(|f| f.part(&name)).map_or(name.clone(), |p| p.family().to_string());
+            let rows = vec![Row::Field { id: "words".into(), label: None, placeholder: "What it is".into(), value: format!("{family} ") }];
+            s.panels = vec![Panel::new(NEW, "New part", MENU_WIDTH.max(280.0), rows)];
+            crate::look::sync_field(s);
+            crate::look::give_field(s, tx);
+        }
+        (NEW, Taken::Submitted(_, words)) => {
+            let words = words.trim().to_string();
+            if words.is_empty() {
+                return;
+            }
+            close_menu(s, tx);
+            new_block(s, &words, tx);
+        }
+        (_, Taken::Closed) => close_menu(s, tx),
+        _ => {}
+    }
+}
+
+/// Change… on a part's row: switched on first when it is off, then `rubric.md` opens with the
+/// caret on its line and the part's Change… open.
+pub fn change_part(s: &mut State, name: &str, tx: &mut Tx) {
+    let Some(p) = s.layout.frame.as_ref().and_then(|f| f.part(name)).cloned() else { return };
+    if !p.on {
+        set_on(s, name, true);
+        s.layout.change_after = Some(name.to_string());
+        return;
+    }
+    change_in_rubric(s, name, tx);
+}
+
+fn change_in_rubric(s: &mut State, name: &str, tx: &mut Tx) {
+    let Some(line) = s.layout.frame.as_ref().and_then(|f| f.part(name)).and_then(|p| p.line) else { return };
+    if !s.layout.pending.is_empty() || s.layout.edit_req.is_some() {
+        return;
+    }
+    if to_rubric(s, Some(line), tx) {
+        s.layout.then = Some(Then::Change);
+    }
+}
+
+/// `text` with a `::: new: words` block at its end, a blank line before it, and the block's line.
+pub fn with_new_block(text: &str, words: &str) -> (String, u32) {
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let sep = if text.is_empty() || text.ends_with(&format!("{eol}{eol}")) {
+        ""
+    } else if text.ends_with('\n') {
+        eol
+    } else {
+        &format!("{eol}{eol}")
+    };
+    let out = format!("{text}{sep}::: new: {words}{eol}:::{eol}");
+    let line = out.matches('\n').count() as u32 - 2;
+    (out, line)
+}
+
+/// New… answered: the `new:` block at the end of `rubric.md`, opened there with its draft menu.
+fn new_block(s: &mut State, words: &str, tx: &mut Tx) {
+    if !s.layout.pending.is_empty() || s.layout.edit_req.is_some() {
+        return;
+    }
+    if !to_rubric(s, None, tx) {
+        return;
+    }
+    let (text, line) = with_new_block(&s.edit.text, words);
+    let caret = position::line_range(&text, line).end;
+    let at = s.edit.text.len();
+    let added = text[at..].to_string();
+    s.edit.undo_group(|e| {
+        e.set_selection(at, at);
+        e.insert(&added);
+        e.set_caret(caret);
+    });
+    state::changed(s);
+    state::moved(s);
+    tx.scroll_to_y("writing", f32::MAX);
+    s.layout.then = Some(Then::Draft);
 }
 
 /// The header's links written as `links`.
@@ -702,7 +934,24 @@ pub fn view(s: &State) -> El {
         })
         .on_press_tx(leave)
         .child(icon(&icons::X, icons::PICKER).color(c.ink2));
-    let top = row().key("layout-top").w_full().pb(2.0).child(el().grow(1.0)).child(close);
+    let edit = row().key("layout-rubric").w(28.0).h(28.0).radius(5.0).center()
+        .role("button")
+        .label("Edit rubric.md")
+        .fill(if s.layout.hover.as_deref() == Some("+rubric") { c.hover } else { c.pane.alpha(0.0) })
+        .cursor(Cursor::Pointer)
+        .preserve_focus_on_press(true)
+        .on_hover_change(|s: &mut State, on, tx| {
+            tx.color_motion(Spring::NONE);
+            if on {
+                s.layout.hover = Some("+rubric".into());
+            } else if s.layout.hover.as_deref() == Some("+rubric") {
+                s.layout.hover = None;
+            }
+        })
+        .on_press_tx(edit_rubric)
+        .child(icon(&icons::FILE_PEN_LINE, icons::PICKER).color(c.ink2));
+    let edit = crate::tip::with::<State>(edit, "layout-rubric", crate::tip::Tip::new("Edit rubric.md"));
+    let top = row().key("layout-top").w_full().pb(2.0).child(el().grow(1.0)).child(edit).child(close);
     let viewport = col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).instant_changes().child(list);
     let mut body = col().key("layout").fill(c.pane).pt(8.0).px(8.0)
         .role("group")
@@ -749,7 +998,7 @@ fn list_view(s: &State) -> El {
         list = list.child(head(name, &c));
         for p in parts {
             list = list.child(part_row(s, p));
-            if p.on && let Some((setting, values)) = switch_of(&p.name) {
+            if p.on && let Some((setting, values)) = switch_of(p.family()) {
                 list = list.child(switch_view(s, p, setting, values));
             }
             if no_service(p) {
@@ -793,6 +1042,30 @@ fn part_row(s: &State, p: &Part) -> El {
                 .child(checkbox(p.on, &c))
                 .child(text(p.label.clone()).font(fonts::ui(400.0)).color(c.ink).truncate().shrink()),
         );
+    if p.changeable {
+        let more_name = name.clone();
+        let rect_name = name.clone();
+        let lit = menu_open(s) && s.layout.menu.as_deref() == Some(p.name.as_str());
+        let more = row().key(format!("layout-more-{}", p.name)).w(26.0).h(24.0).radius(5.0).center()
+            .role("button")
+            .label(format!("More for {}", p.label))
+            .fill(if lit { c.hover } else { c.pane.alpha(0.0) })
+            .cursor(Cursor::Pointer)
+            .preserve_focus_on_press(true)
+            .on_layout_tx(move |s: &mut State, rect, tx| {
+                if s.layout.more_rects.get(&rect_name) != Some(&rect) {
+                    s.layout.more_rects.insert(rect_name.clone(), rect);
+                }
+                tx.live_only();
+            })
+            .on_press_tx(move |s: &mut State, tx| open_menu(s, &more_name, tx))
+            .child(icon(&icons::ELLIPSIS, icons::PICKER).color(c.ink2));
+        r = r.child(more);
+        // Every row's `···` in one column, a row with no › too.
+        if !p.holds_writing {
+            r = r.child(el().w(26.0).h(24.0));
+        }
+    }
     if p.holds_writing {
         let open_name = name.clone();
         let more = row().key(format!("layout-open-{}", p.name)).w(26.0).h(24.0).radius(5.0).center()
@@ -959,7 +1232,7 @@ fn address_form(s: &State, a: &Address) -> El {
 
 /// The bar's way back: `‹ Layout`, from the header's links or from a block in the writing pane.
 pub fn bar_back(s: &State) -> Option<El> {
-    let shown = (s.layout.open && s.layout.screen == Screen::Links) || (!s.layout.open && s.post.block().is_some());
+    let shown = (s.layout.open && s.layout.screen == Screen::Links) || (!s.layout.open && s.post.from_layout());
     if !shown {
         return None;
     }

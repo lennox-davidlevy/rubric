@@ -1043,6 +1043,9 @@ pub fn display_title_for(path: &std::path::Path, post: &crate::post::Post, body:
     if let Some(b) = post.block() {
         return b.label.clone();
     }
+    if *post == crate::post::Post::Rubric {
+        return "rubric.md".into();
+    }
     match post.details() {
         Some(d) => {
             let t = d.title.trim();
@@ -1187,6 +1190,69 @@ pub fn open_block(s: &mut State, part: &str, label: &str, line: u32, close: u32,
     true
 }
 
+/// Opens `rubric.md` whole in the writing pane, from Layout: every byte in the writing, no title
+/// or date, the caret at the start of `line` (else where it was when the file was already open).
+/// It saves as a post does and meets a change on disk as a block does. The page stays on the one
+/// it shows.
+pub fn open_rubric(s: &mut State, line: Option<u32>, tx: &mut Tx) -> bool {
+    let Some(site) = crate::posts::site_root(s) else { return false };
+    let path = site.join("rubric.md");
+    let page_path = s.page_path.clone();
+    let open = !s.waiting_for_page && !s.uri.is_empty() && unescaped(&file_uri(&path)) == unescaped(&s.uri);
+    if !open && !path.exists() && crate::markdown::save(&path, "").is_err() {
+        return false;
+    }
+    if !open && !switch_document(s, path, tx) {
+        return false;
+    }
+    let caret = match line {
+        Some(l) => Some(position::line_range(&full_text(s), l).start),
+        None if open && s.post == crate::post::Post::Rubric => None,
+        None => Some(0),
+    };
+    if s.post != crate::post::Post::Rubric {
+        let full = full_text(s);
+        let shift_before = line_shift(s);
+        let at = shift_before + position::line_char(&s.edit.text, s.edit.focus).0;
+        let mut edit = TextEdit::new(full);
+        edit.focused = s.split > 0.0;
+        edit.set_caret(position::line_range(&edit.text, at).start);
+        s.post = crate::post::Post::Rubric;
+        s.edit = edit;
+        s.title_edit = TextEdit::new("");
+        s.problems.clear();
+        s.problems_len = s.edit.text.len();
+        s.req_shift.clear();
+        s.ghost = None;
+        s.asked = None;
+        s.starters.clear();
+    }
+    if let Some(c) = caret {
+        s.edit.set_caret(c.min(s.edit.text.len()));
+    }
+    s.last_range = s.edit.range();
+    s.spans = spans(s);
+    s.draft_marks = draft::marks(s);
+    s.draft_boxes.clear();
+    s.draft_boxes_for = (0, 0, 0, s.writing_zoom, 0);
+    s.title = display_title(s);
+    s.page_path = page_path;
+    let at = position::line_char(&s.edit.text, s.edit.focus).0;
+    if s.client.is_some() && s.cursor_line != Some(at) {
+        notify(s, "rubric/cursor", json!({ "uri": s.uri, "line": at }));
+        s.cursor_line = Some(at);
+    }
+    if line.is_none() {
+        tx.scroll_to_y("writing", 0.0);
+    } else {
+        s.reveal_caret = true;
+    }
+    if s.split > 0.0 {
+        tx.focus("editor", false);
+    }
+    true
+}
+
 /// Switches from the open post to `path`: syncs clean external disk edits first, saves any unsaved
 /// changes (stopping on failure or conflict so nothing is dropped), reads the new file before
 /// closing the old one (flashing `Post not opened` on a read error while leaving the current post
@@ -1229,7 +1295,8 @@ pub fn open_unsaved_kept(s: &mut State, tx: &mut Tx) -> bool {
             return false;
         }
     };
-    let (post, body) = crate::post::split(&text);
+    // rubric.md stays whole: its front matter is never split off.
+    let (post, body) = s.post.resplit(&text);
     let title_str = post.details().map(|d| d.title.clone()).unwrap_or_default();
     let mut title_edit = TextEdit::new(title_str);
     title_edit.set_caret(title_edit.text.len());

@@ -212,8 +212,8 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if crate::draft::status_key(s, ev) {
         return true;
     }
-    // In a block of rubric.md opened from Layout, Esc goes back to Layout.
-    if ev.key == Key::Escape && !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift && s.post.block().is_some() {
+    // In rubric.md (or a block of it) opened from Layout, Esc goes back to Layout.
+    if ev.key == Key::Escape && !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift && s.post.from_layout() {
         crate::layout::open(s, tx);
         return true;
     }

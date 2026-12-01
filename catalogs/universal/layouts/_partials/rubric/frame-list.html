@@ -1,6 +1,8 @@
 {{- /* The frame around every page, from rubric.md (content/rubric-frame/,
      written by Rubric), less what this page hides with `hide: [...]` in its
-     front matter. Parts that belong to a post only show on dated pages. */ -}}
+     front matter. Parts that belong to a post only show on dated pages. Each
+     goes by its family: the built-in part it stands for or is a variant of,
+     so hiding the header hides the site's own header too. */ -}}
 {{- $p := . -}}
 {{- $all := slice -}}
 {{- with site.GetPage "/rubric-frame" }}{{ $all = .Params.frame | default slice }}{{ end -}}
@@ -9,7 +11,8 @@
 {{- $isPost := and $p.IsPage (not $p.Date.IsZero) -}}
 {{- $out := slice -}}
 {{- range $all -}}
-  {{- if and (not (in $hide .part)) (or $isPost (not (in $postOnly .part))) -}}
+  {{- $family := .family | default .part -}}
+  {{- if and (not (in $hide $family)) (or $isPost (not (in $postOnly $family))) -}}
     {{- $out = $out | append . -}}
   {{- end -}}
 {{- end -}}

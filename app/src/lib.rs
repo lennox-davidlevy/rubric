@@ -361,6 +361,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         );
         let rect = drawer::current_menu_rect(s);
         layer.push(panel_view(s, &s.panels[0], 0, rect, None));
+    } else if crate::layout::menu_open(s) {
+        // A press outside a Layout row's menu closes it, and goes no further.
+        layer.push(rune_kit::scrim_tx("panel-scrim", crate::layout::close_menu));
+        layer.push(panel_view(s, &s.panels[0], 0, crate::layout::menu_rect(s), None));
     } else if toolbar::view_open(s) {
         layer.push(rune_kit::scrim_tx("panel-scrim", |s: &mut State, tx| {
             let prev_cover = s.left_cover;

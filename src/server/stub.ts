@@ -7,6 +7,7 @@
 
 import { settingsOf, type Catalog, type Resolution } from "../core/index.ts";
 import { join } from "node:path";
+import { stringify } from "yaml";
 import type { KeyCheck } from "../jev.ts";
 import type { Harness } from "./draft.ts";
 import type { Refiner, Resolver } from "./workspace.ts";
@@ -86,7 +87,9 @@ export async function stubThemeRanker(words: string, themes: { name: string; des
 // checks refuse, and fixes it when told; "failing" fails like a harness that
 // could not run; "slow" takes a while first. Another take of the site's own
 // part keeps its name. A fast draft's files go in the reply, not the folder,
-// and it is never asked whether the catalog has the part.
+// and it is never asked whether the catalog has the part. A frame part
+// stands for the built-in the brief names (the header when it names none),
+// with every setting of it, and a header draws the site's name and links.
 export function stubHarness(catalog: Catalog, delayMs = 50): Harness {
   return async (dir, prompt, signal, log = () => {}, _use, _resume, mode) => {
     const fast = mode === "fast";
@@ -120,11 +123,17 @@ export function stubHarness(catalog: Catalog, delayMs = 50): Harness {
     // one is asked to, unless the change says otherwise.
     const previous = /^part\.yaml:\n```yaml\n([\s\S]*?)\n```/m.exec(brief)?.[1];
     const keeps = (of || variant) && previous && !renamed && !change?.includes("no settings");
-    const entry = variant && previous ? previous.replace(/^name: .*$/m, `name: ${name}`).replace(/^description: .*$/m, `description: ${words.join(" ")}`) : previous;
-    await write("part.yaml", keeps ? `${entry}\n` : `name: ${name}\ndescription: A part made for "${words.join(" ")}" by the stub harness.\nchildren: true\n${settings}body: |\n  Something to put in it.\n`);
+    // A variant takes its part's place, so stands for nothing itself.
+    const entry = variant && previous ? previous.replace(/^name: .*$/m, `name: ${name}`).replace(/^description: .*$/m, `description: ${words.join(" ")}`).replace(/^for:.*\n?/m, "") : previous;
+    const frame = /wants a frame part of their own/.test(brief) && !keeps ? /It stands for the frame's \*\*([a-z0-9-]+)\*\*/.exec(brief)?.[1] ?? "header" : undefined;
+    const built = frame !== undefined ? catalog.parts[frame] : undefined;
+    const frameYaml = built ? `name: ${name}\ndescription: A frame part made for "${words.join(" ")}" by the stub harness.\nplace: site\nfor: ${frame}\n${built.empty ? "empty: true\n" : "children: true\n"}${Object.keys(built.settings).length ? stringify({ settings: built.settings }) : ""}${built.body ? stringify({ body: built.body }) : ""}` : undefined;
+    await write("part.yaml", keeps ? `${entry}\n` : frameYaml ?? `name: ${name}\ndescription: A part made for "${words.join(" ")}" by the stub harness.\nchildren: true\n${settings}body: |\n  Something to put in it.\n`);
     // Another take with no change is drawn differently, as a real one would be.
     const another = /wants a different one/.test(brief) ? ` data-take="${Math.random().toString(36).slice(2, 8)}"` : "";
-    await write("part.html", `<div class="part part-${name} pace-{{ .s.pace }}"${change ? ` data-change="${change.replace(/"/g, "")}"` : ""}${another}>\n{{ .inner }}\n</div>\n`);
+    await write("part.html", frame === "header"
+      ? `<header class="part part-${name}"${another}>\n<a href="{{ "/" | relURL }}"{{ if .page.IsHome }} aria-current="page"{{ end }}>{{ site.Title }}</a>\n{{- with .inner }}<nav aria-label="Site">{{ . }}</nav>{{ end }}\n{{ partial "rubric/frame.html" (dict "page" .page "slot" "tools") }}\n</header>\n`
+      : `<div class="part part-${name}${frame === undefined ? " pace-{{ .s.pace }}" : ""}"${change ? ` data-change="${change.replace(/"/g, "")}"` : ""}${another}>\n{{ .inner }}\n</div>\n`);
     await write("part.css", `.part-${name} { border-left: 3px solid ${color}; padding-left: var(--space-3); }\n`);
     log("write part.yaml\nwrite part.html\nwrite part.css");
     return done();

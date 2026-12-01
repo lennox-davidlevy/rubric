@@ -39,6 +39,8 @@ pub struct Part {
     pub look: Vec<Setting>,
     /// The block's closing line, when it has one, as the line was when asked.
     pub close: Option<u32>,
+    /// A frame part, in rubric.md: never added to every site.
+    pub frame: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -104,6 +106,7 @@ impl Part {
             settings: list("settings"),
             look: list("look"),
             close: v.get("close").and_then(Value::as_u64).map(|n| n as u32),
+            frame: v.get("place").and_then(Value::as_str) == Some("site"),
         })
     }
 
@@ -393,7 +396,7 @@ pub fn rows(part: &Part, view: &View, chip: Option<&draft::Note>) -> (Vec<Row>, 
             rows.push(Row::Item(Item::new("everywhere", every)));
             rows.push(Row::Item(Item::new("plain", "Revert to original")));
         }
-        None if part.kind == "own" => rows.push(Row::Item(Item::new("global", "Add to every site"))),
+        None if part.kind == "own" && !part.frame => rows.push(Row::Item(Item::new("global", "Add to every site"))),
         None => {}
     }
     rows.push(Row::Sep);
@@ -598,6 +601,7 @@ mod tests {
             ],
             look: vec![Setting { name: "shadow".into(), values: vec!["none".into(), "soft".into(), "deep".into()], default: Some("none".into()), value: None }],
             close: Some(2),
+            frame: false,
         }
     }
 
@@ -724,5 +728,14 @@ mod tests {
         let mut e = TextEdit::new("a\n::: quote\nWords.\n:::");
         unwrap(&mut e, 1, Some(3));
         assert_eq!(e.text, "a\nWords.");
+    }
+
+    #[test]
+    fn a_frame_part_of_the_sites_own_is_never_added_to_every_site() {
+        let view = View { of: Some("quote".into()), ..View::default() };
+        let own = part("own", None);
+        let ids_of = |p: &Part| rows(p, &view, None).0.iter().filter_map(|r| r.id().map(str::to_string)).collect::<Vec<_>>();
+        assert!(ids_of(&own).contains(&"global".to_string()));
+        assert!(!ids_of(&Part { frame: true, ..own.clone() }).contains(&"global".to_string()));
     }
 }

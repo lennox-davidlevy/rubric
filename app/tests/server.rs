@@ -1152,3 +1152,71 @@ fn layout_turns_parts_on_and_off_and_a_blocks_writing_saves_into_rubric_md() {
     assert!(!read(&rubric).contains("breadcrumbs"), "saved when the app shuts");
     wait_for("the server's process to end", || !alive(pid));
 }
+
+#[test]
+#[ignore = "starts Bun, a site process and Hugo"]
+fn a_frame_part_is_drafted_from_layouts_new_and_kept_in_the_place_of_the_header() {
+    use rubric_app::draft::{self, What};
+
+    let site = std::env::temp_dir().join(format!("rubric-app-s7-frame-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&site);
+    std::fs::create_dir_all(&site).unwrap();
+    let _cleanup = Cleanup(site.clone());
+    copy_site(&site);
+    let rubric = site.join("rubric.md");
+    let start = "::: theme paper\n\n::: header\n- [Posts](/posts/)\n:::\n\n<!-- kept -->\n";
+    std::fs::write(&rubric, start).unwrap();
+    let read = |p: &Path| std::fs::read_to_string(p).unwrap_or_default();
+    let long = site.join("pages/posts/long.md");
+
+    let (tx, rx) = mpsc::channel::<Incoming>();
+    let client = Client::start(&repo(), &site, true, move |m| {
+        let _ = tx.send(m);
+    })
+    .expect("the server starts");
+    let pid = client.pid().unwrap();
+    let mut s = rubric_app::state::State::open(long.clone(), read(&long));
+    s.width = 1000.0;
+    s.height = 700.0;
+    rubric_app::state::connected(&mut s, client);
+    let mut rt = rune::Runtime::with_text(s, rubric_app::view, (1000.0, 700.0), rune::Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.poll = Some(rubric_app::state::poll);
+    rt.frame(0.0);
+
+    // The server says which parts can change.
+    rt.update(|s, tx| rubric_app::layout::open(s, tx));
+    pump_until(&mut rt, &rx, "the frame", |s| s.layout.frame.is_some());
+    let f = rt.state.layout.frame.clone().unwrap();
+    assert!(f.part("header").unwrap().changeable && f.part("sidebar").unwrap().changeable);
+    assert!(!f.part("search").unwrap().changeable);
+
+    // New… on the header: a `new:` block at rubric.md's end, open whole.
+    rt.update(|s, tx| rubric_app::layout::open_menu(s, "header", tx));
+    rt.update(|s, tx| rubric_app::layout::act(s, rubric_app::layout::MENU, rubric_app::panel::Taken::Chose("new".into()), tx));
+    rt.update(|s, tx| rubric_app::layout::act(s, rubric_app::layout::NEW, rubric_app::panel::Taken::Submitted("words".into(), "header with a big title".into()), tx));
+    assert_eq!(rt.state.path, rubric);
+    let line = 8;
+    assert_eq!(draft::caret_line(&rt.state), (line, "::: new: header with a big title"));
+    let text = "::: new: header with a big title".to_string();
+    rt.update(|s, _| {
+        draft::send(s, "rubric/draft", What::Build, line, text.clone(), draft::params(Some("build"), &s.uri, line));
+    });
+    let ready = next(&rx, "the frame draft ready", |m| match m {
+        Incoming::Notification { method, params } if method == "rubric/drafted" && params["status"] != "drafting" => Some(params.clone()),
+        _ => None,
+    });
+    assert_eq!(ready["status"], "ready", "{ready}");
+    let name = ready["name"].as_str().unwrap().to_string();
+
+    // Kept: the open text has its block, with the header's links, and no header.
+    rt.update(|s, _| {
+        draft::send(s, "rubric/draft", What::Act, line, text.clone(), json!({ "uri": s.uri, "line": line, "action": "keep", "global": false }));
+    });
+    pump_until(&mut rt, &rx, "the kept part in the open text", |s| !s.edit.text.contains("::: new:"));
+    assert_eq!(rt.state.edit.text, format!("::: theme paper\n\n<!-- kept -->\n\n::: {name}\n- [Posts](/posts/)\n:::\n"));
+    assert!(site.join("parts").join(&name).join("part.yaml").exists());
+
+    rubric_app::state::shut(&mut rt.state);
+    wait_for("the server's process to end", || !alive(pid));
+}

@@ -13,8 +13,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { parse } from "yaml";
-import { missingSettings, NAME, parseOwnPart, PLAIN, splitVariant, writeWhole, type Part } from "../core/index.ts";
-import { catalogFiles, draftKey, drawingProblems, DRAFTS, hugoFiles, readDrafts, variantKey, type DraftState } from "../parts.ts";
+import { familyOf, FRAME_PAGE, framePage, missingSettings, NAME, parseOwnPart, PLAIN, splitVariant, writeWhole, type Part } from "../core/index.ts";
+import { catalogFiles, draftKey, drawingProblems, DRAFTS, frameChangeable, hugoFiles, readDrafts, variantKey, type DraftState } from "../parts.ts";
 import type { Site } from "../site.ts";
 import { lint } from "../theme.ts";
 import { FILE_LINE, type Drafter, type Mode, type RunStats, type Session } from "./harness.ts";
@@ -111,6 +111,51 @@ export interface DraftRequest {
   // draft never asks whether the catalog has the part: a `new:` line says
   // the writer wants a new one, whatever the catalog offered for the words.
   mode?: Mode;
+  // A `new:` line in rubric.md: a frame part, standing for a built-in one.
+  frame?: boolean;
+}
+
+// Where each built-in frame part is drawn (layouts/_partials/rubric/frame.html).
+const WHERE: Record<string, string> = {
+  banner: "at the very top of every page, above the header",
+  header: "at the top of every page",
+  breadcrumbs: "above a page's title",
+  cover: "above a post's title",
+  "post-meta": "under a post's title",
+  author: "after a post's writing",
+  tags: "after a post's writing",
+  share: "after a post's writing",
+  related: "after a post's writing",
+  pager: "after a post's writing",
+  comments: "after a post's writing",
+  footer: "at the bottom of every page",
+  languages: "among the header's tools, at its right",
+  social: "in the footer",
+  sidebar: "beside the writing, on the side its `side` setting names; on a phone, behind a button in the corner, opening over the page",
+  "page-contents": "beside the writing, at its right",
+};
+
+// What a stand-in or variant must keep doing for the reader, beyond what
+// its built-in's files show (docs/app-parts.md, find-out 3).
+const KEEP: Record<string, string> = {
+  header: "The site's name, `{{ site.Title }}`, linking home (`{{ \"/\" | relURL }}`) with `aria-current=\"page\"` on the home page (`.page.IsHome`). The block's links, which arrive in `.inner` as a list: draw them as the site's navigation, with `aria-current=\"page\"` on the link to the page being read, as the built-in does with `.page.RelPermalink`. And the tools slot, `{{ partial \"rubric/frame.html\" (dict \"page\" .page \"slot\" \"tools\") }}`, where search, the light and dark switch and languages go.",
+  footer: "The block's links (in `.inner`), the copyright line, and the slot where the site's profiles go, `{{ partial \"rubric/frame.html\" (dict \"page\" .page \"slot\" \"footer-extra\") }}`.",
+  sidebar: "The button that opens it on a phone, with `popovertarget=\"sidebar-{{ .s.side }}\"`, and the column itself with `id=\"sidebar-{{ .s.side }}\"`, `popover`, and the class `part-sidebar` beside its own: the built-in's script finds it by that class to close it when the screen widens.",
+};
+
+// The built-in frame part a draft is drawn in place of, if it is a frame
+// part: the one a `new:` line in rubric.md names first in its words, a
+// variant's part's, or a site's own part's `for:`. "" when the words of a
+// frame `new:` line name none.
+function frameOf(site: Site, req: DraftRequest): string | undefined {
+  const catalog = site.catalog;
+  const choices = frameChangeable(site.shared, site.themeDir);
+  if (req.frame) return req.words.toLowerCase().split(/[^a-z0-9-]+/).find((w) => choices.includes(w)) ?? "";
+  const of = req.variant ?? req.of;
+  // A kept variant is the site's own, not the catalog's.
+  const part = of === undefined ? undefined : Object.hasOwn(catalog.parts, of) ? catalog.parts[of] : site.own[of]?.part;
+  if (part?.place !== "site") return undefined;
+  return familyOf(catalog, of!);
 }
 
 // The files in a fast draft's reply, each after a line naming it. Words
@@ -154,6 +199,7 @@ Fix that and change nothing else. Reply as above, with each file you change, who
 export function brief(site: Site, req: DraftRequest, mode: Mode = "tools"): string {
   const fast = mode === "fast";
   const catalog = site.catalog;
+  const framed = frameOf(site, req);
   const themes = (readYaml(join(site.themeDir, "themes.yaml")) ?? {}) as Record<string, { description?: string; palette?: string; pairing?: string; scale?: string; skin?: string }>;
   const theme = themes[site.theme] ?? {};
   const piece = (kind: string, name?: string) => (name ? readText(join(site.themeDir, "themes", kind, `${name}.yaml`)) : undefined);
@@ -179,7 +225,11 @@ export function brief(site: Site, req: DraftRequest, mode: Mode = "tools"): stri
   ])];
   const variant = req.variant;
   const base = variant !== undefined && Object.hasOwn(catalog.parts, variant) ? catalog.parts[variant]! : undefined;
-  const asked = variant !== undefined
+  const choices = frameChangeable(site.shared, site.themeDir);
+  const builtIn = framed ? catalog.parts[framed] : undefined;
+  const asked = req.frame
+    ? `The writer wants a frame part of their own: drawn around every page of the site in place of one of the built-in frame parts, which is then switched off. ${framed ? `It stands for the frame's **${framed}** (${builtIn?.description ?? framed}), drawn ${WHERE[framed] ?? "around the writing"}.` : "Which one it stands for is for you to choose from the words."} What they asked for:`
+    : variant !== undefined
     ? `The writer wants a variant of the part **${variant}** (${base?.description ?? "a part of the site"}): a drawing of its own, drawn only on the lines that ask for it, beside the part as it is. The change they asked for:`
     : req.of
       ? `The writer has a part of their own, **${req.of}**, and wants another take of it. What it is:`
@@ -202,8 +252,10 @@ export function brief(site: Site, req: DraftRequest, mode: Mode = "tools"): stri
   // `new:` means new: the writer saw the parts near their words in the menu
   // before the draft started, so a draft is never asked whether the catalog
   // has the part, and nothing but the writer stops one.
-  const catalogSection = prev ? "" : "## The catalog's parts\n\nThe writer asked for a new part, so draft one. These are the parts the catalog has; make it plainly different from them:";
-  const naming = variant !== undefined
+  const catalogSection = prev || req.frame ? "" : "## The catalog's parts\n\nThe writer asked for a new part, so draft one. These are the parts the catalog has; make it plainly different from them:";
+  const naming = req.frame && !prev
+    ? `\`name\`: lowercase letters, digits and hyphens, short, naming what it is (\`masthead\`, not \`my-header-part\`), and none of these, which are taken: ${taken.join(", ")}.`
+    : variant !== undefined
     ? `\`name\`: \`${variant}--\` and a word or two for what is new (\`${variant}--torn-edge\`), lowercase letters, digits and hyphens; not \`${variant}--${PLAIN}\`${taken.some((n) => n.startsWith(`${variant}--`)) ? `, and none of these, which are taken: ${taken.filter((n) => n.startsWith(`${variant}--`)).join(", ")}` : ""}. A line places it as \`::: ${variant} variant=torn-edge\`. Keep every setting and every value the part has, since lines already set them; add one if the change needs it. No setting named \`variant\`.`
     : req.of
     ? `\`name\`: \`${req.of}\`, as it is now. Pages already use it by that name. Keep every setting and every value it has, since lines already set them; add one if the change needs it.`
@@ -213,6 +265,35 @@ export function brief(site: Site, req: DraftRequest, mode: Mode = "tools"): stri
       : `\`name\`: lowercase letters, digits and hyphens, short, naming what it is (\`timeline\`, not \`my-timeline-part\`). ${fast ? `These names are taken, so it must be none of them: ${taken.join(", ")}.` : "Not one of the names above."}`;
   const wanted = `> ${req.words || "(no words yet)"}
 ${req.inside.trim() ? `\nWhat they have already written inside its block, which the part should draw well:\n\n${fence("markdown", req.inside.trim())}\n` : ""}`;
+  const builtInFiles = framed ? catalogFiles(site.themeDir, framed, site.skin) : undefined;
+  const frameSection = framed === undefined ? "" : `## Where it goes
+
+${framed
+    ? `It is drawn ${WHERE[framed] ?? "around the writing"}, in place of the built-in **${framed}**, around every page (or every post, for a part that is only on posts). A page that leaves out ${framed} leaves it out too.`
+    : `It is drawn around every page, in place of the built-in frame part it stands for. Choose the one the words ask for:\n\n${choices.map((n) => `- ${n}: ${catalog.parts[n]?.description ?? ""} Drawn ${WHERE[n] ?? "around the writing"}.`).join("\n")}`}
+
+Its drawing gets \`.s\` (every setting, defaults filled in), \`.inner\` (the block's Markdown from rubric.md, already rendered to HTML; nothing when the part takes nothing inside) and \`.page\` (the page it is drawn around, such as \`.page.Title\`, \`.page.IsHome\`, \`.page.RelPermalink\`, \`.page.Date\`).
+${framed && KEEP[framed] ? `\nWhat it must keep working: ${KEEP[framed]}\n` : ""}${framed ? "\nKeep every setting " + framed + " has, with every value, since rubric.md's line and the editor's switches already set them; add one if the words need it." : ""}
+${builtInFiles && !prev ? `\nThe built-in ${framed}'s files, to start from:\n\npart.yaml:\n${fence("yaml", builtInFiles.yaml)}\npart.html:\n${fence("html", builtInFiles.html)}\npart.css:\n${fence("css", builtInFiles.css)}\n` : ""}`;
+  const frameFiles = `1. **part.yaml**: \`name:\` and the part's entry, as the built-in's is.
+   - ${naming}
+   - \`description\`: one plain sentence saying what the part is, in words a writer would use.
+   - \`place: site\`${req.frame || (req.of !== undefined && !splitVariant(req.of)) ? `, and \`for: ${framed || "<the built-in it stands for>"}\`` : variant !== undefined ? ", and no \`for:\`: a variant takes its part's place" : ""}.
+   - \`children: true\` if the block holds Markdown the part draws, as the built-in's does; \`empty: true\` instead for a part that takes nothing inside.
+   - \`settings\`: every one the built-in has, as above.
+   - \`body\`: as the built-in's, when it has one.
+2. **part.html**: the drawing, a Hugo partial, given what is said above. The outer element's class attribute starts with \`part part-<name>\`. Turn settings into classes (\`layout-{{ .s.layout }}\`).
+3. **part.css**: the part's CSS. Every rule starts with \`.part-<name>\`.`;
+  const frameRules = `## Rules
+
+- **Slots only.** Colors, fonts, weights, sizes and spaces come from the theme's slots, as \`var(--name)\`: never a literal color (\`#333\`, \`rgb()\`, \`white\`), font family or numeric font weight. Custom properties of your own are fine. The slots: ${catalog.slots.join(", ")}.
+- Use \`paper\`, \`ink\`, \`accent\`, \`muted\`, \`rule\`, \`tint\` and \`raised\`: dark mode swaps their values for you. The \`dark-*\` slots are only for a part that is itself a dark band.
+- It has to work in every theme and at every width from 360px: no fixed widths that can scroll sideways.
+- No script, nothing fetched from another site, no images of your own. HTML and CSS only.
+- American English.
+- Make it look good. This is the writer's site.
+
+`;
   const files = `1. **part.yaml**: \`name:\` and the part's entry${prev ? "" : ", as in the examples below"}.
    - ${naming}
    - ${variant !== undefined
@@ -223,7 +304,7 @@ ${req.inside.trim() ? `\nWhat they have already written inside its block, which 
    - \`body\`: a short starter written into an empty block, so the writer sees what the part expects. It has exactly the structure the drawing reads: if part.html draws each \`###\` as a step, the starter has the \`###\`s. It never commits to content (\`### When: What happened\`, not \`### 2024\`).
 2. **part.html**: the drawing, a Hugo partial. It gets \`.s\` (every setting, defaults filled in), \`.inner\` (the block's Markdown, already rendered to HTML), \`.raw\` (the block's Markdown as written) and \`.page\`. The outer element's class attribute starts with \`part part-<name>\`, so the theme can add classes to it. Turn settings into classes (\`size-{{ .s.size }}\`). To draw the block's \`###\` sections as items, use \`partial "rubric/sections.html" (dict "html" .inner "level" 3)\`: it gives \`.items\`, each with \`.title\` and \`.body\`, and \`.before\`, what comes before the first. A block can hold other parts (\`::: quote\` inside a slide): they arrive in \`.inner\` already drawn, their headings stay inside them, and the part only gives them room. Never redraw another part. Placed straight in a block with no \`###\`, each is an item of its own whose \`.title\` is empty, so draw a title only when there is one (\`{{ with .title }}\`).
 3. **part.css**: the part's CSS. Every rule starts with \`.part-<name>\`.`;
-  const rest = `## Rules
+  const writingRest = `## Rules
 
 - **Slots only.** Colors, fonts, weights, sizes and spaces come from the theme's slots, as \`var(--name)\`: never a literal color (\`#333\`, \`rgb()\`, \`white\`), font family or numeric font weight. Custom properties of your own are fine, set in part.css or inline in part.html (\`style="--angle: 40deg"\`). The slots: ${catalog.slots.join(", ")}.
 - Use \`paper\`, \`ink\`, \`accent\`, \`muted\`, \`rule\`, \`tint\` and \`raised\` for ordinary parts: dark mode swaps their values for you. The \`dark-*\` slots are only for a part that is itself a dark band.
@@ -252,6 +333,11 @@ ${examples.join("\n\n")}
 
 `}`;
 
+  const theSite = writingRest.slice(writingRest.indexOf("## The site it is for"));
+  const rest = framed === undefined ? writingRest
+    : `${frameSection}\n${frameRules}${theSite.slice(0, theSite.indexOf("## Examples from the catalog") >= 0 ? theSite.indexOf("## Examples from the catalog") : undefined).trimEnd()}\n\n`;
+  const partFiles = framed === undefined ? files : frameFiles;
+
   // A fast draft: everything that is the same from one draft to the next
   // comes first, so the model's provider can keep it ready, and what this
   // writer asked for comes last. No catalog to look through: the small model
@@ -267,7 +353,7 @@ Rubric turns writing into a website. A writer puts a line like \`::: quote\` in 
 
 A part is three files:
 
-${files}
+${partFiles}
 
 ${rest}## What the writer asked for
 
@@ -295,7 +381,7 @@ ${parts.map(([n, p]) => `- ${n}: ${p.description}`).join("\n")}
 
 Write these files in this folder, and nothing else:
 
-${files}
+${partFiles}
 
 ${rest}## When you are done
 
@@ -306,17 +392,28 @@ Reply with one sentence: what you made, or what you changed. Nothing else; the f
 // Checks a draft: its entry, its CSS against the slots, and that Hugo draws
 // it in the site's theme with each value of each setting. Returns the part's
 // name, or what is wrong.
-export async function checkDraft(site: Site, dir: string, words?: string, of?: string, variant?: string): Promise<{ name?: string; problems: string[] }> {
+// A frame draft (`frame`, or a variant or take of a frame part) is held to
+// `for:` and the settings of the part it stands for, and drawn in its place.
+export async function checkDraft(site: Site, dir: string, words?: string, of?: string, variant?: string, frame = false): Promise<{ name?: string; problems: string[] }> {
   const problems: string[] = [];
   const text = await readFile(join(dir, "part.yaml"), "utf8").catch(() => undefined);
   if (text === undefined) return { problems: ["there is no part.yaml"] };
   let name: string;
   let parsed: ReturnType<typeof parseOwnPart>;
+  const choices = frameChangeable(site.shared, site.themeDir);
   try {
-    parsed = parseOwnPart(text, site.catalog);
+    parsed = parseOwnPart(text, site.catalog, choices);
     name = parsed.name;
   } catch (err) {
     return { problems: [`part.yaml: ${(err as Error).message}`] };
+  }
+  const base = variant ?? of;
+  const framed = frame || (base !== undefined && keptPart(site, base)?.place === "site");
+  if (framed && parsed.part.place !== "site") problems.push("part.yaml: a frame part has place: site");
+  if (!framed && parsed.part.place !== "writing") problems.push("part.yaml: a part for the writing has no place: site");
+  if (framed && parsed.part.for !== undefined) {
+    const missing = missingSettings(site.shared.parts[parsed.part.for]!, parsed.part);
+    if (missing.length) problems.push(`part.yaml: ${missing.join(", ")} must stay: a part standing for ${parsed.part.for} takes every setting it has`);
   }
   if (variant !== undefined) {
     // A new variant: named for its part, and taking every setting it does.
@@ -379,11 +476,12 @@ export async function checkDraft(site: Site, dir: string, words?: string, of?: s
     // In the page's grid an auto margin shrinks the part to its contents,
     // and a size set inside it stops working (spooky-frame, 2026-11-12).
     const outer = [...css.matchAll(new RegExp(`(?:^|})\\s*\\.part-${name}\\s*\\{([^}]*)\\}`, "g"))].map((m) => m[1]!).join(";");
-    if (/margin(-inline|-left|-right)?\s*:[^;]*\bauto\b/.test(outer)) problems.push(`part.css: .part-${name} has an auto margin, which shrinks the part to its contents in the page's column; take it off and center what is inside instead`);
+    if (!framed && /margin(-inline|-left|-right)?\s*:[^;]*\bauto\b/.test(outer)) problems.push(`part.css: .part-${name} has an auto margin, which shrinks the part to its contents in the page's column; take it off and center what is inside instead`);
   }
   if (problems.length > 0) return { name, problems };
 
-  problems.push(...(await hugoCheck(site, dir, name, parsed.part)));
+  const family = !framed ? undefined : parsed.part.for ?? (base !== undefined ? familyOf(site.catalog, base) : undefined);
+  problems.push(...(await hugoCheck(site, dir, name, parsed.part, family)));
   return { name, problems };
 }
 
@@ -393,7 +491,7 @@ function keptPart(site: Site, name: string): Part | undefined {
   const text = readText(join(site.root, "parts", name, "part.yaml"));
   if (text !== undefined) {
     try {
-      return parseOwnPart(text, site.catalog).part;
+      return parseOwnPart(text, site.catalog, frameChangeable(site.shared, site.themeDir)).part;
     } catch {
       return undefined;
     }
@@ -411,15 +509,18 @@ function withoutTopLevel(toml: string, keys: string[]): string {
 }
 
 // Builds a page with the part on it, once for each value of each setting, in
-// a throwaway copy of the site's config, and reads what Hugo says.
-async function hugoCheck(site: Site, dir: string, name: string, part: ReturnType<typeof parseOwnPart>["part"]): Promise<string[]> {
+// a throwaway copy of the site's config, and reads what Hugo says. A frame
+// part (`family`, the built-in it is drawn in place of) is drawn around the
+// page instead, once for each value, with links in a header's body.
+async function hugoCheck(site: Site, dir: string, name: string, part: ReturnType<typeof parseOwnPart>["part"], family?: string): Promise<string[]> {
   const hugo = hugoPath();
   if (!hugo) return [];
   const tmp = join(site.root, ".rubric/tmp", `check-${name}-${Date.now()}`);
   try {
     // The site's settings, with the catalog it is drawn from named outright,
-    // since the copy is elsewhere.
-    const config = `theme = ${JSON.stringify(basename(site.themeDir))}\nthemesDir = ${JSON.stringify(dirname(site.themeDir))}\n${withoutTopLevel(readConfig(site.root), ["theme", "themesDir"])}`;
+    // since the copy is elsewhere. A frame part gets every kind of page, so
+    // tags are drawn whatever the site leaves out.
+    const config = `theme = ${JSON.stringify(basename(site.themeDir))}\nthemesDir = ${JSON.stringify(dirname(site.themeDir))}\n${withoutTopLevel(readConfig(site.root), ["theme", "themesDir", ...(family !== undefined ? ["disableKinds"] : [])])}`;
     await mkdir(join(tmp, "content"), { recursive: true });
     await writeFile(join(tmp, "hugo.toml"), config);
     // The site's own parts and this draft, as the server would mount them.
@@ -428,26 +529,46 @@ async function hugoCheck(site: Site, dir: string, name: string, part: ReturnType
       await mkdir(join(tmp, ".rubric/hugo", path, ".."), { recursive: true });
       await writeFile(join(tmp, ".rubric/hugo", path), body);
     }
-    const inside = part.body ?? "Some writing, with [a link](#) in it.";
-    const calls = [""];
+    const inside = family === "header" ? CHECK_LINKS : part.body ?? "Some writing, with [a link](#) in it.";
+    const values: Record<string, string>[] = [{}];
     for (const [key, def] of Object.entries(part.settings)) {
-      const values = def.type === "choice" ? Object.keys(def.values) : def.type === "level" ? Object.keys(def.levels) : def.type === "flag" ? ["true", "false"] : [];
-      for (const v of values) calls.push(` ${key}="${v}"`);
+      const vs = def.type === "choice" ? Object.keys(def.values) : def.type === "level" ? Object.keys(def.levels) : def.type === "flag" ? ["true", "false"] : [];
+      for (const v of vs) values.push({ [key]: v });
     }
-    const blocks = calls.map((s) => (part.empty ? `{{< ${name}${s} />}}` : `{{< ${name}${s} >}}\n${inside}\n{{< /${name} >}}`));
-    const front = JSON.stringify({ title: "Check", rubric: { theme: site.theme } });
-    await writeFile(join(tmp, "content/check.md"), `${front}\n\nBefore.\n\n${blocks.join("\n\n")}\n\nAfter.\n`);
+    const front = { title: "Check", rubric: { theme: site.theme } };
+    if (family !== undefined) {
+      // Every value drawn around the one page at once: the frame draws each
+      // entry of a family in its place.
+      const settings = (given: Record<string, string>) => Object.fromEntries(Object.entries(part.settings).map(([k, d]) => [k, given[k] ?? ("default" in d && d.default !== undefined ? String(d.default) : "")]));
+      const entries = values.map((v) => ({ part: name, ...(family !== name ? { family } : {}), settings: settings(v), body: part.empty ? "" : inside }));
+      await mkdir(join(tmp, "content", FRAME_PAGE, ".."), { recursive: true });
+      await writeFile(join(tmp, "content", FRAME_PAGE), framePage(entries));
+      // A dated post with what the frame's parts draw from (a cover, tags,
+      // headings) and an earlier one beside it, for the pager and related.
+      const post = { ...front, tags: ["check"], cover: "/check.png" };
+      await writeFile(join(tmp, "content/check.md"), `${JSON.stringify({ ...post, date: "2026-01-02" })}\n\n## One\n\nThe writing.\n\n## Two\n\nMore writing.\n`);
+      await writeFile(join(tmp, "content/earlier.md"), `${JSON.stringify({ ...post, title: "Earlier", date: "2026-01-01" })}\n\nThe writing.\n`);
+    } else {
+      const blocks = values.map((v) => Object.entries(v).map(([k, x]) => ` ${k}="${x}"`).join("")).map((s) => (part.empty ? `{{< ${name}${s} />}}` : `{{< ${name}${s} >}}\n${inside}\n{{< /${name} >}}`));
+      await writeFile(join(tmp, "content/check.md"), `${JSON.stringify(front)}\n\nBefore.\n\n${blocks.join("\n\n")}\n\nAfter.\n`);
+    }
     // Not --quiet, which hides Hugo's errors too.
     const r = await runHugo([hugo, ...(await hugoSiteArgs(tmp)), "-d", join(tmp, "public")]);
     const errors = r.stderr.split("\n").filter((l) => /ERROR/.test(l));
     if (r.code !== 0 || errors.length) return [`Hugo could not draw it: ${(errors.join(" ") || r.stderr.trim() || `exit ${r.code}`).replaceAll(tmp, "").slice(0, 600)}`];
     const page = await readFile(join(tmp, "public/check/index.html"), "utf8").catch(() => "");
-    if (!page.includes(`part-${name}`)) return ["Hugo drew the page without the part"];
+    // A one-language site has no translations to list.
+    if (!page.includes(`part-${name}`) && family !== "languages") return [family !== undefined ? `Hugo drew the page without the part, where ${family} goes` : "Hugo drew the page without the part"];
+    if (family === "header" && !page.includes(CHECK_HREF)) return ["part.html: the header's links, in .inner, are not drawn"];
     return [];
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
 }
+
+// The links a header's check draws, and one of them to find in the page.
+const CHECK_HREF = "/check-about/";
+const CHECK_LINKS = `- [Posts](/posts/)\n- [About](${CHECK_HREF})`;
 
 // One draft, start to finish: the brief, the harness, the checks, and one
 // more try with the reasons when they fail. `save` is called with each new
@@ -545,7 +666,7 @@ export async function runDraft(site: Site, dir: string, state: DraftState, req: 
     }
     log("checking the draft, and building it with Hugo");
     const { name, problems } = sent
-      ? await checkDraft(site, dir, req.words, req.of, req.variant)
+      ? await checkDraft(site, dir, req.words, req.of, req.variant, req.frame === true)
       : { name: undefined, problems: ["the reply had no files in it: each file comes after a line naming it, `=== part.yaml`, `=== part.html` or `=== part.css`"] };
     measured.refused = (measured.refused ?? 0) + (problems.length > 0 ? 1 : 0);
     if (problems.length === 0) return done({ status: "ready", name: name! });

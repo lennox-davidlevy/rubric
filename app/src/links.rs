@@ -180,7 +180,7 @@ pub fn write_titled(s: &mut State, text: &str, failed: &str) {
 }
 
 /// The whole text replaced as one undo step, the caret kept where it was as near as it can be.
-fn replace_all(edit: &mut TextEdit, body: &str) {
+pub fn replace_all(edit: &mut TextEdit, body: &str) {
     let caret = edit.range().1.min(body.len());
     let caret = body.floor_char_boundary(caret);
     edit.undo_group(|e| {

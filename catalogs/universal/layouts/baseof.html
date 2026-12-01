@@ -30,11 +30,14 @@
 {{- $bundle := slice $palette $pairing $scale }}
 {{- /* A part's CSS and script are loaded only on pages that use it: in the
      writing, or in the frame around this page. */}}
+{{- /* A frame part's family is the built-in part it stands for or is a
+     variant of: the built-in's script still runs for it (the sidebar's). */}}
 {{- $framed := slice }}
-{{- range partial "rubric/frame-list.html" . }}{{ $framed = $framed | append .part }}{{ end }}
+{{- $families := slice }}
+{{- range partial "rubric/frame-list.html" . }}{{ $framed = $framed | append .part }}{{ $families = $families | append (.family | default .part) }}{{ end }}
 {{- /* page.html draws a post's own cover where the frame has none, under the
      same condition: its CSS comes with it, so it is cropped as a framed one. */}}
-{{- if and (eq .Kind "page") .Params.cover (not (in $framed "cover")) (not (in (.Params.hide | default slice) "cover")) }}
+{{- if and (eq .Kind "page") .Params.cover (not (in $families "cover")) (not (in (.Params.hide | default slice) "cover")) }}
   {{- $framed = $framed | append "cover" }}
 {{- end }}
 {{- /* The site's own parts and the draft being looked at are beside the
@@ -45,9 +48,9 @@
       {{- $css = $css | append . }}
       {{- $bundle = $bundle | append $name }}
     {{- end }}
-    {{- if $part.script }}
-      {{- with resources.Get (printf "js/parts/%s.js" $name) }}{{ $js = $js | append . }}{{ end }}
-    {{- end }}
+  {{- end }}
+  {{- if and $part.script (or $catalog ($.HasShortcode $name) (in $framed $name) (in $families $name)) }}
+    {{- with resources.Get (printf "js/parts/%s.js" $name) }}{{ $js = $js | append . }}{{ end }}
   {{- end }}
 {{- end }}
 {{- /* The skin's own layer last but the catalog page's: what the slots cannot

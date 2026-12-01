@@ -13,14 +13,14 @@ import {
   formatThemeLine, PIECES, THEME, THRESHOLDS, writeWhole, type Fix, type Piece, drawnForm, PLAIN, VARIANT, type DrawAs,
   type Catalog, type Code, type Diagnostic, type Directive, type Entry, type JevErrorKind, type PageKind, type Part, type Place, type Refined, type Resolution, type Resolve, type Setting, type ThemeChoice,
 } from "../core/index.ts";
-import { catalogFiles, changeable, DRAFT_INDEX, DRAFT_LOGS, draftKey, DRAFTS, keepLocal, keepTake, makeGlobal, ownKey, putAway, readDrafts, setEverywhere, shownTake, takesFor, variantKey, variantsOf, writeHugoTree, type DraftState } from "../parts.ts";
+import { catalogFiles, changeable, DRAFT_INDEX, frameChangeable, DRAFT_LOGS, draftKey, DRAFTS, keepLocal, keepTake, makeGlobal, ownKey, putAway, readDrafts, setEverywhere, shownTake, takesFor, variantKey, variantsOf, writeHugoTree, type DraftState } from "../parts.ts";
 import { openSite, pageKind, pagePath, type Site } from "../site.ts";
 import { LOG, newDraft, runDraft, saveState, type Harness } from "./draft.ts";
 import { brief as shortDrafter, type Drafter, type HarnessName, type Mode, type DrafterNote } from "./harness.ts";
 import { themeList, type SiteThemeList, type ThemeList, type ThemeRanker } from "./themes.ts";
 import { removeSample, SAMPLE_URL, writeSample } from "./sample.ts";
 import { fileExists, isSiteAddress, pictures } from "./files.ts";
-import { editSiteFrame, readSiteFrame, type FrameEditRequest, type SiteFrame } from "./frame.ts";
+import { editSiteFrame, keepFrameText, readSiteFrame, type FrameEditRequest, type SiteFrame } from "./frame.ts";
 import { listSitePages, type SitePages } from "./pages.ts";
 
 export type Resolver = (directive: string, page: PageKind) => Promise<{ resolution: Resolution; model: string }>;
@@ -147,6 +147,9 @@ export interface DraftDone {
   version?: number;
   // A site's part removed: where its files went.
   removed?: string;
+  // The whole document's new text, in place of `replace`: a frame part kept
+  // in rubric.md takes the place of the block it stands for.
+  text?: string;
 }
 
 export interface Completion {
@@ -639,10 +642,10 @@ export class Workspace {
     const end = lineText.length;
     const sep = lineText.endsWith(" ") ? ARROW.trimStart() : ARROW;
     const lead = opener(lineText);
-    // Nothing in the catalog fits: offer to draft a part for the words. Only
-    // in a page, and only with a harness to draft it.
+    // Nothing in the catalog fits: offer to draft a part for the words, a
+    // frame part in rubric.md, with a harness to draft it.
     if (hit.outcome === "nothing-fits") {
-      if (doc.page === "site" || !this.#canDraft()) return [];
+      if (!this.#canDraft()) return [];
       return [{ text: `${sep}draft a new part`, line, character: end, replace: `${lead} new: ${asked}`, build: true }];
     }
     // An empty block gets the part's starter body with the pin, so the writer
@@ -820,7 +823,8 @@ export class Workspace {
   // sets, and the line must stay the part's, to keep, cycle or go back.
   #ownPart(doc: Doc, d: Directive): string | undefined {
     const form = d.plain;
-    if (doc.page === "site" || !form) return undefined;
+    // A part in the other place is left as text: nothing to change.
+    if (!form || this.site.catalog.parts[form.part]?.place !== this.#place(doc.page)) return undefined;
     const name = drawnForm(form, this.site.catalog).part;
     if (name !== form.part) return this.#isOwn(name) ? name : undefined;
     return this.#isOwn(name) || changeable(this.site.shared, name, this.site.themeDir) ? name : undefined;
@@ -1027,6 +1031,7 @@ export class Workspace {
       kind: kind.variant ? "variant" : kind.catalog ? "catalog" : "own",
       ...(kind.variant ? { variant: { of: kind.variant.of, name: kind.variant.name, everywhere: kind.variant.everywhere === true } } : {}),
       uses,
+      ...(def.place === "site" ? { place: "site" as const } : {}),
       settings: own.map(([k, x]) => view(k, x)),
       look: look.map(([k, x]) => view(k, x)),
       ...(d.close !== undefined ? { close: d.close } : {}),
@@ -1045,7 +1050,8 @@ export class Workspace {
     const file = this.#rubric;
     const doc = this.#docs.get(file);
     const text = doc?.text ?? (await readFile(file, "utf8").catch(() => ""));
-    return readSiteFrame(pathToFileURL(file).href, text, this.site.catalog, this.#resolve("site", doc?.chosen));
+    const choices = new Set(frameChangeable(this.site.shared, this.site.themeDir));
+    return readSiteFrame(pathToFileURL(file).href, text, this.site.catalog, this.#resolve("site", doc?.chosen), (name) => choices.has(name));
   }
 
   // Works out an edit to rubric.md (on/off, settings, or header links) and
@@ -1063,7 +1069,7 @@ export class Workspace {
   // is asked nothing.
   async parts(file: string, words?: string): Promise<{ parts: PartEntry[] } | { error: string }> {
     const doc = this.#docs.get(file);
-    const page: PageKind = doc?.page ?? pageKind(relative(this.site.pages, file));
+    const page: PageKind = doc?.page ?? (file === this.#rubric ? "site" : pageKind(relative(this.site.pages, file)));
     const catalog = atPlace(this.site.catalog, page === "site" ? "site" : "writing");
     const entry = ([name, p]: [string, Part]): PartEntry => p.origin === "site"
       ? { name, description: p.description, own: true, ...(p.empty ? { empty: true as const } : {}) }
@@ -1095,7 +1101,7 @@ export class Workspace {
   // so long; without it, it opens with no such parts.
   async look(file: string, line: number): Promise<DraftView | undefined> {
     const at = this.#newLine(file, line);
-    if (at && at.doc.page !== "site" && at.d.words && !this.#draftsFor(at.d.words)[0] && !this.#cache.get(this.site.catalog, at.doc.page, at.d.words)) {
+    if (at && at.d.words && !this.#draftsFor(at.d.words)[0] && !this.#cache.get(this.site.catalog, at.doc.page, at.d.words)) {
       await Promise.race([this.#ask(at.doc.page, at.d.words), new Promise((r) => setTimeout(r, NEAR_WAIT_MS))]);
     }
     const view = this.draft(file, line);
@@ -1230,6 +1236,7 @@ export class Workspace {
           words, inside,
           ...(previous ? { previous: { dir: join(this.site.root, DRAFTS, previous.id), change: change ?? "", ...(previous.original ? { original: true } : {}) } } : {}),
           ...(variant !== undefined ? { variant } : of !== undefined ? { of } : {}),
+          ...(at.doc.page === "site" && variant === undefined && of === undefined ? { frame: true } : {}),
           ...(previous?.session ? { resume: previous.session } : {}),
           ...(use ? { use } : {}),
           mode,
@@ -1274,6 +1281,8 @@ export class Workspace {
     if (!at || !shown?.name) return { error: "there is no draft to keep on this line" };
     const dir = join(this.site.root, DRAFTS, shown.id);
     const lead = opener(splitLines(at.doc.text)[line] ?? "");
+    const framed = at.doc.page === "site";
+    if (global && framed) return { error: "a frame part is this site's own" };
     let version: number | undefined;
     try {
       if (global) version = await makeGlobal(this.site.themeDir, dir, shown.name);
@@ -1284,6 +1293,11 @@ export class Workspace {
     await this.#stop(at.d.words!, "dropped");
     for (const d of this.#draftsFor(at.d.words!)) await this.#forget(d.id, d.id === shown.id ? (global ? "kept for every theme" : "kept for the site") : "another take was kept");
     await this.#reopen();
+    if (framed) {
+      const doc = this.#docs.get(file) ?? at.doc;
+      const text = keepFrameText(doc.text, line, at.d.close, shown.name, this.site.catalog, this.#resolve("site", doc.chosen));
+      return { text, part: this.#kept(shown.name) };
+    }
     return {
       replace: `${lead} ${shown.name}`, ...this.#drop(at.d, shown.name), ...(version === undefined ? {} : { version }),
       part: this.#kept(shown.name),
@@ -1360,6 +1374,7 @@ export class Workspace {
     let version: number | undefined;
     // A variant is this site's: the catalog has its part already.
     if (global && this.site.own[of]?.part.variant !== undefined) return { error: "a variant is this site's own" };
+    if (global && this.site.own[of]?.part.place === "site") return { error: "a frame part is this site's own" };
     try {
       if (global) {
         version = await makeGlobal(this.site.themeDir, dir, of);
@@ -1528,7 +1543,6 @@ export class Workspace {
 
   // A note on each `new:` line saying where its draft is.
   #newNotes(doc: Doc): Note[] {
-    if (doc.page === "site") return [];
     const src = splitLines(doc.text);
     const notes: Note[] = [];
     for (const d of scan(doc.text, this.site.catalog).directives) {
@@ -1933,7 +1947,7 @@ export class Workspace {
     if (!doc) return [];
     const place = this.#place(doc.page);
     const out = doc.page === "site"
-      ? frame(doc.text, this.site.catalog, this.#resolve("site", doc.chosen)).output
+      ? frame(doc.text, this.site.catalog, this.#resolve("site", doc.chosen), this.#drawAs).output
       : preprocess(doc.text, this.site.catalog, this.#resolve(doc.page, doc.chosen, doc.cancelled), "writing", this.#drawAs);
     const actions: Fix[] = [];
     for (const d of out.diagnostics) {
@@ -1989,7 +2003,7 @@ export class Workspace {
       if (own === undefined) {
         // A catalog part that can't have variants: the editor says so.
         const part = d.plain?.part;
-        return doc.page !== "site" && part !== undefined && Object.hasOwn(this.site.catalog.parts, part) && !this.#isOwn(part) && !changeable(this.site.shared, part, this.site.themeDir)
+        return part !== undefined && this.site.catalog.parts[part]?.place === this.#place(doc.page) && Object.hasOwn(this.site.catalog.parts, part) && !this.#isOwn(part) && !changeable(this.site.shared, part, this.site.themeDir)
           ? [{ line: d.line, opener: src[d.line]!, part, catalog: true as const, fixed: true as const }]
           : [];
       }
@@ -2056,7 +2070,7 @@ export class Workspace {
   // again in it, as when hugo.toml changes.
   async #writeFrame(text: string, chosen?: Doc["chosen"]) {
     this.#frame = { text, ...(chosen ? { chosen } : {}) };
-    const { entries, output } = frame(text, this.site.catalog, this.#resolve("site", chosen));
+    const { entries, output } = frame(text, this.site.catalog, this.#resolve("site", chosen), this.#drawAs);
     // The writer chose the theme they were looking at: the line has it now.
     if (this.#themePreview && formatThemeLine(this.#themePreview) === formatThemeLine(output.theme ?? {})) this.#themePreview = undefined;
     const tmp = join(this.site.root, ".rubric/tmp");
@@ -2351,6 +2365,8 @@ export interface PartView {
   variant?: { of: string; name: string; everywhere: boolean };
   // Every block on the site's pages that draws it, this one with them.
   uses: { blocks: number; pages: number };
+  // A frame part, in rubric.md: never kept for every theme.
+  place?: "site";
   settings: PartSetting[];
   look: PartSetting[];
   // The block's closing line, when it has one: removing the part takes it
