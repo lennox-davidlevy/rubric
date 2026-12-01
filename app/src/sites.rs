@@ -1000,6 +1000,9 @@ pub fn switch_to_site(s: &mut State, target_site: PathBuf, tx: &mut Tx) -> bool 
     s.post = crate::post::Post::Raw;
     s.pages_req = None;
     s.site_pages = None;
+    crate::links::reset(s);
+    crate::layout::reset(s);
+    s.drawer.tag = None;
     s.page_url = None;
     s.page_problem = None;
     s.hugo_retrying = false;

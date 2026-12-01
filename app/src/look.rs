@@ -275,8 +275,8 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
         themes(s, taken);
     } else if id == crate::toolbar::VIEW {
         crate::toolbar::act(s, taken, tx);
-    } else if id == crate::post::PANEL {
-        crate::post::act(s, taken, tx);
+    } else if id == crate::post::PANEL || id == crate::post::LEAVE {
+        crate::post::act_in(s, id, taken, tx);
     } else if crate::drawer::owns_panel(id) {
         crate::drawer::act(s, id, taken, tx);
     } else if id == crate::sites::TILE_MENU {

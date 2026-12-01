@@ -10,6 +10,8 @@ pub mod fonts;
 pub mod ghost;
 pub mod icons;
 pub mod insert;
+pub mod layout;
+pub mod links;
 pub mod look;
 pub mod lsp;
 pub mod markdown;
@@ -25,6 +27,8 @@ pub mod settings;
 pub mod site_theme;
 pub mod sites;
 pub mod split;
+pub mod starters;
+pub mod tags;
 pub mod state;
 pub mod theme;
 pub mod tip;
@@ -246,6 +250,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Page-only view: the theme picker in the column the page gave up.
     if site_theme::in_column(s) {
         window = window.child(site_theme::view(s));
+    } else if layout::in_column(s) {
+        window = window.child(layout::view(s));
     }
     if wide_status && let Some(line) = status(s) {
         window = window.child(line.instant_changes());
@@ -257,7 +263,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // line's right end when the line's text does not reach it. Lines scrolled out of the writing
     // viewport draw nothing.
     let ed = s.editor_rect;
-    if ed[2] > 0.0 && s.pane[2] > 0.0 && !s.draft_marks.is_empty() && !s.site_theme.open {
+    if ed[2] > 0.0 && s.pane[2] > 0.0 && !s.draft_marks.is_empty() && !s.site_theme.open && !s.layout.open {
         let pane_top = s.pane[1];
         let pane_bottom = s.pane[1] + s.pane[3] - if draft::line(s).is_some() { STATUS } else { 0.0 };
         let bar_x = (ed[0] - 18.0).max(s.pane[0] + 2.0);
@@ -296,12 +302,35 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let wz = s.writing_scale();
     // The pick, dimmed, right after the caret; the caret is read only while there is one, so
     // the view does not re-run on every caret move.
-    if let Some(g) = state::showing(s).filter(|_| !s.site_theme.open)
+    if let Some(g) = state::showing(s).filter(|_| !s.site_theme.open && !s.layout.open)
         && let Some([x, y, w, _]) = cx.caret("editor")
     {
         window = window.child(
             text(ghost::line(&g.pick.show).to_string()).key("ghost").font(fonts::writing_at(wz)).color(p.ink3).absolute(x + w, y),
         );
+    }
+    // An empty block's starter, faded, laid over the lines under its opening line while the
+    // caret is at that line's end; it covers only as many lines as it has, inside the pane.
+    if !s.site_theme.open
+        && !s.layout.open
+        && s.panels.is_empty()
+        && s.split > 0.0
+        && let Some(st) = starters::shown(&s.edit.text, s.edit.focus, &s.starters)
+        && let Some([_, y, _, h]) = cx.caret("editor")
+        && let Some(ed) = cx.layout("editor")
+    {
+        let top = y + h;
+        let pane_bottom = if s.pane[3] > 0.0 { s.pane[1] + s.pane[3] } else { s.height };
+        let bottom = pane_bottom - if draft::line(s).is_some() { STATUS } else { 0.0 };
+        let room = ((bottom - top) / h.max(1.0)).floor().max(0.0) as usize;
+        let mut over = col().key("starter").absolute(ed[0], top).w(ed[2]).fill(p.pane);
+        for (i, l) in starters::lines(&s.edit.text, st).into_iter().take(room).enumerate() {
+            over = over.child(
+                row().key(format!("starter-{i}")).w_full().h(h).center_y()
+                    .child(text(l).font(fonts::writing_at(wz)).color(p.ink3).truncate().shrink()),
+            );
+        }
+        window = window.child(over);
     }
     let mut layer = Vec::new();
     // The drawer sits below the toolbar over the left 300 points, sliding in and out in 140 ms.
@@ -347,8 +376,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             post::close(s, tx);
         }));
         let placed = panel::place(post::anchor_rect(s), s.pane, &s.panels);
+        // Leave out beside the details, or in their place in a narrow pane.
+        let shown = if placed.replaced { &s.panels[1..] } else { &s.panels[..] };
+        let first = usize::from(placed.replaced);
+        for (n, (p, rect)) in shown.iter().zip(&placed.rects).enumerate().skip(1) {
+            layer.push(panel_view(s, p, first + n, *rect, None));
+        }
         if let Some(rect) = placed.rects.first() {
-            layer.push(panel_view(s, &s.panels[0], 0, *rect, None));
+            let back = placed.replaced.then(|| s.panels[0].name.as_str());
+            layer.push(panel_view(s, &shown[0], first, *rect, back));
             // The Date field's month: a press outside it closes it alone and goes no further.
             if let Some(pk) = s.date_picker
                 && let Some(month) = date_picker_view(s, pk, *rect)
@@ -1156,7 +1192,7 @@ fn writing(s: &State, show_status: bool) -> El {
         .label("Writing")
         // Until a page is open there is nothing to save writing into; under the theme picker or
         // key sheet it takes no keys.
-        .disabled(s.waiting_for_page || s.site_theme.open || s.jev_key_sheet.is_some())
+        .disabled(s.waiting_for_page || s.site_theme.open || s.layout.open || s.jev_key_sheet.is_some())
         .w_full()
         .color(p.ink)
         .caret(p.accent, p.accent.alpha(0.25))
@@ -1253,6 +1289,11 @@ fn writing(s: &State, show_status: bool) -> El {
             .child(col().w_full().px(PAD).pb(6.0 * z).child(title_field))
             .child(row().w_full().px(PAD - 6.0).pb(22.0 * z).child(quiet_btn))
             .child(col().w_full().px(PAD).child(field));
+    } else if let Some(b) = s.post.block() {
+        // A block of rubric.md: the part's name over its writing, as a title is, and no details.
+        column = column
+            .child(col().w_full().px(PAD).pb(22.0 * z).child(text(b.label.clone()).key("block-title").font(fonts::title_at(z)).color(p.ink)))
+            .child(col().w_full().px(PAD).child(field));
     } else {
         column = column.child(col().w_full().px(PAD).child(field));
     }
@@ -1296,6 +1337,8 @@ fn writing(s: &State, show_status: bool) -> El {
     // In page-only view it is a column of the window's instead.
     if s.site_theme.open && !site_theme::in_column(s) {
         pane = pane.child(site_theme::view(s));
+    } else if s.layout.open && !layout::in_column(s) {
+        pane = pane.child(layout::view(s));
     }
     pane
 }

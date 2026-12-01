@@ -17,6 +17,10 @@ use crate::state::{self, State};
 pub const PANEL: &str = "post";
 pub const WIDTH: f32 = 320.0;
 
+/// Leave out: the parts the site has on, checked while this page shows them.
+pub const LEAVE: &str = "post-leave";
+const LEAVE_WIDTH: f32 = 228.0;
+
 const MANAGED_KEYS: [&str; 5] = ["title", "date", "draft", "tags", "cover"];
 
 const MONTHS: [&str; 12] = [
@@ -79,6 +83,113 @@ impl Default for FrontMatter {
 pub enum Post {
     Managed(FrontMatter),
     Raw,
+    /// One block of `rubric.md`, opened from Layout: only its inside is written.
+    Block(Block),
+}
+
+/// A block of `rubric.md` held in the writing pane: what comes before its inside (its opening
+/// line with it) and after it (its closing line on), kept byte for byte. The inside is the
+/// lines between, without the line ending before the closing line, which `join` puts back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Block {
+    /// The part's name on the opening line (`banner`).
+    pub part: String,
+    /// What the title row shows (`Banner`).
+    pub label: String,
+    pub before: String,
+    pub after: String,
+    pub eol: String,
+}
+
+impl Block {
+    fn tail<'a>(&'a self, body: &str) -> &'a str {
+        if body.is_empty() { "" } else { &self.eol }
+    }
+
+    pub fn join(&self, body: &str) -> String {
+        let tail = self.tail(body);
+        let mut out = String::with_capacity(self.before.len() + body.len() + tail.len() + self.after.len());
+        out.push_str(&self.before);
+        out.push_str(body);
+        out.push_str(tail);
+        out.push_str(&self.after);
+        out
+    }
+
+    fn matches_full(&self, body: &str, full: &str) -> bool {
+        let tail = self.tail(body);
+        full.len() == self.before.len() + body.len() + tail.len() + self.after.len()
+            && full.starts_with(&self.before)
+            && full.ends_with(&self.after)
+            && full[self.before.len()..].starts_with(body)
+            && full[self.before.len() + body.len()..].starts_with(tail)
+    }
+}
+
+/// The 0-based lines of `part`'s first block in `rubric.md`'s `text`: its opening line and its
+/// closing `:::`. A block inside it is passed over whole; a fenced code block is no block.
+pub fn find_block(text: &str, part: &str) -> Option<(u32, u32)> {
+    let colons = |l: &str| l.trim_start().bytes().take_while(|&b| b == b':').count();
+    let mut open: Option<(u32, usize)> = None;
+    let mut fence = false;
+    for (i, raw) in text.split('\n').enumerate() {
+        let line = raw.strip_suffix('\r').unwrap_or(raw);
+        let t = line.trim();
+        if t.starts_with("```") || t.starts_with("~~~") {
+            fence = !fence;
+            continue;
+        }
+        if fence || colons(line) < 3 {
+            continue;
+        }
+        let words = t.trim_start_matches(':').trim();
+        match &mut open {
+            None => {
+                if words.split_whitespace().next() == Some(part) {
+                    open = Some((i as u32, 0));
+                }
+            }
+            Some((at, depth)) => {
+                if words.is_empty() {
+                    if *depth == 0 {
+                        return Some((*at, i as u32));
+                    }
+                    *depth -= 1;
+                } else {
+                    *depth += 1;
+                }
+            }
+        }
+    }
+    None
+}
+
+/// `text` held as `part`'s block between lines `line` (its opening) and `close`, and the block's
+/// inside; `None` when the lines are not in the text.
+pub fn split_block(text: &str, part: &str, label: &str, line: u32, close: u32) -> Option<(Block, String)> {
+    if close <= line {
+        return None;
+    }
+    // Where each line starts.
+    let mut starts = vec![0usize];
+    starts.extend(text.match_indices('\n').map(|(i, _)| i + 1));
+    let (line, close) = (line as usize, close as usize);
+    if close >= starts.len() || starts[close] > text.len() {
+        return None;
+    }
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let from = starts[line + 1];
+    let to = starts[close];
+    let inside = &text[from..to];
+    let body = inside.strip_suffix("\r\n").or_else(|| inside.strip_suffix('\n')).unwrap_or(inside);
+    let block = Block {
+        part: part.to_string(),
+        label: label.to_string(),
+        before: text[..from].to_string(),
+        after: text[to..].to_string(),
+        eol: eol.to_string(),
+    };
+    Some((block, body.to_string()))
 }
 
 impl Post {
@@ -89,21 +200,29 @@ impl Post {
     pub fn details(&self) -> Option<&Details> {
         match self {
             Post::Managed(fm) => Some(&fm.details),
-            Post::Raw => None,
+            Post::Raw | Post::Block(_) => None,
         }
     }
 
     pub fn front_matter(&self) -> Option<&FrontMatter> {
         match self {
             Post::Managed(fm) => Some(fm),
-            Post::Raw => None,
+            Post::Raw | Post::Block(_) => None,
         }
     }
 
     pub fn front_matter_mut(&mut self) -> Option<&mut FrontMatter> {
         match self {
             Post::Managed(fm) => Some(fm),
-            Post::Raw => None,
+            Post::Raw | Post::Block(_) => None,
+        }
+    }
+
+    /// The block of `rubric.md` held, when one is.
+    pub fn block(&self) -> Option<&Block> {
+        match self {
+            Post::Block(b) => Some(b),
+            _ => None,
         }
     }
 
@@ -112,6 +231,7 @@ impl Post {
         match self {
             Post::Raw => 0,
             Post::Managed(fm) => fm.line_offset(body),
+            Post::Block(b) => count_lf(&b.before),
         }
     }
 
@@ -120,6 +240,7 @@ impl Post {
         match self {
             Post::Raw => body.to_string(),
             Post::Managed(fm) => fm.join(body),
+            Post::Block(b) => b.join(body),
         }
     }
 
@@ -128,7 +249,20 @@ impl Post {
         match self {
             Post::Raw => body == full,
             Post::Managed(fm) => fm.matches_full(body, full),
+            Post::Block(b) => b.matches_full(body, full),
         }
+    }
+
+    /// `text` split as this one is held: a block of `rubric.md` stays that block, found again by
+    /// its part's name (the whole file when it is gone); anything else as `split` reads it.
+    pub fn resplit(&self, text: &str) -> (Post, String) {
+        if let Post::Block(b) = self {
+            return match find_block(text, &b.part).and_then(|(l, c)| split_block(text, &b.part, &b.label, l, c)) {
+                Some((nb, body)) => (Post::Block(nb), body),
+                None => (Post::Raw, text.to_string()),
+            };
+        }
+        split(text)
     }
 }
 
@@ -343,6 +477,46 @@ impl FrontMatter {
         let items: Vec<String> = tags.iter().map(|t| format_flow_item(t)).collect();
         self.details.tags = tags;
         self.set_or_insert_line("tags", format!("tags: [{}]", items.join(", ")));
+        true
+    }
+
+    /// The frame parts this page leaves out: `hide: [comments, sidebar]`, or a `- ` list under
+    /// `hide:`.
+    pub fn hide(&self) -> Vec<String> {
+        let Some(i) = self.find_key("hide") else { return Vec::new() };
+        let first = line_value(&self.lines[i]).map(|v| strip_inline_comment(v).trim()).unwrap_or_default();
+        if !first.is_empty() {
+            return parse_flow_list(first).unwrap_or_else(|| parse_scalar(first).into_iter().filter(|v| !v.is_empty()).collect());
+        }
+        self.lines[i + 1..].iter()
+            .map(|l| strip_eol(l))
+            .take_while(|l| l.starts_with([' ', '\t']) || l.starts_with('-'))
+            .filter_map(|l| l.trim().strip_prefix('-').map(|v| v.trim().to_string()))
+            .filter_map(|v| parse_scalar(&v))
+            .filter(|v| !v.is_empty())
+            .collect()
+    }
+
+    /// Writes what this page leaves out as `hide: [a, b]` where `hide:` was (at the end when it
+    /// was not there); takes `hide:` out when nothing is. Returns whether anything changed.
+    pub fn set_hide(&mut self, names: Vec<String>) -> bool {
+        if self.hide() == names && (self.find_key("hide").is_some() || names.is_empty()) {
+            return false;
+        }
+        let at = self.find_key("hide");
+        if at.is_some() {
+            self.drop_key_block("hide");
+        }
+        if names.is_empty() {
+            return at.is_some();
+        }
+        self.ensure_present();
+        let items: Vec<String> = names.iter().map(|t| format_flow_item(t)).collect();
+        let line = format!("hide: [{}]{}", items.join(", "), self.eol);
+        match at {
+            Some(i) => self.lines.insert(i.min(self.lines.len()), line),
+            None => self.lines.push(line),
+        }
         true
     }
 
@@ -1174,7 +1348,112 @@ pub fn panel(s: &State) -> Option<Panel> {
     if unread {
         rows.insert(2, date_warning());
     }
+    // What this page leaves out of what the site has on; with nothing on, no row.
+    let on = frame_on(s);
+    if !on.is_empty() {
+        let hidden = s.post.front_matter().map(FrontMatter::hide).unwrap_or_default();
+        let out: Vec<&str> = on.iter().filter(|(n, _)| hidden.contains(n)).map(|(_, l)| l.as_str()).collect();
+        let mut leave = Item::new("leave", "Leave out").more();
+        if !out.is_empty() {
+            leave = leave.note(out.join(", "));
+        }
+        rows.push(Row::Sep);
+        rows.push(Row::Item(leave));
+    }
     Some(Panel::new(PANEL, "Post", WIDTH, rows))
+}
+
+/// Whether the open page is a post (a page that is not one has only `Every page`).
+fn is_post(s: &State) -> bool {
+    match s.site_pages.as_ref().and_then(|p| p.pages.iter().find(|e| state::unescaped(&e.uri) == state::unescaped(&s.uri))) {
+        Some(e) => e.kind == "post",
+        None => s.path.components().any(|c| c.as_os_str() == "posts"),
+    }
+}
+
+/// The parts the site has on that this page can leave out, as `(name, label)`, in Layout's order:
+/// `Every page`, then `Every post` for a post.
+fn frame_on(s: &State) -> Vec<(String, String)> {
+    let Some(f) = &s.layout.frame else { return Vec::new() };
+    let post = is_post(s);
+    f.page.iter().chain(f.post.iter().filter(|_| post)).filter(|p| p.on).map(|p| (p.name.clone(), p.label.clone())).collect()
+}
+
+/// The Leave out panel: the two groups of what is on, checked while this page shows it.
+pub fn leave_panel(s: &State) -> Panel {
+    let hidden = s.post.front_matter().map(FrontMatter::hide).unwrap_or_default();
+    let mut rows = Vec::new();
+    let f = s.layout.frame.clone().unwrap_or_default();
+    let groups: [(&str, &Vec<crate::layout::Part>); 2] = [("Every page", &f.page), ("Every post", &f.post)];
+    for (i, (name, parts)) in groups.into_iter().enumerate() {
+        if i == 1 && !is_post(s) {
+            break;
+        }
+        let on: Vec<_> = parts.iter().filter(|p| p.on).collect();
+        if on.is_empty() {
+            continue;
+        }
+        rows.push(Row::Head { name: name.into(), note: String::new() });
+        for p in on {
+            rows.push(Row::Item(Item::new(p.name.clone(), p.label.clone()).check(!hidden.contains(&p.name))));
+        }
+    }
+    Panel::new(LEAVE, "Leave out", LEAVE_WIDTH, rows)
+}
+
+/// The frame was answered: the open panel gains or updates its Leave out row.
+pub fn frame_arrived(s: &mut State) {
+    if s.panels.len() == 1 {
+        let at = s.panels[0].active_id().map(str::to_string);
+        refresh_panel(s, at.as_deref(), false);
+    }
+}
+
+/// What the Post panel or its Leave out panel answered.
+pub fn act_in(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
+    if id == PANEL {
+        if let Taken::Chose(row) = &taken
+            && row == "leave"
+        {
+            tx.color_motion(Spring::NONE);
+            let mut p = leave_panel(s);
+            p.from = s.panels.first().map(|f| f.active);
+            s.panels.truncate(1);
+            s.panels.push(p);
+            return;
+        }
+        act(s, taken, tx);
+        return;
+    }
+    match taken {
+        Taken::Chose(name) => {
+            tx.color_motion(Spring::NONE);
+            let mut hidden = s.post.front_matter().map(FrontMatter::hide).unwrap_or_default();
+            if let Some(i) = hidden.iter().position(|n| *n == name) {
+                hidden.remove(i);
+            } else {
+                hidden.push(name.clone());
+            }
+            if let Some(fm) = s.post.front_matter_mut()
+                && fm.set_hide(hidden)
+            {
+                state::details_changed(s, tx);
+            }
+            // Both panels again, the row kept.
+            let first = s.panels.first().and_then(|p| p.active_id()).map(str::to_string);
+            if let Some(mut fresh) = panel(s) {
+                if let Some(id) = first {
+                    fresh.focus(&id);
+                }
+                let mut leave = leave_panel(s);
+                leave.focus(&name);
+                leave.from = Some(fresh.active);
+                s.panels = vec![fresh, leave];
+            }
+        }
+        Taken::Closed | Taken::Passed => close(s, tx),
+        _ => {}
+    }
 }
 
 /// Converts a chosen image file into a site-relative URL for `cover:`:
@@ -1288,6 +1567,8 @@ pub fn open_panel(s: &mut State, tx: &mut Tx) {
     }
     crate::look::close_panels(s);
     s.cover_fallback = false;
+    // What the site has on, for Leave out; the row comes when it is answered.
+    crate::layout::refresh(s);
     if let Some(p) = panel(s) {
         s.panels = vec![p];
         crate::look::sync_field(s);
@@ -1974,5 +2255,88 @@ mod tests {
         let resp = incoming_response_from_file(json!({ "name": "quote", "close": 10, "drop": 10 }), shift);
         assert_eq!(resp["close"], 5);
         assert_eq!(resp["drop"], 5);
+    }
+
+    // Sitting 28: a block of rubric.md, and what a page leaves out.
+
+    const RUBRIC: &str = "::: theme paper\n\n# kept\n::: banner\nChristmas menus are up.\n:::\n\n::: sidebar side=left\n::: posts\n:::\n[Here](/)\n:::\n";
+
+    #[test]
+    fn a_block_holds_only_its_inside_and_joins_back_byte_for_byte() {
+        let (b, body) = split_block(RUBRIC, "banner", "Banner", 3, 5).unwrap();
+        assert_eq!(body, "Christmas menus are up.");
+        let post = Post::Block(b);
+        assert_eq!(post.join(&body), RUBRIC);
+        assert!(post.matches_full(&body, RUBRIC));
+        assert_eq!(post.line_offset(&body), 4, "the body's line 0 is the file's line 4");
+        let edited = post.join("Three dinners under ten pounds.\nBook now.");
+        assert_eq!(edited, RUBRIC.replace("Christmas menus are up.", "Three dinners under ten pounds.\nBook now."));
+        assert!(!post.matches_full(&body, &edited));
+    }
+
+    #[test]
+    fn an_empty_block_takes_writing_inside_its_lines_and_crlf_is_kept() {
+        let text = "::: banner\r\n:::\r\n";
+        let (b, body) = split_block(text, "banner", "Banner", 0, 1).unwrap();
+        assert_eq!(body, "");
+        let post = Post::Block(b);
+        assert_eq!(post.join(""), text);
+        assert_eq!(post.join("Hi"), "::: banner\r\nHi\r\n:::\r\n");
+    }
+
+    #[test]
+    fn a_block_is_found_by_its_part_past_one_inside_it_and_not_in_code() {
+        assert_eq!(find_block(RUBRIC, "banner"), Some((3, 5)));
+        assert_eq!(find_block(RUBRIC, "sidebar"), Some((7, 11)), "the posts block inside is passed over");
+        assert_eq!(find_block("```\n::: banner\n:::\n```\n", "banner"), None);
+        assert_eq!(find_block(RUBRIC, "footer"), None);
+    }
+
+    #[test]
+    fn a_block_changed_on_disk_around_it_is_held_again_and_one_gone_is_the_whole_file() {
+        let (b, _) = split_block(RUBRIC, "banner", "Banner", 3, 5).unwrap();
+        let held = Post::Block(b);
+        let moved = format!("::: header\n- [Posts](/posts/)\n:::\n\n{RUBRIC}");
+        let (again, body) = held.resplit(&moved);
+        assert_eq!(body, "Christmas menus are up.");
+        assert_eq!(again.join(&body), moved);
+        let (gone, whole) = held.resplit("::: theme paper\n");
+        assert_eq!(gone, Post::Raw);
+        assert_eq!(whole, "::: theme paper\n");
+    }
+
+    fn managed(text: &str) -> FrontMatter {
+        match split(text).0 {
+            Post::Managed(fm) => fm,
+            other => panic!("not managed: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn hide_is_read_from_a_flow_list_or_a_dash_list() {
+        assert_eq!(managed("---\ntitle: A\nhide: [comments, sidebar]\n---\n\nx").hide(), ["comments", "sidebar"]);
+        assert_eq!(managed("---\nhide:\n  - comments\n  - \"tags\"\ntitle: A\n---\n\nx").hide(), ["comments", "tags"]);
+        assert!(managed("---\ntitle: A\n---\n\nx").hide().is_empty());
+    }
+
+    #[test]
+    fn set_hide_rewrites_its_own_line_in_place_and_drops_it_when_empty() {
+        let text = "---\n# mine\nhide:\n  - comments\ntitle: A\nextra: 1\n---\n\nBody.\n";
+        let (post, body) = split(text);
+        let Post::Managed(mut fm) = post else { panic!() };
+        assert!(fm.set_hide(vec!["comments".into(), "sidebar".into()]));
+        assert_eq!(fm.join(&body), "---\n# mine\nhide: [comments, sidebar]\ntitle: A\nextra: 1\n---\n\nBody.\n");
+        assert!(!fm.set_hide(vec!["comments".into(), "sidebar".into()]), "the same list changes nothing");
+        assert!(fm.set_hide(Vec::new()));
+        assert_eq!(fm.join(&body), "---\n# mine\ntitle: A\nextra: 1\n---\n\nBody.\n");
+        assert!(!fm.set_hide(Vec::new()));
+    }
+
+    #[test]
+    fn set_hide_on_a_page_with_no_front_matter_writes_one() {
+        let (post, body) = split("About me.\n");
+        let Post::Managed(mut fm) = post else { panic!() };
+        assert!(fm.set_hide(vec!["sidebar".into()]));
+        assert_eq!(fm.join(&body), "---\nhide: [sidebar]\n---\n\nAbout me.\n");
     }
 }

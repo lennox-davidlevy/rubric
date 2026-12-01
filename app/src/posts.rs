@@ -148,13 +148,30 @@ pub fn create_new(site: &Path, today: &str) -> io::Result<(PathBuf, String)> {
     Ok((path, text))
 }
 
-/// Renames a new post once to the slug of its title when first left with a title, only while it
-/// still lives in `posts/` under `untitled*.md` and is still a draft. Returns `Ok(Some(new_path))`
+/// Creates a new draft page in `<site>/pages/untitled.md` (`untitled-2.md`, …) with `title: ""`,
+/// `draft: true` and no date.
+pub fn create_new_page(site: &Path) -> io::Result<(PathBuf, String)> {
+    let dir = site.join("pages");
+    std::fs::create_dir_all(&dir)?;
+    let path = unique_md(&dir, "untitled");
+    let text = "---\ntitle: \"\"\ndraft: true\n---\n\n".to_string();
+    crate::markdown::save(&path, &text)?;
+    Ok((path, text))
+}
+
+/// Whether `dir` is a site's `pages/` folder (beside its `rubric.md`).
+fn is_pages_dir(dir: &Path) -> bool {
+    dir.file_name().and_then(|n| n.to_str()) == Some("pages")
+        && dir.parent().is_some_and(|site| site.join("rubric.md").is_file())
+}
+
+/// Renames a new post or page once to the slug of its title when first left with a title, only
+/// while it still lives in `posts/` or `pages/` under `untitled*.md` and is still a draft. Returns `Ok(Some(new_path))`
 /// when renamed, `Ok(None)` when no rename applies.
 pub fn rename_untitled_on_leave(path: &Path, post: &Post) -> io::Result<Option<PathBuf>> {
     let Some(parent) = path.parent() else { return Ok(None) };
     let in_posts = parent.file_name().and_then(|n| n.to_str()) == Some("posts");
-    if !in_posts {
+    if !in_posts && !is_pages_dir(parent) {
         return Ok(None);
     }
     let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { return Ok(None) };
@@ -297,6 +314,12 @@ pub fn rename_open_if_untitled(s: &mut State) -> Option<PathBuf> {
     }
     match rename_untitled_on_leave(&s.path, &s.post) {
         Ok(Some(new_path)) => {
+            if let Some(site) = site_root(s)
+                && let (Some(url), Some(to)) = (crate::links::page_url(&site, &s.path), crate::links::page_url(&site, &new_path))
+            {
+                let label = state::display_title(s);
+                crate::links::queue(s, crate::links::Op::Rewrite { url, to, was: None, label });
+            }
             let old_uri = s.uri.clone();
             let new_uri = state::file_uri(&new_path);
             let full = state::full_text(s);
@@ -357,6 +380,44 @@ pub fn new_post(s: &mut State, tx: &mut Tx) -> bool {
     true
 }
 
+/// Creates a new draft page (`+` beside `Pages`), adds it to the header's links, closes the
+/// drawer, opens it, and places the caret in the title field.
+pub fn new_page(s: &mut State, tx: &mut Tx) -> bool {
+    let Some(site) = site_root(s) else {
+        crate::draft::flash(s, "Page not created", crate::draft::Tone::Warn, "Open a site to add a page.");
+        return false;
+    };
+    if prepare_leave(s, Some(tx)).is_err() {
+        return false;
+    }
+    let (path, text) = match create_new_page(&site) {
+        Ok(pair) => pair,
+        Err(e) => {
+            eprintln!("new page failed: {e}");
+            crate::draft::flash(s, "Page not created", crate::draft::Tone::Warn, state::save_error_sentence(&e));
+            return false;
+        }
+    };
+    if let Some(c) = &s.client && !s.waiting_for_page && !s.uri.is_empty() {
+        c.notify("textDocument/didClose", json!({ "textDocument": { "uri": s.uri } }));
+    }
+    crate::drawer::close_no_focus(s, tx);
+    if s.split <= 0.0 {
+        crate::toolbar::set_panes(s, crate::toolbar::Panes::Both, tx);
+    }
+    state::open_document(s, path.clone(), text);
+    if let Some(url) = crate::links::page_url(&site, &path) {
+        crate::links::queue(s, crate::links::Op::Add { label: state::display_title(s), url });
+    }
+    s.edit.focused = false;
+    s.title_edit.set_caret(0);
+    s.title_edit.focused = true;
+    tx.focus("post-title", false);
+    tx.scroll_to_y("writing", 0.0);
+    request_pages(s);
+    true
+}
+
 /// Duplicates the post at `path` beside it as a draft (`<name>-copy.md`, `<title> copy`), opens
 /// it immediately, closes the drawer, and refreshes `rubric/pages`.
 pub fn duplicate_post(s: &mut State, path: PathBuf, tx: &mut Tx) -> bool {
@@ -399,6 +460,22 @@ pub fn rename_post(s: &mut State, path: PathBuf, new_title: &str, tx: &mut Tx) -
     let is_open = !s.waiting_for_page
         && !s.uri.is_empty()
         && state::unescaped(&target_uri) == state::unescaped(&s.uri);
+    // A header link that read the old title takes the new one.
+    let was = if is_open {
+        state::display_title(s)
+    } else {
+        std::fs::read_to_string(&path).ok()
+            .map(|raw| {
+                let (p, body) = post::split(&raw);
+                state::display_title_for(&path, &p, &body)
+            })
+            .unwrap_or_default()
+    };
+    let label = if clean.trim().is_empty() { "Untitled".to_string() } else { clean.trim().to_string() };
+    let relabel = site_root(s)
+        .and_then(|site| crate::links::page_url(&site, &path))
+        .filter(|_| was != label)
+        .map(|url| crate::links::Op::Rewrite { url: url.clone(), to: url, was: Some(was), label });
     if is_open {
         let Some(fm) = s.post.front_matter_mut() else {
             crate::draft::flash(s, "Post not renamed", crate::draft::Tone::Warn, "This post's front matter cannot be edited here.");
@@ -409,7 +486,11 @@ pub fn rename_post(s: &mut State, path: PathBuf, new_title: &str, tx: &mut Tx) -
         let end = s.title_edit.text.len();
         s.title_edit.set_caret(end);
         state::details_changed(s, tx);
-        state::save(s);
+        if state::save(s)
+            && let Some(op) = relabel
+        {
+            crate::links::queue(s, op);
+        }
         let shown = state::display_title(s);
         if let Some(sp) = &mut s.site_pages
             && let Some(e) = sp.pages.iter_mut().find(|e| state::unescaped(&e.uri) == state::unescaped(&s.uri))
@@ -421,6 +502,9 @@ pub fn rename_post(s: &mut State, path: PathBuf, new_title: &str, tx: &mut Tx) -
     }
     match rename_title(&path, &clean) {
         Ok(Some(_)) => {
+            if let Some(op) = relabel {
+                crate::links::queue(s, op);
+            }
             let shown = if clean.trim().is_empty() { "Untitled".to_string() } else { clean.trim().to_string() };
             if let Some(sp) = &mut s.site_pages
                 && let Some(e) = sp.pages.iter_mut().find(|e| state::unescaped(&e.uri) == state::unescaped(&target_uri))
@@ -510,6 +594,9 @@ pub fn delete_post(s: &mut State, path: PathBuf, tx: &mut Tx) -> bool {
 
     if let Some(sp) = &mut s.site_pages {
         sp.pages.retain(|e| state::unescaped(&e.uri) != target_bytes);
+    }
+    if let Some(url) = crate::links::page_url(&site, &path) {
+        crate::links::queue(s, crate::links::Op::Remove { url });
     }
 
     if is_open {
