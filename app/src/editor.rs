@@ -118,6 +118,9 @@ pub fn window_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if crate::layout::key(s, ev, tx) {
         return true;
     }
+    if crate::parts::key(s, ev, tx) {
+        return true;
+    }
     if crate::settings::site_settings_key(s, ev, tx) {
         return true;
     }

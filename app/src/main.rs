@@ -138,6 +138,43 @@ fn layout_scene(s: &mut State) {
     s.layout.open = true;
 }
 
+/// For `--snap`: Parts open on the cooking site, the site's own first with the words asked, a
+/// variant under its part, some of the catalog's groups and the frame's, the site's own part
+/// selected.
+fn parts_scene(s: &mut State) {
+    site_scene(s, false);
+    s.drawer.open = false;
+    s.left_cover = 0.0;
+    let part = |name: &str, label: &str, kind: &str, place: &str, group: Option<&str>, of: Option<&str>, date: Option<&str>, words: Option<&str>| {
+        let mut v = serde_json::json!({ "name": name, "label": label, "description": "", "kind": kind, "place": place, "writing": true, "changeable": true, "uses": { "blocks": 3, "pages": 2 } });
+        if let Some(g) = group { v["group"] = g.into(); }
+        if let Some(o) = of { v["of"] = o.into(); }
+        if let Some(d) = date { v["date"] = d.into(); }
+        if let Some(w) = words { v["words"] = w.into(); }
+        v
+    };
+    let list = [
+        part("recipe-card", "Recipe card", "own", "writing", None, None, Some("2026-11-28T10:00:00Z"), Some("a recipe with ingredients and steps, like a card")),
+        part("recipe-card--compact", "Compact", "variant", "writing", None, Some("recipe-card"), Some("2026-11-29T10:00:00Z"), Some("smaller, for short recipes")),
+        part("pantry-list", "Pantry list", "own", "writing", None, None, Some("2026-11-03T10:00:00Z"), Some("what is in the cupboard")),
+        part("section", "Section", "catalog", "writing", Some("Writing"), None, None, None),
+        part("lead", "Lead", "catalog", "writing", Some("Writing"), None, None, None),
+        part("quote", "Quote", "catalog", "writing", Some("Writing"), None, None, None),
+        part("callout", "Callout", "catalog", "writing", Some("Writing"), None, None, None),
+        part("columns", "Columns", "catalog", "writing", Some("Layout"), None, None, None),
+        part("fold", "Fold", "catalog", "writing", Some("Layout"), None, None, None),
+        part("steps", "Steps", "catalog", "writing", Some("Lists and steps"), None, None, None),
+        part("timeline", "Timeline", "catalog", "writing", Some("Lists and steps"), None, None, None),
+        part("figure", "Figure", "catalog", "writing", Some("Media"), None, None, None),
+        part("gallery", "Gallery", "catalog", "writing", Some("Media"), None, None, None),
+        part("header", "Header", "catalog", "site", None, None, None, None),
+        part("footer", "Footer", "catalog", "site", None, None, None, None),
+    ];
+    s.parts.all = list.iter().filter_map(rubric_app::parts::Entry::parse).collect();
+    s.parts.open = true;
+    s.parts.selected = Some("recipe-card".into());
+}
+
 /// For `--snap`: a post's details with its Leave out open, Comments left out.
 fn leave_scene(s: &mut State) {
     layout_scene(s);
@@ -371,6 +408,40 @@ fn main() {
                 s.spans = state::spans(s);
             }),
             ("layout", layout_scene),
+            ("parts", parts_scene),
+            ("parts-new", |s: &mut State| {
+                parts_scene(s);
+                s.parts.field = rune::TextEdit::new("a ladle with steam");
+                s.parts.ranked = Some(("a ladle with steam".into(), Vec::new()));
+                s.parts.selected = Some(rubric_app::parts::NEW_ROW.into());
+            }),
+            ("parts-search", |s: &mut State| {
+                parts_scene(s);
+                s.parts.field = rune::TextEdit::new("cupboard");
+                s.parts.selected = Some("pantry-list".into());
+            }),
+            ("parts-menu", |s: &mut State| {
+                parts_scene(s);
+                s.parts.menu = Some("recipe-card".into());
+                s.parts.more_rects.insert("recipe-card".into(), [452.0, 88.0, 26.0, 24.0]);
+                s.panels = vec![rubric_app::panel::Panel::new(rubric_app::parts::MENU, "Recipe card", rubric_app::parts::MENU_WIDTH, vec![
+                    rubric_app::panel::Row::Item(rubric_app::panel::Item::new("change", "Change…")),
+                    rubric_app::panel::Row::Sep,
+                    rubric_app::panel::Row::Item(rubric_app::panel::Item::new("remove", "Remove…").danger().more()),
+                ])];
+            }),
+            ("parts-remove", |s: &mut State| {
+                parts_scene(s);
+                s.parts.menu = Some("recipe-card".into());
+                s.parts.more_rects.insert("recipe-card".into(), [452.0, 88.0, 26.0, 24.0]);
+                let mut p = rubric_app::panel::Panel::new(rubric_app::parts::CONFIRM, "Recipe card", rubric_app::parts::MENU_WIDTH, vec![
+                    rubric_app::panel::Row::Title("3 blocks on 2 pages".into()),
+                    rubric_app::panel::Row::Item(rubric_app::panel::Item::new("remove", "Remove").danger()),
+                    rubric_app::panel::Row::Item(rubric_app::panel::Item::new("keep", "Keep")),
+                ]);
+                p.focus("keep");
+                s.panels = vec![p];
+            }),
             ("post-leave", leave_scene),
             ("layout-links", |s: &mut State| {
                 layout_scene(s);

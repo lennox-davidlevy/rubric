@@ -412,6 +412,7 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     }
     tx.color_motion(Spring::NONE);
     crate::layout::leave(s, tx);
+    crate::parts::leave(s, tx);
     crate::drawer::close_no_focus(s, tx);
     crate::look::close_panels(s);
     s.date_picker = None;

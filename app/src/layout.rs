@@ -195,6 +195,8 @@ pub struct Layout {
     /// Change… or the draft menu on the caret's line of `rubric.md`.
     change_after: Option<String>,
     then: Option<Then>,
+    /// The part whose row is scrolled into view once it is drawn (from Parts).
+    pub reveal: Option<String>,
 }
 
 /// What opens on the caret's line of `rubric.md` the frame after it opened.
@@ -382,7 +384,8 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         return true;
     }
     if let Some(name) = part.strip_prefix(CHANGE) {
-        change_in_rubric(s, name, tx);
+        // A part that is off (Change… from Parts) is switched on first.
+        change_part(s, name, tx);
     } else {
         open_part(s, &part, tx);
     }
@@ -400,6 +403,7 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     }
     tx.color_motion(Spring::NONE);
     crate::site_theme::leave(s, tx);
+    crate::parts::leave(s, tx);
     crate::drawer::close_no_focus(s, tx);
     crate::look::close_panels(s);
     s.date_picker = None;
@@ -428,6 +432,22 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     }
     refresh(s);
     tx.focus("layout", false);
+}
+
+/// Opens Layout with the row of `name` lit and scrolled into view (a frame part from Parts).
+pub fn open_at(s: &mut State, name: &str, tx: &mut Tx) {
+    open(s, tx);
+    if s.layout.open {
+        s.layout.hover = Some(name.to_string());
+        s.layout.reveal = Some(name.to_string());
+    }
+}
+
+/// Change… on `name` once the frame Layout asked for is in (from Parts).
+pub fn change_when_listed(s: &mut State, name: &str) {
+    if s.layout.open {
+        s.layout.change_after = Some(name.to_string());
+    }
 }
 
 /// Whether `rubric.md` is the open document (a block of it, opened from Layout).
@@ -461,6 +481,7 @@ pub fn leave(s: &mut State, tx: &mut Tx) {
     l.open_now = None;
     l.change_after = None;
     l.then = None;
+    l.reveal = None;
     if prev_cover > 0.0 && s.split <= 0.0 {
         toolbar::sync_cover(s);
         state::begin_cover_slide(s, tx.scale(), false, prev_cover);
@@ -1065,6 +1086,13 @@ fn part_row(s: &State, p: &Part) -> El {
         if !p.holds_writing {
             r = r.child(el().w(26.0).h(24.0));
         }
+    }
+    if s.layout.reveal.as_deref() == Some(p.name.as_str()) {
+        let key = format!("layout-row-{}", p.name);
+        r = r.child(el().key("layout-reveal").absolute(0.0, 0.0).w(0.0).h(0.0).on_mount(move |s: &mut State, tx| {
+            s.layout.reveal = None;
+            tx.scroll_into_view_in(LIST, key.clone());
+        }));
     }
     if p.holds_writing {
         let open_name = name.clone();

@@ -261,17 +261,19 @@ pub fn panes(s: &State) -> Panes {
 /// Switches panes; `Both` always puts the divider at half and half, whatever the split was.
 /// Starts a smooth view-switch slide so writing and page move together without resizing the
 /// web view per frame. The View popover stays open, its chosen pane redrawn; any other menu
-/// closes. The theme picker stays open: in the writing pane's place with both panes, the page's
-/// column in page only; writing only does nothing while it is open, the page being what is chosen.
+/// closes. The theme picker and Parts stay open: in the writing pane's place with both panes,
+/// the page's column in page only; writing only does nothing while either is open, the page being
+/// what is chosen.
 pub fn set_panes(s: &mut State, mode: Panes, tx: &mut Tx) {
-    let picker = s.site_theme.open;
+    let picker = s.site_theme.open || s.parts.open;
     if picker {
         if mode == Panes::Write {
             refresh_view_panel(s);
             return;
         }
-        // The view chosen now is the one kept when the picker closes.
+        // The view chosen now is the one kept when the picker or Parts closes.
         s.site_theme.split_before = None;
+        s.parts.split_before = None;
     }
     let old_split = s.split;
     let prev_cover = s.left_cover;
@@ -293,7 +295,7 @@ pub fn set_panes(s: &mut State, mode: Panes, tx: &mut Tx) {
                 tx.focus(writing_keys(s), false);
             }
         }
-        Panes::Page if picker && !keep_view => tx.focus(crate::site_theme::FIELD, false),
+        Panes::Page if picker && !keep_view => tx.focus(writing_keys(s), false),
         Panes::Page => {}
     }
     refresh_view_panel(s);
@@ -312,6 +314,8 @@ pub fn writing_keys(s: &State) -> &'static str {
         crate::site_theme::FIELD
     } else if s.layout.open {
         "layout"
+    } else if s.parts.open {
+        crate::parts::FIELD
     } else {
         "editor"
     }
@@ -454,6 +458,8 @@ pub fn sync_cover(s: &mut State) {
         crate::site_theme::COLUMN
     } else if crate::layout::in_column(s) {
         crate::layout::COLUMN
+    } else if crate::parts::in_column(s) {
+        crate::parts::COLUMN
     } else if view_open(s) {
         let r = view_rect(s);
         LEFT_COVER.max(r[0] + r[2])
@@ -827,14 +833,14 @@ pub fn bar(s: &State) -> El {
     // While the theme picker is open the title is the screen's, and says nothing of saving.
     let title = if s.site_theme.open {
         "Theme".to_string()
-    } else if let Some(t) = crate::layout::title(s) {
+    } else if let Some(t) = crate::layout::title(s).or_else(|| crate::parts::title(s)) {
         t.to_string()
     } else {
         s.title.clone()
     };
     let mut words = row().key("title-group").gap(8.0).items_end()
         .child(text(title).key("title").font(fonts::ui(400.0)).color(p.ink).max_w(lay.title_max).truncate().shrink());
-    if !s.waiting_for_page && !s.site_theme.open && !s.layout.open {
+    if !s.waiting_for_page && !s.site_theme.open && !s.layout.open && !s.parts.open {
         match crate::state::save_state(s) {
             crate::state::SaveState::Saved => {}
             crate::state::SaveState::Edited => {

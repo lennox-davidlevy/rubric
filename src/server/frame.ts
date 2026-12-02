@@ -113,7 +113,7 @@ const LABELS: Record<string, string> = {
   comments: "Comments",
 };
 
-function readable(name: string): string {
+export function readable(name: string): string {
   if (Object.hasOwn(LABELS, name)) return LABELS[name]!;
   const words = name.replace(/[-_]+/g, " ");
   return words ? words[0]!.toUpperCase() + words.slice(1) : "";

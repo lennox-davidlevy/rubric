@@ -19,6 +19,7 @@ pub mod marks;
 pub mod page;
 pub mod panel;
 pub mod part;
+pub mod parts;
 pub mod position;
 pub mod post;
 pub mod posts;
@@ -253,6 +254,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         window = window.child(site_theme::view(s));
     } else if layout::in_column(s) {
         window = window.child(layout::view(s));
+    } else if crate::parts::in_column(s) {
+        window = window.child(crate::parts::view(s));
     }
     if wide_status && let Some(line) = status(s) {
         window = window.child(line.instant_changes());
@@ -264,7 +267,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // line's right end when the line's text does not reach it. Lines scrolled out of the writing
     // viewport draw nothing.
     let ed = s.editor_rect;
-    if ed[2] > 0.0 && s.pane[2] > 0.0 && !s.draft_marks.is_empty() && !s.site_theme.open && !s.layout.open {
+    if ed[2] > 0.0 && s.pane[2] > 0.0 && !s.draft_marks.is_empty() && !s.site_theme.open && !s.layout.open && !s.parts.open {
         let pane_top = s.pane[1];
         let pane_bottom = s.pane[1] + s.pane[3] - if draft::line(s).is_some() { STATUS } else { 0.0 };
         let bar_x = (ed[0] - 18.0).max(s.pane[0] + 2.0);
@@ -303,7 +306,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let wz = s.writing_scale();
     // The pick, dimmed, right after the caret; the caret is read only while there is one, so
     // the view does not re-run on every caret move.
-    if let Some(g) = state::showing(s).filter(|_| !s.site_theme.open && !s.layout.open)
+    if let Some(g) = state::showing(s).filter(|_| !s.site_theme.open && !s.layout.open && !s.parts.open)
         && let Some([x, y, w, _]) = cx.caret("editor")
     {
         window = window.child(
@@ -314,6 +317,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // caret is at that line's end; it covers only as many lines as it has, inside the pane.
     if !s.site_theme.open
         && !s.layout.open
+        && !s.parts.open
         && s.panels.is_empty()
         && s.split > 0.0
         && let Some(st) = starters::shown(&s.edit.text, s.edit.focus, &s.starters)
@@ -365,6 +369,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         // A press outside a Layout row's menu closes it, and goes no further.
         layer.push(rune_kit::scrim_tx("panel-scrim", crate::layout::close_menu));
         layer.push(panel_view(s, &s.panels[0], 0, crate::layout::menu_rect(s), None));
+    } else if crate::parts::menu_open(s) {
+        // A press outside a Parts row's menu closes it, and goes no further.
+        layer.push(rune_kit::scrim_tx("panel-scrim", crate::parts::close_menu));
+        layer.push(panel_view(s, &s.panels[0], 0, crate::parts::menu_rect(s), None));
     } else if toolbar::view_open(s) {
         layer.push(rune_kit::scrim_tx("panel-scrim", |s: &mut State, tx| {
             let prev_cover = s.left_cover;
@@ -1197,7 +1205,7 @@ fn writing(s: &State, show_status: bool) -> El {
         .label("Writing")
         // Until a page is open there is nothing to save writing into; under the theme picker or
         // key sheet it takes no keys.
-        .disabled(s.waiting_for_page || s.site_theme.open || s.layout.open || s.jev_key_sheet.is_some())
+        .disabled(s.waiting_for_page || s.site_theme.open || s.layout.open || s.parts.open || s.jev_key_sheet.is_some())
         .w_full()
         .color(p.ink)
         .caret(p.accent, p.accent.alpha(0.25))
@@ -1344,6 +1352,8 @@ fn writing(s: &State, show_status: bool) -> El {
         pane = pane.child(site_theme::view(s));
     } else if s.layout.open && !layout::in_column(s) {
         pane = pane.child(layout::view(s));
+    } else if s.parts.open && !crate::parts::in_column(s) {
+        pane = pane.child(crate::parts::view(s));
     }
     pane
 }

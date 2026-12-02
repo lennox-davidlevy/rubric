@@ -1220,3 +1220,71 @@ fn a_frame_part_is_drafted_from_layouts_new_and_kept_in_the_place_of_the_header(
     rubric_app::state::shut(&mut rt.state);
     wait_for("the server's process to end", || !alive(pid));
 }
+
+#[test]
+#[ignore = "starts Bun, a site process and Hugo"]
+fn parts_lists_the_sites_own_previews_a_part_alone_and_removes_one_by_name() {
+    let site = std::env::temp_dir().join(format!("rubric-app-s7-parts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&site);
+    std::fs::create_dir_all(&site).unwrap();
+    let _cleanup = Cleanup(site.clone());
+    copy_site(&site);
+    let part = site.join("parts/tide-table");
+    std::fs::create_dir_all(&part).unwrap();
+    std::fs::write(part.join("part.yaml"), "name: tide-table\ndescription: A table of the tides.\nchildren: true\nbody: |\n  High at six.\n").unwrap();
+    std::fs::write(part.join("part.html"), "<div class=\"part part-tide-table\">{{ .inner }}</div>\n").unwrap();
+    std::fs::write(part.join("part.css"), ".part-tide-table { color: var(--ink); }\n").unwrap();
+    std::fs::create_dir_all(site.join(".rubric/logs")).unwrap();
+    std::fs::write(site.join(".rubric/logs/drafts.jsonl"), "{\"id\":\"a\",\"words\":\"when the water comes in\",\"status\":\"ready\",\"name\":\"tide-table\",\"outcome\":\"kept for the site\",\"started\":\"2026-11-20T10:00:00.000Z\",\"seconds\":5}\n").unwrap();
+    let read = |p: &Path| std::fs::read_to_string(p).unwrap_or_default();
+    let long = site.join("pages/posts/long.md");
+
+    let (tx, rx) = mpsc::channel::<Incoming>();
+    let client = Client::start(&repo(), &site, true, move |m| {
+        let _ = tx.send(m);
+    })
+    .expect("the server starts");
+    let pid = client.pid().unwrap();
+    let mut s = rubric_app::state::State::open(long.clone(), read(&long));
+    s.width = 1000.0;
+    s.height = 700.0;
+    rubric_app::state::connected(&mut s, client);
+    let mut rt = rune::Runtime::with_text(s, rubric_app::view, (1000.0, 700.0), rune::Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.poll = Some(rubric_app::state::poll);
+    rt.frame(0.0);
+    pump_until(&mut rt, &rx, "the page's address", |s| s.page_url.is_some());
+
+    // The list: the site's own first, with the words it was asked with.
+    rt.update(|s, tx| rubric_app::parts::open(s, tx));
+    pump_until(&mut rt, &rx, "the list", |s| !s.parts.all.is_empty());
+    let first = rt.state.parts.all[0].clone();
+    assert_eq!(first.name, "tide-table");
+    assert_eq!(first.kind, rubric_app::parts::Kind::Own);
+    assert_eq!(first.words.as_deref(), Some("when the water comes in"));
+    assert!(rt.state.parts.all.iter().any(|e| e.frame && e.name == "header"));
+
+    // Selected: the page shows its preview, drawn alone with its body.
+    rt.update(|s, tx| rubric_app::parts::select(s, Some("tide-table".into()), tx));
+    pump_until(&mut rt, &rx, "the preview on the page", |s| s.parts.shown.is_some());
+    let preview = site.join("content/posts/rubric-part/index.md");
+    assert!(read(&preview).contains("High at six."));
+    // Closed: the preview goes.
+    rt.update(|s, tx| rubric_app::parts::leave(s, tx));
+    pump_until(&mut rt, &rx, "the preview gone", |_| !preview.exists());
+
+    // Remove by name: the part goes to the record and out of the list.
+    rt.update(|s, tx| rubric_app::parts::open(s, tx));
+    pump_until(&mut rt, &rx, "the list again", |s| s.parts.all.iter().any(|e| e.name == "tide-table"));
+    rt.update(|s, tx| {
+        rubric_app::parts::open_menu(s, "tide-table", tx);
+        rubric_app::look::act(s, rubric_app::parts::MENU, rubric_app::panel::Taken::Chose("remove".into()), tx);
+        rubric_app::look::act(s, rubric_app::parts::CONFIRM, rubric_app::panel::Taken::Chose("remove".into()), tx);
+    });
+    pump_until(&mut rt, &rx, "the list without it", |s| !s.parts.all.is_empty() && !s.parts.all.iter().any(|e| e.name == "tide-table"));
+    assert!(!part.exists());
+    assert!(std::fs::read_dir(site.join(".rubric/logs/removed")).unwrap().count() == 1);
+
+    rubric_app::state::shut(&mut rt.state);
+    wait_for("the server's process to end", || !alive(pid));
+}

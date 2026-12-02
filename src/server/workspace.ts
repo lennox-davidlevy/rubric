@@ -19,6 +19,7 @@ import { LOG, newDraft, runDraft, saveState, type Harness } from "./draft.ts";
 import { brief as shortDrafter, type Drafter, type HarnessName, type Mode, type DrafterNote } from "./harness.ts";
 import { themeList, type SiteThemeList, type ThemeList, type ThemeRanker } from "./themes.ts";
 import { removeSample, SAMPLE_URL, writeSample } from "./sample.ts";
+import { libraryList, partUses, PREVIEW_URL, removePreview, writePreview, type LibraryEntry } from "./library.ts";
 import { fileExists, isSiteAddress, pictures } from "./files.ts";
 import { editSiteFrame, keepFrameText, readSiteFrame, type FrameEditRequest, type SiteFrame } from "./frame.ts";
 import { listSitePages, type SitePages } from "./pages.ts";
@@ -409,13 +410,19 @@ export class Workspace {
   }
 
   // The server is stopping: its pages are no longer open anywhere, its
-  // drafts stop, and the sample post goes with it.
+  // drafts stop, and the sample post and the part's preview go with it.
   dispose(): void {
     for (const r of this.#running.values()) r.stop.abort();
     if (this.#sampleWrite) {
       const open = [...this.#docs.keys()];
       removeSample(this.site, open);
       void this.#sampleWrite.finally(() => removeSample(this.site, open));
+    }
+    // And the Parts screen's preview page.
+    if (this.#previewWrite || this.#previewing) {
+      const open = [...this.#docs.keys()];
+      removePreview(this.site, open);
+      void this.#previewWrite?.finally(() => removePreview(this.site, open));
     }
     try {
       unlinkSync(join(this.#claims, this.#claim));
@@ -1091,6 +1098,75 @@ export class Workspace {
       .map(([name]) => entry([name, catalog.parts[name]!]));
     return { parts: ranked };
   }
+
+  // The Parts screen's list (library.ts): every part the site can use, with
+  // no Jev call. With words, the parts for the writing in Jev's order for
+  // the open file's kind of page (a post when none), as parts() answers them.
+  async library(file?: string, words?: string): Promise<{ parts: LibraryEntry[] } | { error: string }> {
+    const uses = await partUses(this.site, (f) => this.#docs.get(f)?.text);
+    const all = libraryList(this.site, uses);
+    const wanted = words?.trim();
+    if (!wanted) return { parts: all };
+    const doc = file ? this.#docs.get(file) : undefined;
+    const kind: PageKind = doc?.page ?? (file && !relative(this.site.pages, file).startsWith("..") ? pageKind(relative(this.site.pages, file)) : "post");
+    const page: PageKind = kind === "site" ? "post" : kind;
+    await this.#ask(page, wanted);
+    const hit = this.#cache.get(this.site.catalog, page, wanted);
+    if (!hit) return { error: this.#errors.get(this.#key(page, wanted))?.message ?? "no answer for the words" };
+    const byName = new Map(all.map((e) => [e.name, e]));
+    const parts = Object.entries(hit.parts)
+      .filter(([name, p]) => p >= THRESHOLDS.near && byName.get(name)?.place === "writing")
+      .sort((a, b) => b[1] - a[1])
+      .map(([name]) => byName.get(name)!);
+    return { parts };
+  }
+
+  // Remove on a part of the site's own, by name: as remove() does for a
+  // line. Its variants go with it, its takes are forgotten, and every open
+  // document is drawn again, its lines for it now unknown.
+  async libraryRemove(name: string): Promise<{ removed: string } | { error: string }> {
+    if (!this.#isOwn(name)) return { error: `${name} is not one of the site's own parts` };
+    const gone = [name, ...variantsOf(this.site.root, name)];
+    for (const n of gone) await this.#stop(ownKey(n), "the part was removed");
+    // The preview page of a part going would name a shortcode Hugo no longer has.
+    await this.#previewWrite;
+    if (this.#previewing !== undefined && gone.includes(this.#previewing)) {
+      this.#previewing = undefined;
+      removePreview(this.site, this.#docs.keys());
+    }
+    let removed: string;
+    try {
+      removed = await putAway(this.site.root, name);
+      for (const v of gone.slice(1)) await putAway(this.site.root, v);
+    } catch (err) {
+      return { error: (err as Error).message };
+    }
+    for (const n of gone) for (const d of this.#draftsFor(ownKey(n))) await this.#forget(d.id, "the part was removed");
+    await this.#reopen();
+    return { removed };
+  }
+
+  // The Parts screen looks at `name` alone on its preview page, or (none)
+  // is closed and the page goes. Answers the page's address.
+  async libraryPreview(name?: string): Promise<{ url?: string } | { error: string }> {
+    await this.#previewWrite;
+    if (!name) {
+      this.#previewing = undefined;
+      removePreview(this.site, this.#docs.keys());
+      return {};
+    }
+    const write = writePreview(this.site, name, this.#docs.keys());
+    this.#previewWrite = write.then(() => {}, () => {});
+    const drawn = await write.catch((err: Error) => err);
+    if (drawn instanceof Error) return { error: drawn.message };
+    if (drawn === undefined) return { error: `no part named ${name}` };
+    if (!drawn) return {};
+    this.#previewing = name;
+    return { url: PREVIEW_URL };
+  }
+
+  #previewWrite: Promise<void> | undefined;
+  #previewing: string | undefined;
 
   // draft(), and for a line of the site's own part, how many other blocks
   // on the site use it, which removing it would leave unknown.

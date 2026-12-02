@@ -15,6 +15,7 @@ import { hugoSiteArgs, PUBLISH_DIR, readConfig, siteAddress } from "./hugo-confi
 import { ensureHugo } from "./hugo.ts";
 import { HUGO_TREE, writeHugoTree } from "./parts.ts";
 import { parsePageMeta } from "./server/pages.ts";
+import { PREVIEW_DIR } from "./server/library.ts";
 import { SAMPLE_DIR } from "./server/sample.ts";
 import { openSite, pageKind, type Site } from "./site.ts";
 
@@ -112,7 +113,7 @@ export async function writeContent(site: Site, cache: Cache, say: Say = console.
   for (const f of existing) if (f.endsWith(".md") && !keep.has(f)) await rm(join(content, f));
   // The sample post a running server drew, picture and all, is never published;
   // a page of the writer's at its address is.
-  if (![...keep].some((f) => f.startsWith(`${SAMPLE_DIR}/`))) await rm(join(content, SAMPLE_DIR), { recursive: true, force: true });
+  for (const dir of [SAMPLE_DIR, PREVIEW_DIR]) if (![...keep].some((f) => f.startsWith(`${dir}/`))) await rm(join(content, dir), { recursive: true, force: true });
   return problems;
 }
 
