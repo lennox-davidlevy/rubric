@@ -209,3 +209,9 @@ Once David tests the local model in real writing sessions and confirms it feels 
 ## Decisions the build made
 
 One line each: what was chosen, and why the plan did not settle it.
+
+- **Python environment (`ml/pyproject.toml`):** Pinned Python 3.12 via `uv` (`torch==2.11.0+cu128` from `pytorch-cu128`) because host Python is 3.14/3.15 without CUDA/ORT wheel coverage.
+- **Native `llama.cpp` logit worker (`ml/llama_worker.cpp`):** Built CPU-only upstream `llama.cpp` (`1.1.0-dev`) and a thin C++ NDJSON worker over `libllama.so` instead of `llama-cpp-python` or `llama-server` so both `Qwen3` and `Qwen3.5` (Gated DeltaNet) get bit-exact copy-on-write `llama_memory_seq_cp` prefix pinning and direct single-pass logit readout with zero HTTP/generation overhead.
+- **Historical Jev replay alignment (`ml/resolve_bridge.ts`):** Added opt-in `remap_aliases` (`post-list -> posts`) and `prune_unasked` (for `callout.icon` / `gallery.motion` absent in `@3` snapshots) strictly for replaying historical `probe/runs/` files against catalog v14 without fabricating answers; live/local model eval leaves both flags off.
+- **Loose-functional `"something to grab the attention of the readers"` (`probe/local/loose-functional.yaml`):** Kept the plan's verbatim phrase with `want: callout` and `also_ok: [hero, call-to-action]` so an inherently broad reader-goal phrase doesn't cause false wrong-placement penalties when another valid attention-grabbing part is chosen; all other 29 lines are single-part unambiguous.
+- **Single-pass Step-2 physics measurement (`ml/bench_physics.py`):** Measured both zero-shot branched Step 2 and trained single-pass multi-readout Step 2 for causal LMs because branched Step 2 exceeded 500 ms at 4 threads while single-pass Step 2 cleared the 150 ms gate (~96 ms).

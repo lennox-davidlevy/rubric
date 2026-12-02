@@ -1,0 +1,219 @@
+# Locked eval suite: second-pass refinements (`::: part : words`) (40 lines).
+# Covers setting changes, explicit reverts to default, negations, look tweaks,
+# `already` interactions, site-part refinements, and `beyond` detection.
+#
+# LOCKED EVAL VAULT — never train on, paraphrase from, or mine errors from this file.
+
+# ── Straight setting changes (10 lines) ──────────────────────────────────────
+- part: section
+  current: {}
+  words: "dark background and full width"
+  want_settings: { tone: dark, width: full }
+  want_beyond: false
+- part: section
+  current: { tone: tint }
+  words: "give it a thin outline"
+  want_settings: { edge: outlined }
+  want_beyond: false
+- part: hero
+  current: {}
+  words: "tall and centered"
+  want_settings: { size: tall, align: center }
+  want_beyond: false
+- part: callout
+  current: { kind: note }
+  words: "make this a warning with a warning triangle icon"
+  want_settings: { kind: warning, icon: warning }
+  want_beyond: false
+- part: callout
+  current: {}
+  words: "a tip with a lightbulb"
+  want_settings: { kind: tip, icon: lightbulb }
+  want_beyond: false
+- part: gallery
+  current: { layout: grid, columns: three }
+  words: "turn it into a slideshow with no animation"
+  want_settings: { layout: slideshow, motion: none }
+  want_beyond: false
+- part: cards
+  current: { columns: three }
+  words: "two across and lifted with a shadow"
+  want_settings: { columns: two, edge: raised }
+  want_beyond: false
+- part: chart
+  current: { kind: bar }
+  words: "switch it to a pie chart"
+  want_settings: { kind: pie }
+  want_beyond: false
+- place: site
+  part: header
+  current: { layout: split }
+  words: "center the name and make it stick at the top"
+  want_settings: { layout: centered, sticky: stays }
+  want_beyond: false
+- place: site
+  part: sidebar
+  current: { side: left }
+  words: "move it to the right side"
+  want_settings: { side: right }
+  want_beyond: false
+
+# ── Explicit reverts to default (8 lines) ────────────────────────────────────
+- part: figure
+  current: { width: full }
+  words: "back to normal width"
+  want_settings: { width: prose }
+  want_beyond: false
+- part: video
+  current: { shadow: deep }
+  words: "drop the shadow"
+  want_settings: { shadow: none }
+  want_beyond: false
+- part: section
+  current: { edge: raised, tone: dark }
+  words: "flat edge and normal page colors"
+  want_settings: { edge: flat, tone: theme }
+  want_beyond: false
+- part: callout
+  current: { icon: star, kind: tip }
+  words: "remove the icon"
+  want_settings: { icon: none }
+  want_beyond: false
+- part: buttons
+  current: { align: center }
+  words: "back to left aligned"
+  want_settings: { align: left }
+  want_beyond: false
+- part: fold
+  current: { open: first }
+  words: "start them all closed again"
+  want_settings: { open: closed }
+  want_beyond: false
+- place: site
+  part: header
+  current: { sticky: stays }
+  words: "let it scroll away with the page again"
+  want_settings: { sticky: scrolls }
+  want_beyond: false
+- part: table
+  current: { lines: striped }
+  words: "back to plain lines between rows"
+  want_settings: { lines: rows }
+  want_beyond: false
+
+# ── Negations (6 lines) ──────────────────────────────────────────────────────
+- part: quote
+  current: { align: center }
+  words: "not centered"
+  want_settings: { align: left }
+  want_beyond: false
+- part: code
+  current: { border: outlined }
+  words: "no border"
+  want_settings: { border: none }
+  want_beyond: false
+- part: section
+  current: { tone: dark }
+  words: "not dark, just a light tint"
+  want_settings: { tone: tint }
+  want_beyond: false
+- part: figure
+  current: { width: full }
+  words: "not full screen, just wider than the text"
+  want_settings: { width: wide }
+  want_beyond: false
+- part: pricing
+  current: { featured: middle }
+  words: "don't highlight any plan"
+  want_settings: { featured: none }
+  want_beyond: false
+- part: gallery
+  current: { motion: subtle }
+  words: "no movement when opening pictures"
+  want_settings: { motion: none }
+  want_beyond: false
+
+# ── Look tweaks & `already` interactions (6 lines) ───────────────────────────
+- part: code
+  current: {}
+  words: "rounded corners and a soft shadow"
+  want_settings: { corners: round, shadow: soft }
+  want_beyond: false
+- part: quote
+  current: {}
+  words: "outlined with sharp square corners"
+  want_settings: { border: outlined, corners: square }
+  want_beyond: false
+- part: stats
+  current: {}
+  words: "strong shadow and slightly bigger text"
+  want_settings: { shadow: deep, text: bigger }
+  want_beyond: false
+- part: sidenote
+  current: {}
+  words: "smaller text with a thin border"
+  want_settings: { text: smaller, border: outlined }
+  want_beyond: false
+- part: quote
+  current: {}
+  words: "make it a large pull quote"
+  want_settings: { size: large }
+  want_beyond: false
+- part: map
+  current: { zoom: neighborhood }
+  words: "zoom out to the whole city and round the corners"
+  want_settings: { zoom: city, corners: round }
+  want_beyond: false
+
+# ── `beyond: true` triggers (10 lines) ───────────────────────────────────────
+- part: quote
+  current: {}
+  words: "make the corners look hand-torn"
+  want_settings: {}
+  want_beyond: true
+- part: hero
+  current: {}
+  words: "add a subtle snowfall behind it"
+  want_settings: {}
+  want_beyond: true
+- part: stats
+  current: {}
+  words: "animate the numbers counting up when scrolled into view"
+  want_settings: {}
+  want_beyond: true
+- part: table
+  current: {}
+  words: "add a live filter input box above the rows"
+  want_settings: {}
+  want_beyond: true
+- part: gallery
+  current: {}
+  words: "tilt every photo slightly like snapshots scattered on a desk"
+  want_settings: {}
+  want_beyond: true
+- part: callout
+  current: {}
+  words: "put a wax seal in the upper right corner"
+  want_settings: {}
+  want_beyond: true
+- part: divider
+  current: {}
+  words: "make it shimmer with a metallic gold gradient"
+  want_settings: {}
+  want_beyond: true
+- part: hero
+  current: {}
+  words: "center it and add hand-drawn botanical flourishes around the heading"
+  want_settings: { align: center }
+  want_beyond: true
+- place: site
+  part: header
+  current: {}
+  words: "start transparent over the hero and turn frosted glass as you scroll"
+  want_settings: {}
+  want_beyond: true
+- part: code
+  current: {}
+  words: "add an interactive run button that executes the snippet in the browser"
+  want_settings: {}
+  want_beyond: true

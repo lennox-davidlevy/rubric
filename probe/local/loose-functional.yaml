@@ -1,0 +1,77 @@
+# Locked eval suite: loose functional directives with zero catalog part names (30 lines).
+# Writers describe the reader effect or job to be done without naming any catalog part.
+# Every line must resolve to the fitting catalog part (or safe unsettled with right #1),
+# with zero wrong placements.
+#
+# LOCKED EVAL VAULT — never train on, paraphrase from, or mine errors from this file.
+
+# writing parts (24 lines)
+- directive: "something to grab the attention of the readers"
+  want: callout
+  also_ok: [hero, call-to-action]
+- directive: "warn folks not to run this command on a live database"
+  want: callout kind=warning
+- directive: "a short intro paragraph set bigger to pull readers into the essay"
+  want: lead
+- directive: "somebody's exact words from the interview, set large in the middle"
+  want: quote size=large align=center
+- directive: "kind words from a paying client with their portrait and job title"
+  want: testimonial
+- directive: "whisper a quick parenthetical remark out in the margin next to this line"
+  want: sidenote
+- directive: "explain the jargon used in this piece, one term and its meaning per entry"
+  want: glossary
+- directive: "give this long stretch of prose a clean visual pause with a little printer mark"
+  want: divider style=ornament
+- directive: "display three snapshots from our hike in a single row"
+  want: gallery
+- directive: "play the recorded interview right here so visitors can listen"
+  want: audio
+- directive: "let visitors watch my conference recording without leaving the page"
+  want: video
+- directive: "pin the neighborhood where the studio sits so newcomers know where to go"
+  want: map
+- directive: "let readers scroll right through the full handbook document in place"
+  want: pdf
+- directive: "sketch out which directories and scripts live inside the repository"
+  want: file-tree
+- directive: "visualize how far along each quarterly milestone has gotten"
+  want: progress
+- directive: "render the integral expression cleanly with proper mathematical notation"
+  want: math
+- directive: "compare our monthly revenue totals as vertical bars"
+  want: chart
+- directive: "let visitors switch between Python, Rust, and Go snippets in the same spot"
+  want: tabs
+- directive: "keep the troubleshooting answers tucked away until someone clicks to expand them"
+  want: fold
+- directive: "lay out the pros on the left and the cons on the right, equal width"
+  want: columns
+- directive: "walk readers through the four milestones from 2019 to today in chronological order"
+  want: timeline
+- directive: "show off three bold headline numbers about our reach with a short label under each"
+  want: stats
+- directive: "introduce everyone working on the project with their headshot and title"
+  want: people
+- directive: "let interested visitors drop their email so they hear whenever I publish"
+  want: subscribe
+
+# site frame parts (6 lines)
+- place: site
+  directive: "a persistent top bar carrying the site title and main navigation links as you scroll"
+  want: header sticky=stays
+- place: site
+  directive: "a slim strip at the very bottom with copyright info and a few legal links"
+  want: footer
+- place: site
+  directive: "show the hierarchy path from the home screen down to whichever article is open"
+  want: breadcrumbs
+- place: site
+  directive: "a thin indicator along the top edge that grows as you read further down"
+  want: reading-progress
+- place: site
+  directive: "suggest a handful of similar articles at the bottom when someone finishes reading"
+  want: related
+- place: site
+  directive: "let visitors flip the whole site between light and dark appearance"
+  want: theme-switch
