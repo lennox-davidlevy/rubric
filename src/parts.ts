@@ -120,16 +120,27 @@ export function drawingProblems(html: string): string[] {
   return problems;
 }
 
+// The frame parts whose script still runs for a stand-in or a variant: the
+// layouts load the built-in's for its family (baseof.html).
+export const KEEPS_SCRIPT = new Set(["sidebar"]);
+
+// The built-in frame parts a frame part of the site's own may stand for.
+export function frameChangeable(shared: Catalog, themeDir?: string): string[] {
+  return Object.entries(shared.parts).filter(([n, p]) => p.place === "site" && changeable(shared, n, themeDir)).map(([n]) => n);
+}
+
 // Whether the site may have its own drawing of the catalog's part `name`: a
 // part in the writing, with no script, since a site's part brings none, and
 // whose drawing a take could keep and still pass the checks (a map or a
 // video fetches from another site, which a draft may not). `shared` is the
 // catalog as catalog.yaml has it, without a skin's additions; `themeDir`,
 // when given, is where its drawing is read from.
+// A frame part (`place: site`) is held to the same rule, but for the sidebar,
+// whose stand-in or variant keeps the built-in's script (KEEPS_SCRIPT).
 const drawable = new Map<string, boolean>();
 export function changeable(shared: Catalog, name: string, themeDir?: string): boolean {
   const p = Object.hasOwn(shared.parts, name) ? shared.parts[name]! : undefined;
-  if (p === undefined || p.place !== "writing" || p.script) return false;
+  if (p === undefined || (p.script && !(p.place === "site" && KEEPS_SCRIPT.has(name)))) return false;
   if (themeDir === undefined) return true;
   const file = join(themeDir, "layouts/_partials/parts", `${name}.html`);
   if (!drawable.has(file)) drawable.set(file, drawingProblems(existsSync(file) ? readFileSync(file, "utf8") : "").length === 0);
@@ -146,12 +157,17 @@ export function changeable(shared: Catalog, name: string, themeDir?: string): bo
 export function readOwn(root: string, catalog: Catalog, shared: Catalog = catalog, themeDir?: string, drafts = true): { own: Record<string, Own>; problems: string[] } {
   const own: Record<string, Own> = {};
   const problems: string[] = [];
+  const frame = frameChangeable(shared, themeDir);
   const add = (dir: string, origin: "site" | "draft") => {
     const file = join(dir, "part.yaml");
     if (!existsSync(file)) return;
     try {
-      const { name, part } = parseOwnPart(readFileSync(file, "utf8"), catalog);
+      const { name, part } = parseOwnPart(readFileSync(file, "utf8"), catalog, frame);
       if (Object.hasOwn(own, name) || Object.hasOwn(catalog.parts, name)) throw new CatalogError(`${name} is already a part`);
+      // A stand-in takes every setting of the part it stands for, as a
+      // variant does, so the frame's lines and Layout's switches keep working.
+      const stands = part.for !== undefined ? missingSettings(shared.parts[part.for]!, part) : [];
+      if (stands.length) throw new CatalogError(`${part.for} has ${stands.join(", ")}, which this part lacks`);
       const v = splitVariant(name);
       if (v) {
         // Held to catalog.yaml's settings, not a skin's additions: a variant
@@ -160,6 +176,7 @@ export function readOwn(root: string, catalog: Catalog, shared: Catalog = catalo
           : own[v.of]?.part.origin === "site" && own[v.of]!.part.variant === undefined ? own[v.of]!.part : undefined;
         if (!base) throw new CatalogError(`${v.of} is not a part that can have variants`);
         if (v.name === PLAIN) throw new CatalogError(`${PLAIN} is ${v.of} with no variant`);
+        if (part.place !== base.place) throw new CatalogError(`${v.of} goes ${base.place === "site" ? "in rubric.md" : "in the writing"}, and so does a variant of it`);
         const behind = missingSettings(base, part);
         if (behind.length) throw new CatalogError(`${v.of} has ${behind.join(", ")}, which this variant lacks, so lines asking for it show as text`);
         own[name] = { part: { ...part, origin, variant: v.of }, dir };

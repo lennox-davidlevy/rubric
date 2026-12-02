@@ -62,10 +62,11 @@ By the end of the month the list was less about the estuary than about paying at
 `;
 }
 
-// Whether the writer has a page of their own at the sample's address, on
-// disk or open in an editor: then content/ holds theirs, never the sample.
-export function writersOwn(site: Site, open: Iterable<string> = []): boolean {
-  const dir = join(site.pages, SAMPLE_DIR);
+// Whether the writer has a page of their own at the sample's address (or
+// another of the server's, `at`), on disk or open in an editor: then content/
+// holds theirs, never the server's.
+export function writersOwn(site: Site, open: Iterable<string> = [], at = SAMPLE_DIR): boolean {
+  const dir = join(site.pages, at);
   const page = `${dir}.md`;
   for (const file of open) if (file === page || !relative(dir, file).startsWith("..")) return true;
   return existsSync(dir) || existsSync(page);

@@ -229,6 +229,7 @@ pub fn asked(s: &mut State, ask: Ask, tx: &mut Tx) {
                 close(s);
                 // The page opens in the writing's place, not behind Layout or the theme picker.
                 crate::layout::leave(s, tx);
+                crate::parts::leave(s, tx);
                 crate::site_theme::leave(s, tx);
                 state::switch_document(s, path, tx);
             }

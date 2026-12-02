@@ -3985,12 +3985,14 @@ fn up_from_the_first_row_reaches_the_sites_name_and_tab_reaches_the_gear() {
     press(&mut rt, Key::Escape);
     assert!(!rt.state.site_settings.open && rt.state.drawer.open);
 
-    // Tab goes to the palette, then Layout, then the gear, where Return opens Settings; Tab
-    // again goes back to the rows.
+    // Tab goes to the palette, then Layout, then Parts, then the gear, where Return opens
+    // Settings; Tab again goes back to the rows.
     press(&mut rt, Key::Tab);
     assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Palette);
     press(&mut rt, Key::Tab);
     assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Layout);
+    press(&mut rt, Key::Tab);
+    assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Parts);
     press(&mut rt, Key::Tab);
     assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Gear);
     press(&mut rt, Key::Enter);
@@ -7134,7 +7136,7 @@ fn the_drawers_keyed_controls_are_shaded_and_never_ringed() {
     assert_eq!(fill(&rt, "drawer-site"), p.hover);
     assert_ne!(fill(&rt, "drawer-row-0"), p.hover, "the row left is no longer shaded");
     no_accent(&rt);
-    // The palette, Layout, then the gear.
+    // The palette, Layout, Parts, then the gear.
     press(&mut rt, Key::Tab);
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Palette);
@@ -7144,6 +7146,11 @@ fn the_drawers_keyed_controls_are_shaded_and_never_ringed() {
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Layout);
     assert_eq!(fill(&rt, "drawer-layout"), p.hover);
+    no_accent(&rt);
+    press(&mut rt, Key::Tab);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Parts);
+    assert_eq!(fill(&rt, "drawer-parts"), p.hover);
     no_accent(&rt);
     press(&mut rt, Key::Tab);
     rt.frame(1.0 / 60.0);
@@ -10194,6 +10201,219 @@ fn a_change_the_server_refuses_says_layout_not_saved_and_writes_nothing() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+// Roadmap step 7, sitting 1: rubric.md whole from Layout, and a part's ··· (Change…, New…).
+
+/// Opens rubric.md whole from Layout's bar.
+fn s7_rubric(name: &str) -> (Runtime<State>, std::sync::mpsc::Receiver<Value>, PathBuf, PathBuf) {
+    let (mut rt, sent, dir, first) = s28_layout(name);
+    click(&mut rt, "layout-rubric");
+    settle(&mut rt);
+    (rt, sent, dir, first)
+}
+
+#[test]
+fn rubric_md_opened_whole_holds_every_byte_and_saves_back_unchanged() {
+    let (mut rt, sent, dir, _) = s7_rubric("s7-whole");
+    let rubric = dir.join("rubric.md");
+    assert!(!rt.state.layout.open);
+    assert_eq!(rt.state.path, rubric);
+    assert_eq!(rt.state.edit.text, S28_RUBRIC, "every byte is in the writing");
+    assert!(rt.find("post-title").is_none() && rt.find("post-quiet").is_none() && rt.find("block-title").is_none(), "no title and no details");
+    assert!(rt.find("layout-back").is_some());
+    let open = sent_method(&sent, "textDocument/didOpen");
+    assert_eq!(open["params"]["textDocument"]["text"], S28_RUBRIC);
+    rt.update(|s, _| assert!(rubric_app::state::save(s)));
+    assert_eq!(std::fs::read_to_string(&rubric).unwrap(), S28_RUBRIC, "saved back unchanged");
+    // Typed at the end: only what was typed is new.
+    let end = rt.state.edit.text.len();
+    rt.update(move |s, _| s.edit.set_caret(end));
+    type_text(&mut rt, "\n::: footer\n:::\n");
+    rt.update(|s, _| assert!(rubric_app::state::save(s)));
+    assert_eq!(std::fs::read_to_string(&rubric).unwrap(), format!("{S28_RUBRIC}\n::: footer\n:::\n"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn layout_in_the_bar_returns_to_layout_and_its_close_to_the_post_it_opened_from() {
+    let (mut rt, sent, dir, first) = s7_rubric("s7-back");
+    click(&mut rt, "layout-back");
+    settle(&mut rt);
+    assert!(rt.state.layout.open);
+    let req = sent_method(&sent, "rubric/frame");
+    answer(&mut rt, &req, s28_frame());
+    click(&mut rt, "layout-close");
+    settle(&mut rt);
+    assert!(!rt.state.layout.open);
+    assert_eq!(rt.state.path, first);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_layout_switch_while_rubric_md_is_open_changes_the_open_text_and_not_the_disk() {
+    let (mut rt, sent, dir, _) = s7_rubric("s7-switch");
+    click(&mut rt, "layout-back");
+    settle(&mut rt);
+    let req = sent_method(&sent, "rubric/frame");
+    answer(&mut rt, &req, s28_frame());
+    click(&mut rt, "layout-check-breadcrumbs");
+    let edit = sent_method(&sent, "rubric/frameEdit");
+    let next = format!("{S28_RUBRIC}\n::: breadcrumbs\n");
+    answer(&mut rt, &edit, json!({ "text": next }));
+    assert_eq!(rt.state.edit.text, next);
+    assert_eq!(std::fs::read_to_string(dir.join("rubric.md")).unwrap(), S28_RUBRIC);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn change_on_a_parts_row_opens_rubric_md_on_its_line_and_asks_for_its_menu_with_change_open() {
+    let (mut rt, sent, dir, _) = s28_layout("s7-change");
+    rt.update(|s, _| s.layout.frame.as_mut().unwrap().page[0].changeable = true);
+    click(&mut rt, "layout-more-header");
+    rt.update(|s, tx| rubric_app::layout::act(s, rubric_app::layout::MENU, rubric_app::panel::Taken::Chose("change".into()), tx));
+    settle(&mut rt);
+    assert_eq!(rt.state.path, dir.join("rubric.md"));
+    assert_eq!(rubric_app::draft::caret_line(&rt.state), (3, "::: header"));
+    let part = sent_method(&sent, "rubric/part");
+    assert_eq!(part["params"]["line"], json!(3));
+    assert_eq!(rt.state.part_wait.as_ref().map(|w| w.change), Some(true), "Change… opens with the menu");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn new_on_a_parts_row_leaves_a_new_line_at_rubric_mds_end_whose_words_start_with_the_parts_name() {
+    let (mut rt, sent, dir, _) = s28_layout("s7-new");
+    assert!(rt.find("layout-more-header").is_none(), "no ··· where the part cannot change");
+    rt.update(|s, _| s.layout.frame.as_mut().unwrap().page[0].changeable = true);
+    click(&mut rt, "layout-more-header");
+    assert_eq!(rt.state.panels.first().map(|p| p.id.as_str()), Some(rubric_app::layout::MENU));
+    rt.update(|s, tx| rubric_app::layout::act(s, rubric_app::layout::MENU, rubric_app::panel::Taken::Chose("new".into()), tx));
+    settle(&mut rt);
+    assert_eq!(rt.state.field.text, "header ", "the words start with the part's name");
+    let panel = rt.state.panels.first().map(|p| p.width).unwrap();
+    assert_eq!(rubric_app::layout::menu_rect(&rt.state)[2], panel, "the field is as wide as its panel");
+    type_text(&mut rt, "with a big title");
+    press(&mut rt, Key::Enter);
+    settle(&mut rt);
+    assert_eq!(rt.state.path, dir.join("rubric.md"));
+    assert_eq!(rt.state.edit.text, format!("{S28_RUBRIC}\n::: new: header with a big title\n:::\n"));
+    let (line, text) = rubric_app::draft::caret_line(&rt.state);
+    assert_eq!((line, text), (13, "::: new: header with a big title"), "the caret is on the new line");
+    // Its draft menu is asked for.
+    let look = sent_method(&sent, "rubric/draft");
+    assert_eq!(look["params"]["line"], json!(13));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn rubric_mds_rescued_copy_opens_whole_and_saves_back_without_front_matter_added() {
+    let (mut rt, _sent, dir, _) = s7_rubric("s7-rescue");
+    let rubric = dir.join("rubric.md");
+    let kept = rubric_app::state::unsaved_path(&rubric);
+    std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    let rescued = format!("---\ntitle: Odd\n---\n{S28_RUBRIC}");
+    std::fs::write(&kept, &rescued).unwrap();
+    let k = kept.clone();
+    rt.update(move |s, tx| {
+        s.unsaved_kept = Some(k);
+        assert!(rubric_app::state::open_unsaved_kept(s, tx));
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.post, rubric_app::post::Post::Rubric);
+    assert_eq!(rt.state.edit.text, rescued, "every byte is in the writing");
+    assert!(rt.find("post-title").is_none() && rt.find("post-quiet").is_none(), "no title and no details");
+    assert!(rt.find("layout-back").is_some());
+    rt.update(|s, _| assert!(rubric_app::state::save(s)));
+    assert_eq!(std::fs::read_to_string(&rubric).unwrap(), rescued);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn change_on_an_off_part_then_closing_layout_before_the_answers_stays_on_the_post() {
+    let (mut rt, sent, dir, first) = s28_layout("s7-change-left");
+    rt.update(|s, _| s.layout.frame.as_mut().unwrap().page.iter_mut().find(|p| p.name == "breadcrumbs").unwrap().changeable = true);
+    settle(&mut rt);
+    click(&mut rt, "layout-more-breadcrumbs");
+    rt.update(|s, tx| rubric_app::layout::act(s, rubric_app::layout::MENU, rubric_app::panel::Taken::Chose("change".into()), tx));
+    let edit = sent_method(&sent, "rubric/frameEdit");
+    click(&mut rt, "layout-close");
+    settle(&mut rt);
+    assert!(!rt.state.layout.open);
+    // The answers arrive after Layout is closed.
+    answer(&mut rt, &edit, json!({ "text": format!("{S28_RUBRIC}\n::: breadcrumbs\n") }));
+    settle(&mut rt);
+    if let Some(req) = sent.try_iter().find(|m| m["method"] == "rubric/frame") {
+        let mut frame = s28_frame();
+        let crumbs = frame["page"].as_array_mut().unwrap().iter_mut().find(|p| p["name"] == "breadcrumbs").unwrap();
+        crumbs["on"] = json!(true);
+        crumbs["line"] = json!(13);
+        answer(&mut rt, &req, frame);
+        settle(&mut rt);
+    }
+    assert_eq!(rt.state.path, first, "the post stays open");
+    assert!(rt.state.part_wait.is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn change_on_a_part_far_down_rubric_md_brings_its_line_into_view() {
+    let (mut rt, _sent, dir, _) = s28_layout("s7-change-far");
+    let long = format!("{}{S28_RUBRIC}", "Words.\n\n".repeat(200));
+    std::fs::write(dir.join("rubric.md"), &long).unwrap();
+    rt.update(|s, tx| {
+        assert!(rubric_app::state::open_rubric(s, Some(403), tx));
+        assert!(s.reveal_caret, "the caret's line is brought into view");
+    });
+    settle(&mut rt);
+    assert_eq!(rubric_app::draft::caret_line(&rt.state), (403, "::: header"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn keeping_a_frame_part_in_rubric_md_opened_on_its_own_takes_the_whole_text_as_one_undo() {
+    let (mut rt, sent, dir, _home, _first, _second) = site_runtime("s7-keep-direct");
+    let rubric = dir.join("rubric.md");
+    let before = "::: new: a big header\n:::\n\n::: header\n- [Posts](/posts/)\n:::\n";
+    std::fs::write(&rubric, before).unwrap();
+    let r = rubric.clone();
+    rt.update(move |s, _| rubric_app::state::open_document(s, r, before.to_string()));
+    settle(&mut rt);
+    assert_ne!(rt.state.post, rubric_app::post::Post::Rubric, "not opened from Layout");
+    let end = rubric_app::position::line_range(&rt.state.edit.text, 0).end;
+    rt.update(move |s, _| s.edit.set_caret(end));
+    rt.update(|s, _| {
+        rubric_app::state::moved(s);
+    });
+    while sent.try_recv().is_ok() {}
+    press(&mut rt, Key::Tab);
+    let look = drafts(&sent);
+    answer(&mut rt, &look[0], json!({ "words": "a big header", "status": "ready", "name": "big-header", "drafter": "opus, low" }));
+    press(&mut rt, Key::Enter);
+    let keep = drafts(&sent);
+    assert_eq!(keep[0]["params"]["action"].as_str(), Some("keep"));
+    let after = "::: big-header\n- [Posts](/posts/)\n:::\n";
+    answer(&mut rt, &keep[0], json!({ "text": after, "part": { "name": "big-header", "settings": [] } }));
+    assert_eq!(rt.state.edit.text, after);
+    rt.state.edit.undo();
+    assert_eq!(rt.state.edit.text, before);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn new_on_a_stand_ins_row_starts_its_words_with_the_part_it_stands_for() {
+    let (mut rt, _sent, dir, _) = s28_layout("s7-new-own");
+    rt.update(|s, _| {
+        let header = &mut s.layout.frame.as_mut().unwrap().page[0];
+        header.changeable = true;
+        header.name = "masthead".into();
+        header.stands_for = Some("header".into());
+    });
+    click(&mut rt, "layout-more-masthead");
+    rt.update(|s, tx| rubric_app::layout::act(s, rubric_app::layout::MENU, rubric_app::panel::Taken::Chose("new".into()), tx));
+    settle(&mut rt);
+    assert_eq!(rt.state.field.text, "header ");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A site with a post open, a recorded server, and its own `sites.json`.
 fn publish_runtime(name: &str, size: (f32, f32)) -> (Runtime<State>, std::sync::mpsc::Receiver<Value>, PathBuf, PathBuf) {
     let site = std::env::temp_dir().join(format!("rubric-app-publish-{name}-{}", std::process::id()));
@@ -10472,4 +10692,242 @@ fn another_site_starts_with_nothing_of_the_last_ones_publish() {
     assert_eq!(rt.state.publish.at, None);
     std::fs::remove_dir_all(&site).unwrap();
     std::fs::remove_dir_all(&other).unwrap();
+}
+
+// Roadmap step 7, sitting 2: Parts, every part the site can use, in the writing's place.
+
+/// `rubric/library`'s answer: one part of the site's own asked for with words, a catalog part
+/// for the writing, one that takes nothing, and a frame part.
+fn parts_library() -> Value {
+    json!({ "parts": [
+        { "name": "tide-table", "label": "Tide table", "description": "A table.", "kind": "own", "place": "writing", "writing": true,
+          "changeable": true, "date": "2026-11-20T10:00:05.000Z", "words": "when the water comes in", "uses": { "blocks": 0, "pages": 0 } },
+        { "name": "quote", "label": "Quote", "description": "Words as said.", "kind": "catalog", "place": "writing", "group": "Writing",
+          "writing": true, "changeable": true, "uses": { "blocks": 2, "pages": 1 } },
+        { "name": "divider", "label": "Divider", "description": "A line across.", "kind": "catalog", "place": "writing", "group": "Layout",
+          "writing": false, "empty": true, "changeable": true, "uses": { "blocks": 0, "pages": 0 } },
+        { "name": "breadcrumbs", "label": "Breadcrumbs", "description": "Where the page is.", "kind": "catalog", "place": "site",
+          "writing": false, "changeable": true, "uses": { "blocks": 0, "pages": 0 } },
+    ] })
+}
+
+/// A site's post open in writing only, with Parts opened from the drawer's foot on its answered
+/// list.
+fn parts_open(name: &str, body: &str) -> (Runtime<State>, std::sync::mpsc::Receiver<Value>, PathBuf, PathBuf) {
+    let (mut rt, sent, dir, _home, first, _second) = site_runtime(name);
+    rt.update(move |s, tx| {
+        s.page_url = Some("http://127.0.0.1:1415".into());
+        rubric_app::toolbar::set_panes(s, rubric_app::toolbar::Panes::Write, tx);
+    });
+    settle(&mut rt);
+    let body = body.to_string();
+    rt.update(move |s, _| {
+        s.edit = rune::TextEdit::new(&body);
+        s.edit.set_caret(0);
+    });
+    settle(&mut rt);
+    cmd_key(&mut rt, 'o', false);
+    settle(&mut rt);
+    press_named(&mut rt, "Parts");
+    settle(&mut rt);
+    assert!(rt.state.parts.open, "Parts at the drawer's foot opens it");
+    let req = sent_method(&sent, "rubric/library");
+    answer(&mut rt, &req, parts_library());
+    settle(&mut rt);
+    (rt, sent, dir, first)
+}
+
+#[test]
+fn parts_opens_from_the_drawers_foot_and_its_close_puts_back_the_view_and_the_page() {
+    let (mut rt, sent, dir, _) = parts_open("s30-open", "Low water.\n");
+    assert!(rt.find("parts").is_some());
+    assert_eq!(rt.state.split, 0.5, "the page comes back beside it");
+    assert!(rt.elements().into_iter().any(|e| e.key.as_deref() == Some(rubric_app::parts::FIELD) && e.focused), "the field has the keys");
+    // The groups: the site's own first, the frame's last.
+    let heads: Vec<String> = rubric_app::parts::lines(&rt.state.parts).into_iter().filter_map(|l| match l {
+        rubric_app::parts::Line::Head(h) => Some(h),
+        _ => None,
+    }).collect();
+    assert_eq!(heads.first().map(String::as_str), Some(rubric_app::parts::ON_SITE));
+    assert_eq!(heads.last().map(String::as_str), Some(rubric_app::parts::FRAME));
+    // Down selects the first part, and the page is asked for its preview and shows it.
+    press(&mut rt, Key::Down);
+    assert_eq!(rt.state.parts.selected.as_deref(), Some("tide-table"));
+    let req = sent_method(&sent, "rubric/libraryPreview");
+    assert_eq!(req["params"]["name"], "tide-table");
+    answer(&mut rt, &req, json!({ "url": "/posts/rubric-part/" }));
+    assert_eq!(rt.state.parts.shown.as_deref(), Some("http://127.0.0.1:1415/posts/rubric-part/"));
+    click(&mut rt, "parts-close");
+    settle(&mut rt);
+    assert!(!rt.state.parts.open);
+    assert!(rt.find("parts").is_none());
+    assert_eq!(rt.state.split, 1.0, "writing only again");
+    assert_eq!(rt.state.parts.shown, None, "the page shows what it showed");
+    assert!(std::iter::from_fn(|| sent.try_recv().ok()).any(|m| m["method"] == "rubric/libraryPreview" && m["params"].get("name").is_none()), "the preview goes");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_filter_finds_a_part_by_a_word_only_in_what_was_asked_for() {
+    let (mut rt, sent, dir, _) = parts_open("s30-filter", "");
+    type_text(&mut rt, "water");
+    let found: Vec<String> = rubric_app::parts::lines(&rt.state.parts).iter().filter_map(|l| l.id().map(str::to_string)).collect();
+    assert_eq!(found, ["tide-table"]);
+    assert_eq!(rt.state.parts.selected.as_deref(), Some("tide-table"), "the first match is selected");
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(sent.try_iter().all(|m| !(m["method"] == "rubric/library" && m["params"].get("words").is_some())), "a match here asks nothing");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn words_nothing_matches_are_asked_after_the_pause_and_with_none_near_the_row_is_new_part() {
+    let (mut rt, sent, dir, _) = parts_open("s30-new", "");
+    type_text(&mut rt, "zq");
+    assert!(rubric_app::parts::lines(&rt.state.parts).is_empty());
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+    let req = sent_method(&sent, "rubric/library");
+    assert_eq!(req["params"]["words"], "zq");
+    answer(&mut rt, &req, json!({ "parts": [] }));
+    let ids: Vec<String> = rubric_app::parts::lines(&rt.state.parts).iter().filter_map(|l| l.id().map(str::to_string)).collect();
+    assert_eq!(ids, [rubric_app::parts::NEW_ROW]);
+    // Enter on it: a `new:` block where the caret was, Parts closed, the draft's view asked.
+    press(&mut rt, Key::Enter);
+    settle(&mut rt);
+    assert!(!rt.state.parts.open);
+    assert_eq!(rt.state.edit.text, "::: new: zq\n:::");
+    assert!(std::iter::from_fn(|| sent.try_recv().ok()).any(|m| m["method"] == "rubric/draft"), "the draft menu is asked for");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn enter_on_an_empty_caret_line_leaves_the_part_and_its_closer_with_the_writing_focused() {
+    let (mut rt, _sent, dir, _) = parts_open("s30-enter", "Low water.\n\nAfter.\n");
+    rt.update(|s, _| s.edit.set_caret("Low water.\n".len()));
+    type_text(&mut rt, "quote");
+    press(&mut rt, Key::Enter);
+    settle(&mut rt);
+    assert!(!rt.state.parts.open);
+    assert_eq!(rt.state.edit.text, "Low water.\n::: quote\n:::\nAfter.\n");
+    assert!(editor_focused(&rt));
+    rt.update(|s, _| s.edit.undo());
+    assert_eq!(rt.state.edit.text, "Low water.\n\nAfter.\n", "one undo");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn enter_on_a_written_line_adds_the_part_below_it_and_one_that_takes_nothing_has_no_closer() {
+    let (mut rt, _sent, dir, _) = parts_open("s30-below", "Low water.\nAfter.");
+    type_text(&mut rt, "divider");
+    press(&mut rt, Key::Enter);
+    settle(&mut rt);
+    assert_eq!(rt.state.edit.text, "Low water.\n::: divider\nAfter.");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_frame_part_opens_layout_and_a_writing_part_with_no_page_open_does_nothing() {
+    let (mut rt, _sent, dir, _) = parts_open("s30-frame", "Low water.");
+    type_text(&mut rt, "bread");
+    press(&mut rt, Key::Enter);
+    settle(&mut rt);
+    assert!(!rt.state.parts.open);
+    assert!(rt.state.layout.open, "Layout opens");
+    assert_eq!(rt.state.edit.text, "Low water.", "nothing is written");
+    // rubric.md is no page: a writing part there does nothing.
+    let (mut rt, _sent, dir2, _) = parts_open("s30-rubric", "Low water.");
+    let rubric = dir2.join("rubric.md");
+    rt.update(move |s, _| s.path = rubric);
+    type_text(&mut rt, "quote");
+    press(&mut rt, Key::Enter);
+    settle(&mut rt);
+    assert!(rt.state.parts.open, "the row does nothing");
+    assert_eq!(rt.state.edit.text, "Low water.");
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&dir2).unwrap();
+}
+
+#[test]
+fn remove_on_the_sites_own_asks_and_keep_removes_nothing() {
+    let (mut rt, sent, dir, _) = parts_open("s30-remove", "");
+    click(&mut rt, "parts-more-tide-table");
+    assert_eq!(top(&rt).as_deref(), Some(rubric_app::parts::MENU));
+    assert!(rows(&rt).contains(&"remove".to_string()));
+    rt.update(|s, tx| rubric_app::look::act(s, rubric_app::parts::MENU, rubric_app::panel::Taken::Chose("remove".into()), tx));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(top(&rt).as_deref(), Some(rubric_app::parts::CONFIRM));
+    // Unused: no count above the choice.
+    assert!(rt.state.panels[0].rows.iter().all(|r| !matches!(r, Row::Title(_))));
+    rt.update(|s, tx| rubric_app::look::act(s, rubric_app::parts::CONFIRM, rubric_app::panel::Taken::Chose("keep".into()), tx));
+    settle(&mut rt);
+    assert!(rt.state.panels.is_empty());
+    assert!(rt.state.parts.open);
+    assert!(sent.try_iter().all(|m| m["method"] != "rubric/libraryRemove"), "Keep removes nothing");
+    // Remove asks the server by name.
+    click(&mut rt, "parts-more-tide-table");
+    rt.update(|s, tx| rubric_app::look::act(s, rubric_app::parts::MENU, rubric_app::panel::Taken::Chose("remove".into()), tx));
+    rt.update(|s, tx| rubric_app::look::act(s, rubric_app::parts::CONFIRM, rubric_app::panel::Taken::Chose("remove".into()), tx));
+    let req = sent_method(&sent, "rubric/libraryRemove");
+    assert_eq!(req["params"]["name"], "tide-table");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Parts with the first part selected and its preview on the page.
+fn parts_previewing(name: &str, body: &str) -> (Runtime<State>, std::sync::mpsc::Receiver<Value>, PathBuf) {
+    let (mut rt, sent, dir, _) = parts_open(name, body);
+    press(&mut rt, Key::Down);
+    let req = sent_method(&sent, "rubric/libraryPreview");
+    answer(&mut rt, &req, json!({ "url": "/posts/rubric-part/" }));
+    assert!(rt.state.parts.shown.is_some());
+    (rt, sent, dir)
+}
+
+#[test]
+fn removing_the_part_on_the_page_puts_the_writers_page_back() {
+    let (mut rt, _sent, dir) = parts_previewing("s30-remove-shown", "");
+    rt.update(|s, tx| {
+        rubric_app::parts::open_menu(s, "tide-table", tx);
+        rubric_app::look::act(s, rubric_app::parts::MENU, rubric_app::panel::Taken::Chose("remove".into()), tx);
+        rubric_app::look::act(s, rubric_app::parts::CONFIRM, rubric_app::panel::Taken::Chose("remove".into()), tx);
+    });
+    assert_eq!(rt.state.parts.shown, None);
+    assert_eq!(rt.state.parts.selected, None);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_part_shown_on_the_page_reads_sample_not_draft() {
+    let (rt, _sent, dir) = parts_previewing("s30-band", "");
+    assert_eq!(rubric_app::band::label(&rt.state).map(|(l, _)| l), Some("Sample"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_drawer_opened_over_parts_closes_it_and_its_preview() {
+    let (mut rt, sent, dir) = parts_previewing("s30-drawer", "");
+    rt.update(|s, tx| rubric_app::drawer::open(s, tx));
+    settle(&mut rt);
+    assert!(!rt.state.parts.open);
+    assert_eq!(rt.state.parts.shown, None);
+    assert!(std::iter::from_fn(|| sent.try_recv().ok()).any(|m| m["method"] == "rubric/libraryPreview" && m["params"].get("name").is_none()));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_part_inserted_from_page_only_brings_the_writing_back_beside_the_page() {
+    let (mut rt, _sent, dir, _) = parts_open("s30-page-only", "Low water.");
+    rt.update(|s, tx| rubric_app::toolbar::set_panes(s, rubric_app::toolbar::Panes::Page, tx));
+    settle(&mut rt);
+    assert!(rt.state.parts.open && rubric_app::parts::in_column(&rt.state), "Parts stays, as the page's column");
+    type_text(&mut rt, "quote");
+    press(&mut rt, Key::Enter);
+    settle(&mut rt);
+    assert!(!rt.state.parts.open);
+    assert_eq!(rt.state.split, 0.5);
+    assert_eq!(rt.state.edit.text, "Low water.\n::: quote\n:::");
+    assert!(editor_focused(&rt));
+    std::fs::remove_dir_all(&dir).unwrap();
 }

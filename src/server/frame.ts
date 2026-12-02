@@ -3,6 +3,7 @@
 // returned text itself, or applies it to an open `rubric.md` buffer.
 
 import {
+  familyOf as familyIn,
   formatPlain,
   parsePlain,
   preprocess,
@@ -42,6 +43,9 @@ export interface FramePartView {
   // the built-in frame part it stands in for.
   own?: true;
   for?: string;
+  // Whether the site can have its own drawing of it: a variant, a stand-in,
+  // or another take of its own (Layout's `···`).
+  changeable: boolean;
 }
 
 export interface SiteFrame {
@@ -109,7 +113,7 @@ const LABELS: Record<string, string> = {
   comments: "Comments",
 };
 
-function readable(name: string): string {
+export function readable(name: string): string {
   if (Object.hasOwn(LABELS, name)) return LABELS[name]!;
   const words = name.replace(/[-_]+/g, " ");
   return words ? words[0]!.toUpperCase() + words.slice(1) : "";
@@ -211,7 +215,7 @@ export function formatHeaderLinks(links: readonly FrameLink[], eol: string): str
 // Reads the site's frame from `rubric.md` (open text or disk) into the two
 // Layout groups, with each part's state, settings, lines, and the active
 // header's links.
-export function readSiteFrame(uri: string, text: string, catalog: Catalog, resolve: Resolve): SiteFrame {
+export function readSiteFrame(uri: string, text: string, catalog: Catalog, resolve: Resolve, canChange: (name: string) => boolean = () => false): SiteFrame {
   const active = activeBlocks(text, catalog, resolve);
   const byPart = new Map<string, ActiveBlock>();
   for (const b of active) if (!byPart.has(b.part)) byPart.set(b.part, b);
@@ -263,6 +267,7 @@ export function readSiteFrame(uri: string, text: string, catalog: Catalog, resol
       ...(hit?.close !== undefined ? { close: hit.close } : {}),
       ...(part.origin === "site" ? { own: true as const } : {}),
       ...(part.for ? { for: part.for } : {}),
+      changeable: part.origin === "site" || canChange(name),
     };
   };
 
@@ -458,4 +463,34 @@ function removeBlock(text: string, spans: LineSpan[], startLine: number, endLine
   const from = spans[fromLine]!.start;
   const to = spans[toLine]!.fullEnd;
   return text.slice(0, from) + text.slice(to);
+}
+
+// rubric.md once the frame draft on the `new:` line at `line` (its closer at
+// `close`) is kept as the site's part `name`: the line becomes the part's,
+// and the block of the part it stands for goes, its writing moved across
+// when the new block has none (the header's links), as a switch in Layout
+// moves it. Every other byte stays. `catalog` has the kept part in it.
+export function keepFrameText(text: string, line: number, close: number | undefined, name: string, catalog: Catalog, resolve: Resolve): string {
+  const def = Object.hasOwn(catalog.parts, name) ? catalog.parts[name]! : undefined;
+  const cr = text.includes("\r\n") ? "\r" : "";
+  const lines = text.split("\n");
+  if (line >= lines.length) return text;
+  const lead = /^\s*:{3,}/.exec(lines[line]!)?.[0] ?? ":::";
+  lines[line] = `${lead} ${name}${lines[line]!.endsWith("\r") ? "\r" : ""}`;
+  // A part that takes nothing inside has no closer.
+  if (def?.empty && close !== undefined && close > line && close < lines.length) lines.splice(close, 1);
+  let next = lines.join("\n");
+  const family = familyIn(catalog, name);
+  const active = activeBlocks(next, catalog, resolve);
+  const mine = active.find((b) => b.line === line);
+  const isSibling = (b: ActiveBlock) => b !== mine && b.part !== name && familyIn(catalog, b.part) === family;
+  const sibling = active.find(isSibling);
+  if (!sibling) return next;
+  if (mine?.close !== undefined && !def?.empty && mine.bodyLines.every((l) => l.trim() === "") && sibling.bodyLines.length > 0) {
+    const ls = next.split("\n");
+    ls.splice(mine.line + 1, mine.close - mine.line - 1, ...sibling.bodyLines.map((l) => `${l}${cr}`));
+    next = ls.join("\n");
+  }
+  const again = activeBlocks(next, catalog, resolve).find((b) => b.part === sibling.part && b.line !== line && familyIn(catalog, b.part) === family);
+  return again ? removeBlock(next, lineSpans(next), again.line, again.close ?? again.line) : next;
 }

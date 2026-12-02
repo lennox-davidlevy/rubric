@@ -236,14 +236,23 @@ export function missingSettings(was: Part, part: Part): string[] {
 }
 
 // One part's entry on its own, as a draft or a site's part is written:
-// `name:` and then what catalog.yaml has under the part's name.
-export function parseOwnPart(text: string, catalog: Catalog): { name: string; part: Part } {
+// `name:` and then what catalog.yaml has under the part's name. A frame part
+// of the site's own (`place: site`) stands for one of the built-in frame
+// parts `frame` lists, named in `for:`; a variant of one (`header--name`)
+// names none.
+export function parseOwnPart(text: string, catalog: Catalog, frame: readonly string[] = []): { name: string; part: Part } {
   const root = record(parse(text) as unknown, "part.yaml");
   const name = string(root.name, "name");
   named(name, "name");
   const { name: _, ...rest } = root;
   const part = parsePart(rest, name);
-  if (part.place !== "writing") throw new CatalogError(`${name}: a part of your own goes in the writing, for now`);
+  if (part.place === "site" && !name.includes("--")) {
+    if (part.for === undefined || !frame.includes(part.for)) {
+      throw new CatalogError(`${name}.for: a frame part of your own stands for one of ${frame.join(", ") || "none"}`);
+    }
+  } else if (part.for !== undefined) {
+    throw new CatalogError(`${name}.for: only a frame part of your own stands for another; take it off`);
+  }
   for (const k of Object.keys(part.settings)) {
     if (Object.hasOwn(catalog.look, k)) throw new CatalogError(`${name}.settings.${k}: every part already has it, from look`);
     if (k === VARIANT) throw new CatalogError(`${name}.settings.${k}: Rubric's own, for the part's variants`);

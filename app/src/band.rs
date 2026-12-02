@@ -16,9 +16,10 @@ pub const HEIGHT: f32 = 28.0;
 pub const PAD: f32 = 12.0;
 
 /// The text over the page and its icon, if any: `Sample` while the theme picker shows the
-/// sample post, as drawn, with no icon; `Draft` for a post whose front matter says `draft: true`.
+/// sample post or Parts a part's preview, as drawn, with no icon; `Draft` for a post whose front
+/// matter says `draft: true`.
 pub fn label(s: &State) -> Option<(&'static str, Option<&'static Icon>)> {
-    if crate::site_theme::showing_sample(s) {
+    if crate::site_theme::showing_sample(s) || crate::parts::showing_preview(s) {
         return Some(("Sample", None));
     }
     s.post.details().is_some_and(|d| d.draft).then_some(("Draft", Some(&crate::icons::PENCIL_LINE)))

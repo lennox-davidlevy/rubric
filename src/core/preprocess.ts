@@ -24,6 +24,8 @@ export interface Entry {
   kind: Kind;
   words?: string;
   plain?: string;
+  // The part that draws it, when another than the line's: a variant.
+  drawn?: string;
   placed: boolean;
   reason?: Reason;
 }
@@ -157,6 +159,7 @@ export function preprocess(text: string, catalog: Catalog, resolve: Resolve = ()
       entry.placed = true;
       // Drawn by the variant the line asks for, under its own name.
       const drawn = drawAs(d, form) ?? drawnForm(form, catalog);
+      if (drawn.part !== form.part) entry.drawn = drawn.part;
       if (empty) {
         // Words that picked such a part had a block: what's in it stays
         // as writing, after the part, and its closer goes.

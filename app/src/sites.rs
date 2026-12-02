@@ -905,6 +905,7 @@ pub fn run_new_site(repo: &Path, folder: &Path, name: &str) -> Result<PathBuf, S
 pub fn open(s: &mut State, tx: &mut Tx) {
     tx.color_motion(Spring::NONE);
     crate::site_theme::leave(s, tx);
+    crate::parts::leave(s, tx);
     crate::look::close_panels(s);
     crate::drawer::close_no_focus(s, tx);
     s.site_settings.open = false;
@@ -1026,6 +1027,7 @@ pub fn switch_to_site(s: &mut State, target_site: PathBuf, tx: &mut Tx) -> bool 
     s.site_pages = None;
     crate::links::reset(s);
     crate::layout::reset(s);
+    crate::parts::reset(s);
     // The old site's address, time, problems and any answer still owed are its own.
     crate::publish::reset(s);
     s.drawer.tag = None;

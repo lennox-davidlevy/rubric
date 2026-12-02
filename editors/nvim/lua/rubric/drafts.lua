@@ -56,6 +56,15 @@ local function replace(bufnr, row, text, result)
     vim.notify("rubric: " .. result.error, vim.log.levels.WARN)
     return
   end
+  -- A frame part kept in rubric.md: the whole text, with the block it stands for gone.
+  if result.text then
+    local lines = vim.split((result.text:gsub("\r\n", "\n")), "\n", { plain = true })
+    if lines[#lines] == "" then
+      table.remove(lines)
+    end
+    vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
+    return
+  end
   local at = result.replace and find(bufnr, row, text)
   if at then
     vim.api.nvim_buf_set_lines(bufnr, at, at + 1, false, { result.replace })

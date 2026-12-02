@@ -258,7 +258,7 @@ pub fn typed_on_field(s: &mut State, tx: &mut Tx) -> bool {
 fn follow(s: &mut State, was_field: bool, tx: &mut Tx) {
     if was_field && !(s.field_live && on_field(s)) {
         s.field_live = false;
-        if !s.drawer.open && !s.sites.open && !s.site_settings.open {
+        if !s.drawer.open && !s.sites.open && !s.site_settings.open && !s.layout.open && !s.parts.open {
             tx.focus("editor", false);
         }
     }
@@ -279,6 +279,10 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
         crate::post::act_in(s, id, taken, tx);
     } else if crate::drawer::owns_panel(id) {
         crate::drawer::act(s, id, taken, tx);
+    } else if crate::layout::owns_panel(id) {
+        crate::layout::act(s, id, taken, tx);
+    } else if crate::parts::owns_panel(id) {
+        crate::parts::act(s, id, taken, tx);
     } else if id == crate::sites::TILE_MENU {
         crate::sites::act(s, taken, tx);
     } else {

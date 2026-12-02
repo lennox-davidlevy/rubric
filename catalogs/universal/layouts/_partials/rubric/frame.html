@@ -1,5 +1,6 @@
 {{- /* Draws the frame parts that belong in one place on the page. Each is
-     drawn by its part partial, with the page it is around. */ -}}
+     drawn by its part partial, with the page it is around, in the place of
+     its family: the built-in part it stands for or is a variant of. */ -}}
 {{- $p := .page -}}
 {{- $slot := .slot -}}
 {{- $places := dict
@@ -11,9 +12,10 @@
     "tools" (slice "search" "theme-switch" "languages")
     "footer-extra" (slice "social") -}}
 {{- range partial "rubric/frame-list.html" $p -}}
-  {{- $here := in (index $places $slot | default slice) .part -}}
-  {{- if eq .part "sidebar" }}{{ $here = eq $slot (printf "side-%s" (.settings.side | default "left")) }}{{ end -}}
-  {{- if eq .part "page-contents" }}{{ $here = eq $slot "side-right" }}{{ end -}}
+  {{- $family := .family | default .part -}}
+  {{- $here := in (index $places $slot | default slice) $family -}}
+  {{- if eq $family "sidebar" }}{{ $here = eq $slot (printf "side-%s" (.settings.side | default "left")) }}{{ end -}}
+  {{- if eq $family "page-contents" }}{{ $here = eq $slot "side-right" }}{{ end -}}
   {{- if $here -}}
     {{- $inner := "" -}}
     {{- with .body }}{{ $inner = $p.RenderString (dict "display" "block") . }}{{ end -}}

@@ -123,12 +123,14 @@ describe("the line", () => {
     expect(ghosts[0]!.replace).toBe("::: new: a wobbly orbit of moons");
   });
 
-  test("rubric.md gets no such offer: a new part goes in the writing", async () => {
+  test("rubric.md gets the offer too, for a frame part", async () => {
     const rubric = join(dir, "rubric.md");
     const text = "::: a wobbly orbit of moons\n:::\n";
     await ws.open(rubric, text);
     await ws.settle();
-    expect(await ws.ghost(rubric, 0)).toEqual([]);
+    const ghosts = await ws.ghost(rubric, 0);
+    expect(ghosts[0]?.build).toBe(true);
+    expect(ghosts[0]!.replace).toBe("::: new: a wobbly orbit of moons");
     await ws.close(rubric);
   });
 });

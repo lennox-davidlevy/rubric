@@ -25,6 +25,9 @@ import type { FrameEditRequest } from "./frame.ts";
 import type { ThemeRanker } from "./themes.ts";
 import { Workspace, type Refiner, type Resolver, type Severity } from "./workspace.ts";
 
+// How long the Parts screen's preview waits for Hugo to serve a page just drawn.
+const PREVIEW_WAIT_MS = 5000;
+
 export interface SiteServerOptions {
   stub: boolean;
   drafter?: Drafter;
@@ -475,6 +478,38 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       const f = file(params.uri);
       if (!f || !workspace) return null;
       return workspace.parts(f, params.words);
+    });
+
+    // The Parts screen: every part the site can use, with no Jev call; with
+    // words, the parts for the writing in Jev's order. `uri` is the open
+    // page, whose kind the words are asked for.
+    connection.onRequest("rubric/library", async (params?: { uri?: string; words?: string }): Promise<object | null> => {
+      if (!workspace) return null;
+      const f = params?.uri ? file(params.uri) : undefined;
+      return workspace.library(f, typeof params?.words === "string" ? params.words : undefined);
+    });
+
+    // Remove on a part of the site's own, by name, from the Parts screen.
+    connection.onRequest("rubric/libraryRemove", async (params?: { name?: string }): Promise<object | null> => {
+      if (!workspace || typeof params?.name !== "string") return { error: "no part named" };
+      return workspace.libraryRemove(params.name);
+    });
+
+    // The Parts screen's preview page of one part, or none (the screen closed).
+    connection.onRequest("rubric/libraryPreview", async (params?: { name?: string | null }): Promise<object | null> => {
+      if (!workspace) return null;
+      const answer = await workspace.libraryPreview(typeof params?.name === "string" && params.name ? params.name : undefined);
+      // A page just drawn is answered once Hugo serves it: loaded before, Hugo's 404 page
+      // follows the writer's cursor away from it.
+      const base = opts.serving?.().url;
+      if ("url" in answer && answer.url && base) {
+        const at = `${base.replace(/\/$/, "")}${answer.url}`;
+        for (let end = Date.now() + PREVIEW_WAIT_MS; Date.now() < end; await Bun.sleep(100)) {
+          const ok = await fetch(at, { method: "HEAD" }).then((r) => r.ok, () => false);
+          if (ok) break;
+        }
+      }
+      return answer;
     });
 
     // The site's pages and tags: home first, pages by title, posts newest first.

@@ -285,6 +285,8 @@ pub struct State {
     pub site_theme: crate::site_theme::Picker,
     /// Layout: what is around the writing (`layout.rs`).
     pub layout: crate::layout::Layout,
+    /// Parts: every part the site can use (`parts.rs`).
+    pub parts: crate::parts::Parts,
     /// Publish's window: whether it is open, the address, the last time, the problems, and how
     /// the last run went.
     pub publish: crate::publish::Publish,
@@ -608,7 +610,7 @@ impl State {
             path, post, title_edit, edit, quiet_rect: [0.0; 4], quiet_hover: false, req_shift: HashMap::new(),
             version: 1, saved: text, disk, disk_conflict: false, unsaved_kept, unsaved_remove_on_save: None, split: 0.5, left_cover: 0.0, last_range: (0, 0), uri, spans,
             save_error: None, save_arm: false, save_due: None, shut_done: false, waiting_for_page: false, pages_req: None, site_pages: None,
-            drawer: crate::drawer::Drawer::default(), site_theme: crate::site_theme::Picker::default(), layout: crate::layout::Layout::default(), publish: crate::publish::Publish::default(), switched: std::cell::Cell::new(None),
+            drawer: crate::drawer::Drawer::default(), site_theme: crate::site_theme::Picker::default(), layout: crate::layout::Layout::default(), parts: crate::parts::Parts::default(), publish: crate::publish::Publish::default(), switched: std::cell::Cell::new(None),
             page: None, width: 0.0,
             bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_url: None, page_problem: None, hugo_retrying: false, page_path: None, ghost: None, starters: Vec::new(), links: crate::links::Sync::default(), asked: None, height: 0.0,
             view: None, choice: None, drafts: Vec::new(), jev_errors: Vec::new(), problems: Vec::new(), problems_len, jev_refused: false, flash: None, now_ms: draft::now_ms(),
@@ -1043,6 +1045,9 @@ pub fn display_title_for(path: &std::path::Path, post: &crate::post::Post, body:
     if let Some(b) = post.block() {
         return b.label.clone();
     }
+    if *post == crate::post::Post::Rubric {
+        return "rubric.md".into();
+    }
     match post.details() {
         Some(d) => {
             let t = d.title.trim();
@@ -1187,6 +1192,69 @@ pub fn open_block(s: &mut State, part: &str, label: &str, line: u32, close: u32,
     true
 }
 
+/// Opens `rubric.md` whole in the writing pane, from Layout: every byte in the writing, no title
+/// or date, the caret at the start of `line` (else where it was when the file was already open).
+/// It saves as a post does and meets a change on disk as a block does. The page stays on the one
+/// it shows.
+pub fn open_rubric(s: &mut State, line: Option<u32>, tx: &mut Tx) -> bool {
+    let Some(site) = crate::posts::site_root(s) else { return false };
+    let path = site.join("rubric.md");
+    let page_path = s.page_path.clone();
+    let open = !s.waiting_for_page && !s.uri.is_empty() && unescaped(&file_uri(&path)) == unescaped(&s.uri);
+    if !open && !path.exists() && crate::markdown::save(&path, "").is_err() {
+        return false;
+    }
+    if !open && !switch_document(s, path, tx) {
+        return false;
+    }
+    let caret = match line {
+        Some(l) => Some(position::line_range(&full_text(s), l).start),
+        None if open && s.post == crate::post::Post::Rubric => None,
+        None => Some(0),
+    };
+    if s.post != crate::post::Post::Rubric {
+        let full = full_text(s);
+        let shift_before = line_shift(s);
+        let at = shift_before + position::line_char(&s.edit.text, s.edit.focus).0;
+        let mut edit = TextEdit::new(full);
+        edit.focused = s.split > 0.0;
+        edit.set_caret(position::line_range(&edit.text, at).start);
+        s.post = crate::post::Post::Rubric;
+        s.edit = edit;
+        s.title_edit = TextEdit::new("");
+        s.problems.clear();
+        s.problems_len = s.edit.text.len();
+        s.req_shift.clear();
+        s.ghost = None;
+        s.asked = None;
+        s.starters.clear();
+    }
+    if let Some(c) = caret {
+        s.edit.set_caret(c.min(s.edit.text.len()));
+    }
+    s.last_range = s.edit.range();
+    s.spans = spans(s);
+    s.draft_marks = draft::marks(s);
+    s.draft_boxes.clear();
+    s.draft_boxes_for = (0, 0, 0, s.writing_zoom, 0);
+    s.title = display_title(s);
+    s.page_path = page_path;
+    let at = position::line_char(&s.edit.text, s.edit.focus).0;
+    if s.client.is_some() && s.cursor_line != Some(at) {
+        notify(s, "rubric/cursor", json!({ "uri": s.uri, "line": at }));
+        s.cursor_line = Some(at);
+    }
+    if line.is_none() {
+        tx.scroll_to_y("writing", 0.0);
+    } else {
+        s.reveal_caret = true;
+    }
+    if s.split > 0.0 {
+        tx.focus("editor", false);
+    }
+    true
+}
+
 /// Switches from the open post to `path`: syncs clean external disk edits first, saves any unsaved
 /// changes (stopping on failure or conflict so nothing is dropped), reads the new file before
 /// closing the old one (flashing `Post not opened` on a read error while leaving the current post
@@ -1229,7 +1297,8 @@ pub fn open_unsaved_kept(s: &mut State, tx: &mut Tx) -> bool {
             return false;
         }
     };
-    let (post, body) = crate::post::split(&text);
+    // rubric.md stays whole: its front matter is never split off.
+    let (post, body) = s.post.resplit(&text);
     let title_str = post.details().map(|d| d.title.clone()).unwrap_or_default();
     let mut title_edit = TextEdit::new(title_str);
     title_edit.set_caret(title_edit.text.len());
@@ -1630,6 +1699,7 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     let mut changed = crate::insert::poll(s, clock, tx);
     changed |= crate::site_theme::poll(s, clock, tx);
     changed |= crate::layout::poll(s, tx);
+    changed |= crate::parts::poll(s, clock, tx);
     changed |= crate::drawer::left(s, clock, tx);
     if s.save_arm {
         s.save_arm = false;
@@ -1893,7 +1963,7 @@ pub fn status_shown(tx: &mut Tx, caret: usize) {
 /// matter or past the end does nothing. Answers whether anything changed.
 pub fn page_clicked(s: &mut State, file_line: u32) -> bool {
     // Under the theme picker or Layout the writing is hidden, and the sample is no one's writing.
-    if s.waiting_for_page || s.site_theme.open || s.layout.open {
+    if s.waiting_for_page || s.site_theme.open || s.layout.open || s.parts.open {
         return false;
     }
     let Some(line) = file_line.checked_sub(line_shift(s)) else { return false };
@@ -2050,6 +2120,9 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
                 return true;
             }
             if crate::layout::answered(s, id, &result) {
+                return true;
+            }
+            if crate::parts::answered(s, id, &result) {
                 return true;
             }
             if crate::publish::answered(s, id, &result) {
@@ -3341,9 +3414,10 @@ pub fn attached_bounds(s: &State, scale: f32) -> Option<(i32, i32, u32, u32)> {
 
 /// Something is open over the window that a press outside it closes: Settings, a menu or panel,
 /// the drawer, its post menu or the site's form. The page swallows its press then. The site's
-/// theme picker too, though a press in the page leaves it open: the page is its preview.
+/// theme picker and Parts too, though a press in the page leaves them open: the page is their
+/// preview.
 pub fn covered(s: &State) -> bool {
-    s.settings_open || s.publish.open || s.jev_key_sheet.is_some() || !s.panels.is_empty() || s.drawer.open || s.sites.sheet.is_some() || s.site_theme.open
+    s.settings_open || s.publish.open || s.jev_key_sheet.is_some() || !s.panels.is_empty() || s.drawer.open || s.sites.sheet.is_some() || s.site_theme.open || s.parts.open
 }
 
 /// A press outside what is open: it closes, as its Esc closes it, and the press goes no further.
@@ -3380,7 +3454,7 @@ pub fn pressed_outside(s: &mut State, tx: &mut Tx) -> bool {
     if view {
         begin_cover_slide(s, tx.scale(), false, prev_cover);
     }
-    if s.split > 0.0 || s.site_theme.open {
+    if s.split > 0.0 || s.site_theme.open || s.parts.open {
         tx.focus(crate::toolbar::writing_keys(s), false);
     }
     true
