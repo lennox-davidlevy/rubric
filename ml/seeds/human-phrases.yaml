@@ -1,0 +1,59 @@
+# Human phrasing bank for the local decision model (training seeds ONLY).
+#
+# Drop natural, messy, everyday, shorthand, or poetic ways a writer might ask
+# for a part, a setting, a refinement, or a bespoke custom part (`nothing`).
+# Sitting 2 (`ml/generate_data.py`) reads this file directly into training and
+# uses it as style seeds for synthetic expansion — while scrubbing every entry
+# against the locked eval vault (`probe/*.yaml` and `probe/local/*.yaml`).
+#
+# Keep entries out of `probe/local/` so the locked eval vault stays honest.
+
+# Direct & casual ways to ask for specific catalog parts (optional settings/look).
+parts:
+  - words: "tldr box at the top"
+    part: callout
+  - words: "big dramatic pull quote centered"
+    part: quote
+    settings: { size: large, align: center }
+  - words: "put these two ideas side by side"
+    part: columns
+  - words: "break up this wall of text"
+    part: divider
+  - words: "hide the extra details until someone clicks"
+    part: fold
+  - words: "walk through the steps in order"
+    part: steps
+
+# Loose functional intent (no catalog part names at all).
+loose:
+  - words: "make the reader pause right here"
+    part: callout
+  - words: "let people jump to any heading"
+    part: contents
+  - words: "show my recent essays with dates"
+    part: posts
+
+# Poetic / bespoke / surreal requests that MUST route to `nothing` (custom draft),
+# even when they mention a catalog noun (`nearest` helps `Similar parts`).
+poetic_traps:
+  - words: "a quote card that feels like a dog-eared paperback left on a porch"
+    nearest: quote
+  - words: "a divider that looks like a chalk line fading in the rain"
+    nearest: divider
+  - words: "a header that feels like an old ferry timetable"
+    nearest: header
+
+# Second-pass refinements (`::: part : words`), including reverts and `beyond`.
+refine:
+  - part: quote
+    words: "make it bigger and centered"
+    settings: { size: large, align: center }
+    beyond: false
+  - part: quote
+    words: "back to normal size, no shadow"
+    settings: { size: normal }
+    look: { shadow: none }
+    beyond: false
+  - part: callout
+    words: "give it hand-drawn ink edges that wobble slightly"
+    beyond: true

@@ -44,7 +44,7 @@ A sitting stops at its end, appends its measured numbers and answers to `docs/lo
 | Zero Jev distillation | **Never** train or distill shipped weights from Jev API responses or `probe/runs/` outputs. Synthesize training data from catalog schemas + open-weights Apache-2.0 teacher models (e.g. `google/gemma-4-E4B` or `Qwen3` 8B–14B running locally on the 5090) | Clean licensing and ToS hygiene for commercial or open-source distribution; `probe/runs/` stays strictly an evaluation benchmark |
 | Locked eval vault | Lock `probe/universal-holdout.yaml`, `probe/universal-fresh.yaml`, `probe/a4.yaml`, `probe/glossary-progress.yaml`, plus 4 new suites in `probe/local/` (`poetic-traps.yaml`, `loose-functional.yaml`, `refine-eval.yaml`, `unseen-parts.yaml`). Never train on them, never mine errors from them, and run them only at defined checkpoints | Prevents the silent leakage and overfitting that ruin small-model benchmarks |
 | Shipped runtime | Python + PyTorch strictly for training/eval under `ml/`. Shipped inference is **zero-Python, CPU-only** (native `llama.cpp` GGUF or ONNX `ort` runtime exposing the exact `/v1/systemone` JSON protocol locally, with `src/jev.ts` routed by an opt-in setting first) | Accessible to every writer on Mac and Linux with no Python environment, no GPU, and easy side-by-side A/B testing against Jev |
-| Repo hygiene | Track small scripts/configs under `ml/` and eval YAMLs under `probe/local/`. Put all datasets, checkpoints, base models, and quantized weights in `ml/artifacts/` (added to `.gitignore`) | Keeps git small and reproducible |
+| Repo hygiene | Track small scripts/configs under `ml/` (including David's editable phrasing bank `ml/seeds/human-phrases.yaml`) and eval YAMLs under `probe/local/`. Put all datasets, checkpoints, base models, and quantized weights in `ml/artifacts/` (added to `.gitignore`) | Keeps git small, reproducible, and lets human phrasing seeds grow cleanly over time |
 
 ## The acceptance bar (hard ship gates)
 
@@ -100,7 +100,7 @@ A candidate model only wins—and only moves to Sitting 4 integration—if it cl
 
 **Goal:** Build a clean, diverse, leak-free synthetic dataset covering all 3 Jev tasks (`ask`, `refine`, `rankThemes`) and explicitly teaching the pragmatic `fits` boundary and zero-shot description reading.
 
-**Files:** `ml/generate_data.py`, `ml/audit_data.py`, `ml/prompts.py` (exact deterministic prompt serialization for causal LMs and encoder pairs), `docs/local-decision-findings.md`.
+**Files:** `ml/seeds/human-phrases.yaml` (David's editable phrasing bank), `ml/generate_data.py`, `ml/audit_data.py`, `ml/prompts.py` (exact deterministic prompt serialization for causal LMs and encoder pairs), `docs/local-decision-findings.md`.
 
 1. **Design the exact prompt / input format (`ml/prompts.py`)**:
    - Must map cleanly 1:1 to `src/core/questions.ts` (`partQuestion`, `detailQuestions`, `lookQuestions`, `refineQuestions`, `themeQuestion`) so **any** catalog, skin, custom part, or variant works at inference time.
@@ -112,6 +112,7 @@ A candidate model only wins—and only moves to Sitting 4 integration—if it cl
    - **For ModernBERT (if still alive after Sitting 1):**
      - Bi-encoder contrastive pairs `(directive, part_description)` for `part` and `theme` ranking + cross-encoder pairs `(directive, structured question + option descriptions)` for `fits`, `said`, `told`, `beyond`, `setting`, `flag`.
 2. **Synthesize the training, validation, and calibration sets (`ml/generate_data.py`)**:
+   - Load `ml/seeds/human-phrases.yaml` first: include David's hand-written examples directly in the training split (upweighted, never leaked into `probe/local/`), and pass random subsets of them as style/voice seeds to the local teacher model so synthetic directives inherit real human phrasing (shorthand, casual tone, vague reader-goals, quirky poetic traps) rather than stiff textbook phrasing.
    - Run a strong Apache-2.0 local model on the RTX 5090 (e.g., `google/gemma-4-E4B` or `Qwen3-8B`/`14B`—verify what fits comfortably in 32 GB VRAM) combined with programmatic schema sampling from `catalogs/universal/catalog.yaml`, `catalogs/blog/catalog.yaml`, and `catalogs/universal/themes.yaml`.
    - Target **~35,000–50,000 total training examples** (plus **2,000 validation** and **2,000 calibration**, stratified with zero directive overlap across splits) across 7 explicit strata:
      1. **In-catalog `ask` (~35%):** All 40 writing parts + 19 site parts, single and multi-setting combos, `look` settings, `already` interactions (e.g. `"a big quote"` sets `size=large` without redundantly setting `look.text=bigger`), terse shorthand (`"tldr"`, `"heads up"`, `"two cols"`), casual prose, typos.
