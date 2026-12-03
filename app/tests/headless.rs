@@ -11030,3 +11030,226 @@ fn a_part_inserted_from_page_only_brings_the_writing_back_beside_the_page() {
     assert!(editor_focused(&rt));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+// ===========================================================================
+// Interface pass, sitting 4: Vim keys
+// ===========================================================================
+
+/// `runtime` with Vim keys on: the writing in Normal.
+fn vim_runtime(text: &str, caret: usize) -> Runtime<State> {
+    let mut rt = runtime(text, caret);
+    rt.update(|s, _| rubric_app::state::set_vim(s, true));
+    rt.frame(1.0 / 60.0);
+    rt
+}
+
+fn typed_keys(rt: &mut Runtime<State>, keys: &str) {
+    for c in keys.chars() {
+        press(rt, Key::Text(c.to_string()));
+    }
+}
+
+#[test]
+fn vim_keys_are_off_by_default_and_letters_type() {
+    let mut rt = runtime("ab", 1);
+    assert!(!rt.state.vim_on);
+    typed_keys(&mut rt, "j");
+    assert_eq!(rt.state.edit.text, "ajb");
+}
+
+#[test]
+fn in_normal_j_moves_the_caret_and_changes_no_text() {
+    let mut rt = vim_runtime("one\ntwo", 1);
+    assert_eq!(rt.state.vim.mode, rubric_app::vim::Mode::Normal);
+    typed_keys(&mut rt, "j");
+    assert_eq!(rt.state.edit.text, "one\ntwo");
+    assert_eq!(rt.state.edit.range(), (5, 5));
+    assert_eq!(rt.state.version, 1, "nothing was sent as a change");
+    // A letter from the input method reaches no text either.
+    rt.ime(Ime::Commit("q".into()));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.edit.text, "one\ntwo");
+    assert!(rt.find("vim-mode").is_some(), "Normal is shown");
+}
+
+#[test]
+fn i_a_letter_and_esc_leave_the_letter_and_normal() {
+    let mut rt = vim_runtime("ab", 1);
+    typed_keys(&mut rt, "ix");
+    assert_eq!(rt.state.vim.mode, rubric_app::vim::Mode::Insert);
+    assert!(rt.find("vim-mode").is_none(), "nothing shows in Insert");
+    press(&mut rt, Key::Escape);
+    assert_eq!(rt.state.edit.text, "axb");
+    assert_eq!(rt.state.vim.mode, rubric_app::vim::Mode::Normal);
+    assert!(editor_focused(&rt));
+    typed_keys(&mut rt, "z");
+    assert_eq!(rt.state.edit.text, "axb", "Normal again: z types nothing");
+}
+
+#[test]
+fn ctrl_r_redoes_in_normal() {
+    let mut rt = vim_runtime("abc", 0);
+    typed_keys(&mut rt, "xu");
+    assert_eq!(rt.state.edit.text, "abc");
+    rt.key(KeyEvent { key: Key::Command('r'), mods: Mods { cmd: true, ..Mods::default() } });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.edit.text, "bc");
+}
+
+#[test]
+fn esc_with_a_panel_open_closes_the_panel_and_keeps_the_mode() {
+    let mut rt = vim_runtime("ab", 1);
+    typed_keys(&mut rt, "i");
+    rt.update(|s, _| s.panels = vec![rubric_app::toolbar::view_panel(s)]);
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, Key::Escape);
+    assert!(rt.state.panels.is_empty(), "the panel closed");
+    assert_eq!(rt.state.vim.mode, rubric_app::vim::Mode::Insert, "and Insert stays");
+    press(&mut rt, Key::Escape);
+    assert_eq!(rt.state.vim.mode, rubric_app::vim::Mode::Normal);
+}
+
+#[test]
+fn tab_in_normal_opens_the_line_menu_and_no_pick_is_offered() {
+    let text = "a\n::: a quote\n:::";
+    let end = rubric_app::position::line_range(text, 1).end;
+    let mut rt = vim_runtime(text, end);
+    let (client, sent) = rubric_app::lsp::Client::recording();
+    rubric_app::state::connected(&mut rt.state, client);
+    rt.frame(1.0 / 60.0);
+    // At the `:::` line's end in Normal: never asked for a pick.
+    typed_keys(&mut rt, "$");
+    assert!(std::iter::from_fn(|| sent.try_recv().ok()).all(|m| m["method"] != "textDocument/inlineCompletion"));
+    assert!(rt.find("ghost").is_none());
+    press(&mut rt, Key::Tab);
+    assert_eq!(rt.state.edit.text, text, "Tab types nothing");
+    assert!(editor_focused(&rt));
+    let asked: Vec<String> = std::iter::from_fn(|| sent.try_recv().ok()).filter_map(|m| m["method"].as_str().map(str::to_string)).collect();
+    assert!(asked.iter().any(|m| m.starts_with("rubric/")), "Tab asks for the line's menu: {asked:?}");
+}
+
+#[test]
+fn o_then_an_opener_and_a_space_still_closes_the_part() {
+    let mut rt = vim_runtime("a", 0);
+    typed_keys(&mut rt, "o:::");
+    press(&mut rt, Key::Text(" ".into()));
+    assert_eq!(rt.state.edit.text, "a\n::: \n:::");
+    press(&mut rt, Key::Escape);
+    typed_keys(&mut rt, "u");
+    assert_eq!(rt.state.edit.text, "a", "o, the opener and its closer undo as one step");
+}
+
+#[test]
+fn esc_in_rubric_stays_in_rubric() {
+    let (mut rt, _sent, dir, _first) = s28_rubric("vim-esc");
+    rt.update(|s, _| rubric_app::state::set_vim(s, true));
+    rt.frame(1.0 / 60.0);
+    typed_keys(&mut rt, "i");
+    press(&mut rt, Key::Escape);
+    press(&mut rt, Key::Escape);
+    settle(&mut rt);
+    assert!(rubric_app::rubric::is_doc(&rt.state));
+    assert!(editor_focused(&rt));
+    assert_eq!(rt.state.vim.mode, rubric_app::vim::Mode::Normal);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_title_field_is_not_modal() {
+    let mut rt = vim_runtime("---\ntitle: Hi\n---\n\nbody", 0);
+    rt.update(|s, tx| {
+        let end = s.title_edit.text.len();
+        s.title_edit.set_caret(end);
+        tx.focus("post-title", false);
+    });
+    rt.frame(1.0 / 60.0);
+    typed_keys(&mut rt, "j");
+    assert_eq!(rt.state.title_edit.text, "Hij");
+}
+
+#[test]
+fn vim_keys_on_in_settings_saves_and_the_next_start_is_in_normal() {
+    let dir = config("vim-persist");
+    let mut rt = settings_runtime(&dir, false);
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let s2 = seen.clone();
+    rt.update(move |s, _| s.on_vim = Some(Box::new(move |on| s2.lock().unwrap().push(on))));
+    click_settings(&mut rt, "settings-vim-on");
+    assert!(rt.state.vim);
+    assert_eq!(*seen.lock().unwrap(), vec![true], "the main window is told");
+    assert!(rubric_app::settings::load_app_settings(&dir).vim);
+    let mut main = runtime("ab", 1);
+    rt_load(&mut main, &dir);
+    assert!(main.state.vim_on);
+    assert_eq!(main.state.vim.mode, rubric_app::vim::Mode::Normal);
+    click_settings(&mut rt, "settings-vim-off");
+    assert!(!rubric_app::settings::load_app_settings(&dir).vim);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn rt_load(rt: &mut Runtime<State>, dir: &std::path::Path) {
+    let dir = dir.to_path_buf();
+    rt.update(move |s, _| rubric_app::state::load_saved_settings(s, Some(&dir)));
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn the_line_end_block_shows_only_inside_the_writings_view() {
+    let text = format!("one\n\n{}\nlast", "words\n".repeat(200));
+    let mut rt = vim_runtime(&text, 4);
+    for _ in 0..5 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.find("vim-block").is_some(), "on the empty line in view");
+    // The empty line under the last: far below the view, not scrolled to.
+    let end = text.len();
+    rt.update(move |s, _| {
+        s.edit.set_caret(end);
+        s.edit.insert("\n");
+    });
+    rt.update(move |s, _| s.edit.set_caret(end + 1));
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.edit.range(), (end + 1, end + 1));
+    assert!(rt.find("vim-block").is_none(), "nothing drawn below the writing's view");
+}
+
+#[test]
+fn switching_posts_starts_the_next_in_clean_normal_and_a_yanked_line_pastes() {
+    let (mut rt, _sent, dir, _home, first, second) = site_runtime("vim-switch");
+    std::fs::write(&first, "---\ntitle: First\n---\n\nalpha\nbeta\n").unwrap();
+    std::fs::write(&second, "---\ntitle: Second\n---\n\ngamma\n").unwrap();
+    let (f, t) = (first.clone(), std::fs::read_to_string(&first).unwrap());
+    rt.update(move |s, _| rubric_app::state::open_document(s, f, t));
+    rt.update(|s, _| rubric_app::state::set_vim(s, true));
+    rt.update(|_, tx| tx.focus("editor", false));
+    rt.frame(1.0 / 60.0);
+    typed_keys(&mut rt, "yyjv");
+    assert_eq!(rt.state.vim.mode, rubric_app::vim::Mode::Visual);
+    let (p, t) = (second.clone(), std::fs::read_to_string(&second).unwrap());
+    rt.update(move |s, _| rubric_app::state::open_document(s, p, t));
+    rt.update(|_, tx| tx.focus("editor", false));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.vim.mode, rubric_app::vim::Mode::Normal);
+    assert_eq!(rt.state.edit.range(), (0, 0), "nothing selected from the last post");
+    typed_keys(&mut rt, "p");
+    assert_eq!(rt.state.edit.text, "gamma\nalpha\n");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_press_in_the_writing_ends_visual_at_the_caret() {
+    let mut rt = vim_runtime("abcdef", 1);
+    typed_keys(&mut rt, "vl");
+    // A press puts the caret elsewhere; the window's frame hook then calls `moved`.
+    rt.update(|s, _| {
+        s.edit.set_caret(5);
+        rubric_app::state::moved(s);
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.vim.mode, rubric_app::vim::Mode::Normal);
+    assert_eq!(rt.state.edit.range(), (5, 5));
+    assert!(rt.find("vim-mode").is_some());
+    typed_keys(&mut rt, "x");
+    assert_eq!(rt.state.edit.text, "abcde");
+}

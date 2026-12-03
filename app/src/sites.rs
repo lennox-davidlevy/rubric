@@ -1044,6 +1044,7 @@ pub fn switch_to_site(s: &mut State, target_site: PathBuf, tx: &mut Tx) -> bool 
     s.save_error = None;
     s.title = name;
     s.edit = TextEdit::new("");
+    crate::state::vim_new_text(s);
     s.title_edit = TextEdit::new("");
     s.saved.clear();
     s.spans.clear();

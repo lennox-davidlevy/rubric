@@ -183,6 +183,60 @@ pub fn title_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
+/// A key as the Vim engine reads it: bare keys, and `Ctrl+r`. Shifted arrows and every other
+/// chord stay the field's or the window's.
+pub fn vim_input(ev: &KeyEvent) -> Option<crate::vim::Input> {
+    use crate::vim::Input as I;
+    let m = ev.mods;
+    if m.alt {
+        return None;
+    }
+    if m.cmd || m.ctrl {
+        return (ev.key == Key::Command('r') && !m.shift).then_some(I::Ctrl('r'));
+    }
+    Some(match &ev.key {
+        Key::Escape => I::Esc,
+        Key::Text(t) => {
+            let mut c = t.chars();
+            match (c.next(), c.next()) {
+                (Some(ch), None) => I::Char(ch),
+                _ => return None,
+            }
+        }
+        Key::Backspace if !m.shift => I::Backspace,
+        Key::Enter if !m.shift => I::Enter,
+        Key::Delete if !m.shift => I::Delete,
+        Key::Left if !m.shift => I::Left,
+        Key::Right if !m.shift => I::Right,
+        Key::Up if !m.shift => I::Up,
+        Key::Down if !m.shift => I::Down,
+        Key::Home if !m.shift => I::Home,
+        Key::End if !m.shift => I::End,
+        _ => return None,
+    })
+}
+
+/// The writing's Vim layer: whether it took the key. Outside Insert every typed key is taken,
+/// so none reaches the text.
+fn vim_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let command = crate::state::vim_command(s);
+    let Some(k) = vim_input(ev) else {
+        return command && matches!(ev.key, Key::Text(_)) && !ev.mods.cmd && !ev.mods.ctrl;
+    };
+    let out = s.vim.key(&mut s.edit, k);
+    if !out.took {
+        return false;
+    }
+    if out.changed {
+        crate::state::changed(s);
+        crate::state::schedule_save(s, tx);
+        crate::state::sync_draft_boxes(s, tx);
+    } else {
+        crate::state::moved(s);
+    }
+    true
+}
+
 /// The field's key handler, before focus navigation and the field's own editing. Tab is
 /// always consumed, so focus never leaves the writing.
 pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -200,6 +254,11 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if crate::toolbar::key(s, ev, tx) {
+        return true;
+    }
+    // Vim keys, after panels and window shortcuts and before the line's own keys, so `Ctrl+r`
+    // is Redo outside Insert. Tab and the rest go on below in every mode.
+    if s.vim_on && vim_key(s, ev, tx) {
         return true;
     }
     // The status line's action has its key (for a `new:` line).

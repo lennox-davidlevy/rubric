@@ -442,6 +442,9 @@ pub struct State {
     pub theme_before: Option<(String, crate::theme::Mode, bool)>,
     /// Markdown styling in the writing pane (`Styled` or `Plain`), persisted in `app.json`.
     pub markdown_mode: crate::markdown::MarkdownMode,
+    /// `Vim keys` in Settings, persisted in `app.json`; the writing's mode while on.
+    pub vim_on: bool,
+    pub vim: crate::vim::Vim,
     /// Last system light/dark flag observed from Rune (`Cx::system_dark()`).
     pub system_dark: bool,
     /// Full-window Site settings screen state (sitting 8).
@@ -617,7 +620,7 @@ impl State {
             bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_url: None, page_problem: None, hugo_retrying: false, page_path: None, ghost: None, starters: Vec::new(), links: crate::links::Sync::default(), asked: None, height: 0.0,
             view: None, choice: None, drafts: Vec::new(), jev_errors: Vec::new(), problems: Vec::new(), problems_len, jev_refused: false, flash: None, now_ms: draft::now_ms(),
             pending: HashMap::new(), looked: std::cell::Cell::new(None), looked_sent: None, looked_server_ms: 0.0, sent_at: HashMap::new(), ticker: None, look, title, pane: [0.0; 4],
-            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, inline: crate::inline::Inline::default(), setting: false, insert: None, drafter: None, drafter_tool: None, drafter_note: None, chooser_filter: TextEdit::new(""), chooser_filter_live: false, chooser_reveal: false, focus_field: false, focus_editor: false, reveal_caret: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, band_synced: false, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), page_frame_sent: std::cell::Cell::new((0.0, 1.0)), page_free: None, page_colors_sent: std::cell::RefCell::new(None), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_models_loading: false, tool_models: HashMap::new(), tool_models_reqs: HashMap::new(), tool_errors: HashMap::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_close_settings: None, settings_open: false, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
+            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, inline: crate::inline::Inline::default(), setting: false, insert: None, drafter: None, drafter_tool: None, drafter_note: None, chooser_filter: TextEdit::new(""), chooser_filter_live: false, chooser_reveal: false, focus_field: false, focus_editor: false, reveal_caret: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, band_synced: false, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), page_frame_sent: std::cell::Cell::new((0.0, 1.0)), page_free: None, page_colors_sent: std::cell::RefCell::new(None), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, vim_on: false, vim: crate::vim::Vim::default(), system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_models_loading: false, tool_models: HashMap::new(), tool_models_reqs: HashMap::new(), tool_errors: HashMap::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_close_settings: None, settings_open: false, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
             view_btn_rect: [0.0; 4], toolbar_hover: None, tips: crate::tip::Tips::default(),
             current_site, site_gen: 0, sites: crate::sites::Sites::default(), cover_fallback: false, on_switch_site: None, site_failed: false, date_typed: None, date_picker: None, jev_key_source: None, jev_key_req: None, jev_key_later: false, jev_key_sheet: None, jev_key_sheet_pending: false, jev_key_sheet_seen: false, focus_key_sheet: false, check_key_req: None, on_settings_key_check: None, harnesses_loaded: false,
         };
@@ -684,6 +687,7 @@ pub fn load_saved_settings(s: &mut State, config: Option<&std::path::Path>) {
     let Some(dir) = config else { return };
     let cfg = crate::settings::load_app_settings(dir);
     s.markdown_mode = cfg.markdown;
+    set_vim(s, cfg.vim);
     s.sites.default_parent = cfg.new_sites_in;
     s.jev_key_later = cfg.jev_key_later;
     if let Some(d) = cfg.drafter {
@@ -722,11 +726,35 @@ pub fn set_markdown_mode(s: &mut State, mode: crate::markdown::MarkdownMode) {
     s.spans = spans(s);
 }
 
+/// Turns Vim keys on (the writing in Normal) or off (plain typing).
+pub fn set_vim(s: &mut State, on: bool) {
+    if s.vim_on == on {
+        return;
+    }
+    s.vim_on = on;
+    s.vim = if on { crate::vim::Vim::start(&mut s.edit) } else { crate::vim::Vim::default() };
+    s.last_range = s.edit.range();
+}
+
+/// Another text replaced the writing: Vim starts it clean in Normal, its register kept.
+pub fn vim_new_text(s: &mut State) {
+    if s.vim_on {
+        s.vim.open_document(&mut s.edit);
+    }
+}
+
+/// Whether the writing is modal and out of Insert: typed letters are commands, the caret a
+/// block, and no pick is offered.
+pub fn vim_command(s: &State) -> bool {
+    s.vim_on && !s.vim.inserting()
+}
+
 /// Builds a snapshot of main-window state for the Settings window.
 pub fn settings_snapshot(s: &State) -> crate::settings::Snapshot {
     crate::settings::Snapshot {
         look: s.look.clone(),
         markdown: s.markdown_mode,
+        vim: s.vim_on,
         new_sites_in: s.sites.default_parent.clone(),
         config_dir: s.look.config.clone(),
         has_server: s.client.is_some(),
@@ -1088,6 +1116,7 @@ pub fn open_document(s: &mut State, path: PathBuf, text: String) {
     s.post = post;
     s.title_edit = title_edit;
     s.edit = edit;
+    vim_new_text(s);
     s.quiet_rect = [0.0; 4];
     s.quiet_hover = false;
     s.req_shift.clear();
@@ -1168,6 +1197,7 @@ pub fn open_block(s: &mut State, part: &str, label: &str, line: u32, close: u32,
     edit.focused = s.split > 0.0;
     edit.set_caret(edit.text.len());
     s.edit = edit;
+    vim_new_text(s);
     s.title_edit = TextEdit::new("");
     s.problems.clear();
     s.problems_len = s.edit.text.len();
@@ -1223,6 +1253,7 @@ pub fn open_rubric(s: &mut State, line: Option<u32>, tx: &mut Tx) -> bool {
         edit.set_caret(position::line_range(&edit.text, at).start);
         s.post = crate::post::Post::Rubric;
         s.edit = edit;
+        vim_new_text(s);
         s.title_edit = TextEdit::new("");
         s.problems.clear();
         s.problems_len = s.edit.text.len();
@@ -1311,6 +1342,7 @@ pub fn open_unsaved_kept(s: &mut State, tx: &mut Tx) -> bool {
     s.post = post;
     s.title_edit = title_edit;
     s.edit = edit;
+    vim_new_text(s);
     s.problems.clear();
     s.problems_len = s.edit.text.len();
     s.unsaved_kept = None;
@@ -1376,6 +1408,7 @@ fn apply_disk_text(s: &mut State, text: String, stamp: Option<DiskStamp>, keep_l
     s.post = post;
     s.title_edit = title_edit;
     s.edit = edit;
+    vim_new_text(s);
     s.problems.clear();
     s.problems_len = s.edit.text.len();
     s.saved = text;
@@ -2014,6 +2047,10 @@ pub fn page_clicked(s: &mut State, file_line: u32) -> bool {
 /// Run after each drawn frame (`App::on_frame_drawn`) and after each change: a caret that
 /// moved to another line tells the page, never twice for the same line.
 pub fn moved(s: &mut State) -> bool {
+    // A press in the writing while in Visual: Normal at the caret.
+    if s.vim_on {
+        s.vim.moved_elsewhere(&mut s.edit);
+    }
     let range = s.edit.range();
     if range == s.last_range {
         return false;
@@ -2038,6 +2075,9 @@ pub fn moved(s: &mut State) -> bool {
 /// On a `:::` line with the caret at its end, ask the server for its pick; not again for the
 /// same version and line while that question is unanswered.
 fn ask(s: &mut State) {
+    if vim_command(s) {
+        return;
+    }
     let Some(line) = ghost::wants(&s.edit.text, s.edit.focus) else { return };
     if s.asked.is_some_and(|(_, v, l)| v == s.version && l == line) {
         return;
@@ -2058,7 +2098,7 @@ fn ask(s: &mut State) {
 
 /// The ghost to draw: set, and the caret still at the end of its line.
 pub fn showing(s: &State) -> Option<&ghost::Ghost> {
-    s.ghost.as_ref().filter(|g| g.version == s.version && ghost::wants(&s.edit.text, s.edit.focus) == Some(g.line))
+    s.ghost.as_ref().filter(|g| !vim_command(s) && g.version == s.version && ghost::wants(&s.edit.text, s.edit.focus) == Some(g.line))
 }
 
 /// The server answered initialize: open the document as it is now (or ask `rubric/pages` when

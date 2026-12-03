@@ -260,6 +260,21 @@ fn problems_scene(s: &mut State) {
     s.spans = state::spans(s);
 }
 
+/// For `--snap`: Vim keys on, the writing focused with the caret at `at`, then `keys` pressed.
+fn vim_scene(s: &mut State, body: &str, at: usize, keys: &str) {
+    s.site_failed = false;
+    s.edit = rune::TextEdit::new(body);
+    s.edit.set_caret(at);
+    s.edit.focused = true;
+    state::set_vim(s, true);
+    for c in keys.chars() {
+        s.vim.key(&mut s.edit, rubric_app::vim::Input::Char(c));
+    }
+    s.harnesses_loaded = true;
+    s.draft_marks = rubric_app::draft::marks(s);
+    s.spans = state::spans(s);
+}
+
 /// For `--snap`: a post's details with its Leave out open, Comments left out.
 fn leave_scene(s: &mut State) {
     rubric_scene(s, false);
@@ -589,6 +604,18 @@ fn main() {
                 s.page_problem = Some("Hugo 0.169.0 not downloaded: offline".into());
             }),
             ("problems", problems_scene),
+            // Sitting 4: Vim keys (the board `Inline-Problem`'s block caret and `Normal`).
+            ("vim-normal", |s: &mut State| vim_scene(s, "The path climbs behind the church.\n\nWords on the page.\n", "The path climbs b".len(), "")),
+            ("vim-normal-end", |s: &mut State| vim_scene(s, "The path climbs behind the church.\n\nWords on the page.\n", "The path climbs behind the church.\n".len(), "")),
+            ("vim-normal-200", |s: &mut State| {
+                vim_scene(s, "The path climbs behind the church.\n\n世界 and words.\n", "The path climbs behind the church.\n\n".len(), "");
+                // As a saved zoom is at start.
+                s.writing_zoom = 200;
+                s.writing_zoom_synced = 200;
+                s.spans = state::spans(s);
+            }),
+            ("vim-normal-new", |s: &mut State| vim_scene(s, "The path climbs behind the church.\n\n::: new: a tide clock\n:::\n", "The path climbs behind the church.\n\n::: n".len(), "")),
+            ("vim-visual", |s: &mut State| vim_scene(s, "The path climbs behind the church.\n\nWords on the page.\n", "The path ".len(), "vee")),
             // Sitting 3 of the interface pass: the boards `Inline-Problem`, `Inline-Complete`
             // and `Inline-Draft`.
             ("inline-problem", |s: &mut State| {
@@ -734,6 +761,10 @@ fn main() {
                     tx.color_motion(rune::Spring::NONE);
                     state::set_markdown_mode(s, mode);
                 });
+            }));
+            let hv = main_h.clone();
+            st.on_vim = Some(Box::new(move |on| {
+                hv.update(move |s, _| state::set_vim(s, on));
             }));
             let h3 = main_h.clone();
             st.on_drafter_query = Some(Box::new(move |harness, model| {

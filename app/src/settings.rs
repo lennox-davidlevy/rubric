@@ -22,7 +22,7 @@ pub const WINDOW_WIDTH: f32 = 540.0;
 /// The Settings window's one height, for every state: the Remove step's confirmation fits in it
 /// (`settings_has_one_size_that_holds_every_state`). A window that cannot change size is floated
 /// by tiling desktops.
-pub const WINDOW_HEIGHT: f32 = 724.0;
+pub const WINDOW_HEIGHT: f32 = 778.0;
 
 /// Where the Settings window opens, in physical desktop pixels: centered over the main window's
 /// content (`content_position` and `content_size` in physical pixels, `scale` its factor).
@@ -123,6 +123,7 @@ impl KeyCheckResult {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppSettings {
     pub markdown: MarkdownMode,
+    pub vim: bool,
     pub new_sites_in: PathBuf,
     pub drafter: Option<SavedDrafter>,
     pub jev_key_later: bool,
@@ -132,6 +133,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         AppSettings {
             markdown: MarkdownMode::Styled,
+            vim: false,
             new_sites_in: crate::sites::default_sites_dir(),
             drafter: None,
             jev_key_later: false,
@@ -139,7 +141,7 @@ impl Default for AppSettings {
     }
 }
 
-/// Reads `markdown`, `newSitesIn`, `drafter`, and `jevKeyLater` from `<config>/app.json`.
+/// Reads `markdown`, `vim`, `newSitesIn`, `drafter`, and `jevKeyLater` from `<config>/app.json`.
 pub fn load_app_settings(config: &Path) -> AppSettings {
     let mut out = AppSettings::default();
     let Some(v) = std::fs::read_to_string(config.join("app.json"))
@@ -150,6 +152,9 @@ pub fn load_app_settings(config: &Path) -> AppSettings {
     };
     if let Some(m) = v.get("markdown").and_then(Value::as_str).and_then(MarkdownMode::parse) {
         out.markdown = m;
+    }
+    if let Some(on) = v.get("vim").and_then(Value::as_bool) {
+        out.vim = on;
     }
     if let Some(dir) = v.get("newSitesIn").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
         if let Some(d) = crate::sites::typed_folder(dir) {
@@ -180,6 +185,12 @@ pub fn save_jev_key_later(config: &Path, later: bool) -> io::Result<()> {
 pub fn save_markdown_mode(config: &Path, mode: MarkdownMode) -> io::Result<()> {
     update_app_json(config, |m| {
         m.insert("markdown".into(), Value::String(mode.as_str().into()));
+    })
+}
+
+pub fn save_vim(config: &Path, on: bool) -> io::Result<()> {
+    update_app_json(config, |m| {
+        m.insert("vim".into(), Value::Bool(on));
     })
 }
 
@@ -665,6 +676,7 @@ pub fn close_site_settings(s: &mut State) {
 pub struct Snapshot {
     pub look: Look,
     pub markdown: MarkdownMode,
+    pub vim: bool,
     pub new_sites_in: PathBuf,
     pub config_dir: Option<PathBuf>,
     pub has_server: bool,
@@ -691,6 +703,7 @@ pub struct SettingsState {
     pub look: Look,
     pub system_dark: bool,
     pub markdown: MarkdownMode,
+    pub vim: bool,
     pub config_dir: Option<PathBuf>,
     /// Whether `TYPESAFE_API_KEY` is set in the environment (never reads `.env`).
     pub env_key: bool,
@@ -751,6 +764,7 @@ pub struct SettingsState {
     /// Callbacks wired to the main window's `AppHandle` (or recording closures in headless tests).
     pub on_theme: Option<Box<dyn Fn(ThemeChoice)>>,
     pub on_markdown: Option<Box<dyn Fn(MarkdownMode)>>,
+    pub on_vim: Option<Box<dyn Fn(bool)>>,
     pub on_drafter_query: Option<Box<dyn Fn(String, Option<String>)>>,
     /// Asks the main window for a tool's models, choosing nothing.
     pub on_tool_models: Option<Box<dyn Fn(String)>>,
@@ -771,6 +785,7 @@ impl Default for SettingsState {
             look,
             system_dark: false,
             markdown: app_cfg.markdown,
+            vim: app_cfg.vim,
             config_dir,
             env_key: env_has_jev_key(),
             key_file,
@@ -812,6 +827,7 @@ impl Default for SettingsState {
             drafting_open: false,
             on_theme: None,
             on_markdown: None,
+            on_vim: None,
             on_drafter_query: None,
             on_tool_models: None,
             on_hidden: None,
@@ -831,6 +847,7 @@ impl SettingsState {
             look,
             system_dark: false,
             markdown: app_cfg.markdown,
+            vim: app_cfg.vim,
             config_dir,
             env_key,
             key_file,
@@ -872,6 +889,7 @@ impl SettingsState {
             drafting_open: false,
             on_theme: None,
             on_markdown: None,
+            on_vim: None,
             on_drafter_query: None,
             on_tool_models: None,
             on_hidden: None,
@@ -882,7 +900,7 @@ impl SettingsState {
 
     /// What the window draws from a snapshot, to tell whether one changed anything.
     fn drawn(&self) -> String {
-        format!("{:?} {:?}", (&self.look.palette, &self.look.name, self.look.follow_system, self.markdown, &self.new_sites_in, self.has_server, self.harnesses_loaded, &self.tools, &self.harness, &self.model),
+        format!("{:?} {:?}", (&self.look.palette, &self.look.name, self.look.follow_system, self.markdown, self.vim, &self.new_sites_in, self.has_server, self.harnesses_loaded, &self.tools, &self.harness, &self.model),
             (&self.effort, &self.models, self.models_loading, &self.efforts, &self.drafter_error, &self.key_file, &self.key_source, self.key_revealed, self.key_checking, &self.key_error, &self.key_notice, &self.tool_errors))
     }
 
@@ -895,6 +913,7 @@ impl SettingsState {
         let came = self.shown.as_ref().filter(|t| !self.models_by_tool.contains_key(*t) && snap.models_by_tool.contains_key(*t)).is_some();
         self.look = snap.look;
         self.markdown = snap.markdown;
+        self.vim = snap.vim;
         self.new_sites_in = snap.new_sites_in;
         self.config_dir = snap.config_dir;
         self.has_server = snap.has_server;
@@ -1033,6 +1052,23 @@ pub fn pick_theme(s: &mut SettingsState, id: &str, tx: &mut Tx) {
     }
     if let Some(cb) = &s.on_theme {
         cb(choice);
+    }
+}
+
+/// Turns Vim keys on or off, saves to `app.json`, and notifies the main window.
+pub fn pick_vim(s: &mut SettingsState, on: bool, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    if s.vim == on {
+        return;
+    }
+    s.vim = on;
+    if let Some(cfg) = &s.config_dir
+        && let Err(e) = save_vim(cfg, on)
+    {
+        eprintln!("vim keys not kept: {e}");
+    }
+    if let Some(cb) = &s.on_vim {
+        cb(on);
     }
 }
 
@@ -1572,6 +1608,15 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
         move |s, n, tx| pick_markdown(s, modes[n], tx),
     );
 
+    let vim_seg = crate::chrome::segmented::<SettingsState>(
+        "settings-vim",
+        &[crate::chrome::Choice::words("Off"), crate::chrome::Choice::words("On")],
+        usize::from(s.vim),
+        false,
+        &p,
+        move |s, n, tx| pick_vim(s, n == 1, tx),
+    );
+
     // Drafting: one line, and `Change…`, which opens the chooser under it.
     let no_tools = s.has_server && s.harnesses_loaded && !s.tools.is_empty() && s.tools.iter().all(|t| !t.installed);
     let line = if no_tools {
@@ -1714,6 +1759,7 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
     let body = col().key("settings-body").w_full()
         .child(section("settings-theme-row", "App theme", theme_list, &p))
         .child(section("settings-md-row", "Markdown", md_seg, &p))
+        .child(section("settings-vim-row", "Vim keys", vim_seg, &p))
         .child(section("settings-drafting-row", "Drafting", drafting, &p))
         .child(key_row)
         .child(section("settings-sites-row", "New sites", sites_body, &p));
@@ -1747,6 +1793,13 @@ pub const SCENES: &[(&str, fn(&mut SettingsState))] = &[
         s.harness = "claude".into();
         s.model = Some("sonnet".into());
         s.effort = Some("high".into());
+    }),
+    ("settings-vim", |s| {
+        s.has_server = true;
+        s.harness = "claude".into();
+        s.model = Some("sonnet".into());
+        s.effort = Some("high".into());
+        s.vim = true;
     }),
     ("settings-drafting", |s| {
         s.has_server = true;
@@ -1860,8 +1913,9 @@ mod tests {
     #[test]
     fn settings_opens_centered_over_the_main_window() {
         // A 1400 by 900 point window at (100, 50), at scale 1 and at scale 2.
-        assert_eq!(centered_over((100, 50), (1400, 900), 1.0), (100 + (1400 - 540) / 2, 50 + (900 - 724) / 2));
-        assert_eq!(centered_over((200, 100), (2800, 1800), 2.0), (200 + (2800 - 1080) / 2, 100 + (1800 - 1448) / 2));
+        let (w, h) = (WINDOW_WIDTH as i32, WINDOW_HEIGHT as i32);
+        assert_eq!(centered_over((100, 50), (1400, 900), 1.0), (100 + (1400 - w) / 2, 50 + (900 - h) / 2));
+        assert_eq!(centered_over((200, 100), (2800, 1800), 2.0), (200 + (2800 - 2 * w) / 2, 100 + (1800 - 2 * h) / 2));
         // A main window shorter than Settings: its top, not above it.
         assert_eq!(centered_over((0, 0), (1400, 600), 1.0).1, 0);
     }

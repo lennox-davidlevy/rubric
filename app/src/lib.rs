@@ -39,6 +39,7 @@ pub mod theme;
 pub mod tip;
 pub mod toolbar;
 pub mod trace;
+pub mod vim;
 
 use rune::{Cursor, Curve, Cx, Easing, El, Phase, ScrollSpec, Spring, Transition, col, el, row, text, text_input};
 use rune_kit::{Kit, PaletteSeed, popover};
@@ -352,6 +353,23 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             );
         }
         window = window.child(over);
+    }
+    // Vim outside Insert: the block at a line's end, where there is no character to draw it on.
+    if vim_block(s)
+        && s.split > 0.0
+        && !s.site_theme.open
+        && !s.rubric.open
+        && !s.parts.open
+        && s.edit.text[s.vim.block_at(&s.edit)..].chars().next().is_none_or(|c| c == '\n')
+        && let Some([x, y, _, h]) = cx.caret("editor")
+    {
+        // As tall and as high as the block a character's span draws in the line; none once the
+        // line scrolls out of the writing's view (as the draft lines' edges).
+        let (top, height) = (y + h * 0.05, h * 0.8);
+        let pane_bottom = s.pane[1] + s.pane[3] - if draft::line(s).is_some() { STATUS } else { 0.0 };
+        if top >= s.pane[1] && top + height <= pane_bottom {
+            window = window.child(el().key("vim-block").absolute(x, top).w(fonts::BODY * wz * 0.5).h(height).radius(2.0).fill(p.accent));
+        }
     }
     let mut layer = Vec::new();
     // The drawer sits below the toolbar over the left 300 points, sliding in and out in 140 ms.
@@ -1256,9 +1274,30 @@ fn status(s: &State) -> Option<El> {
     Some(line)
 }
 
+/// Vim outside Insert with the writing focused: the caret is a block.
+fn vim_block(s: &State) -> bool {
+    state::vim_command(s) && s.edit.focused
+}
+
+/// The writing's spans, and with Vim outside Insert the block over the character under the
+/// caret: `accent` behind it, the glyph in `on`. A line's end has no character; `view` draws
+/// that block (`vim-block`).
+fn writing_spans(s: &State) -> Vec<rune::text::Span> {
+    let mut spans = s.spans.clone();
+    if vim_block(s) {
+        let p = s.look.palette;
+        let at = s.vim.block_at(&s.edit);
+        if let Some(c) = s.edit.text[at..].chars().next().filter(|&c| c != '\n') {
+            spans.push(rune::text::Span::new(at, at + c.len_utf8()).color(p.on).bg(p.accent, 0.0));
+        }
+    }
+    spans
+}
+
 fn writing(s: &State, show_status: bool) -> El {
     let p = s.look.palette;
     let z = s.writing_scale();
+    let block = vim_block(s);
     let field = text_input(&s.edit, fonts::writing_at(z))
         .key("editor")
         .on_layout_tx(|s: &mut State, rect, tx| state::editor_laid_out(s, rect, tx))
@@ -1268,9 +1307,11 @@ fn writing(s: &State, show_status: bool) -> El {
         .disabled(s.waiting_for_page || s.site_theme.open || s.rubric.open || s.parts.open || s.jev_key_sheet.is_some())
         .w_full()
         .color(p.ink)
-        .caret(p.accent, p.accent.alpha(0.25))
+        // Outside Insert the caret is the block, and nothing types: no keys, no input method, no paste.
+        .caret(if block { p.accent.alpha(0.0) } else { p.accent }, p.accent.alpha(0.25))
+        .read_only(state::vim_command(s))
         .reveal_caret_on_focus(true)
-        .spans(s.spans.clone())
+        .spans(writing_spans(s))
         .on_edit(|s: &mut State| &mut s.edit)
         // Return types a newline; without this it goes to the default button. A submit is not
         // reported as a change, so it records its own.
@@ -1415,8 +1456,16 @@ fn writing(s: &State, show_status: bool) -> El {
     let mut pane = col().key("writing-pane").h_full().fill(p.pane)
         .on_layout(|s: &mut State, rect| s.pane = rect)
         .child(scroll);
+    let mut status_h = 0.0;
     if show_status && let Some(line) = status(s) {
         pane = pane.child(line.on_mount(|s: &mut State, tx| state::status_shown(tx, s.edit.range().1)));
+        status_h = STATUS;
+    }
+    // Vim outside Insert: the mode's word at the pane's bottom left, above the bottom line.
+    if state::vim_command(s) && !s.rubric.open
+        && let Some(word) = s.vim.mode.word()
+    {
+        pane = pane.child(text(word).key("vim-mode").font(fonts::caption(400.0)).color(p.ink3).pin(Some(20.0), None, None, Some(12.0 + status_h)));
     }
     // The theme picker takes the pane's place over the writing, which stays as it was under it.
     // In page-only view it is a column of the window's instead.
