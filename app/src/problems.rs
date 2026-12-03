@@ -111,6 +111,20 @@ fn parse_fix(d: &Value, text: &str) -> Option<Fix> {
     (start <= end && end <= text.len()).then_some(Fix { title, start, end, new_text })
 }
 
+/// Diagnostics that represent an opener being typed rather than a finished mistake:
+/// kept quiet (no underline or tip) while the writer is still typing on that line.
+fn quiet_while_typing(p: &Problem, typing_line: Option<u32>) -> bool {
+    typing_line == Some(p.line)
+        && (p.code == "stray-closer" || (p.code == "unfinished-part" && p.fix.is_none()))
+}
+
+/// Clears tracked problems and the typing-line guard when switching documents.
+pub fn clear(s: &mut State) {
+    s.problems.clear();
+    s.problems_len = s.edit.text.len();
+    s.problems_typing_line = None;
+}
+
 /// Applies an incoming shifted `textDocument/publishDiagnostics` notification to `s.problems`.
 /// Drops notifications tagged with an older document version so an in-flight answer never
 /// flickers an underline back onto a line being typed.
@@ -134,6 +148,7 @@ pub fn on_edit(s: &mut State) {
     let new_len = s.edit.text.len();
     let old_len = s.problems_len;
     s.problems_len = new_len;
+    s.problems_typing_line = Some(position::line_char(&s.edit.text, s.edit.focus).0);
     if s.problems.is_empty() {
         return;
     }
@@ -238,9 +253,9 @@ fn shift_fix(fix: &mut Fix, edit_start: usize, edit_end_old: usize, delta: isize
 }
 
 /// Appends ink underline spans for all non-suppressed problems.
-pub fn underline_spans(problems: &[Problem], text: &str, color: Color, out: &mut Vec<Span>) {
+pub fn underline_spans(problems: &[Problem], text: &str, typing_line: Option<u32>, color: Color, out: &mut Vec<Span>) {
     for p in problems {
-        if p.suppressed || p.start >= p.end || p.end > text.len() {
+        if p.suppressed || quiet_while_typing(p, typing_line) || p.start >= p.end || p.end > text.len() {
             continue;
         }
         if !text.is_char_boundary(p.start) || !text.is_char_boundary(p.end) {
@@ -258,7 +273,9 @@ pub fn caret_problem(s: &State) -> Option<&Problem> {
     }
     let caret = s.edit.focus;
     let line = position::line_char(&s.edit.text, caret).0;
-    s.problems.iter().find(|p| !p.suppressed && p.line == line && p.start <= caret && caret <= p.end)
+    s.problems
+        .iter()
+        .find(|p| !p.suppressed && !quiet_while_typing(p, s.problems_typing_line) && p.line == line && p.start <= caret && caret <= p.end)
 }
 
 /// Applies the one-edit fix of the problem under the caret as a single undo step.
