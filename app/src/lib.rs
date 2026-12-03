@@ -2,6 +2,7 @@
 
 pub mod band;
 pub mod calendar;
+pub mod chrome;
 pub mod chooser;
 pub mod draft;
 pub mod drawer;
@@ -27,6 +28,7 @@ pub mod problems;
 pub mod publish;
 pub mod settings;
 pub mod site_theme;
+pub mod site_window;
 pub mod sites;
 pub mod split;
 pub mod starters;
@@ -340,8 +342,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut layer = Vec::new();
     // The drawer sits below the toolbar over the left 300 points, sliding in and out in 140 ms.
     layer.extend(drawer::view(s));
-    // The site's form hangs under the site's name, over the drawer's rows.
-    layer.extend(settings::site_form_view(s));
     // A post's menu (or its Delete confirmation step) opens inside the drawer above its rows.
     if drawer::menu_open(s) {
         let h = (s.height - TITLE).max(0.0);
@@ -476,7 +476,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 /// While Settings or Publish is open, a press anywhere in this window closes it and does nothing
 /// else; the wheel still scrolls the writing.
 fn settings_scrim(s: &State) -> Option<El> {
-    (s.settings_open || s.publish.open).then(|| {
+    (s.settings_open || s.publish.open || s.site_settings.open).then(|| {
         rune_kit::scrim_tx("settings-scrim", |s: &mut State, tx| {
             state::pressed_outside(s, tx);
         })
@@ -518,7 +518,7 @@ fn page_problem_view(problem: &str, retrying: bool, p: &Palette) -> El {
         .max_w(320.0)
         .items_center()
         .gap(8.0)
-        .child(text(title).key("page-problem-title").font(fonts::ui(500.0)).color(p.ink));
+        .child(text(title).key("page-problem-title").font(fonts::ui(400.0)).color(p.ink));
     if !detail.is_empty() {
         body = body.child(text(detail).key("page-problem-detail").font(fonts::caption(400.0)).color(p.ink2).wrap());
     }
@@ -529,9 +529,9 @@ fn page_problem_view(problem: &str, retrying: bool, p: &Palette) -> El {
 /// First-run Jev key sheet shown over a site opened with no key.
 fn key_sheet_view(s: &State, sheet: &state::KeySheet, p: &Palette) -> El {
     let kit = kit(p);
-    let w = 400.0f32.min((s.width - 32.0).max(280.0));
+    let w = 520.0f32.min((s.width - 32.0).max(280.0));
     let x = ((s.width - w) * 0.5).max(16.0).round();
-    let y = (TITLE + 110.0).min((s.height - 260.0).max(TITLE + 16.0));
+    let y = (TITLE + 150.0).min((s.height - 400.0).max(TITLE + 16.0));
     let mono_125 = rune::TextStyle { family: rune::Family::Mono, ..rune::TextStyle::new(12.5, 400.0) };
 
     let input = text_input(&sheet.edit, mono_125)
@@ -563,94 +563,48 @@ fn key_sheet_view(s: &State, sheet: &state::KeySheet, p: &Palette) -> El {
                 false
             }
         });
-    let show_btn = row()
-        .key("key-sheet-show")
-        .w(28.0)
-        .h(BUTTON)
-        .radius(5.0)
-        .center()
-        .role("button")
-        .label(if sheet.revealed { "Hide key" } else { "Show key" })
-        .fill(if sheet.revealed { p.hover } else { p.pop.alpha(0.0) })
-        .border(1.0, p.line)
-        .cursor(Cursor::Pointer)
-        .preserve_focus_on_press(true)
+    let show_btn = chrome::icon_button("key-sheet-show", if sheet.revealed { "Hide key" } else { "Show key" }, &icons::EYE, sheet.revealed, p)
         .on_press(|s: &mut State| {
             if let Some(sh) = &mut s.jev_key_sheet {
                 sh.revealed = !sh.revealed;
             }
-        })
-        .child(rune::icon(&icons::EYE, icons::SETTINGS_WINDOW).color(p.ink));
+        });
     let field_row = row()
         .w_full()
-        .gap(6.0)
+        .gap(8.0)
         .center_y()
         .child(
             row()
                 .key("key-sheet-field")
                 .grow(1.0)
                 .min_w(0.0)
-                .h(BUTTON)
-                .px(9.0)
+                .h(30.0)
+                .px(10.0)
                 .center_y()
                 .radius(6.0)
-                .fill(p.pane)
+                .fill(p.bg)
                 .border(1.0, p.line)
                 .child(input),
         )
         .child(show_btn);
 
-    let get_btn = row()
-        .key("key-sheet-get")
-        .h(BUTTON)
-        .px(10.0)
-        .center_y()
-        .radius(6.0)
-        .role("button")
-        .label("Get a key")
-        .border(1.0, p.line)
-        .cursor(Cursor::Pointer)
-        .preserve_focus_on_press(true)
+    let get_btn = chrome::secondary("key-sheet-get", "Get a key", Some(&icons::EXTERNAL_LINK), p)
         .on_press_tx(|_: &mut State, tx| {
             let _ = tx.open_url(settings::GET_KEY_URL);
-        })
-        .child(text("Get a key").font(fonts::caption(400.0)).color(p.ink));
-
-    let later_btn = row()
-        .key("key-sheet-later")
-        .h(BUTTON)
-        .px(10.0)
-        .center_y()
-        .radius(6.0)
-        .role("button")
-        .label("Later")
-        .border(1.0, p.line)
-        .cursor(Cursor::Pointer)
-        .on_press_tx(|s: &mut State, tx| state::key_sheet_later(s, tx))
-        .child(text("Later").font(fonts::caption(400.0)).color(p.ink));
-
+        });
+    let later_btn = chrome::secondary("key-sheet-later", "Later", None, p)
+        .on_press_tx(|s: &mut State, tx| state::key_sheet_later(s, tx));
     let can_save = !sheet.edit.text.trim().is_empty() && !sheet.checking;
     let save_label = if sheet.checking { "Checking…" } else { "Save" };
-    let mut save_btn = row()
-        .key("key-sheet-save")
-        .h(BUTTON)
-        .px(12.0)
-        .center_y()
-        .radius(6.0)
-        .role("button")
-        .label(save_label)
-        .fill(if can_save { p.ink } else { p.hover })
-        .preserve_focus_on_press(true)
-        .child(text(save_label).font(fonts::caption(400.0)).color(if can_save { p.ground } else { p.ink3 }));
-    save_btn = if can_save {
-        save_btn.cursor(Cursor::Pointer).on_press_tx(|s: &mut State, tx| state::key_sheet_save(s, tx))
+    let save_btn = chrome::primary("key-sheet-save", save_label, can_save, p);
+    let save_btn = if can_save {
+        save_btn.on_press_tx(|s: &mut State, tx| state::key_sheet_save(s, tx))
     } else {
-        save_btn.disabled(true).on_press(|_: &mut State| {})
+        save_btn.on_press(|_: &mut State| {})
     };
 
     let foot = row()
         .w_full()
-        .pt(4.0)
         .gap(8.0)
         .center_y()
         .child(get_btn)
@@ -660,23 +614,51 @@ fn key_sheet_view(s: &State, sheet: &state::KeySheet, p: &Palette) -> El {
 
     let mut inner = col()
         .w_full()
-        .padding(16.0)
-        .gap(10.0)
-        .child(text("Jev key").key("key-sheet-title").font(fonts::ui(500.0)).color(p.ink))
-        .child(text("Picks parts from ::: lines.").key("key-sheet-desc").font(fonts::caption(400.0)).color(p.ink2))
+        .padding(22.0)
+        .gap(16.0)
+        .child(text("Jev key").key("key-sheet-title").font(fonts::ui(400.0)).color(p.ink))
+        .child(key_sheet_picture(p))
         .child(field_row);
     if let Some(err) = &sheet.error {
         inner = inner.child(text(err.clone()).key("key-sheet-error").font(fonts::caption(400.0)).color(p.fail));
     }
     inner = inner.child(foot);
 
-    popover::raised(&kit, col().key("key-sheet").w_full().child(inner), 10.0)
+    popover::raised(&kit, col().key("key-sheet").w_full().child(inner), 12.0)
         .fill(p.pop)
         .border(1.0, p.line)
         .absolute(x, y)
         .w(w)
         .transition(Transition::none())
         .on_press(|_: &mut State| {})
+}
+
+/// What the key is for, as a picture: a `:::` line in mono, an arrow, and the quote it becomes.
+fn key_sheet_picture(p: &Palette) -> El {
+    let mono = rune::TextStyle { family: rune::Family::Mono, ..rune::TextStyle::new(12.0, 400.0).lh(20.0) };
+    let fence = |rest: &str| row()
+        .child(text(":::").font(mono).color(p.ink3))
+        .child(text(rest.to_string()).font(mono).color(p.ink));
+    let source = col().grow(1.0).min_w(0.0)
+        .child(fence(" a large"))
+        .child(text("centered quote").font(mono).color(p.ink))
+        .child(text("Said or written.").font(mono).color(p.ink).mt(6.0))
+        .child(fence(""));
+    let quote = rune::TextStyle { family: fonts::WRITING, ..rune::TextStyle::new(20.0, 400.0).lh(25.0) };
+    let page = col().grow(1.0).min_w(0.0).py(16.0).px(10.0).radius(6.0).fill(p.bg).items_center().gap(8.0)
+        .child(row()
+            .child(text("\u{201c}").font(quote).color(p.accent))
+            .child(text("Said or written.").font(quote).color(p.ink))
+            .child(text("\u{201d}").font(quote).color(p.accent)))
+        .child(text("quote size=large align=center").font(fonts::small(400.0)).color(p.ink3));
+    row().key("key-sheet-picture").w_full().py(18.0).px(16.0).gap(8.0).center_y().radius(8.0).fill(p.pane).border(1.0, p.line)
+        .child(source)
+        .child(icon_el(&icons::ARROW_RIGHT, p.ink3))
+        .child(page)
+}
+
+fn icon_el(glyph: &'static rune::Icon, color: rune::Color) -> El {
+    row().w(28.0).justify_center().child(rune::icon(glyph, icons::PANEL).color(color))
 }
 
 /// A window whose every change lands in the frame that makes it: nothing fades, scales or
@@ -797,84 +779,68 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
             let mut segs = row().grow(1.0).h(26.0).padding(2.0).gap(2.0).radius(6.0).fill(c.hover);
             for (n, choice) in choices.iter().enumerate() {
                 let picked = n == *chosen;
-                let mut seg = row().key(look::row_key(&p.id, &choice.id)).grow(1.0).h_full().justify_center().center_y().radius(4.0)
+                let ink = if picked { c.ink } else { c.ink2 };
+                let mut seg = row().key(look::row_key(&p.id, &choice.id)).grow(1.0).h_full().gap(6.0).justify_center().center_y().radius(4.0)
                     .role("button")
                     .label(choice.name.clone())
                     .fill(if picked { c.pop } else { c.pop.alpha(0.0) })
                     .border(1.0, if picked { c.line } else { c.line.alpha(0.0) })
                     .cursor(Cursor::Pointer)
                     .on_press_tx(move |s: &mut State, tx| look::pressed(s, depth, i, Some(n), tx));
-                if let Some(ic) = toolbar::view_icon(&choice.id) {
-                    seg = seg.child(rune::icon(ic, crate::icons::PANEL).color(if picked { c.ink } else { c.ink2 }));
+                if let Some(ic) = toolbar::seg_icon(&choice.id) {
+                    seg = seg.child(rune::icon(ic, crate::icons::PICKER).color(ink));
                 }
-                let t = Tip::new(choice.name.clone()).key_opt(choice.key.as_ref().map(panel::Chord::label));
-                segs = segs.child(tip::with_grow::<State>(seg, look::row_key(&p.id, &choice.id), t));
+                segs = segs.child(seg.child(text(choice.name.clone()).font(fonts::caption(400.0)).color(ink)));
             }
             // The keyboard's row is shaded, as a menu's is.
-            row().w_full().h(panel::SEG).px(6.0).center_y().radius(5.0)
+            row().w_full().h(panel::SEG).px(4.0).center_y().radius(5.0)
                 .fill(if on { c.hover } else { c.pop.alpha(0.0) })
                 .child(segs)
                 .on_pointer_move_local(hover)
         }
-        Row::Step { id, label, value, changed, can_dec, can_inc, key: reset_key, dec_key, inc_key, .. } => {
+        Row::Step { id, label, value, changed, can_dec, can_inc, .. } => {
             let base_key = key.clone().unwrap_or_else(|| format!("step-{i}"));
-            let active_btn_bg = if on { c.line } else { c.hover };
-            // At an end the button stays where it is, outlined in the hairline, dimmed, and takes
-            // no press (the design's stepper `end`).
-            let end = |b: El, can: bool| if can {
-                b.fill(active_btn_bg).border(1.0, c.line.alpha(0.0))
-            } else {
-                b.fill(c.pop.alpha(0.0)).border(1.0, c.line).disabled(true)
+            // At an end the button stays where it is, dimmed, and takes no press.
+            let button = |k: String, name: &str, glyph: &'static rune::Icon, can: bool, delta: i8| {
+                // At an end it stays where it is, outlined in the hairline, dimmed.
+                let mut b = row().key(k.clone()).w(26.0).h(26.0).radius(6.0).center()
+                    .role("button")
+                    .label(name.to_string())
+                    .border(1.0, if can { c.line.alpha(0.0) } else { c.line })
+                    .preserve_focus_on_press(true)
+                    .child(rune::icon(glyph, icons::PICKER).color(if can { c.ink2 } else { c.ink3 }));
+                b = if can {
+                    b.cursor(Cursor::Pointer).on_press_tx(move |s: &mut State, tx| look::step_pressed(s, depth, i, delta, tx))
+                } else {
+                    b.disabled(true).on_press(|_: &mut State| {})
+                };
+                tip::with::<State>(b, k, Tip::new(name))
             };
-            // Each button's tip: its name and key, then the reset and its key.
-            let with_tip = |b: El, id: String, name: &str, k: &Option<panel::Chord>| {
-                let mut t = Tip::new(name).key_opt(k.as_ref().map(panel::Chord::label));
-                if let Some(r) = reset_key {
-                    t = t.row("Actual size").key(r.label());
-                }
-                tip::with::<State>(b.role("button").label(name.to_string()), id, t)
-            };
-            let mut dec = end(row().key(format!("{base_key}-dec")).w(24.0).h(24.0).radius(5.0).center(), *can_dec)
-                .preserve_focus_on_press(true)
-                .child(rune::icon(&icons::MINUS, icons::PANEL).color(if *can_dec { c.ink } else { c.ink3 }));
-            if *can_dec {
-                dec = dec.cursor(Cursor::Pointer)
-                    .on_press_tx(move |s: &mut State, tx| look::step_pressed(s, depth, i, -1, tx));
-            } else {
-                dec = dec.on_press(|_: &mut State| {});
-            }
+            let dec = button(format!("{base_key}-dec"), "Zoom out", &icons::MINUS, *can_dec, -1);
+            let inc = button(format!("{base_key}-inc"), "Zoom in", &icons::PLUS, *can_inc, 1);
             let val = row().key(format!("{base_key}-val")).w(44.0).justify_center().center_y()
-                .child(text(value.clone()).font(fonts::ui(400.0)).color(if *changed { c.ink } else { c.ink2 }));
-            let mut inc = end(row().key(format!("{base_key}-inc")).w(24.0).h(24.0).radius(5.0).center(), *can_inc)
-                .preserve_focus_on_press(true)
-                .child(rune::icon(&icons::PLUS, icons::PANEL).color(if *can_inc { c.ink } else { c.ink3 }));
-            if *can_inc {
-                inc = inc.cursor(Cursor::Pointer)
-                    .on_press_tx(move |s: &mut State, tx| look::step_pressed(s, depth, i, 1, tx));
+                .child(text(value.clone()).font(fonts::caption(400.0)).color(c.ink));
+            // The reset shows only away from 100%; its room is kept so nothing moves.
+            let reset = if *changed {
+                let k = format!("{base_key}-reset");
+                let b = row().key(k.clone()).w(26.0).h(26.0).radius(6.0).center()
+                    .role("button")
+                    .label("Actual size")
+                    .cursor(Cursor::Pointer)
+                    .preserve_focus_on_press(true)
+                    .on_press_tx(move |s: &mut State, tx| look::step_pressed(s, depth, i, 0, tx))
+                    .child(rune::icon(&icons::ROTATE_CCW, icons::PICKER).color(c.ink2));
+                tip::with::<State>(b, k, Tip::new("Actual size"))
             } else {
-                inc = inc.on_press(|_: &mut State| {});
+                el().w(26.0).h(26.0)
+            };
+            let mut r = row().w_full().h(panel::STEP).pl(10.0).pr(6.0).gap(8.0).center_y().radius(5.0)
+                .fill(if on { c.hover } else { c.pop.alpha(0.0) });
+            if let Some(ic) = toolbar::step_icon(id) {
+                r = r.child(rune::icon(ic, icons::PICKER).color(c.ink2));
             }
-            let dec = with_tip(dec, format!("{base_key}-dec"), "Zoom out", dec_key);
-            let inc = with_tip(inc, format!("{base_key}-inc"), "Zoom in", inc_key);
-            let controls = row().grow(1.0).gap(2.0).center_y()
-                .child(dec)
-                .child(val)
-                .child(inc)
-                .child(el().grow(1.0));
-            row().w_full().h(panel::STEP).pl(10.0).pr(6.0).gap(6.0).center_y().radius(5.0)
-                .fill(if on { c.hover } else { c.pop.alpha(0.0) })
-                .child(match toolbar::step_icon(id) {
-                    // The pane's icon from the row above, its name in its tip.
-                    Some(ic) => tip::with::<State>(
-                        row().key(format!("step-label-{i}")).w(16.0).h(16.0).role("img").label(label.clone())
-                            .child(rune::icon(ic, icons::PANEL).color(c.ink2)),
-                        format!("step-label-{i}"),
-                        // Under it, as the steppers' tips are: left of it is the window's edge.
-                        Tip::new(label.clone()),
-                    ),
-                    None => text(label.clone()).key(format!("step-label-{i}")).font(fonts::caption(400.0)).color(c.ink2).w(46.0),
-                })
-                .child(controls)
+            r.child(text(label.clone()).key(format!("step-label-{i}")).font(fonts::ui(400.0)).color(c.ink).grow(1.0))
+                .child(row().gap(2.0).center_y().child(dec).child(val).child(inc).child(reset))
                 .on_pointer_move_local(hover)
         }
         Row::Field { id, label, placeholder, value } if depth + 1 < s.panels.len() || !on => {

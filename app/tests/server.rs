@@ -1288,3 +1288,60 @@ fn parts_lists_the_sites_own_previews_a_part_alone_and_removes_one_by_name() {
     rubric_app::state::shut(&mut rt.state);
     wait_for("the server's process to end", || !alive(pid));
 }
+
+#[test]
+#[ignore = "starts Bun, a site process and Hugo"]
+fn publish_with_the_draft_included_clears_draft_on_disk_first_and_left_out_changes_nothing() {
+    let site = std::env::temp_dir().join(format!("rubric-app-publish-draft-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&site);
+    std::fs::create_dir_all(&site).unwrap();
+    let _cleanup = Cleanup(site.clone());
+    copy_site(&site);
+    let draft = site.join("pages/posts/unfinished.md");
+    let text = "---\ntitle: Unfinished walk\ndate: 2099-01-01\ndraft: true\n---\n\nNot yet.\n";
+    std::fs::write(&draft, text).unwrap();
+
+    let (tx, rx) = mpsc::channel::<Incoming>();
+    let client = Client::start(&repo(), &site, true, move |m| {
+        let _ = tx.send(m);
+    })
+    .expect("the server starts");
+    let bridge = client.pid().unwrap();
+    let mut s = rubric_app::state::State::open_folder(site.to_path_buf());
+    rubric_app::state::connected(&mut s, client);
+    let req = s.pages_req.expect("connected asks rubric/pages");
+    let answer = next(&rx, "rubric/pages", |m| match m {
+        Incoming::Response { id, .. } if *id == req => Some(m.clone()),
+        _ => None,
+    });
+    assert!(rubric_app::state::incoming(&mut s, answer));
+    assert_eq!(s.path.file_name(), draft.file_name(), "the newest post, the draft, is open");
+    assert!(rubric_app::publish::open_draft(&s).is_some());
+    let published = site.join("public/posts/unfinished/index.html");
+    let run = |s: &mut rubric_app::state::State| {
+        rubric_app::publish::run(s);
+        assert!(s.publish.running());
+        let end = Instant::now() + Duration::from_secs(30);
+        while s.publish.running() {
+            let m = rx.recv_timeout(end.saturating_duration_since(Instant::now())).expect("the publish answers");
+            rubric_app::state::incoming(s, m);
+        }
+        assert_eq!(s.publish.outcome, rubric_app::publish::Outcome::Done);
+    };
+
+    // Left out: the file is as it was and the folder has no page for it.
+    run(&mut s);
+    assert_eq!(std::fs::read_to_string(&draft).unwrap(), text);
+    assert!(site.join("public/index.html").is_file());
+    assert!(!published.exists());
+
+    // Included: `draft: true` is gone from the file, and the page is published.
+    s.publish.include = true;
+    run(&mut s);
+    let after = std::fs::read_to_string(&draft).unwrap();
+    assert!(!after.contains("draft:") && after.contains("Not yet."), "{after}");
+    assert!(published.is_file());
+
+    rubric_app::state::shut(&mut s);
+    wait_for("the bridge to end", || !alive(bridge));
+}

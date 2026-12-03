@@ -40,7 +40,7 @@ lucide!(
 );
 
 lucide!(
-    /// Sites: a screen of tiles.
+    /// Parts: a screen of tiles.
     LAYOUT_GRID,
     "layout-grid",
     r#"<rect width="7" height="7" x="3" y="3" rx="1" /><rect width="7" height="7" x="14" y="3" rx="1" /><rect width="7" height="7" x="14" y="14" rx="1" /><rect width="7" height="7" x="3" y="14" rx="1" />"#
@@ -306,13 +306,34 @@ lucide!(
     r#"<path d="M14.364 13.634a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506l4.013-4.009a1 1 0 0 0-3.004-3.004z" /><path d="M14.487 7.858A1 1 0 0 1 14 7V2" /><path d="M20 19.645V20a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l2.516 2.516" /><path d="M8 18h1" />"#
 );
 
+lucide!(
+    /// Sites, at the drawer's top.
+    LIBRARY,
+    "library",
+    r#"<path d="m16 6 4 14" /><path d="M12 6v14" /><path d="M8 8v12" /><path d="M4 4v16" />"#
+);
+
+lucide!(
+    /// A zoom back to 100%, in the View popover.
+    ROTATE_CCW,
+    "rotate-ccw",
+    r#"<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" />"#
+);
+
+lucide!(
+    /// A `:::` line becoming its part, in the key sheet.
+    ARROW_RIGHT,
+    "arrow-right",
+    r#"<path d="M5 12h14" /><path d="m12 5 7 7-7 7" />"#
+);
+
 /// The icon named `name` (`lucide-<name>`), for a row that names its icon.
 pub fn named(name: &str) -> Option<&'static Icon> {
     ALL.iter().copied().find(|ic| ic.name == name)
 }
 
 /// Every icon above, for the test that each draws.
-pub const ALL: &[&Icon] = &[&SETTINGS, &LAYOUT_GRID, &SETTINGS_2, &PENCIL_LINE, &PANEL_LEFT, &COLUMNS_2, &FILE_TEXT, &APP_WINDOW, &MONITOR, &SMARTPHONE, &CHEVRON_DOWN, &CHEVRON_LEFT, &EXTERNAL_LINK, &X, &PLUS, &MINUS, &ELLIPSIS, &FOLDER, &FOLDER_OPEN, &EYE, &PENCIL, &TRASH_2, &IMAGE, &SQUARE, &ROTATE_CW, &CHECK, &CALENDAR, &CHEVRON_RIGHT, &FLASK_CONICAL, &SQUARE_TERMINAL, &SEARCH, &SLIDERS_HORIZONTAL, &PALETTE, &ARROW_DOWN_WIDE_NARROW, &PANELS_TOP_LEFT, &GRIP_VERTICAL, &TAG, &LINK, &FILE_PEN_LINE];
+pub const ALL: &[&Icon] = &[&SETTINGS, &LAYOUT_GRID, &SETTINGS_2, &PENCIL_LINE, &PANEL_LEFT, &COLUMNS_2, &FILE_TEXT, &APP_WINDOW, &MONITOR, &SMARTPHONE, &CHEVRON_DOWN, &CHEVRON_LEFT, &EXTERNAL_LINK, &X, &PLUS, &MINUS, &ELLIPSIS, &FOLDER, &FOLDER_OPEN, &EYE, &PENCIL, &TRASH_2, &IMAGE, &SQUARE, &ROTATE_CW, &CHECK, &CALENDAR, &CHEVRON_RIGHT, &FLASK_CONICAL, &SQUARE_TERMINAL, &SEARCH, &SLIDERS_HORIZONTAL, &PALETTE, &ARROW_DOWN_WIDE_NARROW, &PANELS_TOP_LEFT, &GRIP_VERTICAL, &TAG, &LINK, &FILE_PEN_LINE, &LIBRARY, &ROTATE_CCW, &ARROW_RIGHT];
 
 #[cfg(test)]
 mod tests {

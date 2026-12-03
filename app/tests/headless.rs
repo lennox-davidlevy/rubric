@@ -796,6 +796,7 @@ fn choosing_another_tool_in_the_drafters_panel_never_leaves_the_last_tools_model
 fn choosing_another_tool_in_settings_never_leaves_the_last_tools_models_to_press() {
     let cfg = config("s11-models-loading");
     let mut rt = settings_runtime(&cfg, false);
+    open_drafting(&mut rt);
     let picked = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
     let queried = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
     let (pk, q) = (picked.clone(), queried.clone());
@@ -2523,21 +2524,30 @@ fn view_switches_glide_writing_and_page_together_with_position_only_moves() {
 }
 
 #[test]
-fn views_panes_and_widths_are_icons_whose_tips_are_their_names() {
-    use rubric_app::toolbar::{PageWidth, Shortcut, chord};
+fn views_panes_are_words_in_order_and_each_pane_key_keeps_its_pane() {
+    use rubric_app::toolbar::{PageWidth, Panes, panes};
     let mut rt = runtime("# Walk\n\nBody.", 0);
     rt.frame(1.0 / 60.0);
     click(&mut rt, "toolbar-view");
-    let pop = rect_of(&rt, "panel-0");
-    for (name, key) in [("Both panes", Shortcut::BothPanes), ("Writing only", Shortcut::WritingOnly), ("Page only", Shortcut::PageOnly), ("Phone width", Shortcut::TogglePageWidth)] {
-        let (words, _) = tip_of(&mut rt, name, pop);
-        assert!(!words.contains(&chord(key).label()), "{name}: a tip shows no key: {words:?}");
+    // Writing | Both | Page, left to right; each a button by its word, with no tip.
+    let x = |rt: &Runtime<State>, k: &str| rect_of(rt, k)[0];
+    assert!(x(&rt, "row-view-write") < x(&rt, "row-view-both") && x(&rt, "row-view-both") < x(&rt, "row-view-page"));
+    for name in ["Writing", "Both", "Page", "Desktop", "Phone"] {
+        assert!(named(&rt, name).is_some(), "{name} is a button");
     }
-    // The steppers: no key in the − and + tips, and none drawn beside them.
-    let (out, _) = tip_of(&mut rt, "Zoom out", pop);
-    assert!(!out.contains(&chord(Shortcut::WritingZoomOut).label()) && !out.contains(&chord(Shortcut::WritingZoomReset).label()), "{out:?}");
-    assert!(rt.find("row-view-writing-zoom-reset").is_none());
-    press_named(&mut rt, "Phone width");
+    // Each segment shows its pane.
+    for (key, want) in [("row-view-write", Panes::Write), ("row-view-page", Panes::Page), ("row-view-both", Panes::Both)] {
+        click(&mut rt, key);
+        settle_slide(&mut rt);
+        assert_eq!(panes(&rt.state), want, "{key}");
+    }
+    // The pane keys keep their panes whatever the order on screen.
+    for (ch, want) in [('2', Panes::Write), ('3', Panes::Page), ('1', Panes::Both)] {
+        cmd_key(&mut rt, ch, false);
+        settle_slide(&mut rt);
+        assert_eq!(panes(&rt.state), want, "Ctrl+{ch}");
+    }
+    press_named(&mut rt, "Phone");
     assert_eq!(rt.state.page_width, PageWidth::Phone);
     press(&mut rt, Key::Escape);
 
@@ -2547,6 +2557,34 @@ fn views_panes_and_widths_are_icons_whose_tips_are_their_names() {
     press(&mut rt, Key::Enter);
     settle_slide(&mut rt);
     assert!((rt.state.split - 0.5).abs() < 1e-4, "split {}", rt.state.split);
+}
+
+#[test]
+fn a_zooms_reset_shows_only_away_from_100_and_page_zoom_steps_down_through_fit_and_back() {
+    use rubric_app::toolbar::PageZoom;
+    let mut rt = runtime("# Walk\n\nBody.", 0);
+    rt.frame(1.0 / 60.0);
+    click(&mut rt, "toolbar-view");
+    assert!(rt.find("row-view-page-zoom-reset").is_none(), "no reset at 100%");
+    let mut down = Vec::new();
+    while rubric_app::toolbar::PageZoom::can_dec(rt.state.page_zoom) {
+        click(&mut rt, "row-view-page-zoom-dec");
+        down.push(rt.state.page_zoom);
+    }
+    assert_eq!(down, [PageZoom::Fit, PageZoom::Percent(50), PageZoom::Percent(33), PageZoom::Percent(25)]);
+    assert!(rt.find("row-view-page-zoom-reset").is_some(), "a reset away from 100%");
+    let mut up = Vec::new();
+    while rt.state.page_zoom != PageZoom::Percent(100) {
+        click(&mut rt, "row-view-page-zoom-inc");
+        up.push(rt.state.page_zoom);
+    }
+    assert_eq!(up, [PageZoom::Percent(33), PageZoom::Percent(50), PageZoom::Fit, PageZoom::Percent(100)]);
+    // The reset takes it back to 100% in one press and goes.
+    click(&mut rt, "row-view-writing-zoom-inc");
+    assert_eq!(rt.state.writing_zoom, 110);
+    click(&mut rt, "row-view-writing-zoom-reset");
+    assert_eq!(rt.state.writing_zoom, 100);
+    assert!(rt.find("row-view-writing-zoom-reset").is_none());
 }
 
 #[test]
@@ -3127,9 +3165,10 @@ fn ctrl_o_opens_drawer_asks_pages_draws_rows_in_order_and_marks_open_row() {
     let r1 = rect_of(&rt, "drawer-row-1");
     let r2 = rect_of(&rt, "drawer-row-2");
     assert!(r0[1] < r1[1] && r1[1] < r2[1], "order: {r0:?} {r1:?} {r2:?}");
-    let weight = |rt: &Runtime<State>, key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.text_style).map(|t| t.weight);
-    let (open, others) = (weight(&rt, "drawer-title-1").unwrap(), [weight(&rt, "drawer-title-0").unwrap(), weight(&rt, "drawer-title-2").unwrap()]);
-    assert!(others.iter().all(|w| *w < open), "the open post alone is told apart: {open} {others:?}");
+    let fill = |rt: &Runtime<State>, key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.fill).unwrap();
+    let hover = rt.state.look.palette.hover;
+    assert_eq!(fill(&rt, "drawer-row-1"), hover, "the open post has the row's fill");
+    assert!(fill(&rt, "drawer-row-0") != hover && fill(&rt, "drawer-row-2") != hover, "and it alone");
     let accent = rt.state.look.palette.accent;
     let inside = |e: &rune::ElementInfo| e.rect[1] >= r1[1] && e.rect[1] + e.rect[3] <= r1[1] + r1[3] && e.rect[0] >= r1[0] && e.rect[0] + e.rect[2] <= r1[0] + r1[2];
     assert!(!rt.elements().iter().any(|e| inside(e) && e.fill == accent && e.key.as_deref() != Some("drawer-row-1")), "no accent bar on the open row");
@@ -3981,18 +4020,18 @@ fn up_from_the_first_row_reaches_the_sites_name_and_tab_reaches_the_gear() {
     press(&mut rt, Key::Up);
     press(&mut rt, Key::Enter);
     settle(&mut rt);
-    assert!(rt.state.site_settings.open, "Return on the name opens the site's form");
-    press(&mut rt, Key::Escape);
+    assert!(rt.state.site_settings.open, "Return on the name opens Site settings");
+    rt.update(|s, _| rubric_app::settings::close_site_settings(s));
     assert!(!rt.state.site_settings.open && rt.state.drawer.open);
 
-    // Tab goes to the palette, then Layout, then Parts, then the gear, where Return opens
+    // Tab goes along the foot as drawn: Theme, Parts, Layout, then the gear, where Return opens
     // Settings; Tab again goes back to the rows.
     press(&mut rt, Key::Tab);
     assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Palette);
     press(&mut rt, Key::Tab);
-    assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Layout);
-    press(&mut rt, Key::Tab);
     assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Parts);
+    press(&mut rt, Key::Tab);
+    assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Layout);
     press(&mut rt, Key::Tab);
     assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Gear);
     press(&mut rt, Key::Enter);
@@ -5304,6 +5343,7 @@ fn press_settings_named(rt: &mut Runtime<rubric_app::settings::SettingsState>, n
 fn settings_lists_every_tool_the_server_names_and_a_missing_one_takes_no_press() {
     let dir = config("s10-tools");
     let mut rt = settings_runtime(&dir, false);
+    open_drafting(&mut rt);
     let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
     let a = asked.clone();
     rt.update(move |s, _| {
@@ -5380,6 +5420,9 @@ fn settings_has_one_size_that_holds_every_state() {
         assert!(body[1] + body[3] <= WINDOW_HEIGHT + 0.5, "{what}: the body ({body:?}) fits in {WINDOW_HEIGHT}");
     };
     fits(&mut rt, "resting");
+    // Every state below with the drafter's chooser open, the tallest it gets.
+    open_drafting(&mut rt);
+    fits(&mut rt, "the chooser open");
     rt.update(|s, tx| rubric_app::settings::start_remove_key(s, tx));
     fits(&mut rt, "the Remove step");
     rt.update(|s, tx| rubric_app::settings::keep_key(s, tx));
@@ -5409,6 +5452,12 @@ fn type_settings(rt: &mut Runtime<rubric_app::settings::SettingsState>, text: &s
         rt.key(KeyEvent { key: Key::Text(ch.to_string()), mods: Mods::default() });
     }
     rt.frame(1.0 / 60.0);
+}
+
+/// Opens the drafter's chooser under Drafting's line, as `Change…` does.
+fn open_drafting(rt: &mut Runtime<rubric_app::settings::SettingsState>) {
+    click_settings(rt, "settings-drafting-change");
+    assert!(rt.state.drafting_open);
 }
 
 fn click_settings(rt: &mut Runtime<rubric_app::settings::SettingsState>, key: &str) {
@@ -5704,6 +5753,7 @@ fn settings_drafter_model_list_follows_tool_and_sends_set_drafter() {
 
     // Verify Settings UI renders OpenCode's models and sends pick callbacks.
     let mut srt = settings_runtime(&dir, false);
+    open_drafting(&mut srt);
     let snap = rubric_app::state::settings_snapshot(&rt.state);
     srt.update(move |s, tx| { s.apply_snapshot(snap, tx); });
     srt.frame(1.0 / 60.0);
@@ -5732,6 +5782,7 @@ fn settings_model_list_scrolls_to_the_chosen_model() {
     snap.models = (0..20).map(|i| format!("openai/model-{i}")).collect();
     snap.model = Some("openai/model-15".into());
     let mut srt = settings_runtime(&dir, false);
+    open_drafting(&mut srt);
     srt.update(move |s, tx| { s.apply_snapshot(snap, tx); });
     srt.frame(1.0 / 60.0);
     srt.frame(1.0 / 60.0);
@@ -5742,7 +5793,7 @@ fn settings_model_list_scrolls_to_the_chosen_model() {
 }
 
 #[test]
-fn the_sites_name_opens_its_form_in_the_drawer_and_only_save_writes() {
+fn site_settings_open_as_a_window_and_save_writes_the_name_the_address_and_the_folder() {
     let dir = config("s10-site-form");
     let site = dir.join("low-tide");
     std::fs::create_dir_all(site.join("pages/posts")).unwrap();
@@ -5766,6 +5817,11 @@ fn the_sites_name_opens_its_form_in_the_drawer_and_only_save_writes() {
     rt.on_key = Some(rubric_app::editor::window_key);
     rt.frame(0.0);
     rt.frame(1.0 / 60.0);
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let o = opened.clone();
+    rt.update(move |s, _| {
+        s.site_settings.on_open = Some(Box::new(move |s: &State| o.borrow_mut().push(rubric_app::settings::site_snapshot(s, true))));
+    });
 
     cmd(&mut rt, Key::Command('o'));
     let home = site.join("pages/_index.md");
@@ -5773,88 +5829,89 @@ fn the_sites_name_opens_its_form_in_the_drawer_and_only_save_writes() {
         s.site_pages = rubric_app::state::SitePages::parse(&pages_reply(&home, &post_path, &post_path));
     });
     settle(&mut rt);
-    let row_before = rect_of(&rt, "drawer-row-1");
 
-    // The site's name opens the form under it, inside the drawer; the drawer stays open and its
-    // rows stay where they were.
-    press_named(&mut rt, "Site name and address");
+    // The drawer's sliders open the window with what is on disk; nothing is drawn in the drawer.
+    press_named(&mut rt, "Site settings");
     assert!(rt.state.site_settings.open);
-    assert!(rt.state.drawer.open);
-    assert_eq!(rt.state.site_settings.name_edit.text, "Low Tide");
-    assert_eq!(rt.state.site_settings.address_edit.text, "lowtide.blog");
-    let form = rect_of(&rt, "site-form");
-    let top = rect_of(&rt, "drawer-site");
-    assert!(form[0] >= 0.0 && form[0] + form[2] <= rubric_app::drawer::WIDTH, "inside the drawer: {form:?}");
-    assert!(form[1] >= top[1] + top[3], "under the name: {form:?} {top:?}");
-    assert_eq!(rect_of(&rt, "drawer-row-1"), row_before, "the form covers, it does not push");
-    assert!(form[1] + form[3] > row_before[1], "and it is over the first post: {form:?} {row_before:?}");
-    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("site-settings-name") && e.focused));
+    {
+        let snaps = opened.borrow();
+        let snap = snaps.last().expect("the window is opened");
+        assert!(snap.fresh);
+        assert_eq!((snap.name.as_str(), snap.address.as_str()), ("Low Tide", "lowtide.blog"));
+        assert!(snap.folder.as_ref().is_some_and(|f| f.ends_with("low-tide/public")), "no folder kept: the site's public/");
+    }
+    let toml_before = std::fs::read_to_string(site.join("hugo.toml")).unwrap();
 
-    let before = std::fs::read_to_string(site.join("hugo.toml")).unwrap();
-    let index_before = std::fs::read_to_string(site.join("pages/_index.md")).unwrap();
-    let unchanged = |_: &Runtime<State>| {
-        std::fs::read_to_string(site.join("hugo.toml")).unwrap() == before
-            && std::fs::read_to_string(site.join("pages/_index.md")).unwrap() == index_before
-    };
-
-    // Save takes no press until something differs.
-    press_named(&mut rt, "Save");
-    assert!(rt.state.site_settings.open, "Save with nothing changed does nothing");
-    assert!(unchanged(&rt));
-
-    // Typing writes nothing.
-    rt.update(|s, tx| {
-        s.site_settings.address_edit = rune::TextEdit::new("");
-        tx.focus("site-settings-address", false);
+    // Save writes the name, the address and the folder, and closes it.
+    let out = dir.join("published");
+    rt.update({
+        let out = out.clone();
+        move |s, tx| rubric_app::settings::site_asked(s, rubric_app::site_window::Ask::Save { name: "North Coast".into(), address: "northcoast.blog".into(), folder: Some(out) }, tx)
     });
     rt.frame(1.0 / 60.0);
-    for ch in "northcoast.blog".chars() {
+    let toml = std::fs::read_to_string(site.join("hugo.toml")).unwrap();
+    assert_ne!(toml, toml_before);
+    assert!(toml.contains("title = \"North Coast\"") && toml.contains("baseURL = \"https://northcoast.blog/\""));
+    assert!(toml.starts_with("# keep comment\n") && toml.contains("note = \"stay\""), "the rest is kept");
+    assert!(std::fs::read_to_string(site.join("pages/_index.md")).unwrap().contains("title: \"North Coast\""));
+    assert_eq!(rubric_app::publish::folder(&rt.state), Some(out));
+    assert!(!rt.state.site_settings.open, "Save closes it");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The Site settings window alone, showing `snap` as when it opens, with what it asks collected
+/// and whether it closed.
+fn site_window(snap: rubric_app::site_window::Snapshot) -> (Runtime<rubric_app::site_window::SiteWindow>, std::sync::mpsc::Receiver<rubric_app::site_window::Ask>, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    let (to, asked) = std::sync::mpsc::channel();
+    let hidden = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let h = hidden.clone();
+    let mut w = rubric_app::site_window::SiteWindow::default();
+    w.to_main = Some(Box::new(move |a| { let _ = to.send(a); }));
+    w.on_hidden = Some(Box::new(move || h.store(true, std::sync::atomic::Ordering::SeqCst)));
+    let size = (rubric_app::site_window::WINDOW_WIDTH, rubric_app::site_window::WINDOW_HEIGHT);
+    let mut rt = Runtime::with_text(w, rubric_app::site_window::view, size, Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.on_key = Some(rubric_app::site_window::key);
+    rt.frame(0.0);
+    rt.update(move |w, tx| w.apply(rubric_app::site_window::Snapshot { fresh: true, ..snap }, tx));
+    rt.frame(1.0 / 60.0);
+    (rt, asked, hidden)
+}
+
+#[test]
+fn site_settings_cancel_and_esc_ask_nothing_and_save_asks_with_what_was_typed() {
+    use rubric_app::site_window::{Ask, Snapshot};
+    let snap = Snapshot { name: "Low Tide".into(), address: "lowtide.blog".into(), folder: Some("/x/low-tide/public".into()), ..Snapshot::default() };
+    let (mut rt, asked, hidden) = site_window(snap.clone());
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("site-name") && e.focused), "Name has the keys");
+    for ch in " North".chars() {
         rt.ime(Ime::Commit(ch.to_string()));
         rt.frame(1.0 / 60.0);
     }
-    assert!(unchanged(&rt), "nothing written while typing");
+    press_in(&mut rt, "site-cancel");
+    assert!(asked.try_recv().is_err(), "Cancel asks nothing");
+    assert!(hidden.load(std::sync::atomic::Ordering::SeqCst), "and closes");
 
-    // Cancel closes the form and writes nothing; opened again, it shows what is on disk.
-    press_named(&mut rt, "Cancel");
-    assert!(!rt.state.site_settings.open);
-    assert!(rt.state.drawer.open, "the drawer stays open");
-    assert!(unchanged(&rt), "Cancel writes nothing");
-    press_named(&mut rt, "Site name and address");
-    assert_eq!(rt.state.site_settings.address_edit.text, "lowtide.blog");
-
-    // Esc closes the form, drops what was typed and leaves the drawer open.
-    rt.update(|s, _| s.site_settings.address_edit = rune::TextEdit::new("elsewhere.blog"));
+    let (mut rt, asked, hidden) = site_window(snap.clone());
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
     rt.frame(1.0 / 60.0);
-    press(&mut rt, Key::Escape);
-    assert!(!rt.state.site_settings.open);
-    assert!(rt.state.drawer.open);
-    assert!(unchanged(&rt), "Esc writes nothing");
+    assert!(asked.try_recv().is_err() && hidden.load(std::sync::atomic::Ordering::SeqCst), "Esc asks nothing and closes");
 
-    // Save writes both lines at once and closes the form.
-    press_named(&mut rt, "Site name and address");
-    rt.update(|s, _| {
-        s.site_settings.name_edit = rune::TextEdit::new("North Coast");
-        s.site_settings.address_edit = rune::TextEdit::new("northcoast.blog");
+    // A folder typed when no chooser answers is saved with the rest; one not absolute is refused.
+    let (mut rt, asked, _) = site_window(snap);
+    rt.ime(Ime::Commit(" Bay".into()));
+    rt.frame(1.0 / 60.0);
+    rt.update(|w, tx| {
+        w.type_folder(tx);
+        w.folder_edit = rune::TextEdit::new("site-out");
     });
     rt.frame(1.0 / 60.0);
-    press_named(&mut rt, "Save");
-    let toml = std::fs::read_to_string(site.join("hugo.toml")).unwrap();
-    assert_eq!(
-        toml,
-        "# keep comment\nbaseURL = \"https://northcoast.blog/\"\ntitle = \"North Coast\"\nlanguageCode = \"en-us\"\n\n[params]\n  note = \"stay\"\n",
-        "only title and baseURL lines rewritten"
-    );
-    let idx = std::fs::read_to_string(site.join("pages/_index.md")).unwrap();
-    assert_eq!(idx, "---\n# home comment\ntitle: \"North Coast\"\n---\n\nHome.\n");
-    assert!(!rt.state.site_settings.open, "Save closes the form");
-    assert!(rt.state.drawer.open);
-
-    // Closing the drawer with the form open drops it.
-    press_named(&mut rt, "Site name and address");
-    cmd(&mut rt, Key::Command('o'));
-    settle(&mut rt);
-    assert!(!rt.state.drawer.open && !rt.state.site_settings.open);
-    let _ = std::fs::remove_dir_all(&dir);
+    press_in(&mut rt, "site-save");
+    assert!(asked.try_recv().is_err(), "a folder not absolute is not saved");
+    assert!(rt.find("site-folder-error").is_some());
+    rt.update(|w, _| w.folder_edit = rune::TextEdit::new("/x/elsewhere"));
+    rt.frame(1.0 / 60.0);
+    press_in(&mut rt, "site-save");
+    assert_eq!(asked.try_recv().ok(), Some(Ask::Save { name: "Low Tide Bay".into(), address: "lowtide.blog".into(), folder: Some("/x/elsewhere".into()) }));
 }
 
 #[test]
@@ -6105,13 +6162,10 @@ fn site_settings_with_the_home_page_open_saves_its_typed_writing_with_the_new_na
     rt.ime(Ime::Commit("Typed on the home page.\n".into()));
     rt.frame(1.0 / 60.0);
     rt.update(|s, tx| {
-        rubric_app::drawer::open(s, tx);
         rubric_app::settings::open_site_settings(s, tx);
-        s.site_settings.name_edit = rune::TextEdit::new("North Coast");
-        s.site_settings.address_edit = rune::TextEdit::new("northcoast.blog");
+        rubric_app::settings::site_asked(s, rubric_app::site_window::Ask::Save { name: "North Coast".into(), address: "northcoast.blog".into(), folder: None }, tx);
     });
     rt.frame(1.0 / 60.0);
-    rt.update(|s, _| rubric_app::settings::save_site_settings(s));
 
     let idx = std::fs::read_to_string(&home).unwrap();
     assert!(idx.contains("Typed on the home page."), "the typed writing is kept: {idx:?}");
@@ -6135,26 +6189,22 @@ fn site_settings_write_nothing_when_hugo_toml_cannot_be_edited_safely() {
     ] {
         let (mut rt, site, home) = home_open_runtime(&format!("settings-refuse-{label}"), toml);
         let home_before = std::fs::read_to_string(&home).unwrap();
-        rt.update(|s, tx| {
-            rubric_app::drawer::open(s, tx);
+        let save = |name: String, address: String| rubric_app::site_window::Ask::Save { name, address, folder: None };
+        rt.update(move |s, tx| {
             rubric_app::settings::open_site_settings(s, tx);
-            s.site_settings.name_edit = rune::TextEdit::new("North Coast");
-            s.site_settings.address_edit = rune::TextEdit::new("northcoast.blog");
+            rubric_app::settings::site_asked(s, save("North Coast".into(), "northcoast.blog".into()), tx);
         });
         rt.frame(1.0 / 60.0);
-        press_named(&mut rt, "Save");
         assert_eq!(std::fs::read_to_string(site.join("hugo.toml")).unwrap(), toml, "{label}: hugo.toml untouched");
         assert_eq!(std::fs::read_to_string(&home).unwrap(), home_before, "{label}: home page untouched");
-        assert!(rt.state.site_settings.error.is_some(), "{label}: the form says it was not saved");
-        assert!(rt.state.site_settings.open, "{label}: a refused save keeps the form open");
-        assert!(rt.find("site-settings-error").is_some());
-        // Typed back to what is on disk, Return closes it.
-        rt.update(|s, _| {
-            s.site_settings.name_edit = rune::TextEdit::new(s.site_settings.last_name.clone());
-            s.site_settings.address_edit = rune::TextEdit::new(s.site_settings.last_address.clone());
+        assert!(rt.state.site_settings.error.is_some(), "{label}: the window says it was not saved");
+        assert!(rt.state.site_settings.open, "{label}: a refused save keeps the window open");
+        // Saved as it is on disk, it closes.
+        rt.update(move |s, tx| {
+            let (n, a) = (s.site_settings.last_name.clone(), s.site_settings.last_address.clone());
+            rubric_app::settings::site_asked(s, save(n, a), tx);
         });
-        rt.update(|s, tx| rubric_app::settings::submit_site_settings(s, tx));
-        assert!(!rt.state.site_settings.open, "{label}: nothing left to save, the form closes");
+        assert!(!rt.state.site_settings.open, "{label}: nothing left to save, the window closes");
         std::fs::remove_dir_all(&site).unwrap();
     }
 
@@ -6164,11 +6214,10 @@ fn site_settings_write_nothing_when_hugo_toml_cannot_be_edited_safely() {
     std::fs::create_dir(site.join("hugo.toml")).unwrap();
     let home_before = std::fs::read_to_string(&home).unwrap();
     rt.update(|s, tx| {
-        rubric_app::drawer::open(s, tx);
         rubric_app::settings::open_site_settings(s, tx);
-        s.site_settings.name_edit = rune::TextEdit::new("North Coast");
+        let address = s.site_settings.last_address.clone();
+        rubric_app::settings::site_asked(s, rubric_app::site_window::Ask::Save { name: "North Coast".into(), address, folder: None }, tx);
     });
-    rt.update(|s, _| rubric_app::settings::save_site_settings(s));
     assert!(site.join("hugo.toml").is_dir());
     assert_eq!(std::fs::read_to_string(&home).unwrap(), home_before);
     assert!(rt.state.site_settings.error.is_some());
@@ -6320,7 +6369,7 @@ fn a_width_or_pane_chosen_in_view_leaves_it_open_with_the_choice_shown() {
     rt.frame(1.0 / 60.0);
     let on = |rt: &Runtime<State>, row: &str| {
         rt.state.panels.first().and_then(|p| p.rows.iter().find_map(|r| match r {
-            rubric_app::panel::Row::Icons { id, choices, on } if id == row => Some(choices[*on].id.clone()),
+            rubric_app::panel::Row::Icons { id, choices, on, .. } if id == row => Some(choices[*on].id.clone()),
             _ => None,
         }))
     };
@@ -6538,7 +6587,7 @@ fn a_tip_beside_its_control_is_level_with_it_in_the_toolbar_drawer_a_panel_and_t
     let stepper = rt.elements().into_iter().filter_map(|e| e.key).find(|k| k.starts_with("tip-at-") && k.ends_with("-dec")).expect("a stepper's -");
     assert_level(&mut rt, &stepper);
     let rows = rt.state.tips.over.as_ref().map(|(_, t)| t.rows.len());
-    assert_eq!(rows, Some(2), "the stepper's tip has its reset row");
+    assert_eq!(rows, Some(1), "the stepper's tip is its name alone, no keys");
 
     // A tip beside its control of two rows: still level, on whole points.
     rt.update(|s, _| {
@@ -6658,13 +6707,6 @@ fn every_menu_is_drawn_whole_in_the_frame_that_opens_it_and_gone_in_the_frame_th
     whole_at_once(&mut rt, "a post's menu", "panel-0");
     press(&mut rt, Key::Escape);
     gone_at_once(&mut rt, "a post's menu", "panel-0");
-    let (x, y) = named(&rt, "Site name and address").unwrap();
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    rt.frame(1.0 / 60.0);
-    whole_at_once(&mut rt, "the site's form", "site-form");
-    press(&mut rt, Key::Escape);
-    gone_at_once(&mut rt, "the site's form", "site-form");
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -6723,6 +6765,7 @@ fn a_tool_looked_at_again_in_the_drafters_panel_draws_its_list_whole_and_asks_no
 fn a_tool_chosen_again_in_settings_draws_its_list_whole_ticked_in_view_and_the_answer_draws_nothing() {
     let cfg = config("s11-models-whole");
     let mut rt = settings_runtime(&cfg, false);
+    open_drafting(&mut rt);
     let many: Vec<String> = (0..30).map(|i| format!("openai/model-{i}")).collect();
     let kept = rubric_app::draft::Kept { models: many.clone(), efforts: vec!["medium".into(), "high".into()], suggested: Some("openai/model-20".into()), ..Default::default() };
     let k = kept.clone();
@@ -6982,15 +7025,15 @@ fn a_press_outside_the_delete_step_closes_it_and_deletes_nothing() {
 }
 
 #[test]
-fn a_press_outside_the_sites_form_closes_it_and_does_nothing_else() {
+fn a_press_in_the_main_window_closes_site_settings_and_does_nothing_else() {
     let (mut rt, dir, _) = drawer_open("s11-out-form");
-    let (x, y) = named(&rt, "Site name and address").unwrap();
+    let (x, y) = named(&rt, "Site settings").unwrap();
     tap(&mut rt, x, y);
     assert!(rt.state.site_settings.open);
     let (x, y) = rt.find("toolbar-view").unwrap();
     tap(&mut rt, x, y);
     settle(&mut rt);
-    assert!(!rt.state.site_settings.open && !rt.state.drawer.open);
+    assert!(!rt.state.site_settings.open);
     assert!(!rubric_app::toolbar::view_open(&rt.state), "View under the press did nothing");
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -7127,7 +7170,7 @@ fn the_drawers_keyed_controls_are_shaded_and_never_ringed() {
     assert_eq!((rt.state.drawer.at, rt.state.drawer.selected), (rubric_app::drawer::At::Row, 0));
     rt.frame(1.0 / 60.0);
     assert_eq!(fill(&rt, "drawer-row-0"), p.hover);
-    assert_ne!(fill(&rt, "drawer-row-1"), p.hover, "the open post is weight alone");
+    assert_eq!(fill(&rt, "drawer-row-1"), p.hover, "the open post has the row's fill");
     no_accent(&rt);
     // The site's name.
     press(&mut rt, Key::Up);
@@ -7136,7 +7179,7 @@ fn the_drawers_keyed_controls_are_shaded_and_never_ringed() {
     assert_eq!(fill(&rt, "drawer-site"), p.hover);
     assert_ne!(fill(&rt, "drawer-row-0"), p.hover, "the row left is no longer shaded");
     no_accent(&rt);
-    // The palette, Layout, Parts, then the gear.
+    // The palette, Parts, Layout, then the gear.
     press(&mut rt, Key::Tab);
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Palette);
@@ -7144,13 +7187,13 @@ fn the_drawers_keyed_controls_are_shaded_and_never_ringed() {
     no_accent(&rt);
     press(&mut rt, Key::Tab);
     rt.frame(1.0 / 60.0);
-    assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Layout);
-    assert_eq!(fill(&rt, "drawer-layout"), p.hover);
+    assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Parts);
+    assert_eq!(fill(&rt, "drawer-parts"), p.hover);
     no_accent(&rt);
     press(&mut rt, Key::Tab);
     rt.frame(1.0 / 60.0);
-    assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Parts);
-    assert_eq!(fill(&rt, "drawer-parts"), p.hover);
+    assert_eq!(rt.state.drawer.at, rubric_app::drawer::At::Layout);
+    assert_eq!(fill(&rt, "drawer-layout"), p.hover);
     no_accent(&rt);
     press(&mut rt, Key::Tab);
     rt.frame(1.0 / 60.0);
@@ -7283,6 +7326,7 @@ fn the_chosen_day_and_the_chosen_tools_and_models_checks_are_ink_never_the_accen
 
     let cfg = config("u2-checks");
     let mut st = settings_runtime(&cfg, false);
+    open_drafting(&mut st);
     st.update(|s, tx| {
         let mut snap = rubric_app::state::settings_snapshot(&State::open(PathBuf::from("/nonexistent/p.md"), String::new()));
         snap.config_dir = s.config_dir.clone();
@@ -7699,6 +7743,7 @@ fn the_stand_in_shows_its_flask_and_test_and_no_meter() {
 fn settings_draws_the_same_chooser_and_a_press_on_a_model_or_a_bar_sets_the_drafter() {
     let cfg = config("s12-settings-chooser");
     let mut rt = settings_runtime(&cfg, false);
+    open_drafting(&mut rt);
     let set = std::rc::Rc::new(std::cell::RefCell::new(Vec::<(Option<String>, Option<String>)>::new()));
     let seen = set.clone();
     rt.update(move |s, tx| {
@@ -7765,6 +7810,7 @@ fn the_first_letter_typed_after_the_chooser_reopens_reaches_its_filter() {
 fn settings_opens_with_the_keys_on_the_chosen_tool_and_return_leaves_it() {
     let cfg = config("s12-settings-start");
     let mut rt = settings_runtime(&cfg, false);
+    open_drafting(&mut rt);
     rt.update(|s, tx| {
         let mut snap = rubric_app::state::settings_snapshot(&State::open(PathBuf::from("/nonexistent/p.md"), String::new()));
         snap.config_dir = s.config_dir.clone();
@@ -7935,6 +7981,7 @@ fn in_settings_a_tool_looked_at_sends_and_saves_nothing_and_a_model_there_choose
     rubric_app::settings::save_drafter(&cfg, &rubric_app::settings::SavedDrafter { harness: "claude".into(), model: Some("opus".into()), effort: Some("xhigh".into()) }).unwrap();
     let saved = std::fs::read(cfg.join("app.json")).unwrap();
     let mut rt = settings_runtime(&cfg, false);
+    open_drafting(&mut rt);
     type Sets = std::rc::Rc<std::cell::RefCell<Vec<(String, Option<String>, Option<String>)>>>;
     let set: Sets = Default::default();
     let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
@@ -8002,6 +8049,7 @@ fn in_settings_a_tool_looked_at_whose_models_fail_shows_why_not_loading() {
         rubric_app::state::incoming(s, Incoming::Response { id, result: Ok(json!({ "harness": "claude", "models": [], "error": "opencode is not signed in" })) });
     });
     let mut srt = settings_runtime(&dir, false);
+    open_drafting(&mut srt);
     let mut snap = rubric_app::state::settings_snapshot(&rt.state);
     snap.has_server = true;
     snap.tools = rubric_app::draft::Tool::list(&json!([{ "name": "claude", "version": "2.1" }, { "name": "opencode", "version": "1.2" }]));
@@ -8496,6 +8544,7 @@ fn a_thin_post_opens_on_the_sample_marked_sample_and_a_press_in_it_moves_nothing
     picker_with_sample(&mut rt, &sent);
     assert!(rubric_app::site_theme::showing_sample(&rt.state));
     assert_eq!(text_of(&rt, "page-band-text").as_deref(), Some("Sample"));
+    assert!(rt.find("page-band-note").is_none(), "Sample says nothing more");
     assert_eq!(fill_of(&rt, "site-theme-sample"), rt.state.look.palette.hover, "the control is shaded");
     let uri = rt.state.uri.clone();
     tell(&mut rt, Incoming::Notification { method: "rubric/clicked".into(), params: json!({ "uri": uri, "line": 6 }) });
@@ -8510,6 +8559,7 @@ fn a_thin_post_opens_on_the_sample_marked_sample_and_a_press_in_it_moves_nothing
     assert!(!rubric_app::site_theme::showing_sample(&rt.state));
     // The open post is a draft: its own word is back.
     assert_eq!(text_of(&rt, "page-band-text").as_deref(), Some("Draft"));
+    assert!(rt.find("page-band-note").is_some(), "Draft says it is left out");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -9665,8 +9715,11 @@ fn a_tag_pressed_shows_only_its_posts_and_pressed_again_shows_all() {
     assert_eq!(rt.state.drawer.tag.as_deref(), Some("cooking"));
     let posts: Vec<_> = rubric_app::drawer::rows(&rt.state).iter().filter(|e| e.kind == "post").map(|e| e.title.clone()).collect();
     assert_eq!(posts, ["First walk", "Second walk"]);
-    let weight = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.text_style).map(|t| t.weight).unwrap();
-    assert!(weight("drawer-title-2") > weight("drawer-title-3"), "the pressed tag is told apart");
+    rt.pointer_move(1000.0, 700.0);
+    rt.frame(1.0 / 60.0);
+    let fill = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.fill).unwrap();
+    let hover = rt.state.look.palette.hover;
+    assert!(fill("drawer-row-2") == hover && fill("drawer-row-3") != hover, "the pressed tag is told apart");
 
     let (x, y) = rt.find("drawer-row-2").unwrap();
     tap(&mut rt, x, y);
@@ -10464,7 +10517,7 @@ fn publish_saves_the_writing_before_it_asks_and_a_failed_save_asks_nothing() {
     rt.ime(Ime::Commit("Typed. ".into()));
     rt.frame(1.0 / 60.0);
     open_publish(&mut rt, &sent, json!({ "address": null, "at": null, "problems": [] }));
-    ask(&mut rt, rubric_app::publish::Ask::Publish(None));
+    ask(&mut rt, rubric_app::publish::Ask::Publish);
     assert!(std::fs::read_to_string(&post).unwrap().contains("Typed. "), "saved before it is published");
     let asked = requests(&sent, "rubric/publish");
     assert_eq!(asked.len(), 1);
@@ -10487,7 +10540,7 @@ fn publish_saves_the_writing_before_it_asks_and_a_failed_save_asks_nothing() {
     rt.ime(Ime::Commit("!".into()));
     rt.frame(1.0 / 60.0);
     click(&mut rt, "toolbar-publish");
-    ask(&mut rt, rubric_app::publish::Ask::Publish(None));
+    ask(&mut rt, rubric_app::publish::Ask::Publish);
     assert!(requests(&sent, "rubric/publish").is_empty(), "a failed save sends nothing");
     assert_eq!(rubric_app::state::save_state(&rt.state), rubric_app::state::SaveState::Failed);
     std::fs::remove_dir_all(&dir).unwrap();
@@ -10515,7 +10568,7 @@ fn publish_opens_its_window_and_a_press_in_the_main_window_closes_it() {
 }
 
 #[test]
-fn a_problem_row_opens_its_page_in_the_writing_and_no_address_opens_site_settings() {
+fn a_problem_row_opens_its_page_in_the_writing_and_change_opens_site_settings() {
     let (mut rt, sent, site, _post) = publish_runtime("outcomes", (1000.0, 700.0));
     let coast = site.join("pages/posts/coast.md");
     let coast_uri = rubric_app::state::file_uri(&coast);
@@ -10528,7 +10581,7 @@ fn a_problem_row_opens_its_page_in_the_writing_and_no_address_opens_site_setting
     assert_eq!(rt.state.path, coast);
 
     click(&mut rt, "toolbar-publish");
-    ask(&mut rt, rubric_app::publish::Ask::Address);
+    ask(&mut rt, rubric_app::publish::Ask::Change);
     assert!(!rubric_app::publish::open(&rt.state));
     assert!(rt.state.site_settings.open);
     std::fs::remove_dir_all(&site).unwrap();
@@ -10544,7 +10597,7 @@ fn the_servers_answers_become_the_windows_outcome() {
         (json!({ "error": "not empty and not built by Rubric: /x", "refused": true }), Outcome::Refused),
         (json!({ "out": "/x", "at": "2026-12-01T10:00:00.000Z", "problems": [] }), Outcome::Done),
     ] {
-        ask(&mut rt, rubric_app::publish::Ask::Publish(None));
+        ask(&mut rt, rubric_app::publish::Ask::Publish);
         let asked = requests(&sent, "rubric/publish");
         answer(&mut rt, &asked[0], answer_with);
         assert_eq!(rt.state.publish.outcome, want);
@@ -10587,19 +10640,20 @@ fn the_window_asks_to_publish_offers_retry_and_change_and_opens_a_problem_page()
     let folder = std::path::PathBuf::from("/x/site/public");
     let (mut rt, asked) = publish_window(Snapshot { folder: Some(folder.clone()), problems: vec![Problem { uri: "file:///x/coast.md".into(), title: "Coast".into() }], ..Snapshot::default() });
     press_in(&mut rt, "publish-go");
-    assert_eq!(asked.try_recv().ok(), Some(Ask::Publish(None)));
+    assert_eq!(asked.try_recv().ok(), Some(Ask::Publish));
     press_in(&mut rt, "publish-page:file:///x/coast.md");
     assert_eq!(asked.try_recv().ok(), Some(Ask::Page("file:///x/coast.md".into())));
     // Return publishes too.
     rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
     rt.frame(1.0 / 60.0);
-    assert_eq!(asked.try_recv().ok(), Some(Ask::Publish(None)));
-    assert!(labeled(&rt, "No address"));
+    assert_eq!(asked.try_recv().ok(), Some(Ask::Publish));
+    press_in(&mut rt, "publish-change");
+    assert_eq!(asked.try_recv().ok(), Some(Ask::Change));
 
     rt.update(|w, _| w.apply(Snapshot { outcome: Outcome::Failed("Boom".into()), folder: Some(folder.clone()), ..Snapshot::default() }));
     rt.frame(1.0 / 60.0);
     assert!(labeled(&rt, "Retry"));
-    assert!(!labeled(&rt, "Open folder"), "nothing to open after a failure");
+    assert!(!labeled(&rt, "Open"), "nothing to open after a failure");
 
     rt.update(|w, _| w.apply(Snapshot { outcome: Outcome::Refused, folder: Some(folder.clone()), ..Snapshot::default() }));
     rt.frame(1.0 / 60.0);
@@ -10617,35 +10671,119 @@ fn the_window_asks_to_publish_offers_retry_and_change_and_opens_a_problem_page()
 }
 
 #[test]
-fn a_typed_folder_not_yet_taken_is_the_one_published_to_and_esc_closes_the_window() {
-    use rubric_app::publish::{Ask, Snapshot};
-    let (mut rt, asked) = publish_window(Snapshot { folder: Some("/x/site/public".into()), ..Snapshot::default() });
-    let hidden = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let h = hidden.clone();
-    rt.update(move |w, tx| {
-        w.on_hidden = Some(Box::new(move || h.store(true, std::sync::atomic::Ordering::SeqCst)));
-        w.type_folder(tx);
-        w.folder_edit = rune::TextEdit::new("/x/elsewhere");
+fn the_open_draft_is_left_out_until_included_and_either_way_the_counts_are_asked_again() {
+    let (mut rt, sent, site, _post) = publish_runtime("include", (1000.0, 700.0));
+    rt.update(|s, _| {
+        s.post.front_matter_mut().unwrap().set_draft(true);
+        rubric_app::state::details_changed_quiet(s);
     });
-    rt.frame(1.0 / 60.0);
-    press_in(&mut rt, "publish-go");
-    assert_eq!(asked.try_recv().ok(), Some(Ask::Publish(Some("/x/elsewhere".into()))));
-    assert!(!rt.state.typing);
+    open_publish(&mut rt, &sent, json!({ "address": null, "at": null, "problems": [], "posts": 1, "pages": 0, "drafts": 1 }));
+    let snap = rubric_app::publish::snapshot(&rt.state);
+    assert_eq!(snap.draft.as_deref(), Some("Walk"));
+    assert!(!snap.include, "left out to start");
+    assert_eq!(snap.counts.map(|c| c.drafts), Some(1));
 
-    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
-    rt.frame(1.0 / 60.0);
-    assert!(hidden.load(std::sync::atomic::Ordering::SeqCst), "Esc closes the window and says so");
+    ask(&mut rt, rubric_app::publish::Ask::Include(true));
+    let asked = requests(&sent, "rubric/publishState");
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0]["params"]["include"], json!(rt.state.uri));
+    answer(&mut rt, &asked[0], json!({ "address": null, "at": null, "problems": [], "posts": 2, "pages": 0, "drafts": 0 }));
+    let snap = rubric_app::publish::snapshot(&rt.state);
+    assert!(snap.include);
+    assert_eq!(snap.counts.map(|c| (c.posts, c.drafts)), Some((2, 0)));
+
+    ask(&mut rt, rubric_app::publish::Ask::Include(false));
+    let asked = requests(&sent, "rubric/publishState");
+    assert!(asked[0]["params"].get("include").is_none());
+    std::fs::remove_dir_all(&site).unwrap();
 }
 
 #[test]
-fn a_typed_folder_is_kept_for_the_site() {
+fn the_windows_draft_row_asks_to_include_it_and_names_what_goes() {
+    use rubric_app::publish::{Ask, Counts, Snapshot};
+    let (mut rt, asked) = publish_window(Snapshot { folder: Some("/x/site/public".into()), draft: Some("Walk".into()), counts: Some(Counts { posts: 11, pages: 3, drafts: 2 }), ..Snapshot::default() });
+    press_in(&mut rt, "publish-draft-include");
+    assert_eq!(asked.try_recv().ok(), Some(Ask::Include(true)));
+    assert_eq!(text_in(&rt, "publish-going").as_deref(), Some(rubric_app::publish::going(&Counts { posts: 11, pages: 3, drafts: 2 }).as_str()));
+    assert!(rt.find("publish-left-out").is_some());
+    // Not a draft: no row for it; no drafts left: no line for them.
+    rt.update(|w, _| w.apply(Snapshot { counts: Some(Counts { posts: 1, pages: 0, drafts: 0 }), ..Snapshot::default() }));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("publish-draft-include").is_none() && rt.find("publish-left-out").is_none());
+}
+
+/// The words of the text element keyed `key`.
+fn text_in<T: 'static>(rt: &Runtime<T>, key: &str) -> Option<String> {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.text)
+}
+
+#[test]
+fn with_an_open_draft_and_many_problems_publish_stays_whole_in_the_window_and_the_rows_scroll() {
+    use rubric_app::publish::{Counts, Problem, Snapshot, WINDOW_HEIGHT};
+    let problems = (0..6).map(|i| Problem { uri: format!("file:///x/p{i}.md"), title: format!("Page {i}") }).collect();
+    let (rt, _) = publish_window(Snapshot {
+        folder: Some("/x/site/public".into()),
+        draft: Some("Walk".into()),
+        counts: Some(Counts { posts: 11, pages: 3, drafts: 2 }),
+        problems,
+        at: Some("2026-12-01T14:02:00.000Z".into()),
+        ..Snapshot::default()
+    });
+    let rect = |k: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(k)).unwrap_or_else(|| panic!("no {k}")).rect;
+    let go = rect("publish-go");
+    let foot = rect("publish-foot");
+    assert!(go[1] + go[3] <= WINDOW_HEIGHT && foot[1] + foot[3] <= WINDOW_HEIGHT + 0.5, "Publish in the window: {go:?} {foot:?}");
+    let scroll = rect("publish-scroll");
+    assert!(rect("publish-body")[3] > scroll[3], "the rows are taller than their room, so they scroll");
+    assert!(scroll[1] + scroll[3] <= foot[1] + 0.5, "the rows end above the foot");
+}
+
+#[test]
+fn a_custom_folder_can_be_set_back_to_the_sites_public_folder() {
+    let (mut rt, _sent, site, _post) = publish_runtime("back-to-public", (1000.0, 700.0));
+    let save = |folder: std::path::PathBuf| move |s: &mut State, tx: &mut rune::Tx| {
+        rubric_app::settings::open_site_settings(s, tx);
+        let (name, address) = (s.site_settings.last_name.clone(), s.site_settings.last_address.clone());
+        rubric_app::settings::site_asked(s, rubric_app::site_window::Ask::Save { name, address, folder: Some(folder) }, tx);
+    };
+    let custom = site.join("elsewhere");
+    let public = rubric_app::posts::site_root(&rt.state).unwrap().join("public");
+    rt.update(save(custom.clone()));
+    assert_eq!(rubric_app::publish::folder(&rt.state), Some(custom));
+    rt.update(save(public.clone()));
+    assert_eq!(rubric_app::publish::folder(&rt.state), Some(public));
+    std::fs::remove_dir_all(&site).unwrap();
+}
+
+#[test]
+fn esc_closes_the_publish_window_and_says_so() {
+    use rubric_app::publish::Snapshot;
+    let (mut rt, asked) = publish_window(Snapshot { folder: Some("/x/site/public".into()), ..Snapshot::default() });
+    let hidden = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let h = hidden.clone();
+    rt.update(move |w, _| w.on_hidden = Some(Box::new(move || h.store(true, std::sync::atomic::Ordering::SeqCst))));
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    rt.frame(1.0 / 60.0);
+    assert!(hidden.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(asked.try_recv().is_err());
+}
+
+#[test]
+fn a_folder_kept_in_site_settings_is_the_one_published_to() {
     let (mut rt, sent, site, _post) = publish_runtime("typed", (1000.0, 700.0));
+    let kept = site.join("kept-out");
+    rt.update({
+        let kept = kept.clone();
+        move |s, tx| {
+            rubric_app::settings::open_site_settings(s, tx);
+            let (name, address) = (s.site_settings.last_name.clone(), s.site_settings.last_address.clone());
+            rubric_app::settings::site_asked(s, rubric_app::site_window::Ask::Save { name, address, folder: Some(kept) }, tx);
+        }
+    });
     open_publish(&mut rt, &sent, json!({ "address": null, "at": null, "problems": [] }));
-    let typed = site.join("typed-out");
-    ask(&mut rt, rubric_app::publish::Ask::Publish(Some(typed.clone())));
+    ask(&mut rt, rubric_app::publish::Ask::Publish);
     let asked = requests(&sent, "rubric/publish");
-    assert_eq!(asked[0]["params"]["out"], json!(typed.display().to_string()));
-    assert_eq!(rubric_app::publish::folder(&rt.state), Some(typed));
+    assert_eq!(asked[0]["params"]["out"], json!(kept.display().to_string()));
     std::fs::remove_dir_all(&site).unwrap();
 }
 
@@ -10676,7 +10814,7 @@ fn with_no_site_open_publish_does_nothing() {
 fn another_site_starts_with_nothing_of_the_last_ones_publish() {
     let (mut rt, sent, site, _post) = publish_runtime("switch-a", (1000.0, 700.0));
     open_publish(&mut rt, &sent, json!({ "address": "https://a.example/", "at": "2026-12-01T10:00:00Z", "problems": [] }));
-    ask(&mut rt, rubric_app::publish::Ask::Publish(None));
+    ask(&mut rt, rubric_app::publish::Ask::Publish);
     assert!(rt.state.publish.running());
     let other = std::env::temp_dir().join(format!("rubric-app-publish-switch-b-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&other);
@@ -10688,7 +10826,7 @@ fn another_site_starts_with_nothing_of_the_last_ones_publish() {
     rt.frame(1.0 / 60.0);
     assert!(!rt.state.publish.running());
     assert!(!rubric_app::publish::open(&rt.state));
-    assert_eq!(rt.state.publish.address, None);
+    assert_eq!(rt.state.publish.counts, None);
     assert_eq!(rt.state.publish.at, None);
     std::fs::remove_dir_all(&site).unwrap();
     std::fs::remove_dir_all(&other).unwrap();

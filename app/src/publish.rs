@@ -1,27 +1,33 @@
 //! Publish: the site built to a folder by the server (`rubric/publish`), from a window of its own
 //! that opens centered over the main window, as Settings does. The toolbar's `Publish` button (or
-//! the View popover's row when the bar is narrow) opens and closes it.
+//! the View popover's row when the bar is narrow) opens and closes it. Where it goes is Site
+//! settings'; this window is the act: the open draft in or out, what goes with it, the last
+//! publish, and `Publish`. A build is never stopped partway: a Hugo killed mid-build leaves a
+//! folder the next publish refuses.
 //!
 //! The main window keeps what the server answers (`Publish`, in `State`) and sends it to the
 //! window as a `Snapshot`; the window sends back what was asked of it (`Ask`).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::time::Instant;
 
-use rune::{Cursor, Cx, El, FileDialogOptions, Key, KeyEvent, ScrollSpec, Spring, TextEdit, Tx, col, el, icon, row, text, text_input};
+use rune::{Cursor, Cx, El, Key, KeyEvent, ScrollSpec, Spring, Tx, col, el, icon, row, text};
+
+use crate::chrome;
 use serde_json::{Value, json};
 
 use crate::fonts;
 use crate::state::{self, State};
 use crate::theme::{Look, Palette};
-use crate::tip::{Tip, Tips};
+use crate::tip::Tips;
 
 /// The window's one size: the minimum and the maximum the same, so a tiling desktop floats it.
 pub const WINDOW_WIDTH: f32 = 420.0;
 pub const WINDOW_HEIGHT: f32 = 360.0;
-/// Its top bar, as Settings'.
-const BAR: f32 = 36.0;
-/// A row of the window: the address, a page, the folder.
+/// A row of the window: a page with a problem.
 const ROW: f32 = 28.0;
+/// The label column.
+const LABEL: f32 = 76.0;
 
 /// Where the window opens, in physical desktop pixels: centered over the main window's content.
 pub fn centered_over(content_position: (i32, i32), content_size: (u32, u32), scale: f64) -> (i32, i32) {
@@ -57,10 +63,15 @@ pub struct Problem {
 pub struct Publish {
     state_req: Option<i64>,
     run_req: Option<i64>,
-    pub address: Option<String>,
     /// When the site was last published (the server's ISO time).
     pub at: Option<String>,
     pub problems: Vec<Problem>,
+    /// What goes and what is left out, once the server said.
+    pub counts: Option<Counts>,
+    /// The open post is a draft and goes with this publish.
+    pub include: bool,
+    /// When the build running started.
+    pub started: Option<Instant>,
     pub outcome: Outcome,
     /// The window is open.
     pub open: bool,
@@ -75,16 +86,23 @@ impl Publish {
     }
 }
 
+/// How many posts and pages go, and how many drafts stay.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Counts {
+    pub posts: u64,
+    pub pages: u64,
+    pub drafts: u64,
+}
+
 /// What the window asks of the main window.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ask {
-    /// Publish, to this folder first when one was typed and not yet taken.
-    Publish(Option<PathBuf>),
-    /// Keep this folder for the site.
-    Folder(PathBuf),
+    Publish,
     OpenFolder,
-    /// `No address`: Site settings.
-    Address,
+    /// `Change…`: Site settings.
+    Change,
+    /// The open draft goes (`true`) or is left out.
+    Include(bool),
     /// A page with a problem, by its uri.
     Page(String),
 }
@@ -93,12 +111,16 @@ pub enum Ask {
 #[derive(Clone, Default)]
 pub struct Snapshot {
     pub look: Option<Look>,
-    pub address: Option<String>,
     pub at: Option<String>,
     pub problems: Vec<Problem>,
     pub outcome: Outcome,
     pub running: bool,
+    pub started: Option<Instant>,
     pub folder: Option<PathBuf>,
+    /// The open post's title, when it is a draft.
+    pub draft: Option<String>,
+    pub include: bool,
+    pub counts: Option<Counts>,
 }
 
 /// Whether there is a site to publish: one is open and its page is not still on its way.
@@ -117,17 +139,31 @@ pub fn folder(s: &State) -> Option<PathBuf> {
     Some(crate::sites::publish_folder(s, &site).unwrap_or_else(|| site.join("public")))
 }
 
+/// The open post's title, when its front matter says `draft: true`.
+pub fn open_draft(s: &State) -> Option<String> {
+    s.post.details().filter(|d| d.draft).map(|_| s.title.clone())
+}
+
 pub fn snapshot(s: &State) -> Snapshot {
     let p = &s.publish;
     Snapshot {
         look: Some(s.look.clone()),
-        address: p.address.clone(),
         at: p.at.clone(),
         problems: p.problems.clone(),
         outcome: p.outcome.clone(),
         running: p.running(),
+        started: p.started,
         folder: folder(s),
+        draft: open_draft(s),
+        include: p.include,
+        counts: p.counts,
     }
+}
+
+/// Asks the server what goes, counting the open draft as going while it is included.
+fn ask_state(s: &mut State) {
+    let params = if s.publish.include && open_draft(s).is_some() { json!({ "include": s.uri }) } else { json!({}) };
+    s.publish.state_req = state::request(s, "rubric/publishState", params);
 }
 
 /// Sends the window what it shows, while it is open.
@@ -152,8 +188,12 @@ pub fn toggle(s: &mut State) {
     if s.settings_open {
         state::close_settings(s);
     }
+    if s.site_settings.open {
+        crate::settings::close_site_settings(s);
+    }
     s.publish.outcome = Outcome::None;
-    s.publish.state_req = state::request(s, "rubric/publishState", json!({}));
+    s.publish.include = false;
+    ask_state(s);
     s.publish.open = true;
     if let Some(cb) = &s.publish.on_open {
         cb(s);
@@ -176,30 +216,36 @@ pub fn reset(s: &mut State) {
     let p = &mut s.publish;
     p.state_req = None;
     p.run_req = None;
-    p.address = None;
     p.at = None;
     p.problems.clear();
+    p.counts = None;
+    p.include = false;
+    p.started = None;
     p.outcome = Outcome::None;
 }
 
-/// Saves the open document, then asks the server to publish to the site's folder. A save that
-/// fails stops it: the toolbar's `Not saved` says so.
+/// Saves the open document, then asks the server to publish to the site's folder. An included
+/// draft loses its `draft: true` first, in the same save. A save that fails stops it: the
+/// toolbar's `Not saved` says so.
 pub fn run(s: &mut State) {
-    if s.publish.running() || !ready(s) || !state::save(s) {
+    if s.publish.running() || !ready(s) {
         return;
     }
+    if s.publish.include
+        && open_draft(s).is_some()
+        && let Some(fm) = s.post.front_matter_mut()
+        && fm.set_draft(false)
+    {
+        state::details_changed_quiet(s);
+    }
+    if !state::save(s) {
+        return;
+    }
+    s.publish.include = false;
     let params = folder(s).map_or_else(|| json!({}), |f| json!({ "out": f.display().to_string() }));
     s.publish.outcome = Outcome::None;
+    s.publish.started = Some(Instant::now());
     s.publish.run_req = state::request(s, "rubric/publish", params);
-    sync(s);
-}
-
-/// The folder chosen for the site, kept in `sites.json`.
-fn set_folder(s: &mut State, chosen: PathBuf) {
-    if let Some(site) = crate::posts::site_root(s) {
-        crate::sites::set_publish_folder(s, &site, chosen);
-    }
-    s.publish.outcome = Outcome::None;
     sync(s);
 }
 
@@ -207,22 +253,20 @@ fn set_folder(s: &mut State, chosen: PathBuf) {
 pub fn asked(s: &mut State, ask: Ask, tx: &mut Tx) {
     tx.color_motion(Spring::NONE);
     match ask {
-        Ask::Publish(typed) => {
-            if let Some(f) = typed {
-                set_folder(s, f);
-            }
-            run(s);
-        }
-        Ask::Folder(f) => set_folder(s, f),
+        Ask::Publish => run(s),
         Ask::OpenFolder => {
             if let Some(f) = folder(s) {
                 crate::sites::show_folder(&f);
             }
         }
-        Ask::Address => {
+        Ask::Change => {
             close(s);
-            crate::drawer::open(s, tx);
             crate::settings::open_site_settings(s, tx);
+        }
+        Ask::Include(on) => {
+            s.publish.include = on;
+            ask_state(s);
+            sync(s);
         }
         Ask::Page(uri) => {
             if let Some(path) = state::uri_path(&uri) {
@@ -248,9 +292,13 @@ pub fn answered(s: &mut State, id: i64, result: &Result<Value, String>) -> bool 
     if s.publish.state_req == Some(id) {
         s.publish.state_req = None;
         if let Ok(v) = result {
-            s.publish.address = v.get("address").and_then(Value::as_str).map(str::to_string);
             s.publish.at = v.get("at").and_then(Value::as_str).map(str::to_string);
             s.publish.problems = problems_of(v);
+            let n = |k: &str| v.get(k).and_then(Value::as_u64);
+            s.publish.counts = match (n("posts"), n("pages"), n("drafts")) {
+                (Some(posts), Some(pages), Some(drafts)) => Some(Counts { posts, pages, drafts }),
+                _ => None,
+            };
         }
         sync(s);
         return true;
@@ -259,6 +307,7 @@ pub fn answered(s: &mut State, id: i64, result: &Result<Value, String>) -> bool 
         return false;
     }
     s.publish.run_req = None;
+    s.publish.started = None;
     s.publish.outcome = match result {
         Ok(v) if v.get("refused").and_then(Value::as_bool) == Some(true) => Outcome::Refused,
         Ok(v) => match v.get("error").and_then(Value::as_str) {
@@ -266,6 +315,8 @@ pub fn answered(s: &mut State, id: i64, result: &Result<Value, String>) -> bool 
             None => {
                 s.publish.at = v.get("at").and_then(Value::as_str).map(str::to_string);
                 s.publish.problems = problems_of(v);
+                // What goes has changed: an included draft is a post now.
+                ask_state(s);
                 Outcome::Done
             }
         },
@@ -273,12 +324,6 @@ pub fn answered(s: &mut State, id: i64, result: &Result<Value, String>) -> bool 
     };
     sync(s);
     true
-}
-
-/// An address as the window names it: no scheme, no trailing slash.
-fn bare(address: &str) -> String {
-    let a = address.split_once("://").map_or(address, |(_, rest)| rest);
-    a.trim_end_matches('/').to_string()
 }
 
 /// Days from 1970-01-01 to a civil date (Howard Hinnant's `days_from_civil`).
@@ -346,16 +391,13 @@ fn fit_end(path: &str, room: f32) -> String {
 
 // The window.
 
-/// The Publish window's own state: what the main window sent, and what is being typed or pointed
-/// at here.
+/// The Publish window's own state: what the main window sent, and what the pointer is over.
 pub struct PublishWindow {
     pub look: Look,
     pub system_dark: bool,
     pub shown: Snapshot,
-    /// The folder is being typed (no folder chooser answered).
-    pub typing: bool,
-    pub folder_edit: TextEdit,
-    pub folder_error: Option<String>,
+    /// The seconds the running build has taken, as last drawn.
+    pub secs: u64,
     pub hover: Option<String>,
     pub tips: Tips,
     pub to_main: Option<Box<dyn Fn(Ask)>>,
@@ -369,9 +411,7 @@ impl Default for PublishWindow {
             look: Look::load(crate::theme::config_dir(), wanted, crate::theme::Mode::from_env()),
             system_dark: false,
             shown: Snapshot::default(),
-            typing: false,
-            folder_edit: TextEdit::new(""),
-            folder_error: None,
+            secs: 0,
             hover: None,
             tips: Tips::default(),
             to_main: None,
@@ -392,18 +432,15 @@ impl PublishWindow {
         if let Some(look) = snap.look.take() {
             self.look = look;
         }
+        self.secs = snap.started.map_or(0, |t| t.elapsed().as_secs());
         self.shown = snap;
     }
 
-    /// The window closed (Esc, its close, or from the main window): nothing typed is kept, and the
-    /// main window is told.
+    /// The window closed (Esc, its close, or from the main window): the main window is told.
     pub fn on_closed(&mut self) {
         if let Some(cb) = &self.on_hidden {
             cb();
         }
-        self.typing = false;
-        self.folder_edit = TextEdit::new("");
-        self.folder_error = None;
         self.hover = None;
     }
 
@@ -413,75 +450,26 @@ impl PublishWindow {
         }
     }
 
-    /// Publish: a folder typed and not yet taken is the one published to.
-    pub fn publish(&mut self, tx: &mut Tx) {
-        if self.shown.running {
-            return;
-        }
-        let raw = self.folder_edit.text.trim().to_string();
-        let typed = if self.typing && !raw.is_empty() {
-            match crate::sites::typed_folder(&raw) {
-                Some(f) => Some(f),
-                None => {
-                    self.folder_error = Some(crate::sites::NOT_ABSOLUTE.into());
-                    return;
-                }
-            }
-        } else {
-            None
-        };
-        if self.typing {
-            self.typing = false;
-            self.folder_error = None;
-            tx.blur();
-        }
-        self.ask(Ask::Publish(typed));
-    }
-
-    /// `Change…`: the folder chooser, or a typed folder when no chooser answers.
-    pub fn change(&mut self, tx: &mut Tx) {
-        let start = self.shown.folder.clone().map(|f| if f.is_dir() { f } else { f.parent().map(Path::to_path_buf).unwrap_or(f) }).filter(|d| d.is_dir());
-        let opts = FileDialogOptions { title: "Publish to".into(), directory: start, ..Default::default() };
-        tx.open_folder(opts, |w: &mut PublishWindow, res, tx| match res {
-            Ok(Some(path)) => w.ask(Ask::Folder(path)),
-            Ok(None) => {}
-            Err(_) => w.type_folder(tx),
-        });
-    }
-
-    /// The folder as a field, with the keys.
-    pub fn type_folder(&mut self, tx: &mut Tx) {
-        self.typing = true;
-        self.folder_error = None;
-        let mut edit = TextEdit::new(self.shown.folder.as_deref().map(crate::sites::shorten_home).unwrap_or_default());
-        let end = edit.text.len();
-        edit.set_caret(end);
-        self.folder_edit = edit;
-        tx.focus("publish-folder-input", false);
-    }
-
-    /// Return in the typed folder: it is kept.
-    fn take_typed(&mut self, tx: &mut Tx) {
-        let raw = self.folder_edit.text.trim().to_string();
-        if raw.is_empty() {
-            self.typing = false;
-            tx.blur();
-            return;
-        }
-        match crate::sites::typed_folder(&raw) {
-            Some(f) => {
-                self.typing = false;
-                self.folder_error = None;
-                tx.blur();
-                self.ask(Ask::Folder(f));
-            }
-            None => self.folder_error = Some(crate::sites::NOT_ABSOLUTE.into()),
+    pub fn publish(&mut self) {
+        if !self.shown.running {
+            self.ask(Ask::Publish);
         }
     }
 }
 
-/// The window's keys: Esc steps out of the typed folder, then closes; Ctrl+W closes; Return
-/// publishes.
+/// While a build runs, once a second: its time goes up.
+pub fn poll(w: &mut PublishWindow, _clock: f64, tx: &mut Tx) -> bool {
+    let Some(started) = w.shown.started.filter(|_| w.shown.running) else { return false };
+    let secs = started.elapsed().as_secs();
+    tx.wake_after(std::time::Duration::from_millis(1000 - (started.elapsed().subsec_millis() as u64).min(999)));
+    if secs == w.secs {
+        return false;
+    }
+    w.secs = secs;
+    true
+}
+
+/// The window's keys: Esc and Ctrl+W close; Return publishes.
 pub fn key(w: &mut PublishWindow, ev: &KeyEvent, tx: &mut Tx) -> bool {
     tx.color_motion(Spring::NONE);
     if ev.mods.cmd && !ev.mods.shift && !ev.mods.alt && ev.key == Key::Command('w') {
@@ -493,19 +481,13 @@ pub fn key(w: &mut PublishWindow, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     match ev.key {
-        Key::Escape if w.typing => {
-            w.typing = false;
-            w.folder_error = None;
-            tx.blur();
-            true
-        }
         Key::Escape => {
             w.on_closed();
             tx.close_window();
             true
         }
-        Key::Enter if !w.typing => {
-            w.publish(tx);
+        Key::Enter => {
+            w.publish();
             true
         }
         _ => false,
@@ -516,7 +498,7 @@ pub fn key(w: &mut PublishWindow, ev: &KeyEvent, tx: &mut Tx) -> bool {
 fn press_row(w: &PublishWindow, p: &Palette, key: String, label: String, ask: Ask) -> El {
     let on = w.hover.as_deref() == Some(key.as_str());
     let k = key.clone();
-    row().key(key).w_full().h(ROW).px(8.0).center_y().radius(5.0)
+    row().key(key).w_full().h(ROW).px(8.0).center_y().radius(6.0)
         .role("button")
         .label(label.clone())
         .fill(if on { p.hover } else { p.pop.alpha(0.0) })
@@ -533,15 +515,26 @@ fn press_row(w: &PublishWindow, p: &Palette, key: String, label: String, ask: As
         .child(text(label).font(fonts::ui(400.0)).color(p.ink).truncate().shrink())
 }
 
-/// A bordered button with words, as Settings' `Cancel`.
-fn button(p: &Palette, key: &'static str, label: &'static str, press: impl Fn(&mut PublishWindow, &mut Tx) + 'static) -> El {
-    row().key(key).h(crate::BUTTON).px(10.0).center_y().radius(6.0)
-        .role("button")
-        .label(label)
-        .border(1.0, p.line)
-        .cursor(Cursor::Pointer)
-        .on_press_tx(press)
-        .child(text(label).font(fonts::caption(400.0)).color(p.ink))
+/// A row of the window: its label in the left column, `body` beside it, a hairline under.
+fn section(key: &str, label: &str, body: El, p: &Palette) -> El {
+    row().key(key.to_string()).w_full().py(12.0).px(20.0).gap(12.0).items_start()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.line)
+        .child(row().w(LABEL).h(28.0).center_y().child(text(label.to_string()).font(fonts::caption(400.0)).color(p.ink2)))
+        .child(col().grow(1.0).min_w(0.0).gap(2.0).child(body))
+}
+
+fn plural(n: u64, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// What goes, in one line: `11 posts · 3 pages`.
+pub fn going(c: &Counts) -> String {
+    format!("{} · {}", plural(c.posts, "post", "posts"), plural(c.pages, "page", "pages"))
+}
+
+/// What stays: `2 drafts left out`, or nothing.
+pub fn left_out(c: &Counts) -> Option<String> {
+    (c.drafts > 0).then(|| format!("{} left out", plural(c.drafts, "draft", "drafts")))
 }
 
 pub fn view(w: &PublishWindow, cx: &mut Cx<PublishWindow>) -> El {
@@ -550,138 +543,99 @@ pub fn view(w: &PublishWindow, cx: &mut Cx<PublishWindow>) -> El {
     let linux = cfg!(target_os = "linux");
     let snap = &w.shown;
 
-    // Top bar: centered "Publish" and, on Linux, the round close, as Settings'.
-    let mut bar = row().key("publish-bar").w_full().h(BAR).px(12.0).center_y().fill(p.pop)
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.line)
-        .window_drag()
-        .child(row().absolute(0.0, 0.0).w_full().h_full().justify_center().center_y()
-            .child(text("Publish").font(fonts::ui(400.0)).color(p.ink)));
-    if linux {
-        let on = w.hover.as_deref() == Some("publish-close");
-        bar = bar.child(el().grow(1.0)).child(
-            row().key("publish-close").w(22.0).h(22.0).radius(11.0).center()
-                .role("button")
-                .label("Close")
-                .fill(if on { p.line } else { p.hover })
-                .cursor(Cursor::Pointer)
-                .no_window_drag()
-                .on_hover_change(|w: &mut PublishWindow, over, tx| {
-                    tx.color_motion(Spring::NONE);
-                    w.hover = over.then(|| "publish-close".into());
-                })
-                .on_press_tx(|w: &mut PublishWindow, tx| {
-                    w.on_closed();
-                    tx.close_window();
-                })
-                .child(icon(&crate::icons::X, crate::icons::SETTINGS_WINDOW).color(p.ink)),
-        );
-    }
-
-    // The address, or `No address`, which opens Site settings; then how the last run went.
-    let mut head = col().w_full().gap(2.0);
-    head = head.child(match &snap.address {
-        Some(a) => row().key("publish-address").w_full().h(ROW).px(8.0).center_y()
-            .child(text(bare(a)).font(fonts::ui(400.0)).color(p.ink).truncate().shrink()),
-        None => press_row(w, &p, "publish-no-address".into(), "No address".into(), Ask::Address),
+    let close = linux.then(|| {
+        chrome::close("publish-close", w.hover.as_deref() == Some("publish-close"), &p)
+            .on_hover_change(|w: &mut PublishWindow, over, tx| {
+                tx.color_motion(Spring::NONE);
+                w.hover = over.then(|| "publish-close".into());
+            })
+            .on_press_tx(|w: &mut PublishWindow, tx| {
+                w.on_closed();
+                tx.close_window();
+            })
     });
-    match &snap.outcome {
-        Outcome::Failed(why) => {
-            head = head
-                .child(row().key("publish-outcome").px(8.0).pt(6.0).child(text("Not published").font(fonts::ui(400.0)).color(p.ink)))
-                .child(row().key("publish-why").w_full().px(8.0).child(text(why.clone()).font(fonts::caption(400.0)).color(p.ink2).wrap()));
-        }
-        Outcome::Refused => {
-            head = head.child(row().key("publish-outcome").px(8.0).pt(6.0).child(text("Folder not empty").font(fonts::ui(400.0)).color(p.ink)));
-        }
-        Outcome::None | Outcome::Done => {
-            if let Some(at) = snap.at.as_deref().and_then(when) {
-                head = head.child(row().key("publish-at").px(8.0).child(text(format!("Published {at}")).font(fonts::caption(400.0)).color(p.ink2)));
-            }
-        }
+    let bar = chrome::window_bar("publish-bar", "Publish", close, &p);
+
+    // `To`: the folder, `Change…`, and after a publish `Open`.
+    let done = snap.outcome == Outcome::Done;
+    let shown = snap.folder.as_deref().map(crate::sites::shorten_home).unwrap_or_default();
+    let room = WINDOW_WIDTH - 40.0 - LABEL - 12.0 - 84.0 - if done { 70.0 } else { 0.0 };
+    let mut to = row().w_full().gap(6.0).center_y()
+        .child(text(fit_end(&shown, room)).key("publish-folder").font(fonts::ui(400.0)).color(p.ink).truncate().shrink().grow(1.0).min_w(0.0));
+    if done {
+        to = to.child(chrome::secondary("publish-open-folder", "Open", None, &p).on_press(|w: &mut PublishWindow| w.ask(Ask::OpenFolder)));
+    }
+    to = to.child(chrome::secondary("publish-change", "Change…", None, &p).on_press(|w: &mut PublishWindow| w.ask(Ask::Change)));
+
+    let mut body = col().key("publish-body").w_full()
+        .child(section("publish-to", "To", to, &p));
+
+    // The open post, when it is a draft: in or out.
+    if let Some(title) = &snap.draft {
+        let seg = chrome::segmented::<PublishWindow>(
+            "publish-draft",
+            &[chrome::Choice::words("Leave out"), chrome::Choice::words("Include")],
+            usize::from(snap.include),
+            false,
+            &p,
+            |w, n, _| w.ask(Ask::Include(n == 1)),
+        );
+        let r = row().w_full().gap(8.0).center_y()
+            .child(text(title.clone()).key("publish-draft-title").font(fonts::ui(400.0)).color(p.ink).truncate().shrink().grow(1.0).min_w(0.0))
+            .child(seg);
+        body = body.child(section("publish-draft-row", "Draft", r, &p));
     }
 
-    // The pages with problems, a row each; they scroll when many.
-    let mut pages = col().w_full().gap(2.0);
-    for pr in &snap.problems {
-        pages = pages.child(press_row(w, &p, format!("publish-page:{}", pr.uri), pr.title.clone(), Ask::Page(pr.uri.clone())));
-    }
-    let middle = col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).instant_changes().child(pages);
-
-    // The folder, `Change…`, and after a publish the icon that opens it; typed when no chooser answers.
-    let folder_row = if w.typing {
-        let input = text_input(&w.folder_edit, fonts::caption(400.0))
-            .key("publish-folder-input")
-            .label("Folder")
-            .single_line()
-            .w_full()
-            .color(p.ink)
-            .caret(p.accent, p.accent.alpha(0.25))
-            .placeholder("Folder", p.ink3)
-            .on_edit(|w: &mut PublishWindow| &mut w.folder_edit)
-            .on_submit(|w: &mut PublishWindow, tx| w.take_typed(tx))
-            .on_input_key(key);
-        row().w_full().gap(6.0).center_y()
-            .child(row().grow(1.0).min_w(0.0).h(ROW).px(9.0).center_y().radius(6.0).fill(p.pane).border(1.0, p.line).child(input))
-            .child(button(&p, "publish-folder-cancel", "Cancel", |w: &mut PublishWindow, tx| {
-                w.typing = false;
-                w.folder_error = None;
-                tx.blur();
-            }))
-    } else {
-        let open = snap.outcome == Outcome::Done;
-        let shown = snap.folder.as_deref().map(crate::sites::shorten_home).unwrap_or_default();
-        let room = WINDOW_WIDTH - 2.0 * 22.0 - 8.0 - 6.0 - 76.0 - if open { 34.0 } else { 0.0 };
-        let mut r = row().w_full().gap(6.0).center_y().pl(8.0)
-            .child(text(fit_end(&shown, room)).key("publish-folder").font(fonts::caption(400.0)).color(p.ink2).truncate().shrink().grow(1.0));
-        if open {
-            let b = row().key("publish-open-folder").w(28.0).h(crate::BUTTON).radius(6.0).center()
-                .role("button")
-                .label("Open folder")
-                .border(1.0, p.line)
-                .cursor(Cursor::Pointer)
-                .on_press(|w: &mut PublishWindow| w.ask(Ask::OpenFolder))
-                .child(icon(&crate::icons::FOLDER_OPEN, crate::icons::SETTINGS_WINDOW).color(p.ink));
-            r = r.child(crate::tip::with::<PublishWindow>(b, "publish-open-folder", Tip::new("Open folder")));
+    // What goes with it.
+    if let Some(c) = &snap.counts {
+        let mut with = col().w_full().gap(2.0)
+            .child(row().h(28.0).center_y().child(text(going(c)).key("publish-going").font(fonts::ui(400.0)).color(p.ink)));
+        if let Some(out) = left_out(c) {
+            with = with.child(text(out).key("publish-left-out").font(fonts::caption(400.0)).color(p.ink3));
         }
-        r.child(button(&p, "publish-change", "Change…", |w: &mut PublishWindow, tx| w.change(tx)))
-    };
-    let mut folder = col().w_full().gap(4.0).child(folder_row);
-    if w.typing && let Some(err) = &w.folder_error {
-        folder = folder.child(row().key("publish-folder-error").pl(8.0).child(text(err.clone()).font(fonts::caption(400.0)).color(p.fail)));
+        body = body.child(section("publish-with", "With it", with, &p));
     }
 
-    // The one action, as the app's primary buttons are drawn.
-    let label = if snap.running {
-        "Publishing"
-    } else if matches!(snap.outcome, Outcome::Failed(_)) {
-        "Retry"
-    } else {
-        "Publish"
-    };
-    let mut go = row().key("publish-go").w_full().h(32.0).radius(6.0).center()
-        .role("button")
-        .label(label)
-        .fill(if snap.running { p.hover } else { p.ink })
-        .child(text(label).font(fonts::caption(400.0)).color(if snap.running { p.ink3 } else { p.ground }));
-    go = if snap.running {
-        go.disabled(true).on_press(|_: &mut PublishWindow| {})
-    } else {
-        go.cursor(Cursor::Pointer).on_press_tx(|w: &mut PublishWindow, tx| w.publish(tx))
-    };
-
-    let mut body = col().key("publish-body").w_full().grow(1.0).min_h(0.0).pt(14.0).px(22.0).pb(22.0).gap(10.0).child(head);
+    // The pages that would go with a problem, a row each; they scroll when many.
     if !snap.problems.is_empty() {
-        body = body.child(el().w_full().h(1.0).fill(p.line));
+        let mut pages = col().w_full().gap(2.0);
+        for pr in &snap.problems {
+            pages = pages.child(press_row(w, &p, format!("publish-page:{}", pr.uri), pr.title.clone(), Ask::Page(pr.uri.clone())));
+        }
+        body = body.child(section("publish-problems", "Problems", pages, &p));
     }
-    body = body.child(middle)
-        .child(el().w_full().h(1.0).fill(p.line))
-        .child(folder)
+
+    let last = snap.at.as_deref().and_then(when).unwrap_or_else(|| "Never".into());
+    body = body.child(section("publish-last", "Last", row().h(28.0).center_y().child(text(last).key("publish-at").font(fonts::ui(400.0)).color(p.ink2)), &p));
+
+    // How it went, then the one action.
+    let status: El = if snap.running {
+        text(format!("Building · {} s", w.secs)).key("publish-outcome").font(fonts::ui(400.0)).color(p.ink2)
+    } else {
+        match &snap.outcome {
+            Outcome::Done => row().key("publish-outcome").gap(6.0).center_y()
+                .child(icon(&crate::icons::CHECK, crate::icons::PICKER).color(p.ink))
+                .child(text("Published").font(fonts::ui(400.0)).color(p.ink)),
+            Outcome::Failed(why) => col().key("publish-outcome").gap(2.0).min_w(0.0)
+                .child(text("Not published").font(fonts::ui(400.0)).color(p.ink))
+                .child(text(why.clone()).key("publish-why").font(fonts::caption(400.0)).color(p.ink2).wrap()),
+            Outcome::Refused => text("Folder not empty").key("publish-outcome").font(fonts::ui(400.0)).color(p.ink),
+            Outcome::None => el(),
+        }
+    };
+    let label = if matches!(snap.outcome, Outcome::Failed(_)) && !snap.running { "Retry" } else { "Publish" };
+    let go = chrome::primary("publish-go", label, !snap.running, &p);
+    let go = if snap.running { go.on_press(|_: &mut PublishWindow| {}) } else { go.on_press(|w: &mut PublishWindow| w.publish()) };
+    let foot = row().key("publish-foot").w_full().px(20.0).py(14.0).gap(12.0).center_y()
+        .child(row().grow(1.0).min_w(0.0).child(status))
         .child(go);
 
     let mut root = col().key("publish-window").w_full().h_full().fill(p.pop)
         .border(if linux { 1.0 } else { 0.0 }, p.line)
         .child(bar)
-        .child(body);
+        // The rows scroll when many; the foot and `Publish` stay in view.
+        .child(col().key("publish-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).instant_changes().child(body))
+        .child(foot);
     // The system's dark appearance, on the frame it flips.
     if w.system_dark != sys_dark {
         root = root.child(
@@ -696,12 +650,11 @@ pub fn view(w: &PublishWindow, cx: &mut Cx<PublishWindow>) -> El {
     crate::at_once(rune_kit::root(root, crate::tip::layer::<PublishWindow>(&w.tips, &p)))
 }
 
-/// For `--window publish --snap`: the window after `outcome`, with an address unless `problems`,
-/// which lists two pages and no address instead.
+/// For `--window publish --snap`: the window after `outcome`, with the open post a draft when
+/// `draft`, and two pages with problems when `problems`.
 pub fn scene(w: &mut PublishWindow, outcome: Outcome, problems: bool) {
     w.shown = Snapshot {
         look: None,
-        address: (!problems).then(|| "https://firstkitchen.blog/".into()),
         at: Some("2026-12-01T14:02:00.000Z".into()),
         problems: if problems {
             vec![
@@ -713,7 +666,11 @@ pub fn scene(w: &mut PublishWindow, outcome: Outcome, problems: bool) {
         },
         outcome,
         running: false,
+        started: None,
         folder: Some(PathBuf::from(format!("{}/Sites/first-kitchen/public", std::env::var("HOME").unwrap_or_default()))),
+        draft: None,
+        include: false,
+        counts: Some(Counts { posts: 11, pages: 3, drafts: 2 }),
     };
 }
 
@@ -722,6 +679,17 @@ pub const SCENES: &[(&str, fn(&mut PublishWindow))] = &[
     ("never", |w| {
         scene(w, Outcome::None, false);
         w.shown.at = None;
+        w.shown.counts = Some(Counts { posts: 1, pages: 1, drafts: 0 });
+    }),
+    ("draft", |w| {
+        scene(w, Outcome::None, false);
+        w.shown.draft = Some("Burnt rice, again".into());
+    }),
+    ("draft-included", |w| {
+        scene(w, Outcome::None, false);
+        w.shown.draft = Some("Burnt rice, again".into());
+        w.shown.include = true;
+        w.shown.counts = Some(Counts { posts: 12, pages: 3, drafts: 1 });
     }),
     ("published", |w| scene(w, Outcome::Done, false)),
     ("problems", |w| scene(w, Outcome::None, true)),
@@ -730,12 +698,7 @@ pub const SCENES: &[(&str, fn(&mut PublishWindow))] = &[
     ("publishing", |w| {
         scene(w, Outcome::None, false);
         w.shown.running = true;
-    }),
-    ("typed", |w| {
-        scene(w, Outcome::None, false);
-        w.typing = true;
-        w.folder_edit = TextEdit::new("site-out");
-        w.folder_error = Some(crate::sites::NOT_ABSOLUTE.into());
+        w.secs = 3;
     }),
 ];
 
@@ -755,11 +718,6 @@ mod tests {
         assert_eq!(unix_secs("2020-06-09T14:02:30.500Z"), Some(1_591_711_350));
         assert_eq!(unix_secs("1970-01-01T00:00:00Z"), Some(0));
         assert_eq!(unix_secs("not a time"), None);
-    }
-
-    #[test]
-    fn an_address_is_named_without_its_scheme() {
-        assert_eq!(bare("https://example.org/blog/"), "example.org/blog");
     }
 
     #[test]

@@ -6,7 +6,7 @@
 
 import { appendFileSync, existsSync, readFileSync, watch } from "node:fs";
 import { appendFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Readable, Writable } from "node:stream";
 import { createConnection as connectionFor, type Connection } from "vscode-languageserver";
@@ -16,7 +16,7 @@ import {
 import { TextDocument } from "vscode-languageserver-textdocument";
 import { atPlace, Cache, type Catalog, type PageKind, type ThemeChoice } from "../core/index.ts";
 import { ask, checkKey, jevKeySource, rankThemes, refine, traits, warm } from "../jev.ts";
-import { buildSite, lastPublished, pageProblems } from "../build.ts";
+import { buildSite, lastPublished, publishOutline } from "../build.ts";
 import { readConfig, siteAddress } from "../hugo-config.ts";
 import { openSite, type Site } from "../site.ts";
 import { brief as shortName, DEFAULT_DRAFTER, defaultDrafter, describe, efforts, fastDrafter, HARNESSES, installed, modelProblem, modeFor, models, MODES, note, steps, STUB_NAME, suggested, TOOL_NAMES, toolHarness, tools, type Drafter, type HarnessName, type Mode } from "./harness.ts";
@@ -343,12 +343,16 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       return { ok: true };
     });
 
-    // What Publish shows before it runs: the address, when it last ran, and
-    // the pages that would be published with problems. Never asks Jev.
-    connection.onRequest("rubric/publishState", async (): Promise<object> => {
+    // What Publish shows before it runs: the address, when it last ran, how
+    // many posts and pages go and drafts stay, and the pages that would be
+    // published with problems. `include`: a draft's uri, counted as going.
+    // Never asks Jev.
+    connection.onRequest("rubric/publishState", async (params?: { include?: string }): Promise<object> => {
       // As published: without the drafts the site's process shows.
       const site = await openSite(workspace.site.root, workspace.site.theme, false);
-      return { address: siteAddress(readConfig(site.root)), at: (await lastPublished(site.root))?.at ?? null, problems: await pageProblems(site, cache) };
+      const include = typeof params?.include === "string" ? file(params.include) : undefined;
+      const { problems, posts, pages, drafts } = await publishOutline(site, cache, include ? resolve(include) : undefined);
+      return { address: siteAddress(readConfig(site.root)), at: (await lastPublished(site.root))?.at ?? null, problems, posts, pages, drafts };
     });
 
     // Builds the site into `out` (<site>/public unless named) from this

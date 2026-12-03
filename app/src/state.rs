@@ -3417,7 +3417,7 @@ pub fn attached_bounds(s: &State, scale: f32) -> Option<(i32, i32, u32, u32)> {
 /// theme picker and Parts too, though a press in the page leaves them open: the page is their
 /// preview.
 pub fn covered(s: &State) -> bool {
-    s.settings_open || s.publish.open || s.jev_key_sheet.is_some() || !s.panels.is_empty() || s.drawer.open || s.sites.sheet.is_some() || s.site_theme.open || s.parts.open
+    s.settings_open || s.publish.open || s.site_settings.open || s.jev_key_sheet.is_some() || !s.panels.is_empty() || s.drawer.open || s.sites.sheet.is_some() || s.site_theme.open || s.parts.open
 }
 
 /// A press outside what is open: it closes, as its Esc closes it, and the press goes no further.
@@ -3431,6 +3431,10 @@ pub fn pressed_outside(s: &mut State, tx: &mut Tx) -> bool {
     }
     if s.publish.open {
         crate::publish::close(s);
+        return true;
+    }
+    if s.site_settings.open {
+        crate::settings::close_site_settings(s);
         return true;
     }
     if s.drawer.open {
@@ -3484,7 +3488,7 @@ pub fn page_pressed(s: &mut State) {
         s.drawer.at = crate::drawer::At::Row;
         s.drawer.renaming_uri = None;
         s.drawer.menu = None;
-        s.site_settings.open = false;
+        crate::settings::close_site_settings(s);
     }
     if crate::toolbar::view_open(s) || crate::post::open(s) || crate::drawer::menu_open(s) {
         crate::look::close_panels(s);

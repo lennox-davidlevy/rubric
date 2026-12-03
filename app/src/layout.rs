@@ -407,7 +407,7 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     crate::drawer::close_no_focus(s, tx);
     crate::look::close_panels(s);
     s.date_picker = None;
-    s.site_settings.open = false;
+    crate::settings::close_site_settings(s);
     if s.split >= 1.0 {
         s.layout.split_before = Some(s.split);
         toolbar::set_panes(s, toolbar::Panes::Both, tx);

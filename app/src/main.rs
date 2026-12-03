@@ -141,6 +141,29 @@ fn layout_scene(s: &mut State) {
 /// For `--snap`: Parts open on the cooking site, the site's own first with the words asked, a
 /// variant under its part, some of the catalog's groups and the frame's, the site's own part
 /// selected.
+/// The site's theme picker open on four themes, the site's checked; with the sample shown when
+/// `sample`.
+fn theme_scene(s: &mut State, sample: bool) {
+    site_scene(s, false);
+    s.drawer.open = false;
+    s.left_cover = 0.0;
+    let t = |name: &str, about: &str| serde_json::json!({ "name": name, "description": about, "palette": name, "scheme": "light", "colors": { "paper": "#f7f2e8", "ink": "#2a241c", "accent": "#9a4a22" } });
+    let v = serde_json::json!({ "themes": [
+        t("paper", "Serif on warm paper, wide margins."),
+        t("lantern", "Warm type on a dark page."),
+        t("ledger", "Plain sans headings over a book serif."),
+        t("schematic", "Monospaced headings on blueprint grey."),
+    ] });
+    let p = &mut s.site_theme;
+    p.open = true;
+    p.themes = rubric_app::site_theme::parse_themes(&v);
+    p.rows = (0..p.themes.len()).collect();
+    p.current = Some("paper".into());
+    p.at = Some(2);
+    p.sample = Some("/posts/sample/".into());
+    p.sample_shown = sample;
+}
+
 fn parts_scene(s: &mut State) {
     site_scene(s, false);
     s.drawer.open = false;
@@ -442,6 +465,32 @@ fn main() {
                 p.focus("keep");
                 s.panels = vec![p];
             }),
+            ("site-theme", |s: &mut State| theme_scene(s, false)),
+            ("site-theme-sample", |s: &mut State| theme_scene(s, true)),
+            ("view", |s: &mut State| {
+                s.site_failed = false;
+                s.panels = vec![rubric_app::toolbar::view_panel(s)];
+                rubric_app::toolbar::sync_cover(s);
+            }),
+            ("view-zoomed", |s: &mut State| {
+                s.site_failed = false;
+                s.writing_zoom = 125;
+                s.page_zoom = rubric_app::toolbar::PageZoom::Fit;
+                s.page_width = rubric_app::toolbar::PageWidth::Phone;
+                s.spans = state::spans(s);
+                s.panels = vec![rubric_app::toolbar::view_panel(s)];
+                rubric_app::toolbar::sync_cover(s);
+            }),
+            ("band-draft", |s: &mut State| {
+                s.site_failed = false;
+                if let Some(fm) = s.post.front_matter_mut() {
+                    fm.set_draft(true);
+                }
+            }),
+            ("band-sample", |s: &mut State| {
+                parts_scene(s);
+                s.parts.shown = Some("recipe-card".into());
+            }),
             ("post-leave", leave_scene),
             ("layout-links", |s: &mut State| {
                 layout_scene(s);
@@ -533,6 +582,7 @@ fn main() {
         fonts: rubric_app::fonts::FONTS,
         families: rubric_app::fonts::FAMILIES,
         on_key: Some(rubric_app::settings::key),
+        scenes: rubric_app::settings::SCENES,
         ..AppSpec::new(
             "Settings",
             (rubric_app::settings::WINDOW_WIDTH, rubric_app::settings::WINDOW_HEIGHT),
@@ -666,6 +716,7 @@ fn main() {
         fonts: rubric_app::fonts::FONTS,
         families: rubric_app::fonts::FAMILIES,
         on_key: Some(rubric_app::publish::key),
+        poll: Some(rubric_app::publish::poll),
         scenes: rubric_app::publish::SCENES,
         ..AppSpec::new(
             "Publish",
@@ -727,6 +778,76 @@ fn main() {
             let h2 = main_h.clone();
             w.on_hidden = Some(Box::new(move || {
                 h2.update_if(|s, _| std::mem::replace(&mut s.publish.open, false));
+            }));
+        });
+    }
+
+    // Site settings, a window of its own as Publish is.
+    let site_app = App::new(AppSpec::<rubric_app::site_window::SiteWindow> {
+        fonts: rubric_app::fonts::FONTS,
+        families: rubric_app::fonts::FAMILIES,
+        on_key: Some(rubric_app::site_window::key),
+        scenes: rubric_app::site_window::SCENES,
+        ..AppSpec::new(
+            "Site settings",
+            (rubric_app::site_window::WINDOW_WIDTH, rubric_app::site_window::WINDOW_HEIGHT),
+            rubric_app::site_window::SiteWindow::default,
+            rubric_app::site_window::view,
+        )
+    })
+    .windowless()
+    .on_close(|w, _| w.on_closed());
+    let site_size = (rubric_app::site_window::WINDOW_WIDTH, rubric_app::site_window::WINDOW_HEIGHT);
+    let site_opts = rune::WindowOptions {
+        borderless: cfg!(target_os = "linux"),
+        resizable: false,
+        visible: false,
+        min_size: Some(site_size),
+        max_size: Some(site_size),
+        ..Default::default()
+    };
+    let (site_handle, site_win) = app.window(rune::WindowSpec::from_app("site", site_app).options(site_opts));
+    {
+        let open_h = site_handle.clone();
+        let close_h = site_handle.clone();
+        let sync_h = site_handle.clone();
+        let main_win = main_window.clone();
+        app.handle().update(move |s, _| {
+            let oh = open_h.clone();
+            let main_win = main_win.clone();
+            let site_win = site_win.clone();
+            s.site_settings.on_open = Some(Box::new(move |s: &State| {
+                let snap = rubric_app::settings::site_snapshot(s, true);
+                oh.update(move |w, tx| w.apply(snap, tx));
+                if let Some(pl) = main_win.lock().ok().and_then(|w| w.as_ref().and_then(rune::WindowHandle::placement)) {
+                    site_win.set_position(rubric_app::site_window::centered_over(pl.content_position, pl.content_size, pl.scale));
+                }
+                oh.open();
+            }));
+            let ch = close_h.clone();
+            s.site_settings.on_close = Some(Box::new(move || {
+                ch.update(|w, tx| {
+                    w.on_closed();
+                    tx.close_window();
+                });
+            }));
+            let sh = sync_h.clone();
+            s.site_settings.on_sync = Some(Box::new(move |s: &State| {
+                if sh.is_visible() {
+                    let snap = rubric_app::settings::site_snapshot(s, false);
+                    sh.update(move |w, tx| w.apply(snap, tx));
+                }
+            }));
+        });
+        let main_h = app.handle();
+        site_handle.update(move |w, _| {
+            let h1 = main_h.clone();
+            w.to_main = Some(Box::new(move |ask| {
+                h1.update(move |s, tx| rubric_app::settings::site_asked(s, ask, tx));
+            }));
+            let h2 = main_h.clone();
+            w.on_hidden = Some(Box::new(move || {
+                h2.update_if(|s, _| std::mem::replace(&mut s.site_settings.open, false));
             }));
         });
     }

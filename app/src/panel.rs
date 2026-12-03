@@ -180,7 +180,7 @@ pub enum Row {
     Head { name: String, note: String },
     /// A choice of a few: Left and Right change it.
     Seg { id: String, label: String, choices: Vec<String>, on: usize },
-    /// A choice of a few, each an icon with its name and key in its tip; no label. Left and
+    /// A choice of a few with no label, each its name after its icon if it has one. Left and
     /// Right change it, as a `Seg`.
     Icons { id: String, choices: Vec<IconChoice>, on: usize },
     /// A numeric/named stepper (`−  100%  +` with a reset key): Left/Right step, Return resets.
@@ -427,7 +427,7 @@ pub fn key(stack: &mut Vec<Panel>, ev: &KeyEvent, text: &str, live: bool) -> Tak
         Key::Left | Key::Right if !ev.mods.shift && !in_field => {
             let right = ev.key == Key::Right;
             match &mut panel.rows[panel.active] {
-                Row::Icons { id, choices, on } => {
+                Row::Icons { id, choices, on, .. } => {
                     let next = if right { (*on + 1).min(choices.len().saturating_sub(1)) } else { on.saturating_sub(1) };
                     if next == *on {
                         return Taken::Moved;

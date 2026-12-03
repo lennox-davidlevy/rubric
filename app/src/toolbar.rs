@@ -326,8 +326,11 @@ pub fn view_open(s: &State) -> bool {
     s.panels.first().is_some_and(|p| p.id == VIEW)
 }
 
-/// The View popover's rows (picture 89 & 96): pane choices, Writing and Page zoom steppers,
-/// Desktop/Phone width choices, and (when narrow) Open in browser and Publish under a hairline.
+/// The panes in the order the View popover shows them; the pane keys choose them by name.
+pub const PANES_SHOWN: [Panes; 3] = [Panes::Write, Panes::Both, Panes::Page];
+
+/// The View popover's rows (the `Band` board): `Writing | Both | Page`, Writing and Page zoom,
+/// `Desktop | Phone`, and (when narrow) Open in browser and Publish under a hairline.
 pub fn view_panel(s: &State) -> Panel {
     let cur = panes(s);
     let choice = |id: &str, name: &str, sc: Shortcut| IconChoice { id: id.into(), name: name.into(), key: Some(chord(sc)) };
@@ -335,15 +338,11 @@ pub fn view_panel(s: &State) -> Panel {
         Row::Icons {
             id: "panes".into(),
             choices: vec![
-                choice("both", "Both panes", Shortcut::BothPanes),
-                choice("write", "Writing only", Shortcut::WritingOnly),
-                choice("page", "Page only", Shortcut::PageOnly),
+                choice("write", "Writing", Shortcut::WritingOnly),
+                choice("both", "Both", Shortcut::BothPanes),
+                choice("page", "Page", Shortcut::PageOnly),
             ],
-            on: match cur {
-                Panes::Both => 0,
-                Panes::Write => 1,
-                Panes::Page => 2,
-            },
+            on: PANES_SHOWN.iter().position(|&p| p == cur).unwrap_or(1),
         },
         Row::Sep,
         Row::Step {
@@ -372,8 +371,8 @@ pub fn view_panel(s: &State) -> Panel {
         Row::Icons {
             id: "width".into(),
             choices: vec![
-                IconChoice { id: "desktop".into(), name: "Desktop width".into(), key: None },
-                choice("phone", "Phone width", Shortcut::TogglePageWidth),
+                IconChoice { id: "desktop".into(), name: "Desktop".into(), key: None },
+                choice("phone", "Phone", Shortcut::TogglePageWidth),
             ],
             on: usize::from(s.page_width == PageWidth::Phone),
         },
@@ -409,6 +408,14 @@ pub fn step_icon(id: &str) -> Option<&'static Icon> {
     match id {
         "writing-zoom" => view_icon("write"),
         "page-zoom" => view_icon("page"),
+        _ => None,
+    }
+}
+
+/// The icon a View choice shows before its words: the widths only.
+pub fn seg_icon(id: &str) -> Option<&'static Icon> {
+    match id {
+        "desktop" | "phone" => view_icon(id),
         _ => None,
     }
 }
@@ -529,7 +536,7 @@ pub fn act(s: &mut State, taken: Taken, tx: &mut Tx) {
             _ => {}
         },
         Taken::Set(id, n) => match id.as_str() {
-            "panes" => set_panes(s, [Panes::Both, Panes::Write, Panes::Page][n.min(2)], tx),
+            "panes" => set_panes(s, PANES_SHOWN[n.min(2)], tx),
             "width" => act(s, Taken::Chose(if n == 0 { "desktop" } else { "phone" }.into()), tx),
             _ => {}
         },

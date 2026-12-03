@@ -306,7 +306,7 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     crate::drawer::close_no_focus(s, tx);
     crate::look::close_panels(s);
     s.date_picker = None;
-    s.site_settings.open = false;
+    crate::settings::close_site_settings(s);
     if s.split >= 1.0 {
         s.parts.split_before = Some(s.split);
         toolbar::set_panes(s, toolbar::Panes::Both, tx);
@@ -836,16 +836,6 @@ fn day(iso: &str) -> Option<String> {
     crate::drawer::format_date(iso.get(..10)?, crate::drawer::current_year())
 }
 
-fn small_button(key: &str, label: &str, glyph: &'static rune::Icon, lit: bool, c: &crate::theme::Palette) -> El {
-    row().key(key.to_string()).w(28.0).h(28.0).radius(5.0).center()
-        .role("button")
-        .label(label.to_string())
-        .fill(if lit { c.hover } else { c.pane.alpha(0.0) })
-        .cursor(Cursor::Pointer)
-        .preserve_focus_on_press(true)
-        .child(icon(glyph, icons::PICKER).color(c.ink2))
-}
-
 /// Parts over the writing pane (or in page-only view's column).
 pub fn view(s: &State) -> El {
     let c = s.look.palette;
@@ -868,7 +858,7 @@ pub fn view(s: &State) -> El {
         .child(icon(&icons::SEARCH, icons::PICKER).color(c.ink2))
         .child(input);
     let new_lit = menu_open(s) && p.menu.as_deref() == Some(NEW_ROW);
-    let new = small_button("parts-new", "New part", &icons::PLUS, new_lit || p.hover.as_deref() == Some("+new-button"), &c)
+    let new = crate::chrome::icon_button("parts-new", "New part", &icons::PLUS, new_lit || p.hover.as_deref() == Some("+new-button"), &c)
         .on_hover_change(|s: &mut State, on, tx| hover(s, "+new-button", on, tx))
         .on_layout_tx(|s: &mut State, rect, tx| {
             if s.parts.more_rects.get(NEW_ROW) != Some(&rect) {
@@ -878,12 +868,12 @@ pub fn view(s: &State) -> El {
         })
         .on_press_tx(open_new);
     let new = tip::with::<State>(new, "parts-new", tip::Tip::new("New part").side(rune::Side::Bottom));
-    let close = small_button("parts-close", "Close", &icons::X, p.hover.as_deref() == Some("+close"), &c)
+    let close = crate::chrome::close("parts-close", p.hover.as_deref() == Some("+close"), &c)
         .on_hover_change(|s: &mut State, on, tx| hover(s, "+close", on, tx))
         .on_press_tx(leave);
     let close = tip::with::<State>(close, "parts-close", tip::Tip::new("Close").side(rune::Side::Bottom));
-    let top = row().key("parts-top").w_full().gap(4.0).center_y().child(field).child(new).child(close);
-    let mut list = col().w_full().pr(4.0).pb(16.0);
+    let top = crate::chrome::bar("parts-top", field, vec![new, close]);
+    let mut list = col().w_full().px(8.0).pb(16.0);
     for (n, l) in lines(p).into_iter().enumerate() {
         list = list.child(match l {
             Line::Head(name) => head(n, &name, &c),
@@ -893,13 +883,13 @@ pub fn view(s: &State) -> El {
     }
     let viewport = col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).instant_changes().child(list)
         .on_layout(|s: &mut State, rect| s.parts.list_h = rect[3]);
-    let mut body = col().key("parts").fill(c.pane).pt(8.0).px(8.0)
+    let mut body = col().key("parts").fill(c.pane)
         .role("group")
         .label("Parts")
         .preserve_focus_on_press(true)
         .on_press(|_: &mut State| {})
         .child(top)
-        .child(crate::scroll_bar(&kit, LIST, viewport).w_full().grow(1.0).min_h(0.0).mt(6.0));
+        .child(crate::scroll_bar(&kit, LIST, viewport).w_full().grow(1.0).min_h(0.0));
     body = if in_column(s) {
         body.absolute(0.0, crate::TITLE).w(COLUMN.min(s.width)).h((s.height - crate::TITLE).max(0.0)).border_sides([0.0, 1.0, 0.0, 0.0], c.line)
     } else {
@@ -918,11 +908,7 @@ fn hover(s: &mut State, id: &str, on: bool, tx: &mut Tx) {
 }
 
 fn head(n: usize, name: &str, c: &crate::theme::Palette) -> El {
-    let mut h = row().key(format!("parts-head-{n}")).w_full().h(26.0).pl(12.0).center_y();
-    if n > 0 {
-        h = h.mt(6.0);
-    }
-    h.child(text(name.to_string()).font(fonts::caption(400.0)).color(c.ink2))
+    crate::chrome::heading(&format!("parts-head-{n}"), name, n == 0, c)
 }
 
 fn part_row(s: &State, e: &Entry, under: bool) -> El {
@@ -931,17 +917,19 @@ fn part_row(s: &State, e: &Entry, under: bool) -> El {
     let on = p.selected.as_deref() == Some(e.name.as_str());
     let name = e.name.clone();
     let label = if under { e.label.clone() } else { e.full_label() };
-    let mut first = row().w_full().gap(8.0).center_y()
-        .child(text(label.clone()).font(fonts::ui(400.0)).color(c.ink).truncate().shrink().grow(1.0).min_w(0.0));
+    let name_el = text(label.clone()).font(fonts::ui(400.0)).color(c.ink).truncate().shrink().w_full().min_w(0.0);
+    let mut more = None;
     if e.has_menu() {
         let more_name = name.clone();
         let rect_name = name.clone();
         let lit = menu_open(s) && p.menu.as_deref() == Some(e.name.as_str());
-        first = first.child(
-            row().key(format!("parts-more-{}", e.name)).w(26.0).h(24.0).radius(5.0).center()
+        // Always there, so the menu hangs from it; seen on hover or focus.
+        let seen = lit || on;
+        more = Some(
+            row().key(format!("parts-more-{}", e.name)).w(crate::chrome::ICON_BUTTON).h(crate::chrome::ICON_BUTTON).radius(6.0).center()
                 .role("button")
                 .label(format!("More for {label}"))
-                .fill(if lit { c.hover } else { c.pane.alpha(0.0) })
+                .fill(if lit { c.line } else { c.pane.alpha(0.0) })
                 .cursor(Cursor::Pointer)
                 .preserve_focus_on_press(true)
                 .on_layout_tx(move |s: &mut State, rect, tx| {
@@ -951,7 +939,7 @@ fn part_row(s: &State, e: &Entry, under: bool) -> El {
                     tx.live_only();
                 })
                 .on_press_tx(move |s: &mut State, tx| open_menu(s, &more_name, tx))
-                .child(icon(&icons::ELLIPSIS, icons::PICKER).color(c.ink2)),
+                .child(icon(&icons::ELLIPSIS, icons::PICKER).color(if seen { c.ink2 } else { c.ink2.alpha(0.0) })),
         );
     }
     let sub = e.own().then(|| {
@@ -965,7 +953,7 @@ fn part_row(s: &State, e: &Entry, under: bool) -> El {
     }).flatten();
     let hover_name = name.clone();
     let press_name = name.clone();
-    let mut r = col().key(row_key(&e.name)).w_full().min_h(if sub.is_some() { ROW2 } else { ROW }).pl(if under { 26.0 } else { 12.0 }).pr(6.0).justify_center().radius(5.0)
+    let mut r = row().key(row_key(&e.name)).w_full().h(if sub.is_some() { ROW2 } else { ROW }).pl(if under { 26.0 } else { 10.0 }).pr(6.0).gap(10.0).center_y().radius(6.0)
         .role("button")
         .label(label)
         .fill(if on { c.hover } else { c.pane.alpha(0.0) })
@@ -976,18 +964,16 @@ fn part_row(s: &State, e: &Entry, under: bool) -> El {
                 select(s, Some(hover_name.clone()), tx);
             }
         })
-        .on_press_tx(move |s: &mut State, tx| activate(s, &press_name, false, tx))
-        .child(first);
-    if let Some(sub) = sub {
-        r = r.child(text(sub).key(format!("parts-sub-{}", e.name)).font(fonts::caption(400.0)).color(c.ink2).truncate().w_full().pr(32.0));
-    }
+        .on_press_tx(move |s: &mut State, tx| activate(s, &press_name, false, tx));
+    let second = sub.map(|sub| text(sub).key(format!("parts-sub-{}", e.name)).font(fonts::caption(400.0)).color(c.ink2).truncate().w_full().min_w(0.0));
+    r = r.child(crate::chrome::row_words(name_el, second)).child(crate::chrome::trailing(more, None));
     r
 }
 
 fn new_row(s: &State, words: &str) -> El {
     let c = s.look.palette;
     let on = s.parts.selected.as_deref() == Some(NEW_ROW);
-    row().key(row_key(NEW_ROW)).w_full().h(ROW).pl(12.0).pr(6.0).gap(8.0).center_y().radius(5.0)
+    row().key(row_key(NEW_ROW)).w_full().h(ROW).pl(10.0).pr(6.0).gap(8.0).center_y().radius(6.0)
         .role("button")
         .label("New part")
         .fill(if on { c.hover } else { c.pane.alpha(0.0) })
@@ -1002,6 +988,7 @@ fn new_row(s: &State, words: &str) -> El {
         .child(icon(&icons::PLUS, icons::PICKER).color(c.ink2))
         .child(text("New part").font(fonts::ui(400.0)).color(c.ink))
         .child(text(words.to_string()).font(fonts::ui(400.0)).color(c.ink2).truncate().shrink().grow(1.0).min_w(0.0))
+        .child(crate::chrome::trailing(None, None))
 }
 
 /// Whether the page shows a part's preview: the strip reads `Sample`.

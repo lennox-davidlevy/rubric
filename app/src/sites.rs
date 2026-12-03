@@ -908,7 +908,7 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     crate::parts::leave(s, tx);
     crate::look::close_panels(s);
     crate::drawer::close_no_focus(s, tx);
-    s.site_settings.open = false;
+    crate::settings::close_site_settings(s);
     s.view_slide.set(None);
     let cfg = s.sites.config_dir.clone();
     s.sites.list = load_list(cfg.as_deref());

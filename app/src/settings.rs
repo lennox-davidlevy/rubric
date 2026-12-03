@@ -5,14 +5,14 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use rune::{Cursor, Cx, El, Family, FileDialogOptions, Icon, Key, KeyEvent, ScrollSpec, Spring, TextEdit, TextStyle, Transition, Tx, col, el, icon, row, text, text_input};
+use rune::{Cursor, Cx, El, Family, FileDialogOptions, Icon, Key, KeyEvent, ScrollSpec, Spring, TextEdit, TextStyle, Tx, col, el, icon, row, text, text_input};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::markdown::MarkdownMode;
 use crate::state::{self, State};
 use crate::theme::{Look, Palette};
-use crate::{TITLE, fonts};
+use crate::fonts;
 
 /// Placeholder URL opened by `Get a key` in the Jev key sheet.
 pub const GET_KEY_URL: &str = "https://typesafe.ai/keys";
@@ -37,7 +37,9 @@ pub fn centered_over(content_position: (i32, i32), content_size: (u32, u32), sca
 
 /// The height of a row of Settings that a field can take the place of: the key's and the
 /// folder's, shown or typed in.
-const ROW: f32 = 26.0;
+const ROW: f32 = 28.0;
+/// The label column.
+const LABEL: f32 = 112.0;
 
 /// A 28 by 26 point button holding one icon, with its name as its tip and accessible name;
 /// `press` is what it does. Wrapped for its tip once whole, so the button keeps its press.
@@ -63,17 +65,13 @@ fn typing_eye(p: &Palette, name: &'static str, on: bool, press: impl Fn(&mut Set
 }
 
 fn icon_body(p: &Palette, key: &'static str, name: &'static str, ic: &'static Icon, ink: rune::Color, on: bool) -> El {
-    row().key(key).w(28.0).radius(5.0).center()
+    row().key(key).w(28.0).radius(6.0).center()
         .role("button")
         .label(name)
         .fill(if on { p.hover } else { p.pop.alpha(0.0) })
-        .border(1.0, p.line)
         .cursor(Cursor::Pointer)
         .child(icon(ic, crate::icons::SETTINGS_WINDOW).color(ink))
 }
-
-/// Title row height of the Settings window (design: 36 pt).
-const SETTINGS_BAR: f32 = 36.0;
 
 /// The five app theme choices shown in Settings (pictures 103–104).
 pub const THEME_ROWS: &[(&str, &str, &str)] = &[
@@ -471,8 +469,9 @@ fn code_fence(line: &str) -> Option<(u8, usize, &str)> {
     (n >= 3).then(|| (ch, n, &t[n..]))
 }
 
-/// State for the site's form (name and address), hung under the site's name in the drawer.
-#[derive(Clone, Debug)]
+/// Site settings (name, address, where it is published), a window of its own: what it was
+/// opened with, what it last sent to save, and its hooks (set in `main.rs`).
+#[derive(Default)]
 pub struct SiteSettings {
     pub open: bool,
     pub name_edit: TextEdit,
@@ -480,48 +479,71 @@ pub struct SiteSettings {
     pub last_name: String,
     pub last_address: String,
     pub error: Option<String>,
+    pub on_open: Option<Box<dyn Fn(&State)>>,
+    pub on_close: Option<Box<dyn Fn()>>,
+    pub on_sync: Option<Box<dyn Fn(&State)>>,
 }
 
-impl Default for SiteSettings {
-    fn default() -> Self {
-        SiteSettings {
-            open: false,
-            name_edit: TextEdit::new(""),
-            address_edit: TextEdit::new(""),
-            last_name: String::new(),
-            last_address: String::new(),
-            error: None,
-        }
+/// What the Site settings window shows. `fresh` when it is opening.
+pub fn site_snapshot(s: &State, fresh: bool) -> crate::site_window::Snapshot {
+    let folder = crate::posts::site_root(s).map(|site| crate::sites::publish_folder(s, &site).unwrap_or_else(|| site.join("public")));
+    crate::site_window::Snapshot {
+        look: Some(s.look.clone()),
+        fresh,
+        name: s.site_settings.last_name.clone(),
+        address: s.site_settings.last_address.clone(),
+        folder,
+        error: s.site_settings.error.clone(),
     }
 }
 
-/// Opens the site's form under the site's name in the drawer, with the caret in Name. The
-/// drawer's rows stay where they are; the form covers them.
+/// Opens Site settings with what is on disk. Settings and Publish close; one window at a time.
 pub fn open_site_settings(s: &mut State, tx: &mut Tx) {
     let Some(site) = s.current_site.clone() else { return };
-    if !s.drawer.open {
-        return;
-    }
     tx.color_motion(Spring::NONE);
     crate::drawer::close_menu(s, tx);
     s.drawer.renaming_uri = None;
+    if s.settings_open {
+        state::close_settings(s);
+    }
+    if s.publish.open {
+        crate::publish::close(s);
+    }
     let name = crate::sites::read_site_name(&site);
     let addr = read_site_address(&site);
-    let mut name_edit = TextEdit::new(name.clone());
-    let nlen = name_edit.text.len();
-    name_edit.set_caret(nlen);
-    let mut address_edit = TextEdit::new(addr.clone());
-    let alen = address_edit.text.len();
-    address_edit.set_caret(alen);
-    s.site_settings = SiteSettings {
-        open: true,
-        name_edit,
-        address_edit,
-        last_name: name,
-        last_address: addr,
-        error: None,
-    };
-    tx.focus("site-settings-name", false);
+    let ss = &mut s.site_settings;
+    ss.open = true;
+    ss.name_edit = TextEdit::new(name.clone());
+    ss.address_edit = TextEdit::new(addr.clone());
+    ss.last_name = name;
+    ss.last_address = addr;
+    ss.error = None;
+    if let Some(cb) = &s.site_settings.on_open {
+        cb(s);
+    }
+}
+
+/// What the window asked: Save writes the name and address, then the folder, and closes it; a
+/// refusal keeps it open with its sentence.
+pub fn site_asked(s: &mut State, ask: crate::site_window::Ask, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    let crate::site_window::Ask::Save { name, address, folder } = ask;
+    s.site_settings.error = None;
+    s.site_settings.name_edit = TextEdit::new(name);
+    s.site_settings.address_edit = TextEdit::new(address);
+    save_site_settings(s);
+    if s.site_settings.error.is_none()
+        && let (Some(site), Some(f)) = (crate::posts::site_root(s), folder)
+        && crate::publish::folder(s).as_deref() != Some(f.as_path())
+    {
+        crate::sites::set_publish_folder(s, &site, f);
+        crate::publish::sync(s);
+    }
+    if s.site_settings.error.is_none() {
+        close_site_settings(s);
+    } else if let Some(cb) = &s.site_settings.on_sync {
+        cb(s);
+    }
 }
 
 /// The Name and Address as typed, cleaned the way they are saved.
@@ -529,27 +551,6 @@ fn typed(s: &State) -> (String, String) {
     let name = crate::post::sanitize_single_line(&s.site_settings.name_edit.text).trim().to_string();
     let addr = crate::post::sanitize_single_line(&s.site_settings.address_edit.text).trim().to_string();
     (name, addr)
-}
-
-/// Whether Name or Address differ from what is on disk. Save and Cancel show only then.
-pub fn site_settings_changed(s: &State) -> bool {
-    let (name, addr) = typed(s);
-    (!name.is_empty() && name != s.site_settings.last_name) || addr != s.site_settings.last_address
-}
-
-/// Puts Name and Address back to what is on disk.
-pub fn cancel_site_settings(s: &mut State) {
-    let mut name_edit = TextEdit::new(s.site_settings.last_name.clone());
-    let n = name_edit.text.len();
-    name_edit.set_caret(n);
-    let mut address_edit = TextEdit::new(s.site_settings.last_address.clone());
-    let a = address_edit.text.len();
-    address_edit.set_caret(a);
-    name_edit.focused = s.site_settings.name_edit.focused;
-    address_edit.focused = s.site_settings.address_edit.focused;
-    s.site_settings.name_edit = name_edit;
-    s.site_settings.address_edit = address_edit;
-    s.site_settings.error = None;
 }
 
 /// Writes Name and Address to disk, only from Save (the button, Return or Ctrl+S). Never per
@@ -642,176 +643,16 @@ fn toml_error_sentence(e: &io::Error) -> String {
     }
 }
 
-/// Closes the site's form, dropping what was typed and not saved. The drawer stays open.
-pub fn close_site_settings(s: &mut State, tx: &mut Tx) {
+/// Closes Site settings from the main window, writing nothing.
+pub fn close_site_settings(s: &mut State) {
     if !s.site_settings.open {
         return;
     }
-    tx.color_motion(Spring::NONE);
     s.site_settings.open = false;
     s.site_settings.error = None;
-    tx.blur();
-}
-
-/// Save from the form (the button, Return or Ctrl+S): writes what differs and closes the form,
-/// or keeps it open with the refusal's sentence. With nothing changed, Return closes it.
-pub fn submit_site_settings(s: &mut State, tx: &mut Tx) {
-    if !site_settings_changed(s) {
-        close_site_settings(s, tx);
-        return;
+    if let Some(cb) = &s.site_settings.on_close {
+        cb();
     }
-    save_site_settings(s);
-    if s.site_settings.error.is_none() {
-        close_site_settings(s, tx);
-    }
-}
-
-/// Key handler for the site's form (and its two fields): Esc and Cancel close it, Return and
-/// Ctrl+S save, Tab moves between the fields, Ctrl+O closes the drawer with it.
-pub fn site_settings_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if !s.site_settings.open {
-        return false;
-    }
-    if let Some(sc) = crate::toolbar::shortcut(ev) {
-        use crate::toolbar::Shortcut;
-        return match sc {
-            Shortcut::CloseWindow => {
-                tx.close_window();
-                true
-            }
-            Shortcut::Settings => {
-                state::open_settings(s);
-                true
-            }
-            Shortcut::Drawer => {
-                close_site_settings(s, tx);
-                crate::drawer::close(s, tx);
-                true
-            }
-            Shortcut::Sites => {
-                close_site_settings(s, tx);
-                crate::sites::open(s, tx);
-                true
-            }
-            Shortcut::Save => {
-                submit_site_settings(s, tx);
-                true
-            }
-            _ => true,
-        };
-    }
-    if !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt {
-        match ev.key {
-            Key::Escape => {
-                close_site_settings(s, tx);
-                return true;
-            }
-            Key::Tab => {
-                if s.site_settings.name_edit.focused {
-                    tx.focus("site-settings-address", false);
-                } else {
-                    tx.focus("site-settings-name", false);
-                }
-                return true;
-            }
-            Key::Enter => {
-                submit_site_settings(s, tx);
-                return true;
-            }
-            _ => {}
-        }
-    }
-    false
-}
-
-/// The site's form under the site's name in the drawer (the design's card "Site name and
-/// address"): Name, Address, then Cancel and Save, with a refused save's sentence under them.
-/// Save takes no press until something differs. Drawn in the window's layer, over the rows.
-pub fn site_form_view(s: &State) -> Vec<El> {
-    if !s.site_settings.open || !s.drawer.open {
-        return Vec::new();
-    }
-    let p = s.look.palette;
-    let kit = crate::kit(&p);
-    let field = |edit: &TextEdit, key: &'static str, label: &'static str, font: TextStyle, on_edit: fn(&mut State) -> &mut TextEdit| {
-        let input = text_input(edit, font)
-            .key(key)
-            .label(label)
-            .single_line()
-            .w_full()
-            .color(p.ink)
-            .caret(p.accent, p.accent.alpha(0.25))
-            .on_edit(on_edit)
-            .on_submit(|s: &mut State, tx| submit_site_settings(s, tx))
-            .on_input_key(site_settings_key);
-        let boxed = row().grow(1.0).min_w(0.0).h(30.0).px(9.0).center_y().radius(6.0).fill(p.pane)
-            .border(1.0, p.line)
-            .on_press_tx(move |_: &mut State, tx| tx.focus(key, false))
-            .child(input);
-        row().w_full().h(36.0).gap(8.0).center_y()
-            .child(text(label).font(fonts::caption(400.0)).color(p.ink2).w(56.0))
-            .child(boxed)
-    };
-    let name = field(&s.site_settings.name_edit, "site-settings-name", "Name", fonts::ui(400.0), |s| &mut s.site_settings.name_edit);
-    let mono_13 = TextStyle { family: Family::Mono, ..TextStyle::new(13.0, 400.0) };
-    let address = field(&s.site_settings.address_edit, "site-settings-address", "Address", mono_13, |s| &mut s.site_settings.address_edit);
-
-    let changed = site_settings_changed(s);
-    let cancel_btn = row().key("site-settings-cancel").h(crate::BUTTON).px(10.0).center_y().radius(6.0)
-        .role("button")
-        .label("Cancel")
-        .fill(p.pop)
-        .border(1.0, p.line)
-        .cursor(Cursor::Pointer)
-        .preserve_focus_on_press(true)
-        .on_press_tx(|s: &mut State, tx| close_site_settings(s, tx))
-        .child(text("Cancel").font(fonts::caption(400.0)).color(p.ink));
-    let mut save_btn = row().key("site-settings-save").h(crate::BUTTON).px(12.0).center_y().radius(6.0)
-        .role("button")
-        .label("Save")
-        .fill(if changed { p.ink } else { p.ink.alpha(0.4) })
-        .preserve_focus_on_press(true)
-        .child(text("Save").font(fonts::caption(400.0)).color(p.ground));
-    save_btn = if changed {
-        save_btn.cursor(Cursor::Pointer).on_press_tx(|s: &mut State, tx| submit_site_settings(s, tx))
-    } else {
-        save_btn.disabled(true).on_press(|_: &mut State| {})
-    };
-    let mut form = col().w_full().px(6.0).pt(4.0).pb(8.0)
-        .child(name)
-        .child(address)
-        .child(row().w_full().pt(6.0).gap(6.0).justify_end().child(cancel_btn).child(save_btn));
-    if let Some(err) = &s.site_settings.error {
-        form = form.child(
-            text(err.clone()).key("site-settings-error").font(fonts::caption(400.0)).color(p.fail).wrap().pt(8.0).px(4.0),
-        );
-    }
-    let hr = s.drawer.header_rect;
-    let top = if hr[3] > 0.0 { hr[1] + hr[3] + 2.0 } else { TITLE + 48.0 };
-    let card = rune_kit::popover::raised(&kit, col().key("site-form").padding(4.0).child(form), 8.0)
-        .fill(p.pop)
-        .border(1.0, p.line)
-        .absolute(8.0, top)
-        .w(crate::drawer::FORM_WIDTH)
-        .transition(Transition::none())
-        .preserve_focus_on_press(true)
-        .on_press(|_: &mut State| {});
-    // A press elsewhere in the drawer closes the form, as it does a post's menu; outside the
-    // drawer, the toolbar included, the drawer with it. Neither goes further.
-    let h = (s.height - TITLE).max(0.0);
-    let out = el().key("site-form-scrim-out")
-        .absolute(0.0, 0.0)
-        .w(s.width)
-        .h(s.height)
-        .on_press_tx(|s: &mut State, tx| crate::drawer::close(s, tx))
-        .on_secondary_press(|s: &mut State, _, tx| crate::drawer::close(s, tx));
-    let scrim = el().key("site-form-scrim")
-        .absolute(0.0, TITLE)
-        .w(crate::drawer::WIDTH)
-        .h(h)
-        .on_press_tx(|s: &mut State, tx| close_site_settings(s, tx))
-        .on_secondary_press(|s: &mut State, _, tx| close_site_settings(s, tx));
-    vec![out, scrim, card]
 }
 
 // ---------------------------------------------------------------------------
@@ -905,6 +746,8 @@ pub struct SettingsState {
     pub in_filter: bool,
     /// The keys were put on the chosen model since Settings opened.
     pub nav_started: bool,
+    /// The drafter's chooser is open under its line (`Change…`).
+    pub drafting_open: bool,
     /// Callbacks wired to the main window's `AppHandle` (or recording closures in headless tests).
     pub on_theme: Option<Box<dyn Fn(ThemeChoice)>>,
     pub on_markdown: Option<Box<dyn Fn(MarkdownMode)>>,
@@ -920,7 +763,8 @@ pub struct SettingsState {
 impl Default for SettingsState {
     fn default() -> Self {
         let config_dir = crate::theme::config_dir();
-        let look = Look::load(config_dir.clone(), None, crate::theme::Mode::from_env());
+        let wanted = std::env::var("RUBRIC_APP_THEME").ok().filter(|v| !v.is_empty());
+        let look = Look::load(config_dir.clone(), wanted, crate::theme::Mode::from_env());
         let app_cfg = config_dir.as_deref().map(load_app_settings).unwrap_or_default();
         let key_file = config_dir.as_deref().and_then(read_jev_key_file);
         SettingsState {
@@ -965,6 +809,7 @@ impl Default for SettingsState {
             filter: TextEdit::new(""),
             in_filter: false,
             nav_started: false,
+            drafting_open: false,
             on_theme: None,
             on_markdown: None,
             on_drafter_query: None,
@@ -1024,6 +869,7 @@ impl SettingsState {
             filter: TextEdit::new(""),
             in_filter: false,
             nav_started: false,
+            drafting_open: false,
             on_theme: None,
             on_markdown: None,
             on_drafter_query: None,
@@ -1161,6 +1007,7 @@ impl SettingsState {
         self.key_notice = None;
         self.key_removing = false;
         self.folder_editing = false;
+        self.drafting_open = false;
         self.close_hover = false;
         self.theme_hover = None;
         self.shown = None;
@@ -1505,6 +1352,9 @@ pub fn key(s: &mut SettingsState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Key::Escape => {
                 if s.key_editing {
                     cancel_change_key(s, tx);
+                } else if s.drafting_open {
+                    s.drafting_open = false;
+                    tx.blur();
                 } else if s.folder_editing {
                     s.folder_editing = false;
                     tx.blur();
@@ -1525,7 +1375,7 @@ pub fn key(s: &mut SettingsState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
     }
     // Tab moves between Settings' controls, not inside the chooser.
-    if !s.key_editing && !s.folder_editing && !s.key_removing && ev.key != Key::Tab {
+    if s.drafting_open && !s.key_editing && !s.folder_editing && !s.key_removing && ev.key != Key::Tab {
         return chooser_key(s, ev, tx);
     }
     false
@@ -1642,43 +1492,48 @@ impl crate::chooser::Owner for SettingsState {
 }
 
 /// View for the Settings secondary window (pictures 103–108).
+/// A section of Settings: its label in the 112-point column, `body` beside it, a hairline under.
+fn section(key: &str, label: &str, body: El, p: &Palette) -> El {
+    row().key(key.to_string()).w_full().py(14.0).px(20.0).gap(12.0).items_start()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.line)
+        .child(row().w(LABEL).h(26.0).center_y().child(text(label.to_string()).font(fonts::caption(400.0)).color(p.ink2)))
+        .child(col().grow(1.0).min_w(0.0).gap(6.0).child(body))
+}
+
+/// The drafter in one line: `Claude Code · Sonnet · high`.
+pub fn drafter_line(s: &SettingsState) -> String {
+    let tool = s.tools.iter().find(|t| t.name == s.harness).map_or_else(|| crate::draft::readable(&s.harness), |t| t.label.clone());
+    let mut parts = vec![tool];
+    if let Some(m) = &s.model {
+        parts.push(crate::draft::model_name(m));
+    }
+    if let Some(e) = &s.effort {
+        parts.push(e.clone());
+    }
+    parts.join(" · ")
+}
+
 pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
     let sys_dark = cx.system_dark();
     let p = s.look.palette;
     let linux = cfg!(target_os = "linux");
     let mono_125 = TextStyle { family: Family::Mono, ..TextStyle::new(12.5, 400.0) };
 
-    // Top bar: centered "Settings" + circular close button on Linux (picture 105).
-    let mut bar = row().key("settings-bar").w_full().h(SETTINGS_BAR).px(12.0).center_y().fill(p.pop)
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.line)
-        .window_drag()
-        .child(
-            row().absolute(0.0, 0.0).w_full().h_full().justify_center().center_y()
-                .child(text("Settings").font(fonts::ui(400.0)).color(p.ink)),
-        );
-    if linux {
-        let close_bg = if s.close_hover { p.line } else { p.hover };
-        bar = bar
-            .child(el().grow(1.0))
-            .child(
-                row().key("settings-close").w(22.0).h(22.0).radius(11.0).center()
-                    .fill(close_bg)
-                    .cursor(Cursor::Pointer)
-                    .no_window_drag()
-                    .on_hover_change(|s: &mut SettingsState, on, tx| {
-                        tx.color_motion(Spring::NONE);
-                        s.close_hover = on;
-                    })
-                    .on_press_tx(|s: &mut SettingsState, tx| {
-                        s.on_closed();
-                        tx.close_window();
-                    })
-                    .child(icon(&crate::icons::X, crate::icons::SETTINGS_WINDOW).color(p.ink)),
-            );
-    }
+    let close = linux.then(|| {
+        crate::chrome::close("settings-close", s.close_hover, &p)
+            .on_hover_change(|s: &mut SettingsState, on, tx| {
+                tx.color_motion(Spring::NONE);
+                s.close_hover = on;
+            })
+            .on_press_tx(|s: &mut SettingsState, tx| {
+                s.on_closed();
+                tx.close_window();
+            })
+    });
+    let bar = crate::chrome::window_bar("settings-bar", "Settings", close, &p);
 
-    // 1. App theme list (System, Paper, Ink, Sepia, Fjord).
-    let mut theme_list = col().w_full().radius(7.0).border(1.0, p.line).padding(3.0).fill(p.pop);
+    // App theme: a box of rows, the chosen one filled.
+    let mut theme_list = col().w_full().radius(6.0).border(1.0, p.line).padding(3.0).fill(p.pop);
     for (idx, &(id, label, note)) in THEME_ROWS.iter().enumerate() {
         let selected = if id == "system" {
             s.look.follow_system
@@ -1686,15 +1541,8 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
             !s.look.follow_system && s.look.name == id
         };
         let hovered = s.theme_hover == Some(idx);
-        let bg = if selected {
-            p.hover
-        } else if hovered {
-            p.hover.alpha(0.55)
-        } else {
-            p.pop.alpha(0.0)
-        };
-        let mut r = row().key(format!("settings-theme-{id}")).w_full().h(28.0).px(10.0).center_y().radius(5.0)
-            .fill(bg)
+        let mut r = row().key(format!("settings-theme-{id}")).w_full().h(26.0).px(9.0).center_y().radius(4.0)
+            .fill(if selected || hovered { p.hover } else { p.pop.alpha(0.0) })
             .cursor(Cursor::Pointer)
             .on_hover_change(move |s: &mut SettingsState, on, tx| {
                 tx.color_motion(Spring::NONE);
@@ -1708,45 +1556,45 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
             .child(text(label).font(fonts::ui(400.0)).color(p.ink))
             .child(el().grow(1.0));
         if !note.is_empty() {
-            r = r.child(text(note).font(fonts::caption(400.0)).color(p.ink2));
+            r = r.child(text(note).font(fonts::caption(400.0)).color(p.ink3));
         }
         theme_list = theme_list.child(r);
     }
-    let theme_row = row().w_full().gap(16.0).items_start()
-        .child(row().w(96.0).pt(8.0).child(text("App theme").font(fonts::caption(400.0)).color(p.ink2)))
-        .child(col().grow(1.0).min_w(0.0).child(theme_list));
 
-    // 2. Markdown (Styled / Plain).
-    let md_seg = seg_control(&p, &[
-        ("settings-md-styled", "Styled", s.markdown == MarkdownMode::Styled, true),
-        ("settings-md-plain", "Plain", s.markdown == MarkdownMode::Plain, true),
-    ], |s, idx, tx| {
-        pick_markdown(s, if idx == 0 { MarkdownMode::Styled } else { MarkdownMode::Plain }, tx);
-    });
-    let md_row = row().w_full().gap(16.0).center_y()
-        .child(text("Markdown").font(fonts::caption(400.0)).color(p.ink2).w(96.0))
-        .child(md_seg);
+    // Markdown: as wide as its words.
+    let modes = [MarkdownMode::Styled, MarkdownMode::Plain];
+    let md_seg = crate::chrome::segmented::<SettingsState>(
+        "settings-md",
+        &[crate::chrome::Choice::words("Styled"), crate::chrome::Choice::words("Plain")],
+        usize::from(s.markdown == MarkdownMode::Plain),
+        false,
+        &p,
+        move |s, n, tx| pick_markdown(s, modes[n], tx),
+    );
 
-    // 3. Drafting: the drafter's chooser, the same element as at the caret.
+    // Drafting: one line, and `Change…`, which opens the chooser under it.
     let no_tools = s.has_server && s.harnesses_loaded && !s.tools.is_empty() && s.tools.iter().all(|t| !t.installed);
-    let mut drafting_head = row().w_full().gap(8.0).center_y()
-        .child(text("Drafting").font(fonts::caption(400.0)).color(p.ink2));
-    if no_tools {
-        drafting_head = drafting_head.child(
-            text("None installed: Claude Code, Codex, OpenCode, Antigravity or Pi.")
-                .key("settings-drafting-none")
-                .font(fonts::caption(400.0))
-                .color(p.ink3)
-                .truncate()
-                .shrink(),
-        );
-    }
-    let drafting = col().key("settings-drafting").w_full().gap(8.0)
-        .child(drafting_head)
-        .child(
-            col().w_full().h(crate::chooser::BODY + 2.0).radius(7.0).border(1.0, p.line).fill(p.pop)
+    let line = if no_tools {
+        text("None installed").key("settings-drafting-none").font(fonts::ui(400.0)).color(p.ink3)
+    } else {
+        text(drafter_line(s)).key("settings-drafter").font(fonts::ui(400.0)).color(p.ink).truncate().shrink()
+    };
+    let change = crate::chrome::secondary("settings-drafting-change", "Change…", None, &p)
+        .on_press_tx(|s: &mut SettingsState, tx| {
+            tx.color_motion(Spring::NONE);
+            s.drafting_open = !s.drafting_open;
+            if s.drafting_open {
+                s.reveal_model(tx);
+            }
+        });
+    let mut drafting = col().key("settings-drafting").w_full().gap(8.0)
+        .child(row().w_full().gap(8.0).center_y().child(row().grow(1.0).min_w(0.0).child(line)).child(change));
+    if s.drafting_open {
+        drafting = drafting.child(
+            col().w_full().h(crate::chooser::BODY + 2.0).radius(6.0).border(1.0, p.line).fill(p.pop)
                 .child(crate::chooser::view::<SettingsState>(&s.chooser(), &p, &s.filter, crate::chooser::BODY, CHOOSER)),
         );
+    }
 
     // 6. Jev key row (pictures 103, 106, 107, 108).
     let mut key_col = col().grow(1.0).min_w(0.0).gap(6.0);
@@ -1775,24 +1623,16 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
         let input_box = row().key("settings-jev-field").grow(1.0).min_w(0.0).h(ROW).px(9.0).center_y().radius(6.0).fill(p.pane)
             .border(1.0, p.line)
             .child(key_input);
-        let cancel_btn = row().key("settings-jev-cancel").h(crate::BUTTON).px(10.0).center_y().radius(6.0)
-            .border(1.0, p.line)
-            .cursor(Cursor::Pointer)
-            .on_press_tx(|s: &mut SettingsState, tx| cancel_change_key(s, tx))
-            .child(text("Cancel").font(fonts::caption(400.0)).color(p.ink));
-        // Lit once something is typed; the same height either way, as Cancel and the field are.
+        let cancel_btn = crate::chrome::secondary("settings-jev-cancel", "Cancel", None, &p)
+            .on_press_tx(|s: &mut SettingsState, tx| cancel_change_key(s, tx));
+        // Lit once something is typed.
         let typed = !s.key_edit.text.trim().is_empty() && !s.key_checking;
         let save_label = if s.key_checking { "Checking…" } else { "Save" };
-        let save_btn = row().key("settings-jev-save").h(crate::BUTTON).px(12.0).center_y().radius(6.0)
-            .role("button")
-            .label(save_label)
-            .fill(if typed { p.ink } else { p.hover })
-            .preserve_focus_on_press(true)
-            .child(text(save_label).font(fonts::caption(400.0)).color(if typed { p.ground } else { p.ink3 }));
+        let save_btn = crate::chrome::primary("settings-jev-save", save_label, typed, &p);
         let save_btn = if typed {
-            save_btn.cursor(Cursor::Pointer).on_press_tx(|s: &mut SettingsState, tx| commit_change_key(s, tx))
+            save_btn.on_press_tx(|s: &mut SettingsState, tx| commit_change_key(s, tx))
         } else {
-            save_btn.disabled(true).on_press(|_: &mut SettingsState| {})
+            save_btn.on_press(|_: &mut SettingsState| {})
         };
         key_col = key_col.child(row().w_full().gap(6.0).center_y().child(input_box).child(show_btn).child(cancel_btn).child(save_btn));
         if let Some(err) = &s.key_error {
@@ -1805,17 +1645,10 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
         if s.key_removing {
             // The Remove step: Keep and Remove in the icons' place, as tall as they are.
             // Return presses Keep: shaded as the default.
-            let keep_btn = row().key("settings-jev-keep").h(crate::BUTTON).px(10.0).center_y().radius(6.0)
-                .fill(p.hover)
-                .border(1.0, p.line)
-                .cursor(Cursor::Pointer)
-                .on_press_tx(|s: &mut SettingsState, tx| keep_key(s, tx))
-                .child(text("Keep").font(fonts::caption(400.0)).color(p.ink));
-            let confirm_btn = row().key("settings-jev-confirm-remove").h(crate::BUTTON).px(10.0).center_y().radius(6.0)
-                .border(1.0, p.line)
-                .cursor(Cursor::Pointer)
-                .on_press_tx(|s: &mut SettingsState, tx| confirm_remove_key(s, tx))
-                .child(text("Remove").font(fonts::caption(400.0)).color(p.fail));
+            let keep_btn = crate::chrome::secondary("settings-jev-keep", "Keep", None, &p)
+                .on_press_tx(|s: &mut SettingsState, tx| keep_key(s, tx));
+            let confirm_btn = crate::chrome::secondary("settings-jev-confirm-remove", "Remove", None, &p)
+                .on_press_tx(|s: &mut SettingsState, tx| confirm_remove_key(s, tx));
             key_line = key_line.child(keep_btn).child(confirm_btn);
         } else {
             let show_btn = icon_button(&p, "settings-jev-show", if s.key_revealed { "Hide key" } else { "Show key" }, &crate::icons::EYE, p.ink, s.key_revealed, |s: &mut SettingsState, tx| toggle_show_key(s, tx));
@@ -1841,9 +1674,7 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
                 .child(change_btn),
         );
     }
-    let key_row = row().w_full().gap(16.0).items_start()
-        .child(row().w(96.0).pt(6.0).child(text("Jev key").font(fonts::caption(400.0)).color(p.ink2)))
-        .child(key_col);
+    let key_row = section("settings-key-row", "Jev key", key_col, &p);
 
     // 7. New sites in row (folder chooser with inline fallback when no portal answers).
     let sites_ctrl = if s.folder_editing {
@@ -1860,19 +1691,13 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
         let input_box = row().grow(1.0).min_w(0.0).h(ROW).px(9.0).center_y().radius(6.0).fill(p.pane)
             .border(1.0, p.line)
             .child(folder_input);
-        let cancel_btn = row().key("settings-folder-cancel").h(crate::BUTTON).px(10.0).center_y().radius(6.0)
-            .border(1.0, p.line)
-            .cursor(Cursor::Pointer)
+        let cancel_btn = crate::chrome::secondary("settings-folder-cancel", "Cancel", None, &p)
             .on_press_tx(|s: &mut SettingsState, tx| {
                 s.folder_editing = false;
                 tx.blur();
-            })
-            .child(text("Cancel").font(fonts::caption(400.0)).color(p.ink));
-        let save_btn = row().key("settings-folder-save").h(crate::BUTTON).px(12.0).center_y().radius(6.0)
-            .fill(p.ink)
-            .cursor(Cursor::Pointer)
-            .on_press_tx(|s: &mut SettingsState, tx| commit_folder_edit(s, tx))
-            .child(text("Save").font(fonts::caption(400.0)).color(p.ground));
+            });
+        let save_btn = crate::chrome::primary("settings-folder-save", "Save", true, &p)
+            .on_press_tx(|s: &mut SettingsState, tx| commit_folder_edit(s, tx));
         row().grow(1.0).min_w(0.0).gap(6.0).center_y().child(input_box).child(cancel_btn).child(save_btn)
     } else {
         let shown_dir = crate::sites::shorten_home(&s.new_sites_in);
@@ -1881,25 +1706,17 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
             .child(text(shown_dir).key("settings-folder-value").font(mono_125).color(p.ink).truncate().shrink().grow(1.0))
             .child(change_btn)
     };
-    let mut sites_row = row().w_full().gap(16.0).center_y()
-        .child(text("New sites").font(fonts::caption(400.0)).color(p.ink2).w(96.0))
-        .child(sites_ctrl);
+    let mut sites_body = col().w_full().gap(4.0).child(sites_ctrl);
     if s.folder_editing && let Some(err) = &s.folder_error {
-        sites_row = col().w_full().gap(4.0).child(sites_row).child(
-            row().key("settings-folder-error").w_full().pl(112.0)
-                .child(text(err.clone()).font(fonts::caption(400.0)).color(p.fail)),
-        );
+        sites_body = sites_body.child(row().key("settings-folder-error").w_full().child(text(err.clone()).font(fonts::caption(400.0)).color(p.fail)));
     }
 
-    let body = col().key("settings-body").w_full().pt(18.0).px(22.0).pb(22.0).gap(14.0)
-        .child(theme_row)
-        .child(md_row)
-        .child(el().w_full().h(1.0).fill(p.line))
-        .child(drafting)
-        .child(el().w_full().h(1.0).fill(p.line))
+    let body = col().key("settings-body").w_full()
+        .child(section("settings-theme-row", "App theme", theme_list, &p))
+        .child(section("settings-md-row", "Markdown", md_seg, &p))
+        .child(section("settings-drafting-row", "Drafting", drafting, &p))
         .child(key_row)
-        .child(el().w_full().h(1.0).fill(p.line))
-        .child(sites_row);
+        .child(section("settings-sites-row", "New sites", sites_body, &p));
 
     let scroll = col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).instant_changes().child(body);
 
@@ -1923,26 +1740,23 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
     crate::at_once(rune_kit::root(root, crate::tip::layer::<SettingsState>(&s.tips, &p)))
 }
 
-fn seg_control(
-    p: &Palette,
-    items: &[(&str, &str, bool, bool)],
-    on_pick: impl Fn(&mut SettingsState, usize, &mut Tx) + Copy + 'static,
-) -> El {
-    let mut seg = row().grow(1.0).h(28.0).padding(2.0).gap(2.0).radius(6.0).fill(p.hover);
-    for (idx, &(key, label, active, enabled)) in items.iter().enumerate() {
-        let mut cell = row().key(key).grow(1.0).h_full().justify_center().center_y().radius(4.0)
-            .fill(if active { p.pop } else { p.pop.alpha(0.0) })
-            .border(1.0, if active { p.line } else { p.line.alpha(0.0) })
-            .child(text(label).font(fonts::ui(400.0))
-                .color(if !enabled { p.ink3 } else if active { p.ink } else { p.ink2 }));
-        if enabled {
-            cell = cell.cursor(Cursor::Pointer)
-                .on_press_tx(move |s: &mut SettingsState, tx| on_pick(s, idx, tx));
-        }
-        seg = seg.child(cell);
-    }
-    seg
-}
+/// The window's `--snap` scenes: at rest, and with the drafter's chooser open.
+pub const SCENES: &[(&str, fn(&mut SettingsState))] = &[
+    ("settings", |s| {
+        s.has_server = true;
+        s.harness = "claude".into();
+        s.model = Some("sonnet".into());
+        s.effort = Some("high".into());
+    }),
+    ("settings-drafting", |s| {
+        s.has_server = true;
+        s.harness = "claude".into();
+        s.model = Some("sonnet".into());
+        s.effort = Some("high".into());
+        s.models = vec!["sonnet".into(), "opus".into(), "haiku".into()];
+        s.drafting_open = true;
+    }),
+];
 
 #[cfg(test)]
 mod tests {
