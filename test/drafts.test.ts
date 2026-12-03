@@ -323,9 +323,13 @@ describe("a draft", () => {
   test("cancel takes every draft for the line away and gives the words back", async () => {
     await write(`${front}::: new: slow comet trail\n:::\n`);
     await ws.build(page(), 4);
+    await Bun.sleep(30);
+    expect(content()).toContain('{{< rubric-new `slow comet trail` "drafting" >}}');
     const done = await ws.cancel(page(), 4);
     expect(done.replace).toBe("::: slow comet trail");
     await ws.drafted();
+    await Bun.sleep(30);
+    expect(content()).toContain("{{< rubric-new `slow comet trail` >}}");
     expect(draftsOnDisk().filter((d) => d.startsWith("slow-comet"))).toEqual([]);
     // It's kept in the drafts' log, whole, with what became of it, to look back on.
     const index = readFileSync(join(dir, DRAFT_INDEX), "utf8").trim().split("\n").map((l) => JSON.parse(l));

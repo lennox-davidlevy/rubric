@@ -202,7 +202,7 @@ fn said(status: &Status, name: &str, fact: String, now_ms: u64) -> (Said, &'stat
     }
     let (label, fact) = match status {
         Status::None { .. } => ("Not started".to_string(), fact),
-        Status::Drafting { started_ms, .. } => (drafting(*started_ms, now_ms), fact),
+        Status::Drafting { started_ms, .. } => (drafting(*started_ms, now_ms), String::new()),
         Status::Ready { .. } => ("Ready".into(), fact),
         Status::Failed { message } => (format!("{name} failed"), message.as_deref().map_or_else(|| "No reason given".into(), readable)),
     };
@@ -632,7 +632,7 @@ pub fn params(action: Option<&str>, uri: &str, line: u32) -> Value {
 
 /// Where the line that read `text` at `line` is now: there, or the first line reading so.
 pub fn find(now: &str, line: u32, text: &str) -> Option<u32> {
-    if position::line_range(now, line).start < now.len() && &now[position::line_range(now, line)] == text {
+    if now.split('\n').nth(line as usize) == Some(text) {
         return Some(line);
     }
     now.split('\n').position(|l| l == text).map(|i| i as u32)
@@ -1972,6 +1972,15 @@ mod tests {
     }
 
     #[test]
+    fn find_keeps_a_line_at_the_end_and_follows_a_moved_one() {
+        assert_eq!(find("Hello\n\nmore\n\n", 4, ""), Some(4), "the empty last line, not the first empty one");
+        assert_eq!(find("", 0, ""), Some(0));
+        assert_eq!(find("a\n", 1, ""), Some(1));
+        assert_eq!(find("a\nb", 5, ""), None, "past the end reads nothing");
+        assert_eq!(find("new\na\nb", 1, "b"), Some(2), "a line that moved is found where it went");
+    }
+
+    #[test]
     fn statuses_reads_the_four_codes_and_nothing_else() {
         let params = json!({ "uri": "file:///p.md", "diagnostics": [
             note("new-part", 1, json!({ "status": "none", "earlier": 2 })),
@@ -2004,6 +2013,7 @@ mod tests {
     fn the_status_counts_the_time_and_offers_one_action_by_state() {
         let (drafting, id) = says(&Status::Drafting { started_ms: 1_000, shown: None }, "a clock", 75_400);
         assert!(drafting.label.contains("1:14"), "{drafting:?}");
+        assert!(drafting.fact.is_empty(), "the bar does not repeat the words while drafting: {drafting:?}");
         assert_eq!(id, ["stop"]);
         let ids: Vec<_> = [Status::None { earlier: 0, no_tool: false }, Status::Ready { name: "x".into(), settings: vec![] }, Status::Failed { message: Some("no part".into()) }]
             .iter().map(|st| says(st, "a clock", 0).1.to_vec()).collect();

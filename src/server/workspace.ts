@@ -2204,7 +2204,7 @@ export class Workspace {
     const writes = [writeWhole(sidecar, JSON.stringify(out.entries, null, 2) + "\n", tmp)];
     // The live preview's markers and starters: the editor's content/ is a
     // preview; `rubric build` writes the page without them.
-    const content = liveContent(text, out, this.site.catalog);
+    const content = liveContent(text, out, this.site.catalog, (words) => this.#draftsFor(words)[0]?.status === "drafting");
     const changed = !broken && this.#written.get(target) !== content;
     if (changed) {
       this.#written.set(target, content);

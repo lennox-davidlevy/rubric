@@ -335,6 +335,9 @@ pub struct State {
     pub problems: Vec<crate::problems::Problem>,
     /// Length of `edit.text` when `problems` were last synchronized.
     pub problems_len: usize,
+    /// Body line last edited while the caret stays on it: keeps bare `:::` openers quiet until the
+    /// writer moves off the line.
+    pub problems_typing_line: Option<u32>,
     /// True once Jev refuses the active key, until the key changes.
     pub jev_refused: bool,
     /// Something that just happened, said at the bottom of the writing until the time in ms.
@@ -618,7 +621,7 @@ impl State {
             drawer: crate::drawer::Drawer::default(), site_theme: crate::site_theme::Picker::default(), rubric: crate::rubric::Rubric::default(), parts: crate::parts::Parts::default(), publish: crate::publish::Publish::default(), switched: std::cell::Cell::new(None),
             page: None, width: 0.0,
             bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_url: None, page_problem: None, hugo_retrying: false, page_path: None, ghost: None, starters: Vec::new(), links: crate::links::Sync::default(), asked: None, height: 0.0,
-            view: None, choice: None, drafts: Vec::new(), jev_errors: Vec::new(), problems: Vec::new(), problems_len, jev_refused: false, flash: None, now_ms: draft::now_ms(),
+            view: None, choice: None, drafts: Vec::new(), jev_errors: Vec::new(), problems: Vec::new(), problems_len, problems_typing_line: None, jev_refused: false, flash: None, now_ms: draft::now_ms(),
             pending: HashMap::new(), looked: std::cell::Cell::new(None), looked_sent: None, looked_server_ms: 0.0, sent_at: HashMap::new(), ticker: None, look, title, pane: [0.0; 4],
             panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, inline: crate::inline::Inline::default(), setting: false, insert: None, drafter: None, drafter_tool: None, drafter_note: None, chooser_filter: TextEdit::new(""), chooser_filter_live: false, chooser_reveal: false, focus_field: false, focus_editor: false, reveal_caret: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, band_synced: false, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), page_frame_sent: std::cell::Cell::new((0.0, 1.0)), page_free: None, page_colors_sent: std::cell::RefCell::new(None), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, vim_on: false, vim: crate::vim::Vim::default(), system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_models_loading: false, tool_models: HashMap::new(), tool_models_reqs: HashMap::new(), tool_errors: HashMap::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_close_settings: None, settings_open: false, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
             view_btn_rect: [0.0; 4], toolbar_hover: None, tips: crate::tip::Tips::default(),
@@ -1164,8 +1167,7 @@ pub fn open_document(s: &mut State, path: PathBuf, text: String) {
     s.choice = None;
     s.drafts.clear();
     s.jev_errors.clear();
-    s.problems.clear();
-    s.problems_len = s.edit.text.len();
+    crate::problems::clear(s);
     s.flash = None;
     s.pending.clear();
     s.looked.set(None);
@@ -1231,8 +1233,7 @@ pub fn open_block(s: &mut State, part: &str, label: &str, line: u32, close: u32,
     s.edit = edit;
     vim_new_text(s);
     s.title_edit = TextEdit::new("");
-    s.problems.clear();
-    s.problems_len = s.edit.text.len();
+    crate::problems::clear(s);
     s.req_shift.clear();
     s.ghost = None;
     s.asked = None;
@@ -1339,8 +1340,7 @@ pub fn open_rubric(s: &mut State, line: Option<u32>, tx: &mut Tx) -> bool {
         s.edit = edit;
         vim_new_text(s);
         s.title_edit = TextEdit::new("");
-        s.problems.clear();
-        s.problems_len = s.edit.text.len();
+        crate::problems::clear(s);
         s.req_shift.clear();
         s.ghost = None;
         s.asked = None;
@@ -1427,8 +1427,7 @@ pub fn open_unsaved_kept(s: &mut State, tx: &mut Tx) -> bool {
     s.title_edit = title_edit;
     s.edit = edit;
     vim_new_text(s);
-    s.problems.clear();
-    s.problems_len = s.edit.text.len();
+    crate::problems::clear(s);
     s.unsaved_kept = None;
     s.unsaved_remove_on_save = Some(kept);
     s.disk_conflict = false;
@@ -1493,8 +1492,7 @@ fn apply_disk_text(s: &mut State, text: String, stamp: Option<DiskStamp>, keep_l
     s.title_edit = title_edit;
     s.edit = edit;
     vim_new_text(s);
-    s.problems.clear();
-    s.problems_len = s.edit.text.len();
+    crate::problems::clear(s);
     s.saved = text;
     s.disk = stamp.or_else(|| DiskStamp::of(&s.path));
     s.disk_conflict = false;
@@ -1603,7 +1601,7 @@ pub fn spans(s: &State) -> Vec<Span> {
     }
     let tones: Vec<(u32, draft::Tone)> = s.drafts.iter().map(|(l, st)| (*l, st.tone())).collect();
     let mut out = markdown::spans_with_mode(&s.edit.text, &marks(&s.look.palette), &tones, s.writing_scale(), s.markdown_mode);
-    crate::problems::underline_spans(&s.problems, &s.edit.text, s.look.palette.ink.alpha(0.55), &mut out);
+    crate::problems::underline_spans(&s.problems, &s.edit.text, s.problems_typing_line, s.look.palette.ink.alpha(0.55), &mut out);
     out
 }
 
@@ -2160,6 +2158,10 @@ pub fn moved(s: &mut State) -> bool {
     // The caret went elsewhere: the panels were for where it was.
     crate::look::close_panels(s);
     let line = position::line_char(&s.edit.text, s.edit.focus).0;
+    if s.problems_typing_line.is_some_and(|l| l != line) {
+        s.problems_typing_line = None;
+        s.spans = spans(s);
+    }
     if s.cursor_line != Some(line) && s.client.is_some() {
         notify(s, "rubric/cursor", json!({ "uri": s.uri, "line": line }));
         s.cursor_line = Some(line);

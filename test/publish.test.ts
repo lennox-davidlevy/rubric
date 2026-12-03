@@ -273,6 +273,8 @@ test.skipIf(!hugo)("a not drafted new: block is a dashed box in the live page an
   const live = liveContent(text, preprocess(text, site.catalog), site.catalog);
   mkdirSync(join(root, "content/posts"), { recursive: true });
   writeFileSync(join(root, "content/posts/timeline.md"), live);
+  // While its draft runs, a spinner instead.
+  writeFileSync(join(root, "content/posts/drafting.md"), liveContent(text, preprocess(text, site.catalog), site.catalog, () => true));
   const out = join(tmp, "placeholder-live");
   const port = 20000 + Math.floor(Math.random() * 20000);
   const proc = Bun.spawn([hugo!, "server", ...(await hugoSiteArgs(root)), "--destination", out, "--port", String(port), "--bind", "127.0.0.1"], { stdout: "ignore", stderr: "ignore" });
@@ -283,6 +285,10 @@ test.skipIf(!hugo)("a not drafted new: block is a dashed box in the live page an
     expect(html).toContain("data-rubric-new");
     expect(html).toContain("a timeline of the walk");
     expect(html).toContain("Morning at the gate.");
+    expect(html).not.toContain("rubric-new-spin");
+    const drafting = join(out, "posts/drafting/index.html");
+    for (let i = 0; i < 100 && !existsSync(drafting); i++) await Bun.sleep(50);
+    expect(readFileSync(drafting, "utf8")).toContain("rubric-new-spin");
   } finally {
     proc.kill();
     await proc.exited;

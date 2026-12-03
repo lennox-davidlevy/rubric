@@ -478,3 +478,27 @@ fn a_new_line_typed_letter_by_letter_shows_its_status_and_a_ready_draft_shows_at
     at(&mut rt, "draft-ready", json!({ "name": "tide-clock" }));
     assert!(rt.find("draft-line-0-keep").is_some() && rt.find("draft-line-0-more").is_some(), "Ready on the frame it arrives");
 }
+
+#[test]
+fn typing_a_bare_opener_does_not_flash_stray_closer_until_the_caret_leaves_the_line() {
+    let (mut rt, _sent) = runtime("Hello\n\n", "Hello\n\n".len(), (900.0, 600.0));
+    typed(&mut rt, ":::");
+    tell(&mut rt, json!([{
+        "source": "rubric",
+        "code": "stray-closer",
+        "message": "No open block for :::",
+        "range": { "start": { "line": 2, "character": 0 }, "end": { "line": 2, "character": 3 } },
+        "data": { "fix": { "title": "Remove :::", "newText": "", "range": { "start": { "line": 2, "character": 0 }, "end": { "line": 2, "character": 3 } } } },
+    }]));
+    assert!(top(&rt).is_none(), "typing ::: must not pop up No open block for :::");
+    assert!(rubric_app::problems::caret_problem(&rt.state).is_none());
+    assert!(!rt.state.spans.iter().any(|sp| sp.underline.is_some()), "typing ::: must not underline it");
+
+    // Moving off the line reveals the stray closer, and returning shows its tip + fix.
+    caret_to(&mut rt, 0);
+    assert!(rt.state.problems_typing_line.is_none());
+    assert!(rt.state.spans.iter().any(|sp| sp.underline.is_some()), "leaving bare ::: behind underlines it");
+    caret_to(&mut rt, "Hello\n\n:::".len());
+    assert_eq!(top(&rt).as_deref(), Some(rubric_app::inline::PROBLEM));
+    assert_eq!(rows(&rt, 0), vec!["fix"]);
+}

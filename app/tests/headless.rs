@@ -917,7 +917,7 @@ fn the_status_follows_a_variant_drafting_on_a_parts_line_with_its_one_action() {
     diagnostics(&mut rt, note("drafting"));
     let said = rubric_app::draft::line(&rt.state).expect("said");
     assert!(said.label.starts_with("Drafting"));
-    assert!(said.fact.starts_with("Quote"));
+    assert!(said.fact.is_empty(), "the bar does not repeat the line while drafting");
     cmd(&mut rt, Key::Command('.'));
     let stop = drafts(&sent);
     assert_eq!((stop[0]["params"]["action"].as_str(), stop[0]["params"]["line"].as_u64()), (Some("stop"), Some(1)));
@@ -1664,6 +1664,22 @@ fn return_in_insert_part_field_takes_the_first_found_part() {
     assert_eq!(rt.state.edit.text, "a\n::: quote\n:::\nb");
     assert!(rt.state.panels.is_empty());
     assert!(sent_to(&sent, "rubric/parts").is_empty());
+}
+
+#[test]
+fn insert_part_on_the_empty_last_line_places_it_there_not_on_an_earlier_empty_line() {
+    let (mut rt, sent) = on_line("a\n\nb\n", 3);
+    poll(&mut rt);
+    press(&mut rt, Key::Tab);
+    press(&mut rt, Key::Enter);
+    let asked = sent_to(&sent, "rubric/parts");
+    answer(&mut rt, &asked[0], json!({ "parts": catalog() }));
+    for ch in ["q", "u", "o"] {
+        rt.ime(Ime::Commit(ch.into()));
+        rt.frame(1.0 / 60.0);
+    }
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.state.edit.text, "a\n\nb\n::: quote\n:::");
 }
 
 #[test]

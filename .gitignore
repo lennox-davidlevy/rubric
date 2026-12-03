@@ -27,7 +27,7 @@ testing/parts/*
 testing/pages/posts/moms-blog.md
 measure/
 .pathlight/
-ml/artifacts/
+ml/artifacts
 ml/.venv/
 ml/__pycache__/
 *.pyc
