@@ -4,7 +4,7 @@ Written 2026-11-30, when the shell was finished ([archive/app-shell.md](archive/
 
 ## Where it is
 
-The app opens a site, lists its home page, pages, tags and posts, makes and changes them, saves by itself, shows the page beside the writing at any size, follows a click in the page, drafts new parts (writing and frame) with Claude Code, OpenCode, Codex, Antigravity or Pi, picks a theme, edits site layout (header links, frame blocks, Leave out, `rubric.md`), browses/previews/removes parts on the Parts screen, publishes to a chosen static folder, and has Settings and Sites. It runs on Linux from the repo, against the real Jev unless started with `--stub`.
+The app opens a site, lists its home page, Rubric (`rubric.md`), pages, tags and posts, makes and changes them, saves by itself, shows the page beside the writing at any size, follows a click in the page (writing and frame parts), drafts new parts (writing and frame) with Claude Code, OpenCode, Codex, Antigravity or Pi, picks a theme, edits the site frame in Rubric (`Text | List`, header links, `on=` page-kind scope, Leave out), browses/previews/removes writing and custom parts on the Parts screen, offers inline problem tips, setting completion, line-level draft status, and optional Vim keys (`~/.config/rubric/vimrc`), publishes to a chosen static folder, and has Settings, Site settings, and Sites. It runs on Linux from the repo, against the real Jev unless started with `--stub`.
 
 ## What "ready to show" means
 
@@ -27,16 +27,11 @@ Someone on Linux or a Mac installs one thing, makes a site, picks how it looks, 
 
 Small things ride along with whichever step touches their code: Neovim following a click in the page, a click inside a part that holds parts, the app's Appearance window, an image setting's row, the right-click menu on a part in the page.
 
-## The interface pass: the list
+## The interface pass (done 2026-12-03)
 
-A full pass over the app's look and feel, after Parts and before the package (David, 2026-11-30). Items gathered as they come up:
+Finished in four sittings plus `~/.config/rubric/vimrc` remaps ([archive/app-interface.md](archive/app-interface.md), [archive/interface-pass.md](archive/interface-pass.md)). Deferred from the design canvas for later:
 
-- **Suggestions while typing a setting** (David, 2026-11-30). Neovim lists a part's settings and their values as they are typed (the server's `completionProvider`); the app does not yet, though Tab shows them all. Bring the same list into the app as the writer types a key or a value.
-- **A problem's message at the word** (David, 2026-11-30). An unknown setting, or any underlined problem, says what is wrong in a tip beside the word when the caret is on it, not only in the status line at the bottom. The fix stays one key away.
-- **Vim motions in the app** (David, 2026-11-30). A way to move and edit with Vim's keys in the writing, efficient enough that someone used to Neovim does not miss it.
-- **Layout, Parts, and `rubric.md` mental model** (David, 2026-12-01 & 2026-12-02). Revisit the ergonomics, cohesion, and overlap across Layout, Parts, and `rubric.md`: explore putting `rubric` directly in the drawer using the same `<Tab>` flow for frame parts (with frame-level controls at the top for which page kinds get a part), auto-scroll lower frame previews (`author`, `footer`, `tags`, `related`, `pager`) into view on the Parts preview page, and decide kept frame-part ordering when a banner sits above a newly drafted header stand-in.
-- **A draft's mark on the page** (David, 2026-12-01). A draft says so on the rendered page, more than the quiet line under the writing.
-- From step 4: a `:::` line shown becoming a part in the key sheet; the sheet's `Picks parts from ::: lines.` and the status line's `Parts are not suggested.` cut or kept; the messages "Cached pick … no longer fits" and "Incomplete setting (key=value)"; a dotted underline if Rune gains one.
+- Header Start/End zones (and Footer/Sidebar contents screens), cloud publish hosts and Accounts, reordering in Rubric List, a dotted underline if Rune gains one, deciding whether to drop the bottom draft status line once line-level status settles, and revisiting whether any safe post-only parts (`cover`, `tags`, `comments`) should unlock off posts.
 
 ## Launch
 
