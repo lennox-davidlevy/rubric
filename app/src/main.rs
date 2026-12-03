@@ -268,7 +268,7 @@ fn vim_scene(s: &mut State, body: &str, at: usize, keys: &str) {
     s.edit.focused = true;
     state::set_vim(s, true);
     for c in keys.chars() {
-        s.vim.key(&mut s.edit, rubric_app::vim::Input::Char(c));
+        s.vim.key(&mut s.edit, rubric_app::vim::Input::Char(c), 0);
     }
     s.harnesses_loaded = true;
     s.draft_marks = rubric_app::draft::marks(s);
@@ -765,6 +765,12 @@ fn main() {
             let hv = main_h.clone();
             st.on_vim = Some(Box::new(move |on| {
                 hv.update(move |s, _| state::set_vim(s, on));
+            }));
+            let he = main_h.clone();
+            st.on_edit_vimrc = Some(Box::new(move || {
+                he.update(|s, tx| {
+                    state::open_vimrc(s, tx);
+                });
             }));
             let h3 = main_h.clone();
             st.on_drafter_query = Some(Box::new(move |harness, model| {

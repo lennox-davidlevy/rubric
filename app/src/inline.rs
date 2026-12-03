@@ -174,6 +174,9 @@ fn free(s: &State) -> bool {
 /// The caret moved, the text changed, or an answer came: the tip or the settings for where the
 /// caret is now, or none. Asks for a part's settings the first time its name is typed after.
 pub fn sync(s: &mut State) {
+    if s.post.is_vimrc() {
+        return;
+    }
     if s.inline.uri != s.uri {
         s.inline = Inline { uri: s.uri.clone(), ..Inline::default() };
     }

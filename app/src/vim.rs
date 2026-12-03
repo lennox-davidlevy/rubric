@@ -2,6 +2,9 @@
 //! motions and operators, counts, one unnamed register, undo and `.`. Pure over a `TextEdit`:
 //! a key in, the text, caret, mode and register changed in place; nothing here knows the app.
 //!
+//! Keys can be remapped from a `vimrc` (`parse_vimrc`): `inoremap`, `nnoremap`, `vnoremap` and
+//! `timeoutlen`, every map non-recursive.
+//!
 //! Positions are byte offsets on `char` boundaries. In Normal the caret sits on a character
 //! (the one after Rune's caret), never on a line's `\n` unless the line is empty.
 
@@ -46,6 +49,145 @@ pub enum Input {
     Down,
     Home,
     End,
+    /// Taken only when a map's left side has it; else it keeps its own meaning.
+    Tab,
+}
+
+/// One `vimrc` map: keys typed, keys played.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Map {
+    pub lhs: Vec<Input>,
+    pub rhs: Vec<Input>,
+}
+
+/// The maps a `vimrc` sets, by mode, and how long a map's keys wait for the next.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Keymap {
+    pub insert: Vec<Map>,
+    pub normal: Vec<Map>,
+    pub visual: Vec<Map>,
+    pub timeout_ms: u64,
+}
+
+pub const TIMEOUT_DEFAULT: u64 = 200;
+
+impl Default for Keymap {
+    fn default() -> Self {
+        Keymap { insert: Vec::new(), normal: Vec::new(), visual: Vec::new(), timeout_ms: TIMEOUT_DEFAULT }
+    }
+}
+
+impl Keymap {
+    pub fn is_empty(&self) -> bool {
+        self.insert.is_empty() && self.normal.is_empty() && self.visual.is_empty()
+    }
+}
+
+/// The maps and `timeoutlen` of a `vimrc`. Comments, blank lines and anything else (options,
+/// `let`, plugins, maps with keys this engine has no name for) are left out without a word.
+pub fn parse_vimrc(text: &str) -> Keymap {
+    let mut km = Keymap::default();
+    for line in text.lines() {
+        let line = line.trim_start().trim_start_matches(':').trim_start();
+        if line.is_empty() || line.starts_with('"') {
+            continue;
+        }
+        let (cmd, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        if cmd == "set" || cmd == "se" {
+            for opt in rest.split_whitespace() {
+                if let Some(ms) = opt.strip_prefix("timeoutlen=").or_else(|| opt.strip_prefix("tm=")).and_then(|v| v.parse::<u64>().ok()) {
+                    km.timeout_ms = ms.clamp(50, 2000);
+                }
+            }
+            continue;
+        }
+        let list = match cmd {
+            "inoremap" | "imap" => &mut km.insert,
+            "nnoremap" | "nmap" => &mut km.normal,
+            "vnoremap" | "vmap" => &mut km.visual,
+            _ => continue,
+        };
+        let Some((lhs, rhs)) = map_sides(rest) else { continue };
+        list.retain(|m| m.lhs != lhs);
+        list.push(Map { lhs, rhs });
+    }
+    km
+}
+
+/// A map line's keys: after `<silent>` and the like, the left side, and the rest of the line.
+fn map_sides(rest: &str) -> Option<(Vec<Input>, Vec<Input>)> {
+    let mut rest = rest.trim_start();
+    loop {
+        let lower = rest.to_ascii_lowercase();
+        let Some(arg) = ["<silent>", "<nowait>", "<unique>", "<buffer>", "<special>"].iter().find(|a| lower.starts_with(*a)) else { break };
+        rest = rest[arg.len()..].trim_start();
+    }
+    // `<expr>` and `<script>` maps are Vimscript.
+    if rest.to_ascii_lowercase().starts_with("<expr>") || rest.to_ascii_lowercase().starts_with("<script>") {
+        return None;
+    }
+    let (lhs, rhs) = rest.split_once(char::is_whitespace)?;
+    let (lhs, rhs) = (keys_of(lhs)?, keys_of(rhs.trim())?);
+    (!lhs.is_empty()).then_some((lhs, rhs))
+}
+
+/// Keys in Vim's notation (`jk`, `<Esc>`, `<C-r>`); `None` for a name this engine lacks.
+fn keys_of(text: &str) -> Option<Vec<Input>> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        if c == '<'
+            && let Some(end) = rest[1..].find('>')
+            && !rest[1..1 + end].is_empty()
+            && !rest[1..1 + end].contains(['<', ' '])
+        {
+            let name = rest[1..1 + end].to_ascii_lowercase();
+            rest = &rest[end + 2..];
+            match name.as_str() {
+                "nop" => {}
+                _ => out.push(named_key(&name)?),
+            }
+            continue;
+        }
+        out.push(Input::Char(c));
+        rest = &rest[c.len_utf8()..];
+    }
+    Some(out)
+}
+
+fn named_key(name: &str) -> Option<Input> {
+    Some(match name {
+        "esc" => Input::Esc,
+        "cr" | "enter" | "return" => Input::Enter,
+        "bs" | "backspace" => Input::Backspace,
+        "del" => Input::Delete,
+        "space" => Input::Char(' '),
+        "tab" => Input::Tab,
+        "up" => Input::Up,
+        "down" => Input::Down,
+        "left" => Input::Left,
+        "right" => Input::Right,
+        "home" => Input::Home,
+        "end" => Input::End,
+        "lt" => Input::Char('<'),
+        _ => {
+            let c = name.strip_prefix("c-")?;
+            let mut cs = c.chars();
+            match (cs.next(), cs.next()) {
+                (Some(l @ 'a'..='z'), None) => Input::Ctrl(l),
+                _ => return None,
+            }
+        }
+    })
+}
+
+fn exact<'a>(maps: &'a [Map], keys: &[Input]) -> Option<&'a [Input]> {
+    maps.iter().find(|m| m.lhs == keys).map(|m| m.rhs.as_slice())
+}
+
+/// Whether a map's left side starts with `keys` and goes on past them.
+fn longer(maps: &[Map], keys: &[Input]) -> bool {
+    maps.iter().any(|m| m.lhs.len() > keys.len() && m.lhs.starts_with(keys))
 }
 
 /// The unnamed register: what `d`, `c`, `y` and `x` took, and whether it is whole lines.
@@ -112,6 +254,20 @@ struct InsertRun {
     len: usize,
 }
 
+/// Insert keys typed into the text that may start a map (`j` of `jk`): taken back if the map
+/// completes in time with the caret still after them.
+#[derive(Clone, Debug)]
+struct Typed {
+    start: usize,
+    end: usize,
+    text: String,
+    keys: Vec<Input>,
+    at: u64,
+    /// The history as the insert found it, when it had changed nothing yet: a map that ends the
+    /// insert there leaves no step behind (`None` inside: there was no history).
+    history: Option<Option<serde_json::Value>>,
+}
+
 /// The last change, for `.`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Repeat {
@@ -137,6 +293,11 @@ pub struct Vim {
     lead: usize,
     pending_repeat: Option<Repeat>,
     last: Option<Repeat>,
+    pub keymap: Keymap,
+    /// Normal or Visual keys that may start a map, held until it completes, fails or times out.
+    held: Vec<Input>,
+    held_at: u64,
+    typed: Option<Typed>,
 }
 
 // ---------------------------------------------------------------------------
@@ -360,8 +521,8 @@ impl Vim {
     /// Another text opened under the engine: Normal with nothing pending, the caret on a
     /// character. The register and `.` are kept, so a line yanked in one post pastes in another.
     pub fn open_document(&mut self, e: &mut TextEdit) {
-        let (register, last) = (self.register.take(), self.last.take());
-        *self = Vim { register, last, ..Vim::default() };
+        let (register, last, keymap) = (self.register.take(), self.last.take(), std::mem::take(&mut self.keymap));
+        *self = Vim { register, last, keymap, ..Vim::default() };
         let at = clamp(&e.text, e.range().1);
         e.set_caret(at);
     }
@@ -402,7 +563,153 @@ impl Vim {
         self.mode == Mode::Insert
     }
 
-    pub fn key(&mut self, e: &mut TextEdit, k: Input) -> Out {
+    /// A key at `now` (milliseconds, for `timeoutlen`), through the `vimrc`'s maps.
+    pub fn key(&mut self, e: &mut TextEdit, k: Input, now: u64) -> Out {
+        if self.keymap.is_empty() {
+            return self.live(e, k);
+        }
+        match self.mode {
+            Mode::Insert => self.insert_key(e, k, now),
+            _ => self.command_key(e, k, now),
+        }
+    }
+
+    /// When held keys time out, if any are held.
+    pub fn due(&self) -> Option<u64> {
+        (!self.held.is_empty()).then(|| self.held_at + self.keymap.timeout_ms)
+    }
+
+    /// Held keys whose map did not come in time: played as they are (or as the map they
+    /// already complete).
+    pub fn tick(&mut self, e: &mut TextEdit, now: u64) -> Out {
+        if self.due().is_some_and(|d| now >= d) {
+            return self.release(e);
+        }
+        Out::default()
+    }
+
+    fn insert_key(&mut self, e: &mut TextEdit, k: Input, now: u64) -> Out {
+        if self.keymap.insert.is_empty() {
+            return self.live(e, k);
+        }
+        if let Some(t) = self.typed.take() {
+            let fits = e.range() == (t.end, t.end) && e.text.get(t.start..t.end) == Some(t.text.as_str());
+            if fits && now.saturating_sub(t.at) <= self.keymap.timeout_ms {
+                let mut keys = t.keys.clone();
+                keys.push(k.clone());
+                if let Some(rhs) = exact(&self.keymap.insert, &keys).map(<[Input]>::to_vec) {
+                    self.take_back(e, &t);
+                    self.play_all(e, &rhs);
+                    return Out { took: true, changed: true };
+                }
+                if let Input::Char(c) = k
+                    && longer(&self.keymap.insert, &keys)
+                {
+                    let mut text = t.text.clone();
+                    text.push(c);
+                    self.typed = Some(Typed { end: t.end + c.len_utf8(), text, keys, at: now, ..t });
+                    return Out::default();
+                }
+            }
+        }
+        let one = [k.clone()];
+        if let Some(rhs) = exact(&self.keymap.insert, &one).map(<[Input]>::to_vec) {
+            let before = e.text.len();
+            let out = self.play_all(e, &rhs);
+            return Out { took: true, changed: out.changed || e.text.len() != before };
+        }
+        let (a, b) = e.range();
+        if let Input::Char(c) = k
+            && a == b
+            && longer(&self.keymap.insert, &one)
+        {
+            // Typed now (no wait for the map), and taken back if the map completes.
+            let history = self.insert.as_ref().filter(|r| e.text == r.pre).map(|_| e.history_json(usize::MAX, usize::MAX));
+            self.typed = Some(Typed { start: a, end: a + c.len_utf8(), text: c.to_string(), keys: one.to_vec(), at: now, history });
+            return Out::default();
+        }
+        self.live(e, k)
+    }
+
+    /// Takes back an Insert map's typed keys: no trace in the text, and none in the history when
+    /// the insert had changed nothing before them.
+    fn take_back(&mut self, e: &mut TextEdit, t: &Typed) {
+        replace(e, t.start, t.end, "", t.start);
+        if let (Some(history), Some(run)) = (&t.history, &mut self.insert)
+            && e.text == run.pre
+        {
+            match history {
+                Some(h) if e.restore_history_json(h) => {}
+                _ => e.clear_history(),
+            }
+            run.undo_before = e.history_len().0;
+        }
+        e.set_caret(t.start);
+    }
+
+    fn command_key(&mut self, e: &mut TextEdit, k: Input, now: u64) -> Out {
+        let normal = self.mode == Mode::Normal;
+        let empty = if normal { self.keymap.normal.is_empty() } else { self.keymap.visual.is_empty() };
+        // A count's digits, and a key that `f t r g` wait for, are never mapped.
+        let counting = self.count > 0 && matches!(k, Input::Char('0'..='9'));
+        if empty || (self.held.is_empty() && (self.wait != Wait::None || counting)) {
+            return self.live(e, k);
+        }
+        let mut out = Out::default();
+        if self.due().is_some_and(|d| now >= d) {
+            out = self.release(e);
+            if self.mode == Mode::Insert {
+                let o = self.key(e, k, now);
+                return Out { took: o.took, changed: o.changed || out.changed };
+            }
+        }
+        let maps = if self.mode == Mode::Normal { &self.keymap.normal } else { &self.keymap.visual };
+        let mut keys = self.held.clone();
+        keys.push(k.clone());
+        if longer(maps, &keys) {
+            self.held = keys;
+            self.held_at = now;
+            return Out { took: true, changed: out.changed };
+        }
+        if let Some(rhs) = exact(maps, &keys).map(<[Input]>::to_vec) {
+            self.held.clear();
+            let o = self.play_all(e, &rhs);
+            return Out { took: true, changed: o.changed || out.changed };
+        }
+        if !self.held.is_empty() {
+            let o = self.release(e);
+            let n = self.key(e, k, now);
+            return Out { took: n.took, changed: out.changed || o.changed || n.changed };
+        }
+        let o = self.live(e, k);
+        Out { took: o.took, changed: o.changed || out.changed }
+    }
+
+    /// Held keys played: the map they complete, else each as it is.
+    fn release(&mut self, e: &mut TextEdit) -> Out {
+        let held = std::mem::take(&mut self.held);
+        let maps = if self.mode == Mode::Normal { &self.keymap.normal } else { &self.keymap.visual };
+        let keys = exact(maps, &held).map_or(held.clone(), <[Input]>::to_vec);
+        let o = self.play_all(e, &keys);
+        Out { took: true, changed: o.changed }
+    }
+
+    /// Keys played as typed, without maps; in Insert the engine types them itself.
+    fn play_all(&mut self, e: &mut TextEdit, keys: &[Input]) -> Out {
+        let mut out = Out { took: true, changed: false };
+        for k in keys {
+            let o = if self.mode == Mode::Insert && *k != Input::Esc { insert_raw(e, k) } else { self.live(e, k.clone()) };
+            out.changed |= o.changed;
+        }
+        out
+    }
+
+    /// A key as Vim reads it, no map applied. Tab and Ctrl chords other than `Ctrl+r` stay the
+    /// app's and the field's.
+    fn live(&mut self, e: &mut TextEdit, k: Input) -> Out {
+        if k == Input::Tab || matches!(k, Input::Ctrl(c) if c != 'r') {
+            return Out::default();
+        }
         match self.mode {
             Mode::Insert => {
                 if k == Input::Esc {
@@ -869,6 +1176,7 @@ impl Vim {
     }
 
     fn begin_insert(&mut self, e: &TextEdit) {
+        self.typed = None;
         self.insert = Some(InsertRun { undo_before: e.history_len().0, pre: e.text.clone(), at: 0, len: 0 });
         self.pending_repeat = Some(Repeat { keys: std::mem::take(&mut self.keys), count: self.lead, typed: None });
         self.count = 0;
@@ -888,13 +1196,18 @@ impl Vim {
     /// Esc in Insert: what the insert did is one undo step, kept for `.`; the caret steps back.
     fn leave_insert(&mut self, e: &mut TextEdit) {
         self.mode = Mode::Normal;
+        self.typed = None;
         if let Some(run) = self.insert.take() {
+            // An insert that changed nothing is no change for `.`.
+            let nothing = e.text == run.pre;
             let caret = e.range().1;
             let typed = (caret >= run.at && e.text.len() >= run.len && caret - run.at == e.text.len() - run.len)
                 .then(|| e.text.get(run.at..caret).map(str::to_string))
                 .flatten();
             merge(e, &run);
-            if let Some(mut r) = self.pending_repeat.take() {
+            if let Some(mut r) = self.pending_repeat.take()
+                && !nothing
+            {
                 r.typed = typed;
                 self.last = Some(r);
             }
@@ -909,13 +1222,13 @@ impl Vim {
     fn replay(&mut self, e: &mut TextEdit, r: &Repeat) {
         self.count = r.count;
         for k in &r.keys {
-            self.key(e, k.clone());
+            self.live(e, k.clone());
         }
         if self.mode == Mode::Insert {
             if let Some(typed) = &r.typed {
                 e.insert(typed);
             }
-            self.key(e, Input::Esc);
+            self.live(e, Input::Esc);
         }
         // The replay is the last change again, not a new one.
         self.last = Some(r.clone());
@@ -1062,6 +1375,45 @@ fn goto_line(t: &str, n: Option<usize>) -> Option<Motion> {
     Some(Motion { to: first_blank_not(t, b), kind: Kind::Linewise, col: None })
 }
 
+/// A key typed by the engine in Insert (a map's right side).
+fn insert_raw(e: &mut TextEdit, k: &Input) -> Out {
+    let (a, b) = e.range();
+    let t = &e.text;
+    let edit = match k {
+        Input::Char(c) => Some((a, b, c.to_string())),
+        Input::Enter => Some((a, b, "\n".to_string())),
+        Input::Backspace if a < b => Some((a, b, String::new())),
+        Input::Backspace if a > 0 => Some((prev(t, a), a, String::new())),
+        Input::Delete if a < b => Some((a, b, String::new())),
+        Input::Delete if a < t.len() => Some((a, next(t, a), String::new())),
+        Input::Left if a > 0 => {
+            e.set_caret(prev(t, a));
+            None
+        }
+        Input::Right if b < t.len() => {
+            e.set_caret(next(t, b));
+            None
+        }
+        Input::Home => {
+            e.set_caret(bol(t, a));
+            None
+        }
+        Input::End => {
+            e.set_caret(eol(t, b));
+            None
+        }
+        _ => None,
+    };
+    match edit {
+        Some((x, y, with)) => {
+            e.set_selection(x, y);
+            e.insert(&with);
+            Out { took: true, changed: true }
+        }
+        None => Out { took: true, changed: false },
+    }
+}
+
 /// Fold the steps an insert made (its `c` or `o` and the typing) into one undo step.
 fn merge(e: &mut TextEdit, run: &InsertRun) {
     let (now, _) = e.history_len();
@@ -1106,7 +1458,7 @@ mod tests {
                 '\u{12}' => Input::Ctrl('r'),
                 c => Input::Char(c),
             };
-            let out = v.key(e, k);
+            let out = v.key(e, k, 0);
             // What Rune's field does with a key the engine leaves: types it.
             if !out.took {
                 e.insert(&c.to_string());
@@ -1355,12 +1707,149 @@ mod tests {
         assert_eq!(e.text, "abcde", "nothing of the old selection is used");
     }
 
+    /// Keys at given times, each typed by the "field" when the engine leaves it.
+    fn timed(v: &mut Vim, e: &mut TextEdit, ks: &[(char, u64)]) {
+        for &(c, now) in ks {
+            let k = match c {
+                '\u{1b}' => Input::Esc,
+                '\u{12}' => Input::Ctrl('r'),
+                '\u{3}' => Input::Ctrl('c'),
+                c => Input::Char(c),
+            };
+            if !v.key(e, k, now).took {
+                e.insert(&c.to_string());
+            }
+        }
+    }
+
+    fn mapped(text: &str, vimrc: &str) -> (Vim, TextEdit) {
+        let (mut v, e) = at(text);
+        v.keymap = parse_vimrc(vimrc);
+        (v, e)
+    }
+
+    #[test]
+    fn a_vimrc_gives_maps_and_a_timeout_and_leaves_out_the_rest() {
+        let km = parse_vimrc(
+            "\" keys\n\nset number\nset timeoutlen=250\nlet mapleader = ','\ninoremap jk <Esc>\nnnoremap <silent> H ^\n\
+             vnoremap L $\nnmap Y y$\nnnoremap <leader>w :w<CR>\nnnoremap <expr> n 'x'\ncall plug#begin()\nimap <C-c> <ESC>\n",
+        );
+        assert_eq!(km.timeout_ms, 250);
+        assert_eq!(km.insert, vec![
+            Map { lhs: vec![Input::Char('j'), Input::Char('k')], rhs: vec![Input::Esc] },
+            Map { lhs: vec![Input::Ctrl('c')], rhs: vec![Input::Esc] },
+        ]);
+        assert_eq!(km.normal.len(), 2, "H and Y; the <leader> and <expr> maps are left out");
+        assert_eq!(km.normal[0].rhs, vec![Input::Char('^')]);
+        assert_eq!(km.visual, vec![Map { lhs: vec![Input::Char('L')], rhs: vec![Input::Char('$')] }]);
+        assert_eq!(parse_vimrc("set tm=5").timeout_ms, 50, "clamped");
+        assert_eq!(parse_vimrc("set tm=9000").timeout_ms, 2000);
+        assert_eq!(parse_vimrc("").timeout_ms, TIMEOUT_DEFAULT);
+    }
+
+    #[test]
+    fn jk_in_time_leaves_insert_with_no_trace_of_j() {
+        let (mut v, mut e) = mapped("|x", "inoremap jk <Esc>");
+        timed(&mut v, &mut e, &[('i', 0), ('h', 10), ('e', 20), ('l', 30), ('l', 40), ('o', 50), ('j', 60)]);
+        assert_eq!(e.text, "hellojx", "j is typed at once");
+        timed(&mut v, &mut e, &[('k', 100)]);
+        assert_eq!((v.mode, shown(&e)), (Mode::Normal, "hell|ox".into()));
+        timed(&mut v, &mut e, &[('u', 200)]);
+        assert_eq!(e.text, "x", "one undo step");
+        timed(&mut v, &mut e, &[('\u{12}', 300), ('$', 310), ('.', 320)]);
+        assert_eq!(e.text, "hellohellox", ". types hello again, no j");
+    }
+
+    #[test]
+    fn j_then_another_key_or_too_late_keeps_both() {
+        let (mut v, mut e) = mapped("|", "inoremap jk <Esc>");
+        timed(&mut v, &mut e, &[('i', 0), ('j', 10), ('u', 20)]);
+        assert_eq!((e.text.as_str(), v.mode), ("ju", Mode::Insert));
+        let (mut v, mut e) = mapped("|", "inoremap jk <Esc>\nset timeoutlen=200");
+        timed(&mut v, &mut e, &[('i', 0), ('j', 10), ('k', 211)]);
+        assert_eq!((e.text.as_str(), v.mode), ("jk", Mode::Insert));
+        // The caret moved between them.
+        let (mut v, mut e) = mapped("|ab", "inoremap jk <Esc>");
+        timed(&mut v, &mut e, &[('i', 0), ('j', 10)]);
+        e.set_caret(0);
+        timed(&mut v, &mut e, &[('k', 20)]);
+        assert_eq!((e.text.as_str(), v.mode), ("kjab", Mode::Insert));
+    }
+
+    #[test]
+    fn jk_right_after_i_leaves_the_history_as_it_was() {
+        let (mut v, mut e) = mapped("a|bc", "inoremap jk <Esc>");
+        timed(&mut v, &mut e, &[('x', 0), ('i', 10), ('j', 20), ('k', 30)]);
+        assert_eq!((e.text.as_str(), v.mode), ("ac", Mode::Normal));
+        timed(&mut v, &mut e, &[('u', 40)]);
+        assert_eq!(e.text, "abc", "u takes back the x");
+        timed(&mut v, &mut e, &[('\u{12}', 50), ('\u{12}', 60)]);
+        assert_eq!(e.text, "ac", "redo brings back the x and no j");
+        timed(&mut v, &mut e, &[('0', 70), ('.', 80)]);
+        assert_eq!(e.text, "c", ". is still x");
+    }
+
+    #[test]
+    fn a_one_key_insert_map_plays_at_once() {
+        let (mut v, mut e) = mapped("|", "inoremap <C-c> <Esc>");
+        timed(&mut v, &mut e, &[('i', 0), ('a', 1), ('\u{3}', 2)]);
+        assert_eq!((e.text.as_str(), v.mode), ("a", Mode::Normal));
+        // Unmapped, a Ctrl chord stays the field's, in Insert and in Normal.
+        let (mut v, mut e) = at("|");
+        assert!(!v.key(&mut e, Input::Ctrl('c'), 0).took);
+        assert!(!v.key(&mut e, Input::Tab, 0).took);
+    }
+
+    #[test]
+    fn normal_and_visual_maps_play_their_keys_once() {
+        let rc = "nnoremap H ^\nnnoremap L $\nnnoremap Y y$\nvnoremap L $\nnnoremap j k\nnnoremap k j";
+        let (mut v, mut e) = mapped("  one tw|o\nthree", rc);
+        timed(&mut v, &mut e, &[('H', 0)]);
+        assert_eq!(shown(&e), "  |one two\nthree");
+        timed(&mut v, &mut e, &[('d', 1), ('L', 2)]);
+        assert_eq!(e.text, "  \nthree", "dL is d$");
+        let (mut v, mut e) = mapped("one |two", rc);
+        timed(&mut v, &mut e, &[('Y', 0), ('P', 1)]);
+        assert_eq!(e.text, "one twotwo", "Y is y$");
+        let (mut v, mut e) = mapped("a|bc", rc);
+        timed(&mut v, &mut e, &[('v', 0), ('L', 1), ('d', 2)]);
+        assert_eq!(e.text, "a");
+        // j and k swapped: each is the other once, no loop.
+        let (mut v, mut e) = mapped("one\n|two\nsix", rc);
+        timed(&mut v, &mut e, &[('j', 0)]);
+        assert_eq!(shown(&e), "|one\ntwo\nsix");
+        timed(&mut v, &mut e, &[('2', 1), ('k', 2)]);
+        assert_eq!(shown(&e), "one\ntwo\n|six");
+    }
+
+    #[test]
+    fn held_keys_play_as_typed_when_the_map_fails_or_times_out() {
+        let rc = "nnoremap gh ^\nnnoremap ,d dd";
+        let (mut v, mut e) = mapped("one\n  tw|o", rc);
+        timed(&mut v, &mut e, &[('g', 0), ('h', 10)]);
+        assert_eq!(shown(&e), "one\n  |two");
+        timed(&mut v, &mut e, &[('g', 20), ('g', 30)]);
+        assert_eq!(shown(&e), "|one\n  two", "gg");
+        let (mut v, mut e) = mapped("o|ne\ntwo", rc);
+        timed(&mut v, &mut e, &[(',', 0)]);
+        assert_eq!(v.due(), Some(TIMEOUT_DEFAULT));
+        assert!(!v.tick(&mut e, 100).took);
+        assert!(v.tick(&mut e, 200).took);
+        assert_eq!(v.due(), None);
+        timed(&mut v, &mut e, &[('d', 300)]);
+        assert_eq!(e.text, "one\ntwo", "the , went alone; d waits for a motion");
+        // A held key, then a chord the app keeps: the held key plays, the chord is not taken.
+        timed(&mut v, &mut e, &[('\u{1b}', 400), (',', 410)]);
+        let out = v.key(&mut e, Input::Tab, 420);
+        assert!(!out.took);
+    }
+
     #[test]
     fn normal_keeps_typed_letters_out_of_the_text() {
         assert_eq!(run("a|b", "zqZ!"), "a|b");
         let (mut v, mut e) = at("a|b");
-        assert!(v.key(&mut e, Input::Char('Q')).took);
-        assert!(v.key(&mut e, Input::Backspace).took);
+        assert!(v.key(&mut e, Input::Char('Q'), 0).took);
+        assert!(v.key(&mut e, Input::Backspace, 0).took);
         assert_eq!(e.text, "ab");
     }
 
@@ -1369,7 +1858,7 @@ mod tests {
         let (mut v, mut e) = at("ab|c");
         keys(&mut v, &mut e, "i");
         assert_eq!(v.mode, Mode::Insert);
-        assert!(!v.key(&mut e, Input::Char('x')).took, "Insert's letters are the field's");
+        assert!(!v.key(&mut e, Input::Char('x'), 0).took, "Insert's letters are the field's");
         e.insert("x");
         keys(&mut v, &mut e, "\u{1b}");
         assert_eq!((shown(&e), v.mode), ("ab|xc".into(), Mode::Normal));

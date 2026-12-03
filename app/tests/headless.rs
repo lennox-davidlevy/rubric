@@ -5417,6 +5417,12 @@ fn settings_has_one_size_that_holds_every_state() {
     let dir = config("s10-settings-size");
     rubric_app::settings::write_jev_key_file(&dir, "jev_secret_test_key_a91f").unwrap();
     let mut rt = settings_runtime(&dir, false);
+    // Vim keys on: the row with its `Edit…` is as tall as with it off.
+    let vim_row = |rt: &Runtime<rubric_app::settings::SettingsState>| rt.elements().into_iter().find(|e| e.key.as_deref() == Some("settings-vim-row")).unwrap().rect[3];
+    let off = vim_row(&rt);
+    rt.update(|s, _| s.vim = true);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(vim_row(&rt), off);
     let fits = |rt: &mut Runtime<rubric_app::settings::SettingsState>, what: &str| {
         rt.frame(1.0 / 60.0);
         let body = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("settings-body")).unwrap().rect;
@@ -11252,4 +11258,157 @@ fn a_press_in_the_writing_ends_visual_at_the_caret() {
     assert!(rt.find("vim-mode").is_some());
     typed_keys(&mut rt, "x");
     assert_eq!(rt.state.edit.text, "abcde");
+}
+
+/// Vim keys on from a config folder holding `app.json` and this `vimrc`.
+fn vimrc_runtime(name: &str, text: &str, caret: usize, vimrc: &str) -> (Runtime<State>, std::path::PathBuf) {
+    let dir = config(name);
+    std::fs::write(dir.join("app.json"), r#"{"vim":true}"#).unwrap();
+    std::fs::write(dir.join("vimrc"), vimrc).unwrap();
+    let mut rt = runtime(text, caret);
+    // As the window runs it: held keys are played from the poll.
+    rt.poll = Some(rubric_app::state::poll);
+    rt_load(&mut rt, &dir);
+    (rt, dir)
+}
+
+#[test]
+fn a_vimrc_jk_leaves_insert_and_the_change_is_sent() {
+    let (mut rt, dir) = vimrc_runtime("vimrc-jk", "", 0, "\" mine\ninoremap jk <Esc>\nset number\n");
+    typed_keys(&mut rt, "ihij");
+    assert_eq!(rt.state.edit.text, "hij");
+    let version = rt.state.version;
+    typed_keys(&mut rt, "k");
+    assert_eq!(rt.state.vim.mode, rubric_app::vim::Mode::Normal);
+    assert_eq!(rt.state.edit.text, "hi");
+    assert!(rt.state.version > version, "the taken-back j is a change");
+    assert!(rt.find("vim-mode").is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_held_map_key_plays_alone_once_its_time_is_up() {
+    let (mut rt, dir) = vimrc_runtime("vimrc-held", "abc", 0, "nnoremap xx dd\nset timeoutlen=100");
+    typed_keys(&mut rt, "x");
+    assert_eq!(rt.state.edit.text, "abc", "held for the map");
+    // No other key: once the time is up the `x` goes alone.
+    for _ in 0..12 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(rt.state.edit.text, "bc");
+    typed_keys(&mut rt, "xx");
+    assert_eq!(rt.state.edit.text, "", "xx is dd");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_vimrc_is_read_again_when_vim_keys_come_on() {
+    let (mut rt, dir) = vimrc_runtime("vimrc-again", "ab", 0, "nnoremap L $");
+    let d = dir.clone();
+    rt.update(move |s, _| {
+        s.look.config = Some(d);
+        rubric_app::state::set_vim(s, false);
+    });
+    std::fs::write(dir.join("vimrc"), "nnoremap H $").unwrap();
+    rt.update(|s, _| rubric_app::state::set_vim(s, true));
+    typed_keys(&mut rt, "H");
+    assert_eq!(rt.state.edit.range(), (1, 1), "H is the new file's $");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn edit_shows_in_settings_with_vim_keys_on_and_closes_settings() {
+    let dir = config("vimrc-edit-button");
+    let mut rt = settings_runtime(&dir, false);
+    assert!(rt.find("settings-vimrc").is_none());
+    click_settings(&mut rt, "settings-vim-on");
+    let (asked, hidden) = (std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
+    let (a, h) = (asked.clone(), hidden.clone());
+    rt.update(move |s, _| {
+        s.on_edit_vimrc = Some(Box::new(move || a.store(true, std::sync::atomic::Ordering::SeqCst)));
+        s.on_hidden = Some(Box::new(move || h.store(true, std::sync::atomic::Ordering::SeqCst)));
+    });
+    click_settings(&mut rt, "settings-vimrc");
+    assert!(asked.load(std::sync::atomic::Ordering::SeqCst), "the main window opens the vimrc");
+    assert!(hidden.load(std::sync::atomic::Ordering::SeqCst), "Settings closes");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn methods(sent: &std::sync::mpsc::Receiver<Value>) -> Vec<(String, String)> {
+    std::iter::from_fn(|| sent.try_recv().ok())
+        .filter_map(|m| {
+            let uri = m["params"]["textDocument"]["uri"].as_str().or(m["params"]["uri"].as_str()).unwrap_or("").to_string();
+            m["method"].as_str().map(|x| (x.to_string(), uri))
+        })
+        .collect()
+}
+
+#[test]
+fn the_vimrc_opens_in_the_writing_and_the_site_server_never_hears_of_it() {
+    let (mut rt, sent, dir, _home, first, _second) = site_runtime("vimrc-open");
+    let cfg = dir.join("config");
+    let c = cfg.clone();
+    rt.update(move |s, _| s.look.config = Some(c));
+    let site = rt.state.current_site.clone();
+    rt.update(|s, tx| assert!(rubric_app::state::open_vimrc(s, tx)));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.post.is_vimrc());
+    assert_eq!(rt.state.title, "vimrc");
+    assert_eq!(rt.state.edit.text, rubric_app::state::VIMRC_EXAMPLE, "a new vimrc opens with the example");
+    assert!(rt.state.spans.is_empty(), "plain text");
+    assert_eq!(rt.state.current_site, site);
+    let first_uri = rubric_app::state::file_uri(&first);
+    let vimrc_uri = rubric_app::state::file_uri(&cfg.join("vimrc"));
+    let seen = methods(&sent);
+    assert!(seen.contains(&("textDocument/didClose".into(), first_uri)), "the post is closed: {seen:?}");
+    // Typing, a part's opener and a space, and Tab: nothing about the vimrc reaches the server.
+    typed_keys(&mut rt, "x::: a quote ");
+    press(&mut rt, Key::Tab);
+    rt.update(|s, _| assert!(rubric_app::state::save(s)));
+    assert!(rt.state.edit.text.starts_with("x::: a quote \""), "no closer: {:?}", rt.state.edit.text);
+    let seen = methods(&sent);
+    assert!(seen.iter().all(|(m, u)| *u != vimrc_uri && !m.starts_with("textDocument/") && m != "rubric/cursor"), "{seen:?}");
+    assert!(cfg.join("vimrc").is_file(), "saving makes the config folder");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_saved_vimrc_maps_keys_at_once_and_posts_keep_its_maps() {
+    let (mut rt, sent, dir, _home, first, _second) = site_runtime("vimrc-save");
+    let cfg = dir.join("config");
+    let c = cfg.clone();
+    rt.update(move |s, _| {
+        s.look.config = Some(c);
+        rubric_app::state::set_vim(s, true);
+    });
+    rt.update(|s, tx| assert!(rubric_app::state::open_vimrc(s, tx)));
+    rt.frame(1.0 / 60.0);
+    // At the example's end in Insert: `inoremap jk <Esc>` typed, then saved.
+    typed_keys(&mut rt, "GA");
+    press(&mut rt, Key::Enter);
+    typed_keys(&mut rt, "inoremap jk <Esc>");
+    press(&mut rt, Key::Escape);
+    assert!(rt.state.vim.keymap.is_empty(), "not before it is saved");
+    rt.update(|s, _| assert!(rubric_app::state::save(s)));
+    assert!(std::fs::read_to_string(cfg.join("vimrc")).unwrap().ends_with("inoremap jk <Esc>"));
+    assert_eq!(rt.state.vim.keymap.insert.len(), 1);
+    // In the vimrc itself, at once.
+    typed_keys(&mut rt, "ojk");
+    assert_eq!(rt.state.vim.mode, rubric_app::vim::Mode::Normal);
+    // Back to Rubric (Ctrl+Shift+L), then a post (as the drawer opens one): the maps hold.
+    rt.update(|s, tx| rubric_app::rubric::open(s, tx));
+    rt.frame(1.0 / 60.0);
+    assert!(rubric_app::rubric::is_doc(&rt.state));
+    rt.update(move |s, tx| assert!(rubric_app::state::switch_document(s, first, tx)));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.post.is_managed());
+    let _ = methods(&sent);
+    typed_keys(&mut rt, "ihij");
+    let version = rt.state.version;
+    typed_keys(&mut rt, "k");
+    assert_eq!(rt.state.vim.mode, rubric_app::vim::Mode::Normal);
+    assert!(rt.state.edit.text.starts_with("hiFirst body."), "{:?}", rt.state.edit.text);
+    assert!(rt.state.version > version);
+    assert!(methods(&sent).iter().any(|(m, _)| m == "textDocument/didChange"), "the post is the server's again");
+    let _ = std::fs::remove_dir_all(dir);
 }

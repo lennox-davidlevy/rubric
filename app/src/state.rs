@@ -687,7 +687,7 @@ pub fn load_saved_settings(s: &mut State, config: Option<&std::path::Path>) {
     let Some(dir) = config else { return };
     let cfg = crate::settings::load_app_settings(dir);
     s.markdown_mode = cfg.markdown;
-    set_vim(s, cfg.vim);
+    set_vim_from(s, cfg.vim, Some(dir));
     s.sites.default_parent = cfg.new_sites_in;
     s.jev_key_later = cfg.jev_key_later;
     if let Some(d) = cfg.drafter {
@@ -726,13 +726,22 @@ pub fn set_markdown_mode(s: &mut State, mode: crate::markdown::MarkdownMode) {
     s.spans = spans(s);
 }
 
-/// Turns Vim keys on (the writing in Normal) or off (plain typing).
+/// Turns Vim keys on (the writing in Normal, the maps of `<config>/vimrc` read again) or off
+/// (plain typing).
 pub fn set_vim(s: &mut State, on: bool) {
+    let config = s.look.config.clone();
+    set_vim_from(s, on, config.as_deref());
+}
+
+fn set_vim_from(s: &mut State, on: bool, config: Option<&std::path::Path>) {
     if s.vim_on == on {
         return;
     }
     s.vim_on = on;
     s.vim = if on { crate::vim::Vim::start(&mut s.edit) } else { crate::vim::Vim::default() };
+    if on && let Some(text) = config.and_then(|d| std::fs::read_to_string(d.join("vimrc")).ok()) {
+        s.vim.keymap = crate::vim::parse_vimrc(&text);
+    }
     s.last_range = s.edit.range();
 }
 
@@ -1052,8 +1061,25 @@ pub fn line_shift(s: &State) -> u32 {
     s.post.line_offset(&s.edit.text)
 }
 
+/// Whether a method is about the open document, which the site server never hears of when it
+/// is the `vimrc`.
+fn for_document(s: &State, method: &str) -> bool {
+    s.post.is_vimrc()
+        && (method.starts_with("textDocument/") || matches!(method, "rubric/cursor" | "rubric/part" | "rubric/parts" | "rubric/draft" | "rubric/peek"))
+}
+
+/// Tells the site server the open document is closed (never the `vimrc`, which it never had).
+pub fn did_close(c: &crate::lsp::Client, s: &State) {
+    if !s.post.is_vimrc() {
+        c.notify("textDocument/didClose", json!({ "textDocument": { "uri": s.uri } }));
+    }
+}
+
 /// Sends an LSP notification, shifting any body line numbers to whole-file lines in one place.
 pub fn notify(s: &State, method: &str, params: serde_json::Value) {
+    if for_document(s, method) {
+        return;
+    }
     let Some(c) = &s.client else { return };
     let shifted = crate::post::outgoing_to_file(method, params, line_shift(s));
     c.notify(method, shifted);
@@ -1062,6 +1088,9 @@ pub fn notify(s: &State, method: &str, params: serde_json::Value) {
 /// Sends an LSP request, shifting any body line numbers to whole-file lines and remembering the
 /// shift for its response.
 pub fn request(s: &mut State, method: &str, params: serde_json::Value) -> Option<i64> {
+    if for_document(s, method) {
+        return None;
+    }
     let shift = line_shift(s);
     let shifted = crate::post::outgoing_to_file(method, params, shift);
     let id = s.client.as_ref()?.request(method, shifted);
@@ -1077,6 +1106,9 @@ pub fn display_title_for(path: &std::path::Path, post: &crate::post::Post, body:
     }
     if *post == crate::post::Post::Rubric {
         return "Rubric".into();
+    }
+    if post.is_vimrc() {
+        return "vimrc".into();
     }
     match post.details() {
         Some(d) => {
@@ -1097,7 +1129,7 @@ pub fn display_title(s: &State) -> String {
 /// server when connected.
 pub fn open_document(s: &mut State, path: PathBuf, text: String) {
     crate::look::close_panels(s);
-    let (post, body) = crate::post::split(&text);
+    let (post, body) = if is_vimrc(s, &path) { (crate::post::Post::Vimrc, text.clone()) } else { crate::post::split(&text) };
     let title_str = post.details().map(|d| d.title.clone()).unwrap_or_default();
     let mut title_edit = TextEdit::new(title_str);
     title_edit.set_caret(title_edit.text.len());
@@ -1224,6 +1256,58 @@ pub fn open_block(s: &mut State, part: &str, label: &str, line: u32, close: u32,
     true
 }
 
+/// What a new `vimrc` opens with.
+pub const VIMRC_EXAMPLE: &str = "\" inoremap jk <Esc>\n\" nnoremap H ^\n\" nnoremap L $\n\" set timeoutlen=200\n";
+
+/// The app's `<config>/vimrc`, when there is a config folder.
+pub fn vimrc_path(s: &State) -> Option<PathBuf> {
+    s.look.config.as_ref().map(|d| d.join("vimrc"))
+}
+
+fn is_vimrc(s: &State, path: &std::path::Path) -> bool {
+    vimrc_path(s).is_some_and(|v| v == path)
+}
+
+/// Opens `<config>/vimrc` in the writing pane (an example when it is not there yet), the open
+/// post saved and closed as a switch does. The page and the site stay as they were.
+pub fn open_vimrc(s: &mut State, tx: &mut Tx) -> bool {
+    let Some(path) = vimrc_path(s) else { return false };
+    crate::site_theme::leave(s, tx);
+    crate::parts::leave(s, tx);
+    crate::drawer::close_no_focus(s, tx);
+    crate::look::close_panels(s);
+    s.rubric.open = false;
+    s.rubric.links_from = None;
+    if s.split <= 0.0 {
+        crate::toolbar::set_panes(s, crate::toolbar::Panes::Both, tx);
+    }
+    if !s.post.is_vimrc() {
+        if crate::posts::prepare_leave(s, Some(tx)).is_err() {
+            return false;
+        }
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => VIMRC_EXAMPLE.to_string(),
+            Err(e) => {
+                draft::flash(s, "vimrc not opened", draft::Tone::Warn, open_error_sentence(&e));
+                return false;
+            }
+        };
+        if let Some(c) = &s.client && !s.waiting_for_page && !s.uri.is_empty() {
+            did_close(c, s);
+        }
+        let page_path = s.page_path.clone();
+        open_document(s, path, text);
+        s.page_path = page_path;
+        tx.scroll_to_y("writing", 0.0);
+    }
+    if s.split > 0.0 {
+        s.edit.focused = true;
+        tx.focus("editor", false);
+    }
+    true
+}
+
 /// Opens `rubric.md` whole in the writing pane, from Layout: every byte in the writing, no title
 /// or date, the caret at the start of `line` (else where it was when the file was already open).
 /// It saves as a post does and meets a change on disk as a block does. The page stays on the one
@@ -1309,7 +1393,7 @@ pub fn switch_document(s: &mut State, path: PathBuf, tx: &mut Tx) -> bool {
         }
     };
     if let Some(c) = &s.client && !s.waiting_for_page && !s.uri.is_empty() {
-        c.notify("textDocument/didClose", json!({ "textDocument": { "uri": s.uri } }));
+        did_close(c, s);
     }
     open_document(s, path, text);
     tx.scroll_to_y("writing", 0.0);
@@ -1513,6 +1597,10 @@ pub fn marks(p: &crate::theme::Palette) -> markdown::Theme {
 /// The Markdown styles for the text as it is, scaled to `s.writing_zoom`, the `new:` lines by
 /// their drafts, honoring `s.markdown_mode` (`Styled` or `Plain`).
 pub fn spans(s: &State) -> Vec<Span> {
+    // The `vimrc` is plain text.
+    if s.post.is_vimrc() {
+        return Vec::new();
+    }
     let tones: Vec<(u32, draft::Tone)> = s.drafts.iter().map(|(l, st)| (*l, st.tone())).collect();
     let mut out = markdown::spans_with_mode(&s.edit.text, &marks(&s.look.palette), &tones, s.writing_scale(), s.markdown_mode);
     crate::problems::underline_spans(&s.problems, &s.edit.text, s.look.palette.ink.alpha(0.55), &mut out);
@@ -1736,6 +1824,19 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     changed |= crate::rubric::poll(s, tx);
     changed |= crate::parts::poll(s, clock, tx);
     changed |= crate::drawer::left(s, clock, tx);
+    // Vim keys a map held, played once its time is up.
+    if s.vim_on
+        && let Some(due) = s.vim.due()
+    {
+        let now = (clock * 1000.0) as u64;
+        if now >= due {
+            let out = s.vim.tick(&mut s.edit, now);
+            crate::editor::vim_out(s, out, tx);
+            changed = true;
+        } else {
+            tx.wake_after(std::time::Duration::from_millis(due - now));
+        }
+    }
     if s.save_arm {
         s.save_arm = false;
         s.save_due = Some(clock + AUTOSAVE_SECS);
@@ -2075,7 +2176,7 @@ pub fn moved(s: &mut State) -> bool {
 /// On a `:::` line with the caret at its end, ask the server for its pick; not again for the
 /// same version and line while that question is unanswered.
 fn ask(s: &mut State) {
-    if vim_command(s) {
+    if vim_command(s) || s.post.is_vimrc() {
         return;
     }
     let Some(line) = ghost::wants(&s.edit.text, s.edit.focus) else { return };
@@ -2637,7 +2738,7 @@ pub fn shut(s: &mut State) {
     }
     if let Some(c) = s.client.take() {
         if !s.waiting_for_page && !s.uri.is_empty() {
-            c.notify("textDocument/didClose", json!({ "textDocument": { "uri": s.uri } }));
+            did_close(&c, s);
         }
         // A theme looked at in the picker is not left on the site's pages for another editor.
         if s.site_theme.open {
@@ -2776,8 +2877,18 @@ fn check_disk_change(path: &std::path::Path, expected: &mut Option<DiskStamp>, s
 
 fn write_to_disk(s: &mut State) -> bool {
     let full = full_text(s);
+    // The config folder may not be there yet.
+    if s.post.is_vimrc()
+        && let Some(dir) = s.path.parent()
+    {
+        let _ = std::fs::create_dir_all(dir);
+    }
     match markdown::save(&s.path, &full) {
         Ok(()) => {
+            // A saved `vimrc` maps keys at once.
+            if s.post.is_vimrc() {
+                s.vim.keymap = crate::vim::parse_vimrc(&full);
+            }
             s.saved = full;
             s.disk = DiskStamp::of(&s.path);
             s.disk_conflict = false;

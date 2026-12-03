@@ -87,6 +87,8 @@ pub enum Post {
     Block(Block),
     /// `rubric.md` whole, opened from Layout: no title or date, every byte in the writing.
     Rubric,
+    /// The app's `<config>/vimrc`: plain text, never the site server's.
+    Vimrc,
 }
 
 /// A block of `rubric.md` held in the writing pane: what comes before its inside (its opening
@@ -202,22 +204,26 @@ impl Post {
     pub fn details(&self) -> Option<&Details> {
         match self {
             Post::Managed(fm) => Some(&fm.details),
-            Post::Raw | Post::Block(_) | Post::Rubric => None,
+            Post::Raw | Post::Block(_) | Post::Rubric | Post::Vimrc => None,
         }
     }
 
     pub fn front_matter(&self) -> Option<&FrontMatter> {
         match self {
             Post::Managed(fm) => Some(fm),
-            Post::Raw | Post::Block(_) | Post::Rubric => None,
+            Post::Raw | Post::Block(_) | Post::Rubric | Post::Vimrc => None,
         }
     }
 
     pub fn front_matter_mut(&mut self) -> Option<&mut FrontMatter> {
         match self {
             Post::Managed(fm) => Some(fm),
-            Post::Raw | Post::Block(_) | Post::Rubric => None,
+            Post::Raw | Post::Block(_) | Post::Rubric | Post::Vimrc => None,
         }
+    }
+
+    pub fn is_vimrc(&self) -> bool {
+        matches!(self, Post::Vimrc)
     }
 
     /// Whether `rubric.md` is held from Layout: a block of it, or the whole file.
@@ -236,7 +242,7 @@ impl Post {
     /// Number of lines preceding line 0 of the body in the whole file.
     pub fn line_offset(&self, body: &str) -> u32 {
         match self {
-            Post::Raw | Post::Rubric => 0,
+            Post::Raw | Post::Rubric | Post::Vimrc => 0,
             Post::Managed(fm) => fm.line_offset(body),
             Post::Block(b) => count_lf(&b.before),
         }
@@ -245,7 +251,7 @@ impl Post {
     /// Joins the front matter (if present) and `body` back into the full file text.
     pub fn join(&self, body: &str) -> String {
         match self {
-            Post::Raw | Post::Rubric => body.to_string(),
+            Post::Raw | Post::Rubric | Post::Vimrc => body.to_string(),
             Post::Managed(fm) => fm.join(body),
             Post::Block(b) => b.join(body),
         }
@@ -254,7 +260,7 @@ impl Post {
     /// Zero-allocation check whether `self.join(body) == full`.
     pub fn matches_full(&self, body: &str, full: &str) -> bool {
         match self {
-            Post::Raw | Post::Rubric => body == full,
+            Post::Raw | Post::Rubric | Post::Vimrc => body == full,
             Post::Managed(fm) => fm.matches_full(body, full),
             Post::Block(b) => b.matches_full(body, full),
         }
@@ -263,8 +269,8 @@ impl Post {
     /// `text` split as this one is held: a block of `rubric.md` stays that block, found again by
     /// its part's name (the whole file when it is gone); anything else as `split` reads it.
     pub fn resplit(&self, text: &str) -> (Post, String) {
-        if let Post::Rubric = self {
-            return (Post::Rubric, text.to_string());
+        if matches!(self, Post::Rubric | Post::Vimrc) {
+            return (self.clone(), text.to_string());
         }
         if let Post::Block(b) = self {
             return match find_block(text, &b.part).and_then(|(l, c)| split_block(text, &b.part, &b.label, l, c)) {

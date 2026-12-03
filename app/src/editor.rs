@@ -183,8 +183,9 @@ pub fn title_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
-/// A key as the Vim engine reads it: bare keys, and `Ctrl+r`. Shifted arrows and every other
-/// chord stay the field's or the window's.
+/// A key as the Vim engine reads it: bare keys, Tab, and Ctrl with a letter (the engine leaves
+/// Tab and every Ctrl chord but `Ctrl+r` alone unless a `vimrc` maps it). Shifted arrows and
+/// other chords stay the field's or the window's.
 pub fn vim_input(ev: &KeyEvent) -> Option<crate::vim::Input> {
     use crate::vim::Input as I;
     let m = ev.mods;
@@ -192,7 +193,10 @@ pub fn vim_input(ev: &KeyEvent) -> Option<crate::vim::Input> {
         return None;
     }
     if m.cmd || m.ctrl {
-        return (ev.key == Key::Command('r') && !m.shift).then_some(I::Ctrl('r'));
+        return match ev.key {
+            Key::Command(c) if !m.shift && c.is_ascii_alphabetic() => Some(I::Ctrl(c.to_ascii_lowercase())),
+            _ => None,
+        };
     }
     Some(match &ev.key {
         Key::Escape => I::Esc,
@@ -211,6 +215,7 @@ pub fn vim_input(ev: &KeyEvent) -> Option<crate::vim::Input> {
         Key::Up if !m.shift => I::Up,
         Key::Down if !m.shift => I::Down,
         Key::Home if !m.shift => I::Home,
+        Key::Tab if !m.shift => I::Tab,
         Key::End if !m.shift => I::End,
         _ => return None,
     })
@@ -223,18 +228,25 @@ fn vim_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(k) = vim_input(ev) else {
         return command && matches!(ev.key, Key::Text(_)) && !ev.mods.cmd && !ev.mods.ctrl;
     };
-    let out = s.vim.key(&mut s.edit, k);
-    if !out.took {
-        return false;
+    let now = (tx.clock() * 1000.0) as u64;
+    let out = s.vim.key(&mut s.edit, k, now);
+    // Keys a map holds are played when its time is up, if no other key comes first.
+    if let Some(due) = s.vim.due() {
+        tx.wake_after(std::time::Duration::from_millis(due.saturating_sub(now)));
     }
+    vim_out(s, out, tx);
+    out.took
+}
+
+/// What the Vim engine did, told to the app: a changed text is saved and sent.
+pub fn vim_out(s: &mut State, out: crate::vim::Out, tx: &mut Tx) {
     if out.changed {
         crate::state::changed(s);
         crate::state::schedule_save(s, tx);
         crate::state::sync_draft_boxes(s, tx);
-    } else {
+    } else if out.took {
         crate::state::moved(s);
     }
-    true
 }
 
 /// The field's key handler, before focus navigation and the field's own editing. Tab is
@@ -279,13 +291,17 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         tx.focus("post-title", false);
         return true;
     }
+    // The `vimrc` is plain text: Tab opens no menu there, and no part is closed.
+    if ev.key == Key::Tab && s.post.is_vimrc() {
+        return true;
+    }
     if ev.key == Key::Tab {
         crate::state::tab(s, tx);
         crate::state::schedule_save(s, tx);
         crate::state::sync_draft_boxes(s, tx);
         return true;
     }
-    if !ev.mods.cmd && !ev.mods.ctrl && matches!(&ev.key, Key::Text(t) if t == " ") && closer(&mut s.edit) {
+    if !ev.mods.cmd && !ev.mods.ctrl && !s.post.is_vimrc() && matches!(&ev.key, Key::Text(t) if t == " ") && closer(&mut s.edit) {
         crate::state::changed(s);
         crate::state::schedule_save(s, tx);
         crate::state::sync_draft_boxes(s, tx);

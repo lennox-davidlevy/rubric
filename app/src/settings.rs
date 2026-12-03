@@ -765,6 +765,8 @@ pub struct SettingsState {
     pub on_theme: Option<Box<dyn Fn(ThemeChoice)>>,
     pub on_markdown: Option<Box<dyn Fn(MarkdownMode)>>,
     pub on_vim: Option<Box<dyn Fn(bool)>>,
+    /// Opens `<config>/vimrc` in the main window's writing.
+    pub on_edit_vimrc: Option<Box<dyn Fn()>>,
     pub on_drafter_query: Option<Box<dyn Fn(String, Option<String>)>>,
     /// Asks the main window for a tool's models, choosing nothing.
     pub on_tool_models: Option<Box<dyn Fn(String)>>,
@@ -828,6 +830,7 @@ impl Default for SettingsState {
             on_theme: None,
             on_markdown: None,
             on_vim: None,
+            on_edit_vimrc: None,
             on_drafter_query: None,
             on_tool_models: None,
             on_hidden: None,
@@ -890,6 +893,7 @@ impl SettingsState {
             on_theme: None,
             on_markdown: None,
             on_vim: None,
+            on_edit_vimrc: None,
             on_drafter_query: None,
             on_tool_models: None,
             on_hidden: None,
@@ -1616,6 +1620,18 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
         &p,
         move |s, n, tx| pick_vim(s, n == 1, tx),
     );
+    // With Vim keys on, `Edit…` opens the `vimrc` in the writing, as `Change…` sits under it;
+    // the line is the button's height either way, so nothing below moves.
+    let mut vim_row = row().key("settings-vim-line").w_full().h(crate::chrome::BUTTON).gap(8.0).center_y().child(vim_seg).child(row().grow(1.0));
+    if s.vim {
+        vim_row = vim_row.child(crate::chrome::secondary("settings-vimrc", "Edit…", None, &p).on_press_tx(|s: &mut SettingsState, tx| {
+            if let Some(cb) = &s.on_edit_vimrc {
+                cb();
+            }
+            s.on_closed();
+            tx.close_window();
+        }));
+    }
 
     // Drafting: one line, and `Change…`, which opens the chooser under it.
     let no_tools = s.has_server && s.harnesses_loaded && !s.tools.is_empty() && s.tools.iter().all(|t| !t.installed);
@@ -1759,7 +1775,7 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
     let body = col().key("settings-body").w_full()
         .child(section("settings-theme-row", "App theme", theme_list, &p))
         .child(section("settings-md-row", "Markdown", md_seg, &p))
-        .child(section("settings-vim-row", "Vim keys", vim_seg, &p))
+        .child(section("settings-vim-row", "Vim keys", vim_row, &p))
         .child(section("settings-drafting-row", "Drafting", drafting, &p))
         .child(key_row)
         .child(section("settings-sites-row", "New sites", sites_body, &p));

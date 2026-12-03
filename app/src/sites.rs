@@ -10,7 +10,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rune::{Color, Cursor, El, FileDialogOptions, Key, KeyEvent, ResizeEdge, ScrollSpec, Spring, TextEdit, TextStyle, Transition, Tx, col, el, icon, row, text, text_input};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 
 use crate::panel::{Item, Panel, Row, Taken};
 use crate::tip::{self, Tip};
@@ -988,7 +987,7 @@ pub fn switch_to_site(s: &mut State, target_site: PathBuf, tx: &mut Tx) -> bool 
     let old_site = s.current_site.clone();
     if let Some(c) = s.client.take() {
         if !s.waiting_for_page && !s.uri.is_empty() {
-            c.notify("textDocument/didClose", json!({ "textDocument": { "uri": s.uri } }));
+            crate::state::did_close(&c, s);
         }
         // Done with the old site: its process stops if no other editor (Neovim) is on it.
         c.notify("rubric/leave", serde_json::Value::Null);
