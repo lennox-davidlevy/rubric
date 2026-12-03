@@ -215,23 +215,68 @@ fn parts_scene(s: &mut State) {
     s.parts.selected = Some("recipe-card".into());
 }
 
+/// For `--snap`: three problems in a post, the caret on the first one's word.
+fn problems_scene(s: &mut State) {
+    s.site_failed = false;
+    let body = "::: quote color=red size=huge\nWords on the page.\n:::\n\n::: callout kind=note\nThis block is never closed.\n";
+    s.edit = rune::TextEdit::new(body);
+    s.edit.set_caret(12);
+    s.problems_len = s.edit.text.len();
+    let uri = s.uri.clone();
+    let shift = s.post.line_offset(&s.edit.text);
+    let params = serde_json::json!({
+        "uri": uri,
+        "version": s.version,
+        "diagnostics": [
+            {
+                "range": { "start": { "line": shift, "character": 10 }, "end": { "line": shift, "character": 15 } },
+                "severity": 2,
+                "code": "unknown-setting",
+                "source": "rubric",
+                "message": "quote has no setting \"color\"",
+                "data": { "fix": { "title": "Remove color", "range": { "start": { "line": shift, "character": 9 }, "end": { "line": shift, "character": 19 } }, "newText": "" } }
+            },
+            {
+                "range": { "start": { "line": shift, "character": 25 }, "end": { "line": shift, "character": 29 } },
+                "severity": 2,
+                "code": "value-not-allowed",
+                "source": "rubric",
+                "message": "size takes normal, large",
+                "data": { "fix": { "title": "Use normal", "range": { "start": { "line": shift, "character": 25 }, "end": { "line": shift, "character": 29 } }, "newText": "normal" } }
+            },
+            {
+                "range": { "start": { "line": shift + 4, "character": 0 }, "end": { "line": shift + 4, "character": 21 } },
+                "severity": 2,
+                "code": "unclosed-block",
+                "source": "rubric",
+                "message": "No closing :::",
+                "data": { "fix": { "title": "Add :::", "range": { "start": { "line": shift + 5, "character": 27 }, "end": { "line": shift + 5, "character": 27 } }, "newText": "\n:::" } }
+            }
+        ]
+    });
+    if let Some(shifted) = rubric_app::post::incoming_notification_from_file("textDocument/publishDiagnostics", params, shift) {
+        rubric_app::problems::update(s, &shifted);
+    }
+    s.spans = state::spans(s);
+}
+
 /// For `--snap`: a post's details with its Leave out open, Comments left out.
 fn leave_scene(s: &mut State) {
     rubric_scene(s, false);
     s.post = rubric_app::post::Post::Raw;
     s.rubric.open = false;
     if let Some(fm) = s.post.front_matter_mut() {
-        fm.set_hide(vec!["comments".into()]);
+fm.set_hide(vec!["comments".into()]);
     }
     if let Some(mut first) = rubric_app::post::panel(s) {
-        first.focus("leave");
-        let mut leave = rubric_app::post::leave_panel(s);
-        leave.from = Some(first.active);
-        leave.focus("comments");
-        s.panels = vec![first, leave];
-        // Laid out as the window draws it, so the snap's first frame places the panels.
-        s.pane = [0.0, rubric_app::TITLE, 600.0, 730.0];
-        s.quiet_rect = [58.0, 120.0, 180.0, 24.0];
+first.focus("leave");
+let mut leave = rubric_app::post::leave_panel(s);
+leave.from = Some(first.active);
+leave.focus("comments");
+s.panels = vec![first, leave];
+// Laid out as the window draws it, so the snap's first frame places the panels.
+s.pane = [0.0, rubric_app::TITLE, 600.0, 730.0];
+s.quiet_rect = [58.0, 120.0, 180.0, 24.0];
     }
 }
 
@@ -543,47 +588,49 @@ fn main() {
             ("hugo-error", |s: &mut State| {
                 s.page_problem = Some("Hugo 0.169.0 not downloaded: offline".into());
             }),
-            ("problems", |s: &mut State| {
+            ("problems", problems_scene),
+            // Sitting 3 of the interface pass: the boards `Inline-Problem`, `Inline-Complete`
+            // and `Inline-Draft`.
+            ("inline-problem", |s: &mut State| {
+                problems_scene(s);
+                s.edit.focused = true;
+                rubric_app::inline::changed(s);
+            }),
+            ("inline-complete", |s: &mut State| {
                 s.site_failed = false;
-                let body = "::: quote color=red size=huge\nWords on the page.\n:::\n\n::: callout kind=note\nThis block is never closed.\n";
-                s.edit = rune::TextEdit::new(body);
-                s.edit.set_caret(12);
-                s.problems_len = s.edit.text.len();
-                let uri = s.uri.clone();
-                let shift = s.post.line_offset(&s.edit.text);
-                let params = serde_json::json!({
-                    "uri": uri,
-                    "version": s.version,
-                    "diagnostics": [
-                        {
-                            "range": { "start": { "line": shift, "character": 10 }, "end": { "line": shift, "character": 15 } },
-                            "severity": 2,
-                            "code": "unknown-setting",
-                            "source": "rubric",
-                            "message": "quote has no setting \"color\"",
-                            "data": { "fix": { "title": "Remove color", "range": { "start": { "line": shift, "character": 9 }, "end": { "line": shift, "character": 19 } }, "newText": "" } }
-                        },
-                        {
-                            "range": { "start": { "line": shift, "character": 25 }, "end": { "line": shift, "character": 29 } },
-                            "severity": 2,
-                            "code": "value-not-allowed",
-                            "source": "rubric",
-                            "message": "size takes normal, large",
-                            "data": { "fix": { "title": "Use normal", "range": { "start": { "line": shift, "character": 25 }, "end": { "line": shift, "character": 29 } }, "newText": "normal" } }
-                        },
-                        {
-                            "range": { "start": { "line": shift + 4, "character": 0 }, "end": { "line": shift + 4, "character": 21 } },
-                            "severity": 2,
-                            "code": "unclosed-block",
-                            "source": "rubric",
-                            "message": "No closing :::",
-                            "data": { "fix": { "title": "Add :::", "range": { "start": { "line": shift + 5, "character": 27 }, "end": { "line": shift + 5, "character": 27 } }, "newText": "\n:::" } }
-                        }
-                    ]
-                });
-                if let Some(shifted) = rubric_app::post::incoming_notification_from_file("textDocument/publishDiagnostics", params, shift) {
-                    rubric_app::problems::update(s, &shifted);
+                s.edit = rune::TextEdit::new("The path climbs behind the church.\n\n::: quote size=large \nNot all those who wander are lost.\n:::\n");
+                s.edit.set_caret("The path climbs behind the church.\n\n::: quote size=large ".len());
+                s.edit.focused = true;
+                s.spans = state::spans(s);
+                let part = serde_json::json!({ "name": "quote", "kind": "catalog", "settings": [
+                    { "name": "size", "type": "choice", "values": ["normal", "large"], "default": "normal" },
+                    { "name": "align", "type": "choice", "values": ["left", "center"], "default": "left" },
+                    { "name": "cite", "type": "text" }
+                ], "look": [
+                    { "name": "shadow", "type": "choice", "values": ["none", "soft", "deep"], "default": "none" },
+                    { "name": "border", "type": "choice", "values": ["none", "thin", "thick"], "default": "none" },
+                    { "name": "corners", "type": "choice", "values": ["theme", "square", "round"], "default": "theme" },
+                    { "name": "text", "type": "choice", "values": ["normal", "small", "large"], "default": "normal" }
+                ] });
+                if let Some(part) = rubric_app::part::Part::parse(&part) {
+                    rubric_app::inline::show_values(s, part, "align");
                 }
+            }),
+            ("inline-draft", |s: &mut State| {
+                use rubric_app::draft::Status;
+                s.site_failed = false;
+                let body = "::: new: a recipe card\n### Bread\n:::\n\n::: new: a map of the walk\nFrom the church to the water.\n:::\n\n::: new: three photos in a row\n![Gate](gate.jpg)\n:::\n\n::: new: a weather box\nRain by four.\n:::\n";
+                s.edit = rune::TextEdit::new(body);
+                s.edit.set_caret(body.find("three photos").unwrap_or(0));
+                s.edit.focused = true;
+                s.harnesses_loaded = true;
+                s.now_ms = rubric_app::draft::now_ms();
+                s.drafts = vec![
+                    (4, Status::Drafting { started_ms: s.now_ms.saturating_sub(42_000), shown: None }),
+                    (8, Status::Ready { name: "photo-row".into(), settings: Vec::new() }),
+                    (12, Status::Failed { message: Some("timed out".into()) }),
+                ];
+                s.draft_marks = rubric_app::draft::marks(s);
                 s.spans = state::spans(s);
             }),
         ],

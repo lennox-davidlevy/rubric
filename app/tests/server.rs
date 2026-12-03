@@ -221,7 +221,7 @@ fn a_new_part_is_drafted_rerolled_kept_and_cancelled_with_the_stub() {
     drafted("failed", "a failing bell");
     let view = View::parse(&ask(None, bell, json!({}))).unwrap();
     assert_eq!(view.status.as_deref(), Some("failed"));
-    assert_eq!(ids(&view)[0], "reroll");
+    assert_eq!(ids(&view)[0], "retry");
 
     // A draft cancelled: the line keeps its words, without `new:`.
     let brass = line_of(&edit.text, "::: new: a brass bell");

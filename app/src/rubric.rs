@@ -416,14 +416,29 @@ pub fn sync_boxes(s: &mut State, tx: &mut Tx) {
         let r = position::line_range(&s.edit.text, line);
         let text_w = crate::draft::writing_width(&s.edit.text[r.clone()], scale);
         let end = r.end;
-        tx.text_line("editor", r.start, move |s: &mut State, b, _| {
+        let start = r.start;
+        let keep = move |s: &mut State, b: rune::TextLine| {
+            let wrapped = b.next.is_some_and(|next| next <= end);
+            s.rubric.boxes.insert(line, LineBox { dy: b.rect[1] - s.editor_rect[1], h: b.rect[3], wrapped, text_w });
+        };
+        // Read as `state::sync_draft_boxes` reads: a box from before the edit is not kept, and a
+        // second read sees the edit laid out.
+        tx.text_line("editor", start, move |s: &mut State, b, tx| {
             if s.rubric.boxes_seq != seq {
                 return;
             }
-            if let Some(b) = b {
-                let wrapped = b.next.is_some_and(|next| next <= end);
-                s.rubric.boxes.insert(line, LineBox { dy: b.rect[1] - s.editor_rect[1], h: b.rect[3], wrapped, text_w });
+            if let Some(b) = b
+                && state::fits(&s.edit.text, &b, start, end)
+            {
+                keep(s, b);
             }
+            tx.text_line("editor", start, move |s: &mut State, b, _| {
+                if s.rubric.boxes_seq == seq
+                    && let Some(b) = b
+                {
+                    keep(s, b);
+                }
+            });
         });
     }
 }

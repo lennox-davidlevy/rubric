@@ -1,12 +1,10 @@
 //! Writing problems reported by the language server: underline ranges in ink,
-//! local edit tracking (quiet on a line being typed until a fresh answer arrives),
-//! status-line display, and one-edit fixes on click or the accept key (`Tab`).
+//! local edit tracking (quiet on a line being typed until a fresh answer arrives), the problem
+//! under the caret (its tip is `inline`'s), and one-edit fixes on click or the accept key (`Tab`).
 
-use rune::{Color, Key, Span, TextEdit};
+use rune::{Color, Span, TextEdit};
 use serde_json::Value;
 
-use crate::draft::{Said, Tone};
-use crate::panel::Chord;
 use crate::position;
 use crate::state::{self, State};
 
@@ -252,32 +250,18 @@ pub fn underline_spans(problems: &[Problem], text: &str, color: Color, out: &mut
     }
 }
 
-/// The first non-suppressed problem on the caret's current body line, if any.
+/// The problem whose underlined word holds the caret (at its start, inside it or at its end),
+/// if any.
 pub fn caret_problem(s: &State) -> Option<&Problem> {
     if s.problems.is_empty() {
         return None;
     }
-    let line = position::line_char(&s.edit.text, s.edit.focus).0;
-    s.problems.iter().find(|p| !p.suppressed && p.line == line)
+    let caret = s.edit.focus;
+    let line = position::line_char(&s.edit.text, caret).0;
+    s.problems.iter().find(|p| !p.suppressed && p.line == line && p.start <= caret && caret <= p.end)
 }
 
-/// Status-line display for the first problem on the caret's line, with its one-edit fix as the
-/// action button (and `Tab` shortcut) when the server supplied one.
-pub fn caret_status(s: &State) -> Option<Said> {
-    let p = caret_problem(s)?;
-    let actions = match &p.fix {
-        Some(fix) => vec![(fix.title.clone(), Some(Chord::bare(Key::Tab)))],
-        None => Vec::new(),
-    };
-    Some(Said {
-        label: p.message.clone(),
-        tone: Tone::Ink,
-        fact: String::new(),
-        actions,
-    })
-}
-
-/// Applies the first problem's one-edit fix on the caret's line as a single undo step.
+/// Applies the one-edit fix of the problem under the caret as a single undo step.
 /// Returns `true` if a fix was applied.
 pub fn apply_fix(s: &mut State) -> bool {
     let Some((problem_line, fix)) = caret_problem(s).and_then(|p| p.fix.clone().map(|f| (p.line, f))) else {
@@ -455,7 +439,7 @@ mod tests {
             }]),
         );
         update(&mut s, &params);
-        s.edit.set_caret(4);
+        s.edit.set_caret(16);
         assert!(apply_fix(&mut s));
         assert_eq!(s.edit.text, "::: quote size=normal\nWords.\n:::\n");
         assert!(s.problems[0].suppressed);

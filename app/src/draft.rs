@@ -139,54 +139,79 @@ pub fn clock(ms: u64) -> String {
 /// zero, one, or two actions (each optionally with a key).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Said {
+    /// The actions are a draft's (`Draft`, `Stop`, `Keep`, `Reroll`, `Retry`): drawn as words.
+    pub words: bool,
     pub label: String,
     pub tone: Tone,
     pub fact: String,
     pub actions: Vec<(String, Option<Chord>)>,
 }
 
-fn action(id: &str) -> Option<(String, Option<Chord>)> {
+/// A draft's action by its id: its word, the same on the line, the bottom line and the menus,
+/// and its key. `retry` drafts again, as `reroll` does.
+pub fn action(id: &str) -> Option<(String, Option<Chord>)> {
     let (label, key) = match id {
         "build" => ("Draft", Key::Enter),
         "stop" => ("Stop", Key::Command('.')),
         "keep" => ("Keep", Key::Enter),
         "reroll" => ("Reroll", Key::Command('r')),
+        "retry" => ("Retry", Key::Command('r')),
+        // The line's menu (Reroll with notes…, Reroll, Takes, Cancel), drawn as `···`.
+        "more" => return Some(("More".into(), None)),
         _ => return None,
     };
     Some((label.into(), Some(Chord::cmd(key))))
 }
 
-/// What a `new:` line's status says, and the id of its action.
-pub fn says(status: &Status, words: &str, now_ms: u64) -> (Said, &'static str) {
+/// The actions a draft in `status` offers, by id, in the order they are drawn.
+pub fn actions(status: &Status) -> &'static [&'static str] {
+    match status {
+        Status::None { no_tool: true, .. } => &["settings"],
+        Status::None { .. } => &["build"],
+        Status::Drafting { .. } => &["stop"],
+        Status::Ready { .. } => &["keep", "more"],
+        Status::Failed { .. } => &["retry"],
+    }
+}
+
+/// What a `new:` line's status says, and the ids of its actions.
+pub fn says(status: &Status, words: &str, now_ms: u64) -> (Said, &'static [&'static str]) {
     let fact = readable(words);
     said(status, &fact.clone(), fact, now_ms)
 }
 
+/// "Drafting · 0:42": a draft running, and for how long.
+pub fn drafting(started_ms: u64, now_ms: u64) -> String {
+    format!("Drafting · {}", clock(now_ms.saturating_sub(started_ms)))
+}
+
 /// What the status of a draft of `name` says, with `fact` while it is not failed.
-fn said(status: &Status, name: &str, fact: String, now_ms: u64) -> (Said, &'static str) {
+fn said(status: &Status, name: &str, fact: String, now_ms: u64) -> (Said, &'static [&'static str]) {
+    let ids = actions(status);
     if matches!(status, Status::None { no_tool: true, .. }) {
         return (
             Said {
+                words: false,
                 label: "No drafting tool".into(),
                 tone: Tone::Warn,
                 fact: String::new(),
                 actions: vec![("Settings".into(), Some(crate::toolbar::chord(crate::toolbar::Shortcut::Settings)))],
             },
-            "settings",
+            ids,
         );
     }
-    let (label, fact, id) = match status {
-        Status::None { .. } => ("Not started".to_string(), fact, "build"),
-        Status::Drafting { started_ms, .. } => (format!("Drafting {}", clock(now_ms.saturating_sub(*started_ms))), fact, "stop"),
-        Status::Ready { .. } => ("Ready".into(), fact, "keep"),
-        Status::Failed { message } => (format!("{name} failed"), message.as_deref().map_or_else(|| "No reason given".into(), readable), "reroll"),
+    let (label, fact) = match status {
+        Status::None { .. } => ("Not started".to_string(), fact),
+        Status::Drafting { started_ms, .. } => (drafting(*started_ms, now_ms), fact),
+        Status::Ready { .. } => ("Ready".into(), fact),
+        Status::Failed { message } => (format!("{name} failed"), message.as_deref().map_or_else(|| "No reason given".into(), readable)),
     };
-    (Said { label, tone: status.tone(), fact, actions: action(id).into_iter().collect() }, id)
+    (Said { words: true, label, tone: status.tone(), fact, actions: ids.iter().filter_map(|id| action(id)).collect() }, ids)
 }
 
 /// What the status of a placed part's take or new variant says: the part, and the change
 /// asked for after the line's `:` ("Quote, torn paper edge").
-pub fn says_for_part(status: &Status, line: &str, now_ms: u64) -> Option<(Said, &'static str)> {
+pub fn says_for_part(status: &Status, line: &str, now_ms: u64) -> Option<(Said, &'static [&'static str])> {
     if matches!(status, Status::None { .. }) {
         return None;
     }
@@ -594,6 +619,8 @@ pub enum What {
     Set,
     /// `rubric/parts`, for Insert part…: the words the list is for.
     Parts,
+    /// `rubric/part` for the settings offered as a setting is typed (`inline`).
+    Complete,
 }
 
 pub fn params(action: Option<&str>, uri: &str, line: u32) -> Value {
@@ -678,22 +705,22 @@ pub fn status_of(s: &State, line: u32) -> Status {
 
 /// The caret's `new:` line with words, or its placed part with a take or a new variant on
 /// the way: its status and its action's id.
-fn caret_status(s: &State) -> Option<(u32, String, Said, &'static str)> {
+fn caret_status(s: &State) -> Option<(u32, String, Said, &'static [&'static str])> {
     let (line, text) = caret_line(s);
-    let (said, id) = match new_words(text) {
+    let (said, ids) = match new_words(text) {
         Some(words) if words.is_empty() => return None,
         Some(words) => says(&status_of(s, line), words, s.now_ms),
         None if crate::part::names_something(text) => says_for_part(&status_of(s, line), text, s.now_ms)?,
         None => return None,
     };
-    Some((line, text.to_string(), said, id))
+    Some((line, text.to_string(), said, ids))
 }
 
 /// What the bottom of the writing pane (or the window's foot in page-only view) says: a failed
 /// save or disk conflict takes precedence over drafts, flashes, and page status.
 pub fn line(s: &State) -> Option<Said> {
     if s.site_failed {
-        return Some(Said {
+        return Some(Said { words: false,
             label: "Site not started".into(),
             tone: Tone::Warn,
             fact: "Its server did not answer.".into(),
@@ -701,7 +728,7 @@ pub fn line(s: &State) -> Option<Said> {
         });
     }
     if let Some(msg) = &s.save_error {
-        return Some(Said {
+        return Some(Said { words: false,
             label: "Not saved".into(),
             tone: Tone::Warn,
             fact: msg.clone(),
@@ -709,7 +736,7 @@ pub fn line(s: &State) -> Option<Said> {
         });
     }
     if s.disk_conflict {
-        return Some(Said {
+        return Some(Said { words: false,
             label: "Post changed on disk".into(),
             tone: Tone::Warn,
             fact: "Another program changed this file.".into(),
@@ -717,7 +744,7 @@ pub fn line(s: &State) -> Option<Said> {
         });
     }
     if s.unsaved_kept.is_some() {
-        return Some(Said {
+        return Some(Said { words: false,
             label: "Unsaved writing kept".into(),
             tone: Tone::Warn,
             fact: "Writing from an earlier close was saved aside.".into(),
@@ -728,7 +755,7 @@ pub fn line(s: &State) -> Option<Said> {
         return Some(said.clone());
     }
     if s.page_life.stopped {
-        return Some(Said { label: "Page stopped".into(), tone: Tone::Warn, fact: String::new(), actions: vec![("Reload".into(), Some(reload_chord()))] });
+        return Some(Said { words: false, label: "Page stopped".into(), tone: Tone::Warn, fact: String::new(), actions: vec![("Reload".into(), Some(reload_chord()))] });
     }
     if let Some(said) = caret_jev_error(s) {
         return Some(said);
@@ -736,32 +763,19 @@ pub fn line(s: &State) -> Option<Said> {
     if let Some((_, _, said, _)) = caret_status(s) {
         return Some(said);
     }
-    if let Some(said) = crate::problems::caret_status(s) {
-        return Some(said);
-    }
     persistent_jev_status(s)
 }
 
-/// True when the status line is currently showing a writing problem with a one-edit fix.
+/// True when Tab takes the fix of the problem under the caret: it has one, and the caret is on
+/// no `new:` line or part with a draft, whose menu Tab opens.
 pub fn problem_status_active(s: &State) -> bool {
-    if s.site_failed
-        || s.save_error.is_some()
-        || s.disk_conflict
-        || s.unsaved_kept.is_some()
-        || s.flash.is_some()
-        || s.page_life.stopped
-        || caret_jev_error(s).is_some()
-        || caret_status(s).is_some()
-    {
-        return false;
-    }
-    crate::problems::caret_problem(s).is_some_and(|p| p.fix.is_some())
+    caret_status(s).is_none() && crate::problems::caret_problem(s).is_some_and(|p| p.fix.is_some())
 }
 
 /// Persistent Jev status shown on every line when the key was refused or dismissed with `Later`.
 fn persistent_jev_status(s: &State) -> Option<Said> {
     if s.jev_refused {
-        return Some(Said {
+        return Some(Said { words: false,
             label: "Jev key refused".into(),
             tone: Tone::Warn,
             fact: String::new(),
@@ -769,7 +783,7 @@ fn persistent_jev_status(s: &State) -> Option<Said> {
         });
     }
     if s.jev_key_source.as_deref() == Some("none") && s.jev_key_sheet.is_none() {
-        return Some(Said {
+        return Some(Said { words: false,
             label: "No Jev key".into(),
             tone: Tone::Warn,
             fact: "Parts are not suggested.".into(),
@@ -785,13 +799,13 @@ fn caret_jev_error(s: &State) -> Option<Said> {
     let (line, _) = caret_line(s);
     let (_, kind, msg) = s.jev_errors.iter().find(|(l, _, _)| *l == line)?;
     match kind {
-        state::JevErrorKind::Missing => Some(Said {
+        state::JevErrorKind::Missing => Some(Said { words: false,
             label: "No Jev key".into(),
             tone: Tone::Warn,
             fact: "Parts are not suggested.".into(),
             actions: vec![("Settings".into(), Some(crate::toolbar::chord(crate::toolbar::Shortcut::Settings)))],
         }),
-        state::JevErrorKind::Refused => Some(Said {
+        state::JevErrorKind::Refused => Some(Said { words: false,
             label: "Jev key refused".into(),
             tone: Tone::Warn,
             fact: String::new(),
@@ -799,7 +813,7 @@ fn caret_jev_error(s: &State) -> Option<Said> {
         }),
         state::JevErrorKind::Unreachable => {
             let detail = msg.strip_prefix("could not reach Jev: ").unwrap_or(msg).trim();
-            Some(Said {
+            Some(Said { words: false,
                 label: "Could not reach Jev".into(),
                 tone: Tone::Warn,
                 fact: readable(detail),
@@ -836,7 +850,7 @@ fn reload_chord() -> Chord {
 
 pub fn flash(s: &mut State, label: impl Into<String>, tone: Tone, fact: impl Into<String>) {
     s.now_ms = now_ms();
-    s.flash = Some((Said { label: label.into(), tone, fact: fact.into(), actions: Vec::new() }, s.now_ms + FLASH_MS));
+    s.flash = Some((Said { words: false, label: label.into(), tone, fact: fact.into(), actions: Vec::new() }, s.now_ms + FLASH_MS));
     state::wake(s);
 }
 
@@ -911,14 +925,15 @@ fn fence_of(rest: &str) -> Option<(u8, usize)> {
     (n >= 3).then_some((ch, n))
 }
 
-/// The state word at the right end of a draft's line: shares the status line's clock.
+/// The state's words at the right end of a draft's line, before its actions: none before a
+/// draft (its `Draft` says it); shares the bottom line's clock.
 pub fn mark_label(status: &Status, now_ms: u64) -> String {
     match status {
         Status::None { no_tool: true, .. } => "No drafting tool".into(),
-        Status::None { .. } => "Not started".into(),
-        Status::Drafting { started_ms, .. } => format!("Drafting {}", clock(now_ms.saturating_sub(*started_ms))),
+        Status::None { .. } => String::new(),
+        Status::Drafting { started_ms, .. } => drafting(*started_ms, now_ms),
         Status::Ready { .. } => "Ready".into(),
-        Status::Failed { .. } => "Failed".into(),
+        Status::Failed { message } => message.as_deref().map_or_else(|| "Failed".into(), readable),
     }
 }
 
@@ -1119,7 +1134,8 @@ pub fn menu_rows(view: &View, chip: Option<&Note>) -> (Vec<Row>, f32) {
         Some("failed") => {
             let name = readable(view.name.as_deref().unwrap_or(&view.words));
             let why = view.message.as_deref().map_or_else(|| "No reason given".into(), readable);
-            (vec![Row::Title(format!("{name} failed")), Row::Text(why), reroll(), notes(), Row::Sep, cancel()], 270.0)
+            let retry = Row::Item(with_chip(Item::new("retry", "Retry").key(Key::Command('r'))));
+            (vec![Row::Title(format!("{name} failed")), Row::Text(why), retry, notes(), Row::Sep, cancel()], 270.0)
         }
         _ => {
             let mut rows = if view.no_tool {
@@ -1197,6 +1213,10 @@ pub fn answered(s: &mut State, id: i64, asked: Asked, result: Result<Value, Stri
 }
 
 fn answer(s: &mut State, id: i64, asked: Asked, result: Result<Value, String>) {
+    // The settings offered as a setting is typed: no answer is a failure to show.
+    if crate::inline::is_mine(&asked) {
+        return crate::inline::answered(s, id, result);
+    }
     if asked.what == What::Set {
         s.setting = false;
     }
@@ -1237,6 +1257,10 @@ fn answer(s: &mut State, id: i64, asked: Asked, result: Result<Value, String>) {
         }
         What::Build => {}
         What::Act => {
+            // A part kept: the site has another, so the settings offered are asked again.
+            if answer.get("part").is_some() {
+                crate::inline::forget(s);
+            }
             // A frame part kept in rubric.md: the whole text, as one undo step.
             if let Some(text) = answer.get("text").and_then(Value::as_str) {
                 if crate::rubric::in_rubric(s) && s.post.block().is_none() && text != s.edit.text {
@@ -1254,6 +1278,7 @@ fn answer(s: &mut State, id: i64, asked: Asked, result: Result<Value, String>) {
             }
         }
         What::Part(_) | What::PartLook(_) | What::Set | What::Parts => crate::part::answered(s, id, asked, answer),
+        What::Complete => {}
         What::Take => {
             let Some(open) = s.view.as_mut().filter(|o| o.asked.text == asked.text) else { return };
             let Some(view) = View::parse(&answer) else { return };
@@ -1372,7 +1397,7 @@ pub fn ask_then_say(s: &mut State, action: &str, line: u32, text: String, extra:
 fn perform(s: &mut State, id: &str, line: u32, text: String) {
     match id {
         "build" => ask(s, "build", What::Build, line, text, json!({})),
-        "reroll" => ask(s, "reroll", What::Build, line, text, json!({ "change": "" })),
+        "reroll" | "retry" => ask(s, "reroll", What::Build, line, text, json!({ "change": "" })),
         "restore" => ask(s, "restore", What::Build, line, text, json!({})),
         "stop" | "cancel" => ask(s, id, What::Act, line, text, json!({})),
         "keep" => ask(s, "keep", What::Act, line, text, json!({ "global": false })),
@@ -1391,19 +1416,60 @@ pub fn status_key(s: &mut State, ev: &KeyEvent) -> bool {
         state::reload_page(s);
         return true;
     }
-    if s.save_error.is_some() || s.disk_conflict || s.unsaved_kept.is_some() || !s.panels.is_empty() {
+    if s.save_error.is_some() || s.disk_conflict || s.unsaved_kept.is_some() || !(s.panels.is_empty() || crate::inline::showing(s)) {
         return false;
     }
-    let Some((line, text, said, id)) = caret_status(s) else { return false };
-    if s.flash.is_some() || !said.actions.first().and_then(|(_, k)| k.as_ref()).is_some_and(|k| k.matches(ev)) {
+    let Some((line, text, said, ids)) = caret_status(s) else { return false };
+    if s.flash.is_some() {
         return false;
     }
+    if let Some(n) = said.actions.iter().position(|(_, k)| k.as_ref().is_some_and(|k| k.matches(ev))) {
+        act_on(s, ids[n], line, text);
+        return true;
+    }
+    // A ready draft's Reroll is in its menu, and its key still works.
+    if matches!(status_of(s, line), Status::Ready { .. }) && action("reroll").and_then(|(_, k)| k).is_some_and(|k| k.matches(ev)) {
+        act_on(s, "reroll", line, text);
+        return true;
+    }
+    false
+}
+
+/// A draft's action `id` on `line` reading `text`, from its key, the bottom line or the line.
+fn act_on(s: &mut State, id: &str, line: u32, text: String) {
     if id == "settings" {
         state::open_settings(s);
     } else {
         perform(s, id, line, text);
     }
-    true
+}
+
+/// A press on a draft's action at its own line: the line's status, whatever line the caret is
+/// on, which stays where it is.
+pub fn line_pressed(s: &mut State, line: u32, id: &str, tx: &mut Tx) {
+    tx.color_motion(rune::Spring::NONE);
+    let r = position::line_range(&s.edit.text, line);
+    if r.start >= s.edit.text.len() && line > 0 {
+        return;
+    }
+    let text = s.edit.text[r].to_string();
+    if id == "more" {
+        more(s, line, tx);
+    } else {
+        act_on(s, id, line, text);
+    }
+    tx.focus("editor", false);
+}
+
+/// `···`: the line's menu, as Tab opens it, with the caret moved onto the line when it is
+/// elsewhere.
+fn more(s: &mut State, line: u32, tx: &mut Tx) {
+    if caret_line(s).0 != line {
+        let end = position::line_range(&s.edit.text, line).end;
+        s.edit.set_caret(end);
+        state::moved(s);
+    }
+    state::open_line_menu(s, false, tx);
 }
 
 /// A press on action `idx` of the status line.
@@ -1463,20 +1529,11 @@ pub fn status_pressed(s: &mut State, idx: usize, tx: &mut Tx) {
         }
         return;
     }
-    if idx == 0
-        && let Some((line, text, _, id)) = caret_status(s)
-    {
-        if id == "settings" {
-            state::open_settings(s);
-        } else {
-            perform(s, id, line, text);
-        }
-        return;
-    }
-    if idx == 0 && crate::problems::caret_problem(s).is_some() {
-        if crate::problems::apply_fix(s) {
-            state::schedule_save(s, tx);
-            state::sync_draft_boxes(s, tx);
+    if let Some((line, text, _, ids)) = caret_status(s) {
+        match ids.get(idx) {
+            Some(&"more") => more(s, line, tx),
+            Some(id) => act_on(s, id, line, text),
+            None => {}
         }
         return;
     }
@@ -1947,10 +2004,12 @@ mod tests {
     fn the_status_counts_the_time_and_offers_one_action_by_state() {
         let (drafting, id) = says(&Status::Drafting { started_ms: 1_000, shown: None }, "a clock", 75_400);
         assert!(drafting.label.contains("1:14"), "{drafting:?}");
-        assert_eq!(id, "stop");
+        assert_eq!(id, ["stop"]);
         let ids: Vec<_> = [Status::None { earlier: 0, no_tool: false }, Status::Ready { name: "x".into(), settings: vec![] }, Status::Failed { message: Some("no part".into()) }]
-            .iter().map(|st| says(st, "a clock", 0).1).collect();
-        assert_eq!(ids, ["build", "keep", "reroll"]);
+            .iter().map(|st| says(st, "a clock", 0).1.to_vec()).collect();
+        assert_eq!(ids, [vec!["build"], vec!["keep", "more"], vec!["retry"]]);
+        let words: Vec<_> = ids.iter().flatten().filter_map(|id| action(id).map(|a| a.0)).collect();
+        assert_eq!(words, ["Draft", "Keep", "More", "Retry"], "one word for each action everywhere");
         let (failed, _) = says(&Status::Failed { message: Some("no part".into()) }, "a clock", 0);
         assert_eq!((failed.tone, failed.fact.as_str()), (Tone::Warn, "No part"), "the reason is the fact");
         assert_eq!(says(&Status::None { earlier: 0, no_tool: false }, "a clock", 0).0.tone, Tone::Dim);
@@ -1972,7 +2031,7 @@ mod tests {
         assert_eq!(ids(&view(json!({ "words": "a clock", "status": "drafting" }))), ["stop"]);
         assert_eq!(ids(&view(json!({ "words": "a clock", "status": "ready", "name": "clock", "take": 1, "takes": 1 }))), ["keep", "reroll", "notes", "cancel"]);
         assert_eq!(ids(&view(json!({ "words": "a clock", "status": "ready", "name": "clock", "take": 2, "takes": 2 }))), ["keep", "reroll", "notes", "takes", "cancel"], "Takes from two");
-        assert_eq!(ids(&view(json!({ "words": "a clock", "status": "failed", "message": "no" }))), ["reroll", "notes", "cancel"]);
+        assert_eq!(ids(&view(json!({ "words": "a clock", "status": "failed", "message": "no" }))), ["retry", "notes", "cancel"]);
     }
 
     #[test]

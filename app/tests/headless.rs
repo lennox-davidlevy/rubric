@@ -6574,9 +6574,11 @@ fn assert_level(rt: &mut Runtime<State>, anchor: &str) {
 
 #[test]
 fn a_tip_beside_its_control_is_level_with_it_in_the_toolbar_drawer_a_panel_and_the_status_line() {
-    // The status line, at the window's foot: Keep's tip (David, O22).
+    // The status line, at the window's foot: a stopped page's Reload (David, O22). A draft's
+    // actions there are words, with no tip.
     let (mut rt, _sent) = on_line(NEW, 1);
-    diagnostics(&mut rt, ready(1));
+    rt.update(|s, _| s.page_life.stopped = true);
+    rt.frame(1.0 / 60.0);
     assert_level(&mut rt, "tip-at-status-action");
     // The toolbar, at its top: a tip to the right and one to the left.
     assert_level(&mut rt, "tip-at-toolbar-drawer");
@@ -9369,9 +9371,10 @@ fn every_core_problem_code_is_underlined_at_its_range_in_ink() {
 }
 
 #[test]
-fn problem_status_applies_fix_on_tab_and_click_and_advances_across_two_problems() {
+fn the_problem_tip_applies_its_fix_on_tab_and_on_a_press_across_two_problems() {
     let text = "---\ntitle: Post\n---\n\n::: quote color=red size=huge\nWords.\n:::\n";
-    let mut rt = runtime(text, 4);
+    // The caret on `color`.
+    let mut rt = runtime(text, 11);
     let (client, sent) = rubric_app::lsp::Client::recording();
     rubric_app::state::connected(&mut rt.state, client);
     while sent.try_recv().is_ok() {}
@@ -9412,16 +9415,13 @@ fn problem_status_applies_fix_on_tab_and_click_and_advances_across_two_problems(
     });
     rt.frame(1.0 / 60.0);
 
-    let said = rubric_app::draft::line(&rt.state).expect("first problem shown in status line");
-    assert_eq!(said.label, "quote has no setting \"color\"");
-    assert_eq!(said.actions.len(), 1);
-    assert_eq!(said.actions[0].0, "Remove color");
-    assert!(rt.find("status-action").is_some());
+    assert!(rt.find("row-problem-fix").is_some(), "the tip under the word offers its fix");
+    assert!(rubric_app::draft::line(&rt.state).is_none(), "the bottom line does not repeat it");
 
-    // Accept key (Tab) applies the first fix.
+    // Tab applies the first fix.
     press(&mut rt, Key::Tab);
     assert_eq!(rt.state.edit.text, "::: quote size=huge\nWords.\n:::\n");
-    assert!(rubric_app::draft::line(&rt.state).is_none(), "status quiet until server replies");
+    assert!(rt.state.panels.is_empty(), "no tip until the server replies");
     let did_change = std::iter::from_fn(|| sent.try_recv().ok()).any(|m| m["method"] == "textDocument/didChange");
     assert!(did_change, "fix sends didChange");
 
@@ -9450,12 +9450,15 @@ fn problem_status_applies_fix_on_tab_and_click_and_advances_across_two_problems(
     });
     rt.frame(1.0 / 60.0);
 
-    let said2 = rubric_app::draft::line(&rt.state).expect("second problem shown after first is fixed");
-    assert_eq!(said2.label, "size takes normal, large");
-    assert_eq!(said2.actions[0].0, "Use normal");
+    // The caret onto `huge`: its tip.
+    rt.update(|s, _| {
+        s.edit.set_caret(16);
+        rubric_app::state::moved(s);
+    });
+    rt.frame(1.0 / 60.0);
 
-    // Clicking the status action applies the second fix.
-    click(&mut rt, "status-action");
+    // A press on the tip's fix applies the second fix.
+    click(&mut rt, "row-problem-fix");
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.state.edit.text, "::: quote size=normal\nWords.\n:::\n");
 
@@ -9512,18 +9515,19 @@ fn typing_on_a_problem_line_clears_underline_until_fresh_answer_and_edits_above_
     assert_eq!(&rt.state.edit.text[ul.start as usize..ul.end as usize], "huge");
 
     // Moving to line 1 and typing suppresses its underline and status until a fresh answer arrives.
-    let line1_end = rt.state.edit.line_range(1).end;
+    // Inside the word, not at its end, where a value being typed is offered values instead.
+    let line1_end = rt.state.edit.line_range(1).end - 1;
     rt.update(move |s, _| {
         s.edit.set_caret(line1_end);
         rubric_app::state::moved(s);
     });
     rt.frame(1.0 / 60.0);
-    assert!(rubric_app::draft::line(&rt.state).is_some(), "status shows before typing");
+    assert!(rt.find("row-problem-fix").is_none() && rt.state.panels.first().is_some_and(|p| p.id == "problem"), "the tip shows before typing");
 
     rt.ime(rune::Ime::Commit("r".into()));
     rt.frame(1.0 / 60.0);
     assert!(!rt.state.spans.iter().any(|sp| sp.underline.is_some()), "no underline on line being typed");
-    assert!(rubric_app::draft::line(&rt.state).is_none(), "no status on line being typed");
+    assert!(rt.state.panels.is_empty(), "no tip on line being typed");
 
     // A stale notification for an earlier version must not bring the underline back.
     let uri = rt.state.uri.clone();
@@ -9572,12 +9576,18 @@ fn real_stub_server_underlines_and_fixes_problems_end_to_end() {
     .expect("stub server starts");
 
     let mut s = State::open(post.clone(), body.to_string());
-    s.edit.set_caret(4);
+    // The caret on `color`.
+    s.edit.set_caret(11);
     s.width = 1280.0;
     let mut rt = Runtime::with_text(s, rubric_app::view, (1280.0, 820.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
     rubric_app::state::connected(&mut rt.state, client);
     rt.frame(1.0 / 60.0);
 
+    // The fix the tip under the caret's word offers.
+    let tip_fix = |s: &State| s.panels.first().filter(|p| p.id == "problem").and_then(|p| p.rows.iter().find_map(|r| match r {
+        rubric_app::panel::Row::Item(i) => Some(i.label.clone()),
+        _ => None,
+    }));
     let drain_until = |rt: &mut Runtime<State>, pred: &dyn Fn(&State) -> bool| {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while !pred(&rt.state) && std::time::Instant::now() < deadline {
@@ -9595,13 +9605,19 @@ fn real_stub_server_underlines_and_fixes_problems_end_to_end() {
     // Wait for initial 3 problems (unknown-setting, value-not-allowed, unclosed-block).
     drain_until(&mut rt, &|s| s.problems.len() == 3);
     assert_eq!(rt.state.spans.iter().filter(|sp| sp.underline.is_some()).count(), 3);
-    assert_eq!(rubric_app::draft::line(&rt.state).unwrap().actions[0].0, "Remove color");
+    assert_eq!(tip_fix(&rt.state).as_deref(), Some("Remove color"));
 
     // Tab 1: removes `color=red`.
     press(&mut rt, Key::Tab);
     drain_until(&mut rt, &|s| s.problems.len() == 2 && !s.problems[0].suppressed);
     assert_eq!(rt.state.edit.text.lines().next().unwrap(), "::: quote size=huge");
-    assert_eq!(rubric_app::draft::line(&rt.state).unwrap().actions[0].0, "Use normal");
+    let huge = rt.state.edit.text.find("huge").unwrap() + 1;
+    rt.update(move |s, _| {
+        s.edit.set_caret(huge);
+        rubric_app::state::moved(s);
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(tip_fix(&rt.state).as_deref(), Some("Use normal"));
 
     // Tab 2: replaces `huge` with `normal`.
     press(&mut rt, Key::Tab);
@@ -9615,7 +9631,7 @@ fn real_stub_server_underlines_and_fixes_problems_end_to_end() {
         rubric_app::state::moved(s);
     });
     rt.frame(1.0 / 60.0);
-    assert_eq!(rubric_app::draft::line(&rt.state).unwrap().actions[0].0, "Add :::");
+    assert_eq!(tip_fix(&rt.state).as_deref(), Some("Add :::"));
     press(&mut rt, Key::Tab);
     drain_until(&mut rt, &|s| s.problems.is_empty());
     assert!(rt.state.edit.text.contains("Unclosed.\n:::"));

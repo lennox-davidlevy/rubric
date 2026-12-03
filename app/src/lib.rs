@@ -10,6 +10,7 @@ pub mod editor;
 pub mod fonts;
 pub mod ghost;
 pub mod icons;
+pub mod inline;
 pub mod insert;
 pub mod rubric;
 pub mod links;
@@ -67,7 +68,7 @@ pub const DIVIDER: f32 = 6.0;
 pub const TITLE: f32 = 40.0;
 
 /// The status line's height, under the writing.
-pub const STATUS: f32 = 34.0;
+pub const STATUS: f32 = 40.0;
 
 /// Every word button's height, on a fill or in a hairline (Create, Save, Cancel, Use <today>):
 /// the Settings window's rows and the toolbar's buttons are this tall, so a word beside an icon
@@ -279,15 +280,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 continue;
             }
             window = window.child(draft_edge(m.line, &m.status, &p, bar_x, y, h));
-            let label = draft::mark_label(&m.status, s.now_ms);
-            let label_w = draft::caption_width(&label);
-            if !b.wrapped && b.text_w + 12.0 + label_w <= ed[2] {
-                let lx = (ed[0] + ed[2] - label_w).max(ed[0]);
-                let color = draft::mark_color(&m.status, &p);
-                window = window.child(
-                    row().key(format!("draft-label-{}", m.line)).absolute(lx, y).h(h).center_y()
-                        .child(text(label).font(fonts::caption(400.0)).color(color)),
-                );
+            // The state and its actions at the line's right end; a line that wraps or has no
+            // room for them shows none, and the bottom line says it.
+            let (status, w) = line_status(s, m.line, &m.status, &p);
+            if !b.wrapped && b.text_w + 12.0 + w <= ed[2] {
+                let lx = (ed[0] + ed[2] - w).max(ed[0]);
+                window = window.child(status.absolute(lx, y).h(h).center_y());
             }
         }
     }
@@ -425,6 +423,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else if !s.panels.is_empty() && !s.anchor_wait {
         // A press outside a line's menus closes them, as Esc does, and goes no further; a
         // right-click on another line of the writing opens that line's menu in its place.
+        // The panels that open by themselves have none: a press goes where it would.
+        let inline = crate::inline::showing(s);
+        if !inline {
         layer.push(
             el().key("panel-scrim").role("none").absolute(0.0, 0.0).w_full().h_full()
                 .on_press_tx(|s: &mut State, tx| {
@@ -434,6 +435,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .wheel_scrolls("writing")
                 .preserve_focus_on_press(true),
         );
+        }
         // The editor panels, in the layer above the window's, hang from the left edge of their
         // line's text and its bottom, taken when they open: a caret moving along the line (a
         // setting written) leaves them where they are; scrolling and a resize move them with it.
@@ -442,7 +444,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         let kept = s.anchor.filter(|a| a.holds(at, start, ed[2]));
         // Opened from a List row's `···`, they hang from it.
         let from_list = crate::rubric::panel_anchor(s);
-        let line = match (from_list, kept, kept.is_none().then(|| cx.caret("editor")).flatten()) {
+        // A problem's tip hangs under its word.
+        let word = (s.panels[0].id == crate::inline::PROBLEM).then(|| cx.caret("editor")).flatten()
+            .map(|c| [crate::inline::word_x(s, c[0]).max(ed[0]), c[1], 1.0, c[3]]);
+        let line = match (from_list.or(word), kept, kept.is_none().then(|| cx.caret("editor")).flatten()) {
             (Some(r), _, _) => r,
             (None, Some(a), _) => [ed[0], ed[1] + a.dy, 1.0, a.h],
             (None, None, Some(c)) if ed[2] > 0.0 => [ed[0], c[1], 1.0, c[3]],
@@ -450,7 +455,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             // Before anything was laid out, the top of the column.
             (None, None, None) => s.anchor.map_or([s.pane[0] + PAD, s.pane[1] + TOP, 1.0, fonts::line_at(wz)], |a| [ed[0], ed[1] + a.dy, 1.0, a.h]),
         };
-        if from_list.is_none() {
+        if from_list.is_none() && word.is_none() {
         window = window.child(
             el().key("panel-anchor").absolute(line[0], line[1]).w(1.0).h(line[3])
                 .on_layout(move |s: &mut State, rect| {
@@ -915,7 +920,7 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
         }
         Row::Title(t) => row().w_full().h(panel::TITLE).items_end().px(10.0).pb(2.0)
             .child(text(t.clone()).font(fonts::ui(400.0)).color(c.ink).truncate().shrink()),
-        Row::Text(t) => col().w_full().h(panel::TEXT).pt(4.0).px(10.0).pb(8.0)
+        Row::Text(t) => col().w_full().h(panel::text_height(t, p.width)).pt(4.0).px(10.0).pb(8.0)
             .child(text(t.clone()).font(fonts::caption(400.0)).color(c.ink2).wrap()),
         // Under a field: what is wrong, and its fix, indented to the field's left edge.
         Row::Warn { id, name, fix } => {
@@ -1063,7 +1068,7 @@ fn item_view(c: &Palette, item: &Item, depth: usize, i: usize) -> El {
         .child(text(item.label.clone()).font(fonts::ui(400.0)).color(if item.off { c.ink3 } else if item.danger { c.fail } else { c.ink }));
     r = r.child(el().grow(1.0));
     if let Some(n) = &item.note {
-        r = r.child(text(n.clone()).font(fonts::caption(400.0)).color(c.ink2).truncate().shrink());
+        r = r.child(text(n.clone()).font(fonts::caption(400.0)).color(if item.quiet { c.ink3 } else { c.ink2 }).truncate().shrink());
     }
     if let Some(note) = &item.note_of {
         // The drafter: its mark, its model and its effort's bars; pressed, the chooser.
@@ -1107,7 +1112,7 @@ fn item_view(c: &Palette, item: &Item, depth: usize, i: usize) -> El {
     r
 }
 
-/// The 2-point bar 18 points left of a draft line: dotted in `ink3` before a draft, dashed in
+/// The 2-point bar 18 points left of a draft line: dashed in `ink3` before a draft and in
 /// `accent` while drafting, solid in `accent` when ready, solid in `fail` when failed.
 fn draft_edge(line: u32, status: &draft::Status, p: &Palette, x: f32, y: f32, h: f32) -> El {
     let color = draft::mark_color(status, p);
@@ -1115,15 +1120,7 @@ fn draft_edge(line: u32, status: &draft::Status, p: &Palette, x: f32, y: f32, h:
     let bar_h = (h - 6.0).max(4.0);
     let key = format!("draft-edge-{line}");
     match status {
-        draft::Status::None { .. } => {
-            let n = ((bar_h + 3.0) / 5.0).floor().max(1.0) as usize;
-            let mut c = col().key(key).absolute(x, top).w(2.0).h(bar_h).gap(3.0).justify_center();
-            for i in 0..n {
-                c = c.child(el().key(format!("dot-{i}")).w(2.0).h(2.0).radius(1.0).fill(color));
-            }
-            c
-        }
-        draft::Status::Drafting { .. } => {
+        draft::Status::None { .. } | draft::Status::Drafting { .. } => {
             let n = ((bar_h + 3.0) / 8.0).floor().max(1.0) as usize;
             let mut c = col().key(key).absolute(x, top).w(2.0).h(bar_h).gap(3.0).justify_center();
             for i in 0..n {
@@ -1135,6 +1132,72 @@ fn draft_edge(line: u32, status: &draft::Status, p: &Palette, x: f32, y: f32, h:
             el().key(key).absolute(x, top).w(2.0).h(bar_h).radius(1.0).fill(color)
         }
     }
+}
+
+/// A ghost button at a draft's line: 24 high, its word in 12 `ink2`, filled on hover.
+const LINE_BUTTON_PAD: f32 = 8.0;
+const LINE_GAP: f32 = 6.0;
+
+/// A `new:` line's status at its right end, as the design's `Inline-Draft` draws it: the state's
+/// words (with its icon) and its actions as ghost buttons. Its width, for whether it fits.
+fn line_status(s: &State, line: u32, st: &draft::Status, p: &Palette) -> (El, f32) {
+    let label = draft::mark_label(st, s.now_ms);
+    let glyph: Option<(&'static rune::Icon, rune::Color)> = match st {
+        draft::Status::Drafting { .. } => Some((&icons::LOADER_CIRCLE, p.ink2)),
+        draft::Status::Failed { .. } => Some((&icons::CIRCLE_ALERT, p.fail)),
+        _ => None,
+    };
+    let color = match st {
+        draft::Status::None { no_tool: true, .. } => p.fail,
+        draft::Status::Ready { .. } => p.accent,
+        _ => p.ink2,
+    };
+    let icon_w = icons::LINE_STATUS + 5.0;
+    let mut r = row().key(format!("draft-label-{line}")).gap(LINE_GAP).center_y();
+    let mut w = 0.0;
+    let mut parts = 0;
+    if !label.is_empty() {
+        let mut words = row().gap(5.0).center_y();
+        if let Some((g, c)) = glyph {
+            words = words.child(rune::icon(g, icons::LINE_STATUS).color(c));
+            w += icon_w;
+        }
+        w += draft::caption_width(&label);
+        r = r.child(words.child(text(label).font(fonts::caption(400.0)).color(color)));
+        parts += 1;
+    }
+    let ids = if matches!(st, draft::Status::None { no_tool: true, .. }) { &[][..] } else { draft::actions(st) };
+    for id in ids {
+        let Some((word, _)) = draft::action(id) else { continue };
+        let id: &'static str = id;
+        if id == "more" {
+            r = r.child(
+                crate::chrome::icon_button(&format!("draft-line-{line}-more"), &word, &icons::ELLIPSIS, false, p)
+                    .hover_fill(p.hover)
+                    .on_press_tx(move |s: &mut State, tx| draft::line_pressed(s, line, "more", tx)),
+            );
+            w += crate::chrome::ICON_BUTTON;
+            parts += 1;
+            continue;
+        }
+        let mut b = row().key(format!("draft-line-{line}-{id}")).h(24.0).px(LINE_BUTTON_PAD).gap(5.0).center_y().radius(5.0)
+            .role("button")
+            .label(word.clone())
+            .fill(p.hover.alpha(0.0))
+            .hover_fill(p.hover)
+            .cursor(Cursor::Pointer)
+            .preserve_focus_on_press(true)
+            .on_press_tx(move |s: &mut State, tx| draft::line_pressed(s, line, id, tx));
+        w += 2.0 * LINE_BUTTON_PAD + draft::caption_width(&word);
+        if id == "build" {
+            b = b.child(rune::icon(&icons::PENCIL_LINE, icons::LINE_STATUS).color(p.ink2));
+            w += icon_w;
+        }
+        r = r.child(b.child(text(word).font(fonts::caption(400.0)).color(p.ink2)));
+        parts += 1;
+    }
+    w += LINE_GAP * (parts as f32 - 1.0).max(0.0);
+    (r, w.ceil())
 }
 
 /// The line under the writing: a label in the state's color, one fact, and zero, one, or two
@@ -1153,7 +1216,7 @@ fn status(s: &State) -> Option<El> {
         let t = text(said.label).key("status-label").font(fonts::caption(400.0)).color(color);
         if said.fact.is_empty() { t.shrink().truncate() } else { t }
     };
-    let mut line = row().key("status").w_full().h(STATUS).gap(10.0).center_y().pl(22.0).pr(12.0)
+    let mut line = row().key("status").w_full().h(STATUS).gap(10.0).center_y().pl(20.0).pr(12.0)
         .fill(p.pane).border_sides([1.0, 0.0, 0.0, 0.0], p.line)
         .child(label_el)
         .child(text(said.fact).key("status-words").font(fonts::caption(400.0)).color(p.ink2).shrink().truncate())
@@ -1164,6 +1227,16 @@ fn status(s: &State) -> Option<El> {
         let mut actions = row().gap(6.0).center_y();
         for (i, (name, key)) in said.actions.into_iter().enumerate() {
             let elem_key = if i == 0 { "status-action".to_string() } else { format!("status-action-{i}") };
+            // A draft's actions are its words, as secondary buttons (`Reroll`, `Keep`).
+            if said.words {
+                let b = if key.is_none() && Some(name.as_str()) == draft::action("more").map(|(w, _)| w).as_deref() {
+                    crate::chrome::icon_button(&elem_key, &name, &crate::icons::ELLIPSIS, false, &p).hover_fill(p.hover)
+                } else {
+                    crate::chrome::secondary(&elem_key, &name, None, &p)
+                };
+                actions = actions.child(b.on_press_tx(move |s: &mut State, tx| draft::status_pressed(s, i, tx)));
+                continue;
+            }
             let mut btn = row().key(elem_key.clone()).gap(6.0).center_y().radius(5.0)
                 .role("button")
                 .label(name.clone())

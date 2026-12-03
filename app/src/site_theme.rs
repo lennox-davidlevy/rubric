@@ -506,6 +506,8 @@ pub fn choose(s: &mut State, tx: &mut Tx) {
         },
     };
     let Some(site) = s.current_site.clone() else { return };
+    // Another theme can bring other parts.
+    crate::inline::forget(s);
     let piece = |k: &str| choice.get(k).and_then(Value::as_str).map(str::to_string);
     let name = piece("name").unwrap_or_default();
     let pieces: Vec<(String, String)> = ["palette", "pairing", "scale"].iter().filter_map(|&k| piece(k).map(|v| (k.to_string(), v))).collect();

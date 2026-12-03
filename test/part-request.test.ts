@@ -66,6 +66,45 @@ test("a placed part answers its settings with the line's values, then the look's
   expect(await ws.part(page, 8)).toBeUndefined();
 });
 
+test("a setting still being typed at the line's end leaves the part known, and a value set replaces it", async () => {
+  const typing = join(dir, "pages/posts/part-typing.md");
+  await ws.open(typing, ["---", "title: T", "---", "::: quote si", ":::", "::: quote size=", ":::", "::: quote size=large ci", ":::", "::: nothing si", ":::", ""].join("\n"));
+  for (const line of [3, 5, 7]) expect(((await ws.part(typing, line)) as PartView).name).toBe("quote");
+  expect(((await ws.part(typing, 7)) as PartView).settings.find((s) => s.name === "size")?.value).toBe("large");
+  expect(await ws.part(typing, 9)).toBeUndefined();
+  expect(((await ws.part(typing, 3, { name: "size", value: "large" })) as { replace: string }).replace).toBe("::: quote size=large");
+  expect(((await ws.part(typing, 5, { name: "size", value: "large" })) as { replace: string }).replace).toBe("::: quote size=large");
+  ws.close(typing);
+});
+
+test("a setting being typed before others leaves the part known, and a value set keeps the others", async () => {
+  const typing = join(dir, "pages/posts/part-typing-mid.md");
+  await ws.open(typing, ["---", "title: T", "---", "::: quote si align=center", ":::", "::: quote size= align=center", ":::", ""].join("\n"));
+  for (const line of [3, 5]) {
+    const view = (await ws.part(typing, line)) as PartView;
+    expect(view.name).toBe("quote");
+    expect(view.settings.find((s) => s.name === "align")?.value).toBe("center");
+    const set = (await ws.part(typing, line, { name: "size", value: "large" })) as { replace: string };
+    expect(set.replace.split(" ").sort()).toEqual([":::", "align=center", "quote", "size=large"]);
+  }
+  ws.close(typing);
+});
+
+test("a part's setting being typed is not asked of Jev, while words on the same page are", async () => {
+  asked = [];
+  const typing = join(dir, "pages/posts/part-typing-jev.md");
+  // Names no earlier test has asked, so nothing is cached for them.
+  await ws.open(typing, ["---", "title: T", "---", "::: quote al", ":::", "::: quote sha align=center", ":::", "::: a lighthouse at dusk", ":::", "::: quote please", ":::", ""].join("\n"));
+  expect(await ws.ghost(typing, 3)).toEqual([]);
+  expect(await ws.ghost(typing, 5)).toEqual([]);
+  for (const end = Date.now() + 2000; !asked.includes("quote please") && Date.now() < end; ) await Bun.sleep(10);
+  // A word no setting of the part starts with is words.
+  expect(asked).toContain("quote please");
+  expect(asked).toContain("a lighthouse at dusk");
+  expect(asked.filter((a) => a === "quote al" || a.startsWith("quote sha"))).toEqual([]);
+  ws.close(typing);
+});
+
 test("setting the default drops the setting and keeps the others in place", async () => {
   const done = (await ws.part(page, 3, { name: "size", value: "normal" })) as { replace: string };
   expect(done.replace).toBe("::: quote align=center cite=\"A. Keeper\" : bigger");

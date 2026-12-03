@@ -381,7 +381,8 @@ pub fn rows(part: &Part, view: &View, chip: Option<&draft::Note>) -> (Vec<Row>, 
         }
         Some("failed") => {
             let why = view.message.as_deref().map_or_else(|| "No reason given".into(), readable);
-            return (vec![Row::Title(format!("{title} failed")), Row::Text(why), reroll(), notes(), Row::Sep, back()], 270.0);
+            let retry = Row::Item(with_chip(Item::new("retry", "Retry").key(Key::Command('r'))));
+            return (vec![Row::Title(format!("{title} failed")), Row::Text(why), retry, notes(), Row::Sep, back()], 270.0);
         }
         _ => {}
     }

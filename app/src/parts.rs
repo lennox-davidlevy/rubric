@@ -563,6 +563,7 @@ pub fn answered(s: &mut State, id: i64, result: &Result<Value, String>) -> bool 
         s.parts.remove_req = None;
         match result.as_ref().ok().filter(|v| v.get("removed").is_some()) {
             Some(_) => {
+                crate::inline::forget(s);
                 let label = s.parts.all.iter().find(|e| e.name == name).map_or_else(|| readable(&name), Entry::full_label);
                 crate::draft::flash(s, "Removed", crate::draft::Tone::Ink, format!("{label}, from this site"));
             }

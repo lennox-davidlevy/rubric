@@ -369,6 +369,8 @@ pub struct State {
     pub part_wait: Option<crate::part::Pending>,
     /// A setting changed while another change was on its way: sent once that one is answered.
     pub set_next: Option<(String, String)>,
+    /// The problem tip and the settings at the caret, and what they keep.
+    pub inline: crate::inline::Inline,
     /// A setting's change is on its way.
     pub setting: bool,
     /// The line Insert part… or a line of words' menu is for, and the parts it lists.
@@ -615,7 +617,7 @@ impl State {
             bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_url: None, page_problem: None, hugo_retrying: false, page_path: None, ghost: None, starters: Vec::new(), links: crate::links::Sync::default(), asked: None, height: 0.0,
             view: None, choice: None, drafts: Vec::new(), jev_errors: Vec::new(), problems: Vec::new(), problems_len, jev_refused: false, flash: None, now_ms: draft::now_ms(),
             pending: HashMap::new(), looked: std::cell::Cell::new(None), looked_sent: None, looked_server_ms: 0.0, sent_at: HashMap::new(), ticker: None, look, title, pane: [0.0; 4],
-            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, setting: false, insert: None, drafter: None, drafter_tool: None, drafter_note: None, chooser_filter: TextEdit::new(""), chooser_filter_live: false, chooser_reveal: false, focus_field: false, focus_editor: false, reveal_caret: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, band_synced: false, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), page_frame_sent: std::cell::Cell::new((0.0, 1.0)), page_free: None, page_colors_sent: std::cell::RefCell::new(None), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_models_loading: false, tool_models: HashMap::new(), tool_models_reqs: HashMap::new(), tool_errors: HashMap::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_close_settings: None, settings_open: false, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
+            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, inline: crate::inline::Inline::default(), setting: false, insert: None, drafter: None, drafter_tool: None, drafter_note: None, chooser_filter: TextEdit::new(""), chooser_filter_live: false, chooser_reveal: false, focus_field: false, focus_editor: false, reveal_caret: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, band_synced: false, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), page_frame_sent: std::cell::Cell::new((0.0, 1.0)), page_free: None, page_colors_sent: std::cell::RefCell::new(None), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_models_loading: false, tool_models: HashMap::new(), tool_models_reqs: HashMap::new(), tool_errors: HashMap::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_close_settings: None, settings_open: false, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
             view_btn_rect: [0.0; 4], toolbar_hover: None, tips: crate::tip::Tips::default(),
             current_site, site_gen: 0, sites: crate::sites::Sites::default(), cover_fallback: false, on_switch_site: None, site_failed: false, date_typed: None, date_picker: None, jev_key_source: None, jev_key_req: None, jev_key_later: false, jev_key_sheet: None, jev_key_sheet_pending: false, jev_key_sheet_seen: false, focus_key_sheet: false, check_key_req: None, on_settings_key_check: None, harnesses_loaded: false,
         };
@@ -1727,6 +1729,7 @@ pub fn changed(s: &mut State) {
     sent(s);
     moved(s);
     ask(s);
+    crate::inline::sync(s);
 }
 
 /// A panel rewrote its line (a setting changed): as `changed`, with the panels left open.
@@ -1734,6 +1737,7 @@ pub fn rewritten(s: &mut State) {
     sent(s);
     s.last_range = s.edit.range();
     ask(s);
+    crate::inline::sync(s);
 }
 
 /// Typing in the title field changed the post's title: closes open panels, updates front matter,
@@ -1856,23 +1860,47 @@ pub fn sync_draft_boxes(s: &mut State, tx: &mut Tx) {
     for m in s.draft_marks.clone() {
         let text_w = draft::writing_width(&s.edit.text[m.start..m.end], scale);
         let (line_no, m_start, m_end) = (m.line, m.start, m.end);
-        tx.text_line("editor", m_start, move |s: &mut State, box_, _| {
+        let keep = move |s: &mut State, box_: rune::TextLine| {
+            s.draft_boxes.insert(line_no, DraftBox {
+                dy: box_.rect[1] - s.editor_rect[1],
+                h: box_.rect[3],
+                wrapped: box_.next.is_some_and(|next| next <= m_end),
+                text_w,
+                start: m_start,
+                end: m_end,
+            });
+        };
+        // A read asked for in an edit sees the layout from before the edit. It is kept only when
+        // it fits the text as it is now; the read it asks for in turn sees the edit laid out.
+        tx.text_line("editor", m_start, move |s: &mut State, box_, tx| {
             if s.draft_boxes_seq != seq {
                 return;
             }
-            if let Some(box_) = box_ {
-                let wrapped = box_.next.is_some_and(|next| next <= m_end);
-                s.draft_boxes.insert(line_no, DraftBox {
-                    dy: box_.rect[1] - s.editor_rect[1],
-                    h: box_.rect[3],
-                    wrapped,
-                    text_w,
-                    start: m_start,
-                    end: m_end,
-                });
+            if let Some(box_) = box_
+                && fits(&s.edit.text, &box_, m_start, m_end)
+            {
+                keep(s, box_);
             }
+            tx.text_line("editor", m_start, move |s: &mut State, box_, _| {
+                if s.draft_boxes_seq == seq
+                    && let Some(box_) = box_
+                {
+                    keep(s, box_);
+                }
+            });
         });
     }
+}
+
+/// Whether a measured line box for the line `start..end` fits `text`: it starts there, and its
+/// next line starts either inside the line (a wrap) or right after its newline. A box measured
+/// before an edit reached the layout does not.
+pub fn fits(text: &str, b: &rune::TextLine, start: usize, end: usize) -> bool {
+    b.start == start
+        && match b.next {
+            Some(next) => (next > start && next < end) || next == end + 1,
+            None => end == text.len(),
+        }
 }
 
 fn marks_sig(marks: &[draft::Mark]) -> u64 {
@@ -2003,6 +2031,7 @@ pub fn moved(s: &mut State) -> bool {
         s.ghost = None;
     }
     ask(s);
+    crate::inline::sync(s);
     true
 }
 
@@ -2397,6 +2426,7 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
             if let Some(shifted) = crate::post::incoming_notification_from_file(&method, params, line_shift(s)) {
                 crate::problems::update(s, &shifted);
                 draft::diagnostics(s, &shifted);
+                crate::inline::changed(s);
                 return true;
             }
             false
@@ -3421,7 +3451,7 @@ pub fn attached_bounds(s: &State, scale: f32) -> Option<(i32, i32, u32, u32)> {
 /// theme picker and Parts too, though a press in the page leaves them open: the page is their
 /// preview.
 pub fn covered(s: &State) -> bool {
-    s.settings_open || s.publish.open || s.site_settings.open || s.jev_key_sheet.is_some() || !s.panels.is_empty() || s.drawer.open || s.sites.sheet.is_some() || s.site_theme.open || s.parts.open
+    s.settings_open || s.publish.open || s.site_settings.open || s.jev_key_sheet.is_some() || !(s.panels.is_empty() || crate::inline::showing(s)) || s.drawer.open || s.sites.sheet.is_some() || s.site_theme.open || s.parts.open
 }
 
 /// A press outside what is open: it closes, as its Esc closes it, and the press goes no further.

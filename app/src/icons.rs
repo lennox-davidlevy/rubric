@@ -13,6 +13,8 @@ pub const TOOLBAR: f32 = 16.0;
 pub const DRAWER: f32 = 16.0;
 pub const PANEL: f32 = 16.0;
 pub const STATUS: f32 = 14.0;
+/// A draft's status at its line.
+pub const LINE_STATUS: f32 = 14.0;
 pub const SETTINGS_WINDOW: f32 = 14.0;
 /// The New site tile on the Sites screen.
 pub const TILE: f32 = 24.0;
@@ -327,13 +329,27 @@ lucide!(
     r#"<path d="M5 12h14" /><path d="m12 5 7 7-7 7" />"#
 );
 
+lucide!(
+    /// A draft running, at its line.
+    LOADER_CIRCLE,
+    "loader-circle",
+    r#"<path d="M21 12a9 9 0 1 1-6.219-8.56" />"#
+);
+
+lucide!(
+    /// A draft that failed, at its line.
+    CIRCLE_ALERT,
+    "circle-alert",
+    r#"<circle cx="12" cy="12" r="10" /><line x1="12" x2="12" y1="8" y2="12" /><line x1="12" x2="12.01" y1="16" y2="16" />"#
+);
+
 /// The icon named `name` (`lucide-<name>`), for a row that names its icon.
 pub fn named(name: &str) -> Option<&'static Icon> {
     ALL.iter().copied().find(|ic| ic.name == name)
 }
 
 /// Every icon above, for the test that each draws.
-pub const ALL: &[&Icon] = &[&SETTINGS, &LAYOUT_GRID, &SETTINGS_2, &PENCIL_LINE, &PANEL_LEFT, &COLUMNS_2, &FILE_TEXT, &APP_WINDOW, &MONITOR, &SMARTPHONE, &CHEVRON_DOWN, &CHEVRON_LEFT, &EXTERNAL_LINK, &X, &PLUS, &MINUS, &ELLIPSIS, &FOLDER, &FOLDER_OPEN, &EYE, &PENCIL, &TRASH_2, &IMAGE, &SQUARE, &ROTATE_CW, &CHECK, &CALENDAR, &CHEVRON_RIGHT, &FLASK_CONICAL, &SQUARE_TERMINAL, &SEARCH, &SLIDERS_HORIZONTAL, &PALETTE, &ARROW_DOWN_WIDE_NARROW, &PANELS_TOP_LEFT, &GRIP_VERTICAL, &TAG, &LINK, &FILE_PEN_LINE, &LIBRARY, &ROTATE_CCW, &ARROW_RIGHT];
+pub const ALL: &[&Icon] = &[&SETTINGS, &LAYOUT_GRID, &SETTINGS_2, &PENCIL_LINE, &PANEL_LEFT, &COLUMNS_2, &FILE_TEXT, &APP_WINDOW, &MONITOR, &SMARTPHONE, &CHEVRON_DOWN, &CHEVRON_LEFT, &EXTERNAL_LINK, &X, &PLUS, &MINUS, &ELLIPSIS, &FOLDER, &FOLDER_OPEN, &EYE, &PENCIL, &TRASH_2, &IMAGE, &SQUARE, &ROTATE_CW, &CHECK, &CALENDAR, &CHEVRON_RIGHT, &FLASK_CONICAL, &SQUARE_TERMINAL, &SEARCH, &SLIDERS_HORIZONTAL, &PALETTE, &ARROW_DOWN_WIDE_NARROW, &PANELS_TOP_LEFT, &GRIP_VERTICAL, &TAG, &LINK, &FILE_PEN_LINE, &LIBRARY, &ROTATE_CCW, &ARROW_RIGHT, &LOADER_CIRCLE, &CIRCLE_ALERT];
 
 #[cfg(test)]
 mod tests {

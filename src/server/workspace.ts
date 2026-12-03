@@ -9,9 +9,9 @@ import { appendFile, copyFile, mkdir, readFile, readdir, rename, rm, unlink, wri
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-  applyRefine, atPlace, Cache, SCOPE, scopeAllowed, scopeDefault, scopeOf, scopeValue, scopeWords, fixesFor, frontMatterProblem, liveContent, settingsOf, formatPlain, frame, FRAME_PAGE, framePage, parsePlain, preprocess, refineWords, scan, lines as splitLines,
+  applyRefine, atPlace, Cache, isPlain, resolveAlias, splitRefine, SCOPE, scopeAllowed, scopeDefault, scopeOf, scopeValue, scopeWords, fixesFor, frontMatterProblem, liveContent, settingsOf, formatPlain, frame, FRAME_PAGE, framePage, parsePlain, preprocess, refineWords, scan, lines as splitLines,
   formatThemeLine, PIECES, THEME, THRESHOLDS, writeWhole, type Fix, type Piece, drawnForm, PLAIN, VARIANT, type DrawAs,
-  type Catalog, type Code, type Diagnostic, type Directive, type Entry, type JevErrorKind, type PageKind, type Part, type Place, type Refined, type Resolution, type Resolve, type Setting, type ThemeChoice,
+  type Catalog, type Code, type Diagnostic, type Directive, type PlainForm, type Refine, type Entry, type JevErrorKind, type PageKind, type Part, type Place, type Refined, type Resolution, type Resolve, type Setting, type ThemeChoice,
 } from "../core/index.ts";
 import { catalogFiles, changeable, DRAFT_INDEX, frameChangeable, DRAFT_LOGS, draftKey, DRAFTS, keepLocal, keepTake, makeGlobal, ownKey, putAway, readDrafts, setEverywhere, shownTake, takesFor, variantKey, variantsOf, writeHugoTree, type DraftState } from "../parts.ts";
 import { openSite, pageKind, pagePath, type Site } from "../site.ts";
@@ -635,6 +635,8 @@ export class Workspace {
     };
     const asked = words();
     if (!doc || asked === undefined || doc.cancelled?.has(asked)) return [];
+    // A part's setting still being typed is not words to resolve.
+    if (this.#typingSetting(splitLines(doc.text)[line] ?? "")) return [];
 
     const key = this.#key(doc.page, asked);
     const lookup = () => this.#cache.get(this.site.catalog, doc.page, asked);
@@ -997,10 +999,14 @@ export class Workspace {
   // first in the catalog's order and then the look settings. With `set`, the
   // line with that setting given (dropped when it is the default), as
   // `replace`; nothing is written. A line that places no part: undefined.
+  // A setting still being typed at the line's end (`::: quote si`,
+  // `::: quote size=`) is left out, so the part is still known while it is.
   async part(file: string, line: number, set?: { name: string; value: string }): Promise<PartView | { replace: string } | { error: string } | undefined> {
     const doc = this.#docs.get(file);
     const d = doc && this.#directiveAt(doc, line);
-    const form = d?.plain;
+    const typing = doc && d && !d.plain ? this.#typedForm(splitLines(doc.text)[line] ?? "") : undefined;
+    const form = d?.plain ?? typing?.form;
+    const refine = d?.plain ? d.refine : typing?.refine;
     const catalog = this.site.catalog;
     if (!doc || !d || !form || !Object.hasOwn(catalog.parts, form.part) || catalog.parts[form.part]!.origin === "draft") return undefined;
     const drawn = drawnForm(form, catalog).part;
@@ -1015,7 +1021,7 @@ export class Workspace {
       const settings = form.settings.filter((x) => x.key !== SCOPE).map((x) => ({ key: x.key, value: x.value }));
       if (value !== undefined) settings.splice(at >= 0 ? at : settings.length, 0, { key: SCOPE, value });
       const text = splitLines(doc.text)[line] ?? "";
-      const words = d.refine ? ` ${text.slice(d.refine.colon)}` : "";
+      const words = refine ? ` ${text.slice(refine.colon)}` : "";
       return { replace: `${opener(text)} ${formatPlain({ part: form.part, settings })}${words}` };
     }
     if (set) {
@@ -1032,7 +1038,7 @@ export class Workspace {
       else if (!drop && at >= 0) settings[at] = { key: set.name, value: set.value };
       else if (!drop) settings.push({ key: set.name, value: set.value });
       const text = splitLines(doc.text)[line] ?? "";
-      const words = d.refine ? ` ${text.slice(d.refine.colon)}` : "";
+      const words = refine ? ` ${text.slice(refine.colon)}` : "";
       return { replace: `${opener(text)} ${formatPlain({ part: form.part, settings })}${words}` };
     }
     const view = (name: string, x: Setting): PartSetting => {
@@ -1896,6 +1902,35 @@ export class Workspace {
     return `${head} than ${partName}'s settings can say. ${offers.length ? `${partName} offers ${offers.join("; ")}` : `${partName} has no settings`}`;
   }
 
+  // A `:::` line whose last token is a setting still being typed (a key, or
+  // a key and "="): the part and settings before it, when they are one.
+  #typedForm(text: string): { form: PlainForm; refine?: Refine; token: string } | undefined {
+    const m = /^(\s*:{3,}\s*)(.*)$/.exec(text);
+    if (!m) return undefined;
+    const split = splitRefine(m[2]!, m[1]!.length);
+    // One setting still being typed, anywhere after the part's name: blanked,
+    // so the settings after it keep their columns.
+    const tokens = [...split.plain.matchAll(/[a-z][a-z0-9-]*="[^"]*"|\S+/g)];
+    for (const t of tokens.slice(1)) {
+      if (!/^[a-z][a-z0-9-]*=?$/.test(t[0])) continue;
+      const rest = split.plain.slice(0, t.index) + " ".repeat(t[0].length) + split.plain.slice(t.index + t[0].length);
+      const form = parsePlain(rest, m[1]!.length);
+      if (!isPlain(form, this.site.catalog)) continue;
+      return { form: resolveAlias(form, this.site.catalog), ...(split.refine ? { refine: split.refine } : {}), token: t[0] };
+    }
+    return undefined;
+  }
+
+  // A part's setting being typed, by the start of a setting's name (`si`) or
+  // its `=` (`size=`): not words for Jev. A word no setting starts with
+  // (`::: steps please`) is still words.
+  #typingSetting(text: string): boolean {
+    const typed = this.#typedForm(text);
+    if (!typed) return false;
+    const names = Object.keys(settingsOf(this.site.catalog, typed.form.part));
+    return typed.token.endsWith("=") ? names.includes(typed.token.slice(0, -1)) : names.some((n) => n.startsWith(typed.token));
+  }
+
   #directiveAt(doc: Doc, line: number): Directive | undefined {
     return scan(doc.text, this.site.catalog).directives.find((d) => d.line === line);
   }
@@ -1927,8 +1962,12 @@ export class Workspace {
   #askAll(file: string, except?: number): void {
     const doc = this.#docs.get(file);
     if (!doc) return;
+    const lines = splitLines(doc.text);
     for (const d of scan(doc.text, this.site.catalog).directives) {
-      if (d.kind === "words" && d.line !== except && d.words !== undefined && !this.#cache.get(this.site.catalog, doc.page, d.words)) {
+      if (
+        d.kind === "words" && d.line !== except && d.words !== undefined && !this.#cache.get(this.site.catalog, doc.page, d.words) &&
+        !this.#typingSetting(lines[d.line] ?? "")
+      ) {
         void this.#ask(doc.page, d.words);
       }
       // Words after a ":" only once the writer has changed them, never on

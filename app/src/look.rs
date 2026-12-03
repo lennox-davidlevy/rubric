@@ -66,6 +66,10 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> Taken {
     let Some(top) = s.panels.last().map(|p| p.id.clone()) else { return Taken::Passed };
     // What a panel changes shows at once: the row lit, a theme drawn.
     tx.color_motion(Spring::NONE);
+    // A panel that opened by itself takes only its own keys; the rest are the writing's.
+    if crate::inline::owns(&top) {
+        return crate::inline::key(s, ev, tx);
+    }
     // The drafter's chooser takes its own keys.
     if s.panels.last().is_some_and(|p| p.chooser.is_some()) {
         return crate::draft::chooser_key(s, ev, tx);
@@ -285,6 +289,8 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
         crate::parts::act(s, id, taken, tx);
     } else if id == crate::sites::TILE_MENU {
         crate::sites::act(s, taken, tx);
+    } else if crate::inline::owns(id) {
+        crate::inline::act(s, id, taken, tx);
     } else {
         crate::draft::act(s, id, taken, tx);
     }
@@ -386,6 +392,8 @@ pub fn close_panels(s: &mut State) {
         s.drawer.menu = None;
     } else if id == crate::sites::TILE_MENU {
         s.sites.menu_tile = None;
+    } else if crate::inline::owns(&id) {
+        // Built again from where the caret is.
     } else if crate::insert::owns(&id) {
         crate::insert::closed(s, looking);
         crate::draft::closed(s, false);
