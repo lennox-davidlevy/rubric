@@ -12,6 +12,7 @@ import {
   buildQuestions, buildState, detailQuestions, SHOWN, shownQuestion, THEME_CHOICE, themeQuestion, traitQuestions, TRAITS, lookQuestions, MODEL, PART, partQuestion, refineQuestions, refineState, resolve, resolveRefine,
   type Answers, type Catalog, type JevErrorKind, type PageKind, type Question, type Refined, type Resolution,
 } from "./core/index.ts";
+import { getLocalDecider, isLocalDeciderEnabled, localDeciderConfig } from "./local-decider.ts";
 
 const ENDPOINT = "https://api.typesafe.ai/v1/systemone";
 const MODELS_ENDPOINT = "https://api.typesafe.ai/v1/models";
@@ -100,6 +101,11 @@ let lastUsed = 0;
 // one already open. It sends no key and asks no question, so it is never a
 // call to Jev, and it is skipped while the connection is likely still open.
 export function warm(): void {
+  if (isLocalDeciderEnabled()) {
+    const cfg = localDeciderConfig();
+    if (!cfg.url) void getLocalDecider().warm().catch(() => {});
+    return;
+  }
   if (Date.now() - lastUsed < 20_000) return;
   lastUsed = Date.now();
   void fetch(new URL("/", ENDPOINT), { method: "HEAD", signal: AbortSignal.timeout(TIMEOUT_MS) })
@@ -107,15 +113,20 @@ export function warm(): void {
     .catch(() => {});
 }
 
-async function call(request: Request, key: string): Promise<Called> {
+async function call(request: Request, key: string, endpoint = ENDPOINT): Promise<Called> {
   lastUsed = Date.now();
   const started = performance.now();
   let res: Response;
   try {
-    res = await fetch(ENDPOINT, {
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+      ...(key ? { authorization: `Bearer ${key}` } : {}),
+      ...(request.assets ? { "TypeSafe-Danger-Zone-Images": "true" } : {}),
+    };
+    res = await fetch(endpoint, {
       method: "POST",
       // Images are off unless a request says it carries them.
-      headers: { authorization: `Bearer ${key}`, "content-type": "application/json", ...(request.assets ? { "TypeSafe-Danger-Zone-Images": "true" } : {}) },
+      headers,
       body: JSON.stringify(request),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
@@ -153,6 +164,53 @@ export async function ask(
   catalog: Catalog, directive: string, page: PageKind, key = resolveJevKey(), steps: 1 | 2 = 1,
 ): Promise<Asked> {
   const state = buildState(directive, page);
+  if (isLocalDeciderEnabled()) {
+    const cfg = localDeciderConfig();
+    const request: Request = { model: cfg.modelId, state, questions: partQuestion(catalog) };
+    const error = (message: string, ms: number, extra: Partial<Asked> = {}, kind: JevErrorKind = "unreachable"): Asked => ({
+      resolution: { outcome: "error", message, kind }, request, ms, ...extra,
+    });
+    if (cfg.url) {
+      const first = await call(request, "", cfg.url);
+      if (!first.ok) return error(first.message, first.ms, first.body === undefined ? {} : { response: first.body }, first.kind);
+      const ranked = Object.entries(((first.answers[PART] as { probabilities?: Record<string, number> } | undefined)?.probabilities ?? {}))
+        .filter(([name]) => Object.hasOwn(catalog.parts, name))
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 2)
+        .map(([name]) => name);
+      const second: Request = { model: cfg.modelId, state, questions: { ...detailQuestions(catalog, ranked), ...lookQuestions(catalog) } };
+      const next = await call(second, "", cfg.url);
+      const ms = first.ms + next.ms;
+      const then: Asked["then"] = { request: second, ...(next.body === undefined ? {} : { response: next.body }), ms: next.ms };
+      if (!next.ok) return error(next.message, ms, { response: first.body, then }, next.kind);
+      try {
+        return { resolution: resolve({ ...first.answers, ...next.answers }, catalog), request, response: first.body, then, model: first.model, ms };
+      } catch (err) {
+        return error(`could not read local decider answers: ${(err as Error).message}`, ms, { response: first.body, then });
+      }
+    }
+    try {
+      const local = await getLocalDecider().ask(catalog, directive, page);
+      const ranked = Object.entries(((local.step1Answers[PART] as { probabilities?: Record<string, number> } | undefined)?.probabilities ?? {}))
+        .filter(([name]) => Object.hasOwn(catalog.parts, name))
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 2)
+        .map(([name]) => name);
+      const second: Request = { model: local.model, state, questions: { ...detailQuestions(catalog, ranked), ...lookQuestions(catalog) } };
+      const then: Asked["then"] = { request: second, response: { answers: local.step2Answers, model: local.model }, ms: local.step2Ms };
+      return {
+        resolution: resolve(local.answers, catalog),
+        request,
+        response: { answers: local.step1Answers, model: local.model },
+        then,
+        model: local.model,
+        ms: local.ms,
+      };
+    } catch (err) {
+      return error(`local decider failed: ${(err as Error).message}`, 0);
+    }
+  }
+
   const request: Request = { model: MODEL, state, questions: steps === 1 ? buildQuestions(catalog) : partQuestion(catalog) };
   const error = (message: string, ms: number, extra: Partial<Asked> = {}, kind: JevErrorKind = "unreachable"): Asked => ({
     resolution: { outcome: "error", message, kind }, request, ms, ...extra,
@@ -201,6 +259,36 @@ export interface Refining {
 export async function refine(
   catalog: Catalog, part: string, words: string, page: PageKind, key = resolveJevKey(),
 ): Promise<Refining> {
+  if (isLocalDeciderEnabled()) {
+    const cfg = localDeciderConfig();
+    const request: Request = {
+      model: cfg.modelId,
+      state: refineState(words, page, part, catalog.parts[part]!.description),
+      questions: refineQuestions(catalog, part),
+    };
+    if (cfg.url) {
+      const res = await call(request, "", cfg.url);
+      if (!res.ok) return { error: res.message, errorKind: res.kind, request, ...(res.body === undefined ? {} : { response: res.body }), ms: res.ms };
+      try {
+        return { refined: resolveRefine(res.answers, catalog, part), request, response: res.body, model: res.model, ms: res.ms };
+      } catch (err) {
+        return { error: `could not read local decider answers: ${(err as Error).message}`, errorKind: "unreachable", request, response: res.body, ms: res.ms };
+      }
+    }
+    try {
+      const local = await getLocalDecider().refine(catalog, part, words, page);
+      return {
+        refined: resolveRefine(local.answers, catalog, part),
+        request,
+        response: { answers: local.answers, model: local.model },
+        model: local.model,
+        ms: local.ms,
+      };
+    } catch (err) {
+      return { error: `local decider failed: ${(err as Error).message}`, errorKind: "unreachable", request, ms: 0 };
+    }
+  }
+
   const request: Request = {
     model: MODEL,
     state: refineState(words, page, part, catalog.parts[part]!.description),
@@ -222,6 +310,20 @@ export async function refine(
 export async function rankThemes(
   themes: { name: string; description: string }[], words: string, key = resolveJevKey(),
 ): Promise<{ order: Record<string, number>; request: Request; response?: unknown; model?: string; ms: number }> {
+  if (isLocalDeciderEnabled()) {
+    const cfg = localDeciderConfig();
+    const request: Request = { model: cfg.modelId, state: buildState(words, "site"), questions: themeQuestion(themes) };
+    if (cfg.url) {
+      const res = await call(request, "", cfg.url);
+      if (!res.ok) throw new Error(res.message);
+      const order = (res.answers[THEME_CHOICE] as { probabilities?: Record<string, number> } | undefined)?.probabilities;
+      if (!order) throw new Error("could not read local decider answer: no probabilities for the theme");
+      return { order, request, response: res.body, model: res.model, ms: res.ms };
+    }
+    const local = await getLocalDecider().rankThemes(themes, words);
+    return { order: local.order, request, response: { answers: local.answers, model: local.model }, model: local.model, ms: local.ms };
+  }
+
   const request: Request = { model: MODEL, state: buildState(words, "site"), questions: themeQuestion(themes) };
   if (!key) throw new Error("could not reach Jev: TYPESAFE_API_KEY is not set");
   const res = await call(request, key);
@@ -237,6 +339,24 @@ export async function rankThemes(
 export async function traits(
   words: string, key = resolveJevKey(),
 ): Promise<{ traits: Record<string, number>; request: Request; response?: unknown; model?: string; ms: number }> {
+  if (isLocalDeciderEnabled()) {
+    const cfg = localDeciderConfig();
+    const request: Request = { model: cfg.modelId, state: { request: words }, questions: traitQuestions() };
+    if (cfg.url) {
+      const res = await call(request, "", cfg.url);
+      if (!res.ok) throw new Error(res.message);
+      const got: Record<string, number> = {};
+      for (const id of Object.keys(TRAITS)) {
+        const noul = (res.answers[id] as { noul?: number } | undefined)?.noul;
+        if (typeof noul !== "number") throw new Error(`could not read local decider answer: no noul for ${id}`);
+        got[id] = Math.round(noul * 100) / 100;
+      }
+      return { traits: got, request, response: res.body, model: res.model, ms: res.ms };
+    }
+    const local = await getLocalDecider().traits(words);
+    return { traits: local.traits, request, response: { answers: local.answers, model: local.model }, model: local.model, ms: local.ms };
+  }
+
   const request: Request = { model: MODEL, state: { request: words }, questions: traitQuestions() };
   if (!key) throw new Error("could not reach Jev: TYPESAFE_API_KEY is not set");
   const res = await call(request, key);

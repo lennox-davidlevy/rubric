@@ -3,35 +3,47 @@
 // so any result can be rerun. Bun loads TYPESAFE_API_KEY from .env. It costs
 // money: ask before running it.
 //
-//   bun scripts/probe.ts [lines.yaml] [--catalog <name>] [--steps 1|2|both]
+//   bun scripts/probe.ts [lines.yaml] [--catalog <name>] [--steps 1|2|both] [--local]
 //
 // The catalog defaults to slice and the lines to probe/lines.yaml. A line may
 // say `place: site` (a line in rubric.md); it is asked only about the parts
 // for its place. `--steps both` asks every line both ways and compares them.
+// `--local` runs offline against Rubric's built-in CPU decision model ($0 cost).
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { atPlace, loadCatalog, type Catalog, type Place } from "../src/core/index.ts";
 import { ask, type Asked } from "../src/jev.ts";
+import { closeLocalDecider } from "../src/local-decider.ts";
 
 const root = join(import.meta.dir, "..");
 const args = process.argv.slice(2);
+const flag = (name: string) => {
+  const i = args.indexOf(`--${name}`);
+  if (i >= 0) {
+    args.splice(i, 1);
+    return true;
+  }
+  return false;
+};
 const option = (name: string, fallback: string) => {
   const i = args.indexOf(`--${name}`);
   return i >= 0 ? args.splice(i, 2)[1] ?? fallback : fallback;
 };
+const useLocal = flag("local");
+if (useLocal) process.env.RUBRIC_DECIDER = "local";
 const catalogName = option("catalog", "slice");
-const stepsOption = option("steps", "1");
+const stepsOption = option("steps", useLocal ? "2" : "1");
 const linesFile = args[0] ?? "probe/lines.yaml";
 const modes = (stepsOption === "both" ? [1, 2] : [Number(stepsOption)]) as (1 | 2)[];
 
 const catalog = await loadCatalog(join(root, "catalogs", catalogName, "catalog.yaml"));
-const lines = parse(await readFile(join(root, linesFile), "utf8")) as { directive: string; want: string; place?: Place }[];
+const lines = parse(await readFile(join(root, linesFile), "utf8")) as { directive: string; want: string; place?: Place; nearest?: string; also_ok?: string[] }[];
 // A comma in an unquoted YAML flow mapping ends the value, and the rest of
 // the line becomes a stray key: the directive is sent cut short. Refuse it.
 for (const l of lines) {
-  const stray = Object.keys(l).filter((k) => !["directive", "want", "place"].includes(k));
+  const stray = Object.keys(l).filter((k) => !["directive", "want", "place", "nearest", "also_ok"].includes(k));
   if (stray.length) throw new Error(`${linesFile}: "${l.directive}" has stray keys (${stray.join(", ")}); quote a directive with a comma in it`);
 }
 const byPlace: Record<Place, Catalog> = { writing: atPlace(catalog, "writing"), site: atPlace(catalog, "site") };
@@ -49,20 +61,24 @@ const questions = (a: Asked) => Object.keys(a.request.questions).length + Object
 
 type Run = { directive: string; want: string; place: Place; steps: 1 | 2; got: string; ok: boolean; questions: number } & Asked;
 const runs: Run[] = [];
-for (const { directive, want, place = "writing" } of lines) {
-  for (const steps of modes) {
-    const asked = await ask(forLine(place), directive, place === "site" ? "home" : "post", undefined, steps);
-    const r = asked.resolution;
-    const g = got(asked);
-    const ok = g === want;
-    const detail = r.outcome === "error" ? "" :
-      `fits=${r.fits.toFixed(2)} parts=${Object.entries(r.parts).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${k}:${v.toFixed(2)}`).join(" ")}` +
-      (r.outcome === "placed" && r.candidates[1] ? ` also=${r.candidates[1].plain}` : "") +
-      (r.outcome === "placed" && r.candidates[0]!.unsettled.length ? ` unsettled=${r.candidates[0]!.unsettled.join(",")}` : "");
-    const tag = modes.length > 1 ? ` [${steps} step${steps === 2 ? "s" : ""}]` : "";
-    console.log(`${ok ? "ok  " : "MISS"} ${Math.round(asked.ms).toString().padStart(5)}ms ${String(questions(asked)).padStart(3)}q${tag}  "${directive}"${place === "site" ? " (site)" : ""}\n      want ${want}\n      got  ${g}\n      ${detail}`);
-    runs.push({ directive, want, place, steps, got: g, ok, questions: questions(asked), ...asked });
+try {
+  for (const { directive, want, place = "writing" } of lines) {
+    for (const steps of modes) {
+      const asked = await ask(forLine(place), directive, place === "site" ? "home" : "post", undefined, steps);
+      const r = asked.resolution;
+      const g = got(asked);
+      const ok = g === want;
+      const detail = r.outcome === "error" ? "" :
+        `fits=${r.fits.toFixed(2)} parts=${Object.entries(r.parts).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${k}:${v.toFixed(2)}`).join(" ")}` +
+        (r.outcome === "placed" && r.candidates[1] ? ` also=${r.candidates[1].plain}` : "") +
+        (r.outcome === "placed" && r.candidates[0]!.unsettled.length ? ` unsettled=${r.candidates[0]!.unsettled.join(",")}` : "");
+      const tag = modes.length > 1 ? ` [${steps} step${steps === 2 ? "s" : ""}]` : "";
+      console.log(`${ok ? "ok  " : "MISS"} ${Math.round(asked.ms).toString().padStart(5)}ms ${String(questions(asked)).padStart(3)}q${tag}  "${directive}"${place === "site" ? " (site)" : ""}\n      want ${want}\n      got  ${g}\n      ${detail}`);
+      runs.push({ directive, want, place, steps, got: g, ok, questions: questions(asked), ...asked });
+    }
   }
+} finally {
+  if (useLocal) await closeLocalDecider();
 }
 
 const model = runs.find((r) => r.model)?.model ?? "unknown";

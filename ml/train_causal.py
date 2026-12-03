@@ -238,7 +238,7 @@ class CausalDatasetBuilder:
                     else:
                         chosen_negs = negs[:2] if rng.random() < max(neg_part_prob, 0.75) else negs[:1]
                     for np_name in chosen_negs:
-                        prn = P.build_causal_step2_prompt(cat, np_name, directive, place, page, include_look=False, rng=opt_rng)
+                        prn = P.build_causal_step2_prompt(cat, np_name, directive, place, page, include_look=True, rng=opt_rng)
                         pren, sufn, rosn = P.tokenize_causal_prompt(prn, self._encode)
                         posn, _ = rosn[0]
                         samples.append(CausalSample(

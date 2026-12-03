@@ -394,6 +394,37 @@ Following David's approval, dropped `Qwen3.5-0.8B` (strictly slower, larger, and
   1. **Proceed to Sitting 4 integration with `Qwen3-0.6B-LoRA` v2 (`Q5_K_M`, opt-in `RUBRIC_DECIDER=local`)** to live-test real writing feel right away (weights remain hot-swappable GGUF behind the exact `/v1/systemone` local runner), OR
   2. **Run a quick Round 3 on `Qwen3-0.6B-LoRA`** (keep full descriptions for unseen parts, tighten `fits` calibration bias slightly to turn close sibling errors into safe `unsettled`, and add targeted sibling disambiguation) before Sitting 4.
 
+---
+
+## Sitting 4 — Zero-Python CPU runtime & Rubric integration (2026-12-03)
+
+David approved committing Round 2 (`2ba6255`) and integrating `Qwen3-0.6B-LoRA` v2 (`Q5_K_M`, 444.4 MB) behind opt-in `RUBRIC_DECIDER=local` so real writing can be tested side-by-side against Jev before a Colab-powered Round 3 weight upgrade.
+
+### 1. Zero-Python runtime & Rubric wiring
+
+- **`src/local-decider.ts`:** Pure TypeScript (Bun) runtime speaking NDJSON directly to our CPU-only C++ `ml/artifacts/llama_worker` (`libllama.so`, `n_gpu_layers=0`, `CUDA_VISIBLE_DEVICES=""`, `n_ctx=2048`, `n_seq_max=3`). Zero Python in the inference path.
+  - Serialized async request queue, automatic prefix-cache invalidation keyed by `(catalog.name, catalog.version, catalog.skin, catalog.own, place, parts)` and `(look)` / `(themes)`, `resolve.ts`-exact runner-up skip, and graceful `quit` + synchronous exit-hook cleanup (`zero orphan processes`).
+  - Versioned local model ID `rubric-local-qwen3-0.6b-v2` keeps `.rubric/cache.json` cleanly separated from `jev-1.14.0`.
+- **`src/jev.ts`, `src/server/main.ts`, `scripts/probe.ts`:**
+  - `src/core/questions.ts` and `src/core/resolve.ts` are **100% unchanged**.
+  - Opt-in `RUBRIC_DECIDER=local` (plus optional `RUBRIC_LOCAL_URL`, `RUBRIC_LOCAL_MODEL`, `RUBRIC_LOCAL_CAL`, `RUBRIC_LOCAL_WORKER`, `RUBRIC_LOCAL_THREADS`) routes `ask`, `refine`, `rankThemes`, `traits`, and `warm` locally while leaving remote Jev unchanged when unset.
+  - `server.dispose()` calls `closeLocalDecider()`.
+  - `bun scripts/probe.ts --local` runs any probe YAML offline at $0 cost and writes standard `probe/runs/*.json` files (`probe/universal.yaml` verified: `85/120` exact, `8/8` nothing, `57 ms` median, `0` errors).
+
+### 2. End-to-end TypeScript -> native `llama_worker` -> `resolve()` CPU timings & determinism
+
+Measured strictly CPU-only (`CUDA_VISIBLE_DEVICES=""`, `n_gpu_layers=0`) end-to-end through `src/jev.ts` (`ask` over 120 lines of `probe/universal.yaml`, `refine` over 60 `val.jsonl` lines, `rankThemes` over 40 `val.jsonl` lines across all 72 themes):
+
+| Threads | Cold warm (writing + look) | Site pin refresh | Theme pin (72) | `ask` med / p90 / p95 ms | `refine` med / p95 ms | `rankThemes` med / p95 ms | Peak RSS |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| **4** | 580 ms | 280 ms | 1,168 ms | **85.1** / 123.1 / 134.5 | **51.0** / 67.1 | **50.5** / 65.6 | **749.9 MiB** |
+| **8** | 397 ms | 186 ms | 706 ms | **57.3** / 80.9 / 85.1 | **33.0** / 48.6 | **32.7** / 41.9 | **751.9 MiB** |
+| **16** | 364 ms | 160 ms | 544 ms | **49.4** / 73.0 / 76.4 | **28.3** / 40.3 | **25.0** / 30.4 | **754.8 MiB** |
+
+- **Determinism over 200 lines (`120` `universal.yaml` + `80` `val.jsonl`):** **100% byte-identical** (`794,125` JSON bytes matched bit-for-bit across two full passes).
+- **Important finding caught by `scripts/probe.ts --local` on `slice` (catalog with `look: {}`):** In Round 1 & 2 training, `ml/train_causal.py` constructed hard-sibling `neg_parts` with `include_look=False` while positive `writing` examples had `include_look=True`, teaching `Qwen3-0.6B` a spurious shortcut (`missing Look prefix on writing part => fits=0`) that hurt `look`-less catalogs like `slice` (`3/19` vs `85/120` on `universal`). Fixed `include_look=True` in `ml/train_causal.py` for Round 3 (which will also strengthen hard-sibling `fits=0` learning!) and reused the pinned `slot 1` Look prefix for `runnerUp` in `src/local-decider.ts`.
+
+
 
 
 
