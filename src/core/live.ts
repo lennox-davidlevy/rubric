@@ -23,7 +23,9 @@ import { frontMatterEnd, lines as splitLines, scan } from "./scan.ts";
 
 const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s/;
 
-export function liveContent(text: string, out: Output, catalog: Catalog): string {
+// `drafting` says whether a draft runs for a `new:` block's words: its box
+// says so in place of `Not drafted`.
+export function liveContent(text: string, out: Output, catalog: Catalog, drafting?: (words: string) => boolean): string {
   const src = splitLines(text);
   const content = out.content.split("\n");
   const { directives, code } = scan(text, catalog);
@@ -72,7 +74,8 @@ export function liveContent(text: string, out: Output, catalog: Catalog): string
 
     if (marked) result.push(`{{< rubric-line ${l}${starter ? ` "starter"` : ""} >}}`, "");
     if (d && entry && d.kind === "new" && !entry.placed && d.close !== undefined && d.parent === undefined) {
-      result.push(`{{< rubric-new \`${(d.words ?? "").replaceAll("`", "'")}\` >}}`);
+      const running = drafting?.(d.words ?? "") ? ` "drafting"` : "";
+      result.push(`{{< rubric-new \`${(d.words ?? "").replaceAll("`", "'")}\`${running} >}}`);
       for (let k = l + 1; k < d.close; k++) result.push(content[k]!);
       result.push("{{< /rubric-new >}}");
       l = d.close;
