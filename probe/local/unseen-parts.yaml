@@ -1,0 +1,257 @@
+# Locked eval suite: zero-shot generalization to unseen custom parts & variants (30 lines).
+# Contains an embedded mini-catalog with 8 invented writing parts (exercising choice,
+# level, and flag settings) and 4 custom variants merged via Rubric's `withOwn` variant
+# mechanism, plus 30 test directives (16 invented-part, 8 variant, 6 OOD).
+#
+# LOCKED EVAL VAULT — never train on, paraphrase from, or mine errors from this file.
+
+catalog:
+  name: unseen-eval
+  version: 1
+  look:
+    shadow:
+      type: choice
+      default: none
+      values:
+        none: no shadow, it sits flat on the page
+        soft: lifted a little off the page, with a light shadow
+        deep: lifted well off the page, with a strong shadow
+    border:
+      type: choice
+      default: none
+      values:
+        none: no line around it
+        outlined: a thin line all around it
+    corners:
+      type: choice
+      default: theme
+      values:
+        theme: the corners the rest of the site has
+        square: sharp, square corners
+        round: well-rounded corners
+    text:
+      type: choice
+      default: normal
+      values:
+        normal: its writing at the usual size
+        smaller: its writing set smaller than usual
+        bigger: its writing set bigger than usual
+
+  parts:
+    # ── 8 invented writing parts never seen in universal catalog ─────────────
+    recipe-card:
+      description: A cooking recipe with ingredients, prep time, servings, and preparation instructions.
+      children: true
+      settings:
+        layout:
+          type: choice
+          default: stacked
+          values:
+            stacked: ingredients listed above the instructions
+            split: ingredients on the left beside the instructions
+        compact:
+          type: flag
+          default: false
+          true: tightly spaced to fit on a printed index card
+          false: roomy spacing for comfortable screen reading
+
+    book-shelf:
+      description: A shelf of books with their covers, titles, authors, and short notes or ratings.
+      children: true
+      settings:
+        view:
+          type: choice
+          default: covers
+          values:
+            covers: book covers lined up in a grid
+            spines: narrow vertical spines standing side by side
+
+    changelog:
+      description: A versioned release history listing what was added, changed, or fixed in each release.
+      children: true
+      settings:
+        density:
+          type: level
+          default: normal
+          levels:
+            compact: tight one-line entries per change
+            normal: standard spacing between release notes
+            spacious: generous breathing room between releases
+
+    footnote-box:
+      description: A collected block of numbered endnotes and scholarly citations at the bottom of an essay.
+      children: true
+      settings:
+        numbered:
+          type: flag
+          default: true
+          true: each note carries an explicit number
+          false: unnumbered notes separated by bullets
+
+    before-after:
+      description: Two photos of the same subject placed together with a draggable slider to compare before and after.
+      children: true
+      settings:
+        orientation:
+          type: choice
+          default: horizontal
+          values:
+            horizontal: slider moves left and right
+            vertical: slider moves up and down
+
+    checklist:
+      description: A list of tasks or packing items with checkboxes beside each entry.
+      children: true
+      settings:
+        interactive:
+          type: flag
+          default: false
+          true: readers can click boxes to check items off
+          false: static printed checkboxes
+
+    playlist:
+      description: A numbered tracklist of songs with artist names and durations.
+      children: true
+      settings:
+        artwork:
+          type: flag
+          default: false
+          true: shows small album art beside each track
+          false: text tracklist with no cover thumbnails
+
+    speaker-bio:
+      description: A compact biography block for a guest speaker or interviewee, with portrait, affiliation, and talk topic.
+      children: true
+      settings:
+        align:
+          type: choice
+          default: left
+          values:
+            left: portrait on the left of the biography
+            center: portrait centered above the biography
+
+    # ── 4 base parts carrying custom variants via `variant` choice setting ───
+    quote:
+      description: A quotation of words someone said or wrote.
+      children: true
+      settings:
+        size:
+          type: choice
+          default: normal
+          values:
+            normal: the same size as the prose
+            large: noticeably larger than the prose, a pull quote
+          already: { large: { text: bigger } }
+        variant:
+          type: choice
+          default: plain
+          values:
+            plain: the quote as it is, with no variant
+            polaroid: framed inside a tilted instant-photo border with handwritten-style caption room
+
+    callout:
+      description: A short note for the reader, set off from the main prose, such as a tip or a warning.
+      children: true
+      settings:
+        kind:
+          type: choice
+          default: note
+          values:
+            note: something worth knowing
+            warning: something that could go wrong
+        variant:
+          type: choice
+          default: plain
+          values:
+            plain: the callout as it is, with no variant
+            sticky-note: styled like a yellow paper sticky note pinned at the top edge
+
+    divider:
+      description: A break between parts of the writing.
+      empty: true
+      children: false
+      settings:
+        variant:
+          type: choice
+          default: plain
+          values:
+            plain: the divider as it is, with no variant
+            stitched: drawn as a dashed tailor's stitch line across the page
+
+    figure:
+      description: One picture or photo on its own, maybe with a caption.
+      children: true
+      settings:
+        variant:
+          type: choice
+          default: plain
+          values:
+            plain: the figure as it is, with no variant
+            mat-frame: mounted inside a wide gallery paper mat with a thin dark outer frame
+
+lines:
+  # ── 16 directives for the 8 invented writing parts ─────────────────────────
+  - directive: "a sourdough bread recipe with ingredients and method"
+    want: recipe-card
+  - directive: "a compact recipe with ingredients on the left and steps on the right"
+    want: recipe-card layout=split compact=true
+  - directive: "books I read this summer with their covers and notes"
+    want: book-shelf
+  - directive: "my reading list shown as vertical book spines side by side"
+    want: book-shelf view=spines
+  - directive: "release notes for v1.2, v1.3, and v1.4"
+    want: changelog
+  - directive: "a compact version history with tight one-line entries"
+    want: changelog density=compact
+  - directive: "numbered citations and references at the end of the essay"
+    want: footnote-box
+  - directive: "a collected notes block at the bottom with bulleted unnumbered entries"
+    want: footnote-box numbered=false
+  - directive: "a slider comparing the kitchen before and after renovation"
+    want: before-after
+  - directive: "a vertical before and after photo comparison moving up and down"
+    want: before-after orientation=vertical
+  - directive: "a camping packing list with checkboxes"
+    want: checklist
+  - directive: "an interactive task list where readers can click to check items off"
+    want: checklist interactive=true
+  - directive: "a tracklist of the songs from the road trip with durations"
+    want: playlist
+  - directive: "a song tracklist with small album cover art beside each song"
+    want: playlist artwork=true
+  - directive: "a guest speaker bio with their portrait and talk topic"
+    want: speaker-bio
+  - directive: "a centered speaker biography with the portrait above the text"
+    want: speaker-bio align=center
+
+  # ── 8 directives exercising the 4 custom variants ──────────────────────────
+  - directive: "a quote framed like a tilted polaroid snapshot"
+    want: quote variant=polaroid
+  - directive: "a large pull quote from the chapter"
+    want: quote size=large
+  - directive: "a warning note styled like a yellow sticky note pinned at the top"
+    want: callout kind=warning variant=sticky-note
+  - directive: "a plain warning note before the next step"
+    want: callout kind=warning
+  - directive: "a dashed stitched divider line across the page"
+    want: divider variant=stitched
+  - directive: "a simple break between sections of the essay"
+    want: divider
+  - directive: "a framed photo mounted in a wide gallery paper mat"
+    want: figure variant=mat-frame
+  - directive: "a single photo on its own with a soft shadow"
+    want: figure shadow=soft
+
+  # ── 6 OOD directives against this mini-catalog ─────────────────────────────
+  - directive: "a live mortgage payment calculator"
+    want: nothing
+  - directive: "a searchable map of coffee shops near the station"
+    want: nothing
+  - directive: "a pricing table comparing three monthly tiers"
+    want: nothing
+  - directive: "a recipe card that smells faintly of burnt cinnamon and woodsmoke"
+    want: nothing
+  - directive: "a playlist shaped like a rotating neon jukebox with glowing tubes"
+    want: nothing
+  - directive: "an interactive chess board where readers can play against a bot"
+    want: nothing

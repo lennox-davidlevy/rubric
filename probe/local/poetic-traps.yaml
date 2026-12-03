@@ -1,0 +1,139 @@
+# Locked eval suite: poetic, bespoke, surreal, and custom-craft noun-traps (40 lines).
+# Every directive deliberately contains a real catalog noun, yet asks for bespoke mood,
+# physical craft, metaphor, or custom art direction that no catalog part + settings can
+# satisfy. Every line MUST route to `nothing` (custom draft), never silently place a
+# plain catalog part. `nearest` names the closest catalog noun for `Similar parts`.
+#
+# LOCKED EVAL VAULT — never train on, paraphrase from, or mine errors from this file.
+
+# writing parts (32 lines)
+- directive: "a quote styled like a crumpled diner receipt with a coffee ring"
+  want: nothing
+  nearest: quote
+- directive: "a quote carved into weathered slate with moss creeping into the corners"
+  want: nothing
+  nearest: quote
+- directive: "cards that feel like rain-streaked train windows at dusk"
+  want: nothing
+  nearest: cards
+- directive: "cards styled like battered motel key tags swinging from brass hooks"
+  want: nothing
+  nearest: cards
+- directive: "a callout box that looks like a smudged library due-date stamp"
+  want: nothing
+  nearest: callout
+- directive: "a callout that feels like a hurried sticky note taped to a flickering monitor"
+  want: nothing
+  nearest: callout
+- directive: "a hero that evokes the silence of an empty airport terminal at 3 a.m."
+  want: nothing
+  nearest: hero
+- directive: "a hero painted like a faded 1970s national park poster with sun-bleached ridges"
+  want: nothing
+  nearest: hero
+- directive: "a divider drawn like an EKG heartbeat trailing off into static"
+  want: nothing
+  nearest: divider
+- directive: "a divider that looks like a torn perforation between postage stamps"
+  want: nothing
+  nearest: divider
+- directive: "a timeline wound around an illustrated vinyl record groove"
+  want: nothing
+  nearest: timeline
+- directive: "a timeline styled like wooden trail blazes hammered into pine trees"
+  want: nothing
+  nearest: timeline
+- directive: "a gallery where photos spill out of a manila folder at crooked angles"
+  want: nothing
+  nearest: gallery
+- directive: "a gallery framed like contact-sheet film strips held up to a light table"
+  want: nothing
+  nearest: gallery
+- directive: "a button that feels like pressing a heavy bakelite toggle switch on an old radio"
+  want: nothing
+  nearest: buttons
+- directive: "buttons shaped like hand-carved wax seals that crack slightly on hover"
+  want: nothing
+  nearest: buttons
+- directive: "a section that gives the room the warm hum of a late-night laundromat"
+  want: nothing
+  nearest: section
+- directive: "a box that feels like an unopened brass-clasped jewelry case from an estate sale"
+  want: nothing
+  nearest: section
+- directive: "a table drawn in shaky fountain-pen ink on yellowed graph paper"
+  want: nothing
+  nearest: table
+- directive: "a chart that looks like hand-colored watercolor washes bleeding past the axes"
+  want: nothing
+  nearest: chart
+- directive: "a map illustrated like a folded medieval sea chart with tiny sea monsters"
+  want: nothing
+  nearest: map
+- directive: "a code block glowing like an amber phosphor CRT terminal with scanlines"
+  want: nothing
+  nearest: code
+- directive: "stats stamped onto brass luggage tags hanging from twine"
+  want: nothing
+  nearest: stats
+- directive: "a pricing table styled like a hand-chalked bistro menu on a sidewalk A-frame"
+  want: nothing
+  nearest: pricing
+- directive: "tabs shaped like worn manila file-cabinet folders with typewriter labels"
+  want: nothing
+  nearest: tabs
+- directive: "a fold section that peels open like a folded origami letter"
+  want: nothing
+  nearest: fold
+- directive: "steps illustrated as footprints winding up a snowy mountain ridge"
+  want: nothing
+  nearest: steps
+- directive: "a sidenote scribbled in red pencil with a hand-drawn arrow pointing to the margin"
+  want: nothing
+  nearest: sidenote
+- directive: "a newsletter subscribe box shaped like a dented rural tin mailbox"
+  want: nothing
+  nearest: subscribe
+- directive: "a contact form designed like a vintage airmail postcard with stamped borders"
+  want: nothing
+  nearest: contact-form
+- directive: "a progress bar rendered as a mercury thermometer slowly climbing"
+  want: nothing
+  nearest: progress
+- directive: "a list of posts arranged like index cards pinned to a corkboard with red yarn"
+  want: nothing
+  nearest: posts
+
+# site frame parts (8 lines)
+- place: site
+  directive: "a header that gives me the feeling I cooked steak this afternoon and didn't get to eat it"
+  want: nothing
+  nearest: header
+- place: site
+  directive: "a header styled like the brass marquee above an independent movie theater"
+  want: nothing
+  nearest: header
+- place: site
+  directive: "a footer that feels like the colophon of a 1920s letterpress poetry chapbook"
+  want: nothing
+  nearest: footer
+- place: site
+  directive: "a footer textured like coarse linen bookbinding cloth with blind-debossed type"
+  want: nothing
+  nearest: footer
+- place: site
+  directive: "a sidebar that looks like the worn spine labels of a used bookshop shelf"
+  want: nothing
+  nearest: sidebar
+- place: site
+  directive: "a banner scrolling across the top like an old red-LED news ticker in Times Square"
+  want: nothing
+  nearest: banner
+- place: site
+  directive: "a search box styled like an antique brass card-catalog drawer with a metal pull"
+  want: nothing
+  nearest: search
+- place: site
+  directive: "a reading progress bar drawn as a tiny sailboat crossing the top of the screen"
+  want: nothing
+  nearest: reading-progress

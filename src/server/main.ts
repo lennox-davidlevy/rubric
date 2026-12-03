@@ -16,6 +16,7 @@ import {
 import { TextDocument } from "vscode-languageserver-textdocument";
 import { atPlace, Cache, type Catalog, type PageKind, type ThemeChoice } from "../core/index.ts";
 import { ask, checkKey, jevKeySource, rankThemes, refine, traits, warm } from "../jev.ts";
+import { closeLocalDecider } from "../local-decider.ts";
 import { buildSite, lastPublished, publishOutline } from "../build.ts";
 import { readConfig, siteAddress } from "../hugo-config.ts";
 import { openSite, type Site } from "../site.ts";
@@ -706,6 +707,7 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
     dispose: () => {
       config.close();
       workspace.dispose();
+      void closeLocalDecider();
     },
   };
 }
