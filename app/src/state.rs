@@ -284,7 +284,7 @@ pub struct State {
     /// The site's theme picker (`site_theme.rs`).
     pub site_theme: crate::site_theme::Picker,
     /// Layout: what is around the writing (`layout.rs`).
-    pub layout: crate::layout::Layout,
+    pub rubric: crate::rubric::Rubric,
     /// Parts: every part the site can use (`parts.rs`).
     pub parts: crate::parts::Parts,
     /// Publish's window: whether it is open, the address, the last time, the problems, and how
@@ -610,7 +610,7 @@ impl State {
             path, post, title_edit, edit, quiet_rect: [0.0; 4], quiet_hover: false, req_shift: HashMap::new(),
             version: 1, saved: text, disk, disk_conflict: false, unsaved_kept, unsaved_remove_on_save: None, split: 0.5, left_cover: 0.0, last_range: (0, 0), uri, spans,
             save_error: None, save_arm: false, save_due: None, shut_done: false, waiting_for_page: false, pages_req: None, site_pages: None,
-            drawer: crate::drawer::Drawer::default(), site_theme: crate::site_theme::Picker::default(), layout: crate::layout::Layout::default(), parts: crate::parts::Parts::default(), publish: crate::publish::Publish::default(), switched: std::cell::Cell::new(None),
+            drawer: crate::drawer::Drawer::default(), site_theme: crate::site_theme::Picker::default(), rubric: crate::rubric::Rubric::default(), parts: crate::parts::Parts::default(), publish: crate::publish::Publish::default(), switched: std::cell::Cell::new(None),
             page: None, width: 0.0,
             bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_url: None, page_problem: None, hugo_retrying: false, page_path: None, ghost: None, starters: Vec::new(), links: crate::links::Sync::default(), asked: None, height: 0.0,
             view: None, choice: None, drafts: Vec::new(), jev_errors: Vec::new(), problems: Vec::new(), problems_len, jev_refused: false, flash: None, now_ms: draft::now_ms(),
@@ -1046,7 +1046,7 @@ pub fn display_title_for(path: &std::path::Path, post: &crate::post::Post, body:
         return b.label.clone();
     }
     if *post == crate::post::Post::Rubric {
-        return "rubric.md".into();
+        return "Rubric".into();
     }
     match post.details() {
         Some(d) => {
@@ -1698,7 +1698,7 @@ pub fn schedule_save(s: &mut State, tx: &mut Tx) {
 pub fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     let mut changed = crate::insert::poll(s, clock, tx);
     changed |= crate::site_theme::poll(s, clock, tx);
-    changed |= crate::layout::poll(s, tx);
+    changed |= crate::rubric::poll(s, tx);
     changed |= crate::parts::poll(s, clock, tx);
     changed |= crate::drawer::left(s, clock, tx);
     if s.save_arm {
@@ -1836,6 +1836,7 @@ pub fn editor_laid_out(s: &mut State, rect: [f32; 4], tx: &mut Tx) {
 /// Refreshes `s.draft_boxes` via `Tx::text_line` when the text, draft lines, writing zoom, or
 /// editor size changed since the last query. Does nothing while idle or scrolling.
 pub fn sync_draft_boxes(s: &mut State, tx: &mut Tx) {
+    crate::rubric::sync_boxes(s, tx);
     let sig = marks_sig(&s.draft_marks);
     let stamp = (s.version, (s.editor_rect[2] * 10.0).round() as i32, (s.editor_rect[3] * 10.0).round() as i32, s.writing_zoom, sig);
     if s.draft_marks.is_empty() {
@@ -1962,8 +1963,8 @@ pub fn status_shown(tx: &mut Tx, caret: usize) {
 /// come back to the writing and it shows the line. The text is not touched. A line in the front
 /// matter or past the end does nothing. Answers whether anything changed.
 pub fn page_clicked(s: &mut State, file_line: u32) -> bool {
-    // Under the theme picker or Layout the writing is hidden, and the sample is no one's writing.
-    if s.waiting_for_page || s.site_theme.open || s.layout.open || s.parts.open {
+    // Under the theme picker or Rubric's List the writing is hidden, and the sample is no one's writing.
+    if s.waiting_for_page || s.site_theme.open || s.rubric.open || s.parts.open {
         return false;
     }
     let Some(line) = file_line.checked_sub(line_shift(s)) else { return false };
@@ -2119,7 +2120,7 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
             if crate::links::answered(s, id, &result) {
                 return true;
             }
-            if crate::layout::answered(s, id, &result) {
+            if crate::rubric::answered(s, id, &result) {
                 return true;
             }
             if crate::parts::answered(s, id, &result) {
@@ -2380,8 +2381,11 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
         }
         Incoming::Notification { method, params } if method == "rubric/clicked" => {
             let for_me = params.get("uri").and_then(|u| u.as_str()).map(unescaped) == Some(unescaped(&s.uri));
-            match params.get("line").and_then(serde_json::Value::as_u64) {
-                Some(line) if for_me => page_clicked(s, u32::try_from(line).unwrap_or(u32::MAX)),
+            let line = params.get("line").and_then(serde_json::Value::as_u64).map(|l| u32::try_from(l).unwrap_or(u32::MAX));
+            // A frame part clicked: Rubric takes it, its row lit in List.
+            match (params.get("part").and_then(|p| p.as_str()), line) {
+                (Some(part), _) if for_me => crate::rubric::clicked(s, part, line),
+                (None, Some(line)) if for_me => page_clicked(s, line),
                 _ => false,
             }
         }

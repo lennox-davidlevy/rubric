@@ -1239,7 +1239,7 @@ fn answer(s: &mut State, id: i64, asked: Asked, result: Result<Value, String>) {
         What::Act => {
             // A frame part kept in rubric.md: the whole text, as one undo step.
             if let Some(text) = answer.get("text").and_then(Value::as_str) {
-                if crate::layout::in_rubric(s) && s.post.block().is_none() && text != s.edit.text {
+                if crate::rubric::in_rubric(s) && s.post.block().is_none() && text != s.edit.text {
                     crate::links::replace_all(&mut s.edit, text);
                     state::changed(s);
                 }

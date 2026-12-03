@@ -94,39 +94,48 @@ fn site_scene(s: &mut State, tag: bool) {
     s.left_cover = rubric_app::drawer::WIDTH;
 }
 
-/// For `--snap`: Layout open on the cooking site: header (Stays), footer, sidebar (Right),
-/// profiles, cover, date, author, tags, next and previous, and comments with no service on.
-fn layout_scene(s: &mut State) {
+/// For `--snap`: Rubric open on the cooking site, in List when `list`: header (Stays) with its
+/// links, a banner on home, footer, sidebar (Right), profiles, cover, date, author, tags, next and
+/// previous, and comments with no service. The snap's file must be in a site, whose rubric.md the
+/// scene stands in for.
+fn rubric_scene(s: &mut State, list: bool) {
     site_scene(s, false);
     s.drawer.open = false;
     s.left_cover = 0.0;
-    let part = |name: &str, label: &str, on: bool, writing: bool, settings: serde_json::Value| {
-        serde_json::json!({ "name": name, "label": label, "on": on, "holdsWriting": writing, "settings": settings, "line": 3, "close": 5 })
+    let text = "::: theme paper\n\n::: header sticky=stays\n- [About](/about/)\n- [Cooking](/tags/cooking/)\n- [Raising kids](/tags/raising-kids/)\n- [Technology](/tags/technology/)\n- [Posts](/posts/)\n:::\n\n::: banner on=home\nChristmas menus are up.\n:::\n\n::: sidebar side=right\n:::\n\n::: cover\n\n::: post-meta\n\n::: author\n:::\n\n::: tags\n\n::: pager\n\n::: comments\n\n::: footer\nWritten in a small kitchen.\n:::\n\n::: social\n- [Instagram](https://instagram.com/firstkitchen)\n:::\n";
+    let every = serde_json::json!(["home", "pages", "posts"]);
+    let posts = serde_json::json!(["posts"]);
+    let line_of = |name: &str| text.split('\n').position(|l| l.starts_with(&format!("::: {name}"))).map(|i| i as u32);
+    let part = |name: &str, label: &str, writing: bool, settings: serde_json::Value, post: bool| {
+        let line = line_of(name);
+        let scope = if name == "banner" { serde_json::json!(["home"]) } else if post { posts.clone() } else { every.clone() };
+        serde_json::json!({ "name": name, "label": label, "on": line.is_some(), "holdsWriting": writing, "settings": settings, "line": line,
+            "scope": scope, "scopeDefault": if post { posts.clone() } else { every.clone() }, "scopeAllowed": if post { posts.clone() } else { every.clone() } })
     };
     let choice = |name: &str, values: &[&str], value: &str| serde_json::json!([{ "name": name, "type": "choice", "values": values, "default": values[0], "value": value }]);
     let none = serde_json::json!([]);
     let v = serde_json::json!({
         "page": [
-            part("header", "Header", true, true, choice("sticky", &["scrolls", "stays"], "stays")),
-            part("banner", "Banner", false, true, none.clone()),
-            part("footer", "Footer", true, true, none.clone()),
-            part("sidebar", "Sidebar", true, true, choice("side", &["left", "right"], "right")),
-            part("breadcrumbs", "Breadcrumbs", false, false, none.clone()),
-            part("search", "Search", false, false, none.clone()),
-            part("theme-switch", "Light and dark", false, false, none.clone()),
-            part("social", "Profiles", true, true, none.clone()),
-            part("page-contents", "Contents", false, false, none.clone()),
-            part("reading-progress", "Progress", false, false, none.clone()),
+            part("header", "Header", true, choice("sticky", &["scrolls", "stays"], "stays"), false),
+            part("banner", "Banner", true, none.clone(), false),
+            part("footer", "Footer", true, none.clone(), false),
+            part("sidebar", "Sidebar", true, choice("side", &["left", "right"], "right"), false),
+            part("breadcrumbs", "Breadcrumbs", false, none.clone(), false),
+            part("search", "Search", false, none.clone(), false),
+            part("theme-switch", "Light and dark", false, none.clone(), false),
+            part("social", "Profiles", true, none.clone(), false),
+            part("page-contents", "Contents", false, none.clone(), false),
+            part("reading-progress", "Progress", false, none.clone(), false),
         ],
         "post": [
-            part("cover", "Cover", true, false, none.clone()),
-            part("post-meta", "Date", true, false, none.clone()),
-            part("author", "Author", true, true, none.clone()),
-            part("tags", "Tags", true, false, none.clone()),
-            part("share", "Share", false, false, none.clone()),
-            part("related", "Related", false, false, none.clone()),
-            part("pager", "Next and previous", true, false, none.clone()),
-            part("comments", "Comments", true, false, serde_json::json!([{ "name": "service", "type": "text" }])),
+            part("cover", "Cover", false, none.clone(), true),
+            part("post-meta", "Date", false, none.clone(), true),
+            part("author", "Author", true, none.clone(), true),
+            part("tags", "Tags", false, none.clone(), true),
+            part("share", "Share", false, none.clone(), true),
+            part("related", "Related", false, none.clone(), true),
+            part("pager", "Next and previous", false, none.clone(), true),
+            part("comments", "Comments", false, serde_json::json!([{ "name": "service", "type": "text" }]), true),
         ],
         "links": [
             { "label": "About", "url": "/about/" }, { "label": "Cooking", "url": "/tags/cooking/" },
@@ -134,13 +143,23 @@ fn layout_scene(s: &mut State) {
             { "label": "Posts", "url": "/posts/" },
         ],
     });
-    s.layout.frame = rubric_app::layout::Frame::parse(&v);
-    s.layout.open = true;
+    if let Some(site) = rubric_app::posts::site_root(s) {
+        s.path = site.join("rubric.md");
+        s.uri = state::file_uri(&s.path);
+    }
+    s.post = rubric_app::post::Post::Rubric;
+    s.title = "Rubric".into();
+    s.edit = rune::TextEdit::new(text);
+    s.edit.set_caret(text.find("Christmas").unwrap_or(0));
+    s.spans = state::spans(s);
+    s.rubric.frame = rubric_app::rubric::Frame::parse(&v);
+    s.rubric.view = if list { rubric_app::rubric::View::List } else { rubric_app::rubric::View::Text };
+    s.rubric.open = list;
+    s.rubric.selected = list.then(|| "banner".into());
 }
 
 /// For `--snap`: Parts open on the cooking site, the site's own first with the words asked, a
-/// variant under its part, some of the catalog's groups and the frame's, the site's own part
-/// selected.
+/// variant under its part, some of the catalog's groups, the site's own part selected.
 /// The site's theme picker open on four themes, the site's checked; with the sample shown when
 /// `sample`.
 fn theme_scene(s: &mut State, sample: bool) {
@@ -190,8 +209,6 @@ fn parts_scene(s: &mut State) {
         part("timeline", "Timeline", "catalog", "writing", Some("Lists and steps"), None, None, None),
         part("figure", "Figure", "catalog", "writing", Some("Media"), None, None, None),
         part("gallery", "Gallery", "catalog", "writing", Some("Media"), None, None, None),
-        part("header", "Header", "catalog", "site", None, None, None, None),
-        part("footer", "Footer", "catalog", "site", None, None, None, None),
     ];
     s.parts.all = list.iter().filter_map(rubric_app::parts::Entry::parse).collect();
     s.parts.open = true;
@@ -200,8 +217,9 @@ fn parts_scene(s: &mut State) {
 
 /// For `--snap`: a post's details with its Leave out open, Comments left out.
 fn leave_scene(s: &mut State) {
-    layout_scene(s);
-    s.layout.open = false;
+    rubric_scene(s, false);
+    s.post = rubric_app::post::Post::Raw;
+    s.rubric.open = false;
     if let Some(fm) = s.post.front_matter_mut() {
         fm.set_hide(vec!["comments".into()]);
     }
@@ -430,7 +448,15 @@ fn main() {
                 }];
                 s.spans = state::spans(s);
             }),
-            ("layout", layout_scene),
+            ("rubric-text", |s: &mut State| rubric_scene(s, false)),
+            ("rubric-list", |s: &mut State| rubric_scene(s, true)),
+            ("rubric-scope", |s: &mut State| {
+                rubric_scene(s, true);
+                s.rubric.rects.insert("scope-banner".into(), [120.0, 250.0, 40.0, 16.0]);
+                let p = s.rubric.frame.as_ref().and_then(|f| f.part("banner")).cloned().unwrap_or_default();
+                s.panels = vec![rubric_app::panel::Panel::new(rubric_app::rubric::SCOPE, p.label.clone(), rubric_app::rubric::SCOPE_WIDTH, rubric_app::rubric::scope_rows(&p.scope, &p.scope_allowed))];
+                s.rubric.menu = Some("banner".into());
+            }),
             ("parts", parts_scene),
             ("parts-new", |s: &mut State| {
                 parts_scene(s);
@@ -492,14 +518,14 @@ fn main() {
                 s.parts.shown = Some("recipe-card".into());
             }),
             ("post-leave", leave_scene),
-            ("layout-links", |s: &mut State| {
-                layout_scene(s);
-                s.layout.screen = rubric_app::layout::Screen::Links;
+            ("rubric-links", |s: &mut State| {
+                rubric_scene(s, true);
+                s.rubric.links_from = Some(rubric_app::rubric::View::List);
             }),
-            ("layout-address", |s: &mut State| {
-                layout_scene(s);
-                s.layout.screen = rubric_app::layout::Screen::Links;
-                s.layout.address = Some(rubric_app::layout::Address {
+            ("rubric-address", |s: &mut State| {
+                rubric_scene(s, true);
+                s.rubric.links_from = Some(rubric_app::rubric::View::List);
+                s.rubric.address = Some(rubric_app::rubric::Address {
                     name: rune::TextEdit::new("Instagram"),
                     url: rune::TextEdit::new("instagram.com/firstkitchen"),
                 });

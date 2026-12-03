@@ -1026,7 +1026,7 @@ pub fn switch_to_site(s: &mut State, target_site: PathBuf, tx: &mut Tx) -> bool 
     s.pages_req = None;
     s.site_pages = None;
     crate::links::reset(s);
-    crate::layout::reset(s);
+    crate::rubric::reset(s);
     crate::parts::reset(s);
     // The old site's address, time, problems and any answer still owed are its own.
     crate::publish::reset(s);

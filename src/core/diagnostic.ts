@@ -27,6 +27,9 @@ export type Code =
   | "bad-front-matter"
   // A name in front matter `hide` that is no frame part in the catalog.
   | "unknown-hide"
+  // A word in a frame part's `on=` that is no kind of page (home, pages,
+  // posts), or one the part may not show on.
+  | "unknown-scope"
   // Workspace diagnostics: drafting lines, missing files/settings, and Jev answers.
   | "new-part"
   | "drafting"

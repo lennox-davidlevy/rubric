@@ -411,7 +411,6 @@ pub fn open(s: &mut State, tx: &mut Tx) {
         return;
     }
     tx.color_motion(Spring::NONE);
-    crate::layout::leave(s, tx);
     crate::parts::leave(s, tx);
     crate::drawer::close_no_focus(s, tx);
     crate::look::close_panels(s);
@@ -605,7 +604,7 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             // panes in the writing's place; writing only does nothing while it is open.
             Shortcut::BothPanes | Shortcut::WritingOnly | Shortcut::PageOnly => toolbar::key(s, ev, tx),
             Shortcut::PageZoomIn | Shortcut::PageZoomOut | Shortcut::PageZoomReset | Shortcut::TogglePageWidth | Shortcut::OpenInBrowser | Shortcut::Save | Shortcut::Settings => toolbar::key(s, ev, tx),
-            Shortcut::CloseWindow | Shortcut::Drawer | Shortcut::NewPost | Shortcut::Sites | Shortcut::ReloadPage | Shortcut::Layout => {
+            Shortcut::CloseWindow | Shortcut::Drawer | Shortcut::NewPost | Shortcut::Sites | Shortcut::ReloadPage | Shortcut::Rubric => {
                 leave(s, tx);
                 toolbar::key(s, ev, tx);
                 true

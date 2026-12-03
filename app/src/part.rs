@@ -17,13 +17,15 @@ pub const PART: &str = "part";
 pub const CHOICES: &str = "part-choices";
 pub const CHANGE: &str = "change";
 pub const REMOVE: &str = "remove";
+/// A frame part's `On`: the kinds of page it shows on.
+pub const ON: &str = "part-on";
 
 /// A choice with more values than this is a second panel of items, not a row of segments.
 const SEGMENTS: usize = 4;
 const WIDTH: f32 = 276.0;
 
 pub fn owns(id: &str) -> bool {
-    matches!(id, PART | CHOICES | CHANGE | REMOVE)
+    matches!(id, PART | CHOICES | CHANGE | REMOVE | ON)
 }
 
 /// What `rubric/part` answers.
@@ -41,6 +43,17 @@ pub struct Part {
     pub close: Option<u32>,
     /// A frame part, in rubric.md: never added to every site.
     pub frame: bool,
+    /// A frame part's kinds of page: where it shows, by default, and where it may.
+    pub scope: Option<Scope>,
+    /// The header: its `sticky` reads `Position`, and `Contents` opens its links.
+    pub contents: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Scope {
+    pub value: Vec<String>,
+    pub default: Vec<String>,
+    pub allowed: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -107,6 +120,11 @@ impl Part {
             look: list("look"),
             close: v.get("close").and_then(Value::as_u64).map(|n| n as u32),
             frame: v.get("place").and_then(Value::as_str) == Some("site"),
+            scope: v.get("scope").map(|x| {
+                let kinds = |k: &str| x.get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                Scope { value: kinds("value"), default: kinds("default"), allowed: kinds("allowed") }
+            }),
+            contents: false,
         })
     }
 
@@ -304,7 +322,9 @@ fn still_there(s: &State, asked: &Asked) -> bool {
 }
 
 fn open_part_menu(s: &mut State, w: Pending, asked: Asked) {
-    let (Some(part), Some(view)) = (w.part, w.view) else { return };
+    let (Some(mut part), Some(view)) = (w.part, w.view) else { return };
+    part.contents = part.frame && crate::rubric::is_doc(s)
+        && s.rubric.frame.as_ref().and_then(|f| f.part(&part.name)).map_or(part.name == "header", |p| p.family() == "header");
     s.drafter = view.drafter.clone().or(s.drafter.take());
     s.drafter_tool = view.drafter_tool.clone().or(s.drafter_tool.take());
     s.drafter_note = view.drafter_note.clone().or(s.drafter_note.take());
@@ -365,9 +385,19 @@ pub fn rows(part: &Part, view: &View, chip: Option<&draft::Note>) -> (Vec<Row>, 
         }
         _ => {}
     }
-    let mut rows: Vec<Row> = part.settings.iter().map(Setting::row).collect();
+    let mut rows: Vec<Row> = part.settings.iter().map(|x| match x.row() {
+        // The header's sticky is where it sits as the page scrolls.
+        Row::Seg { id, choices, on, .. } if part.contents && x.name == "sticky" => Row::Seg { id, label: "Position".into(), choices, on },
+        r => r,
+    }).collect();
     // A hairline only between groups: none at the menu's top.
     let sep = |rows: &mut Vec<Row>| if !rows.is_empty() { rows.push(Row::Sep) };
+    if let Some(sc) = &part.scope {
+        rows.push(Row::Item(Item::new("on", "On").note(crate::rubric::caption(&sc.value, &sc.allowed)).more()));
+        if part.contents {
+            rows.push(Row::Item(Item::new("contents", "Contents").more()));
+        }
+    }
     if !part.look.is_empty() {
         sep(&mut rows);
         rows.push(Row::Head { name: "Look".into(), note: String::new() });
@@ -438,6 +468,14 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
         }
         (PART, Taken::Chose(row)) => match row.as_str() {
             "change" => open_change(s),
+            "on" => {
+                let Some(sc) = &part.scope else { return };
+                draft::second(s, Panel::new(ON, "On", crate::rubric::SCOPE_WIDTH, crate::rubric::scope_rows(&sc.value, &sc.allowed)), "on");
+            }
+            "contents" => {
+                close(s);
+                crate::rubric::open_links(s, tx);
+            }
             "remove" => {
                 close(s);
                 unwrap(&mut s.edit, line, part.close.and_then(|c| c.checked_sub(open.asked.line)).map(|d| line + d));
@@ -481,6 +519,23 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
             _ => draft::act(s, draft::MENU, Taken::Chose(row), tx),
         },
         (PART | CHANGE, Taken::Chip(row)) => draft::act(s, draft::MENU, Taken::Chip(row), tx),
+        (ON, Taken::Chose(row)) => {
+            let Some(sc) = part.scope.clone() else { return };
+            let next = crate::rubric::toggled(&sc.value, &sc.allowed, &sc.default, &row);
+            if next == sc.value {
+                return;
+            }
+            if let Some(p) = s.view.as_mut().and_then(|o| o.part.as_mut()).and_then(|p| p.scope.as_mut()) {
+                p.value = next.clone();
+            }
+            if let Some(panel) = s.panels.get_mut(1).filter(|p| p.id == ON) {
+                panel.rows = crate::rubric::scope_rows(&next, &sc.allowed);
+            }
+            send_set(s, crate::rubric::SCOPE_KEY, &next.join(","));
+        }
+        (ON, Taken::Back) => {
+            s.panels.truncate(1);
+        }
         (CHOICES, Taken::Chose(value)) => {
             let Some(row) = s.panels.first().and_then(|p| second_from(s, p)) else { return };
             s.panels.truncate(1);
@@ -602,6 +657,8 @@ mod tests {
             look: vec![Setting { name: "shadow".into(), values: vec!["none".into(), "soft".into(), "deep".into()], default: Some("none".into()), value: None }],
             close: Some(2),
             frame: false,
+            scope: None,
+            contents: false,
         }
     }
 

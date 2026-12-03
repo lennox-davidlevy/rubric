@@ -115,7 +115,7 @@ pub fn window_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if crate::site_theme::key(s, ev, tx) {
         return true;
     }
-    if crate::layout::key(s, ev, tx) {
+    if crate::rubric::key(s, ev, tx) {
         return true;
     }
     if crate::parts::key(s, ev, tx) {
@@ -204,11 +204,6 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     // The status line's action has its key (for a `new:` line).
     if crate::draft::status_key(s, ev) {
-        return true;
-    }
-    // In rubric.md (or a block of it) opened from Layout, Esc goes back to Layout.
-    if ev.key == Key::Escape && !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift && s.post.from_layout() {
-        crate::layout::open(s, tx);
         return true;
     }
     // Up or Backspace at the writing's start goes to the end of the title line.

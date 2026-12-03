@@ -46,14 +46,13 @@ pub struct PostMenu {
 }
 
 /// Where the drawer's keyboard focus is: a row (`Drawer::selected`), the site's form button at
-/// the top (Up from the first row), or the palette, Layout and the gear at the foot (Tab).
+/// the top (Up from the first row), or the palette, Parts and the gear at the foot (Tab).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum At {
     #[default]
     Row,
     Header,
     Palette,
-    Layout,
     Parts,
     Gear,
 }
@@ -84,8 +83,6 @@ pub struct Drawer {
     pub foot_hover: bool,
     /// Whether the pointer is hovering over the palette (the site's theme) in the drawer's foot.
     pub palette_hover: bool,
-    /// Whether the pointer is over Layout at the foot.
-    pub layout_hover: bool,
     pub parts_hover: bool,
     /// Where the keyboard focus is: a row, the site's form button or the gear.
     pub at: At,
@@ -121,7 +118,6 @@ impl Default for Drawer {
             sites_hover: false,
             foot_hover: false,
             palette_hover: false,
-            layout_hover: false,
             parts_hover: false,
             at: At::Row,
             header_rect: [0.0; 4],
@@ -150,21 +146,37 @@ pub fn row_key(i: usize) -> String {
     format!("drawer-row-{i}")
 }
 
-/// Selectable rows in display order (Home, pages, tags, then posts, only the pressed tag's when
-/// one is), preserving the server's order within each section.
+/// Rubric's row: under Home, it opens what is around every page.
+pub static RUBRIC_ROW: std::sync::LazyLock<PageEntry> = std::sync::LazyLock::new(|| PageEntry {
+    uri: "rubric:".into(),
+    kind: "rubric".into(),
+    title: "Rubric".into(),
+    date: None,
+    draft: false,
+    tags: Vec::new(),
+});
+
+/// Rubric's row's second line.
+pub const RUBRIC_SUB: &str = "Around every page";
+
+/// Selectable rows in display order (Home, Rubric, pages, tags, then posts, only the pressed
+/// tag's when one is), preserving the server's order within each section.
 pub fn rows(s: &State) -> Vec<&PageEntry> {
     let Some(site) = &s.site_pages else { return Vec::new() };
     let home = site.pages.iter().filter(|p| p.kind == "home");
     let pages = site.pages.iter().filter(|p| p.kind == "page");
     let tag = s.drawer.tag.as_deref();
     let posts = site.pages.iter().filter(move |p| p.kind == "post" && tag.is_none_or(|t| crate::tags::carries(p, t)));
-    home.chain(pages).chain(site.tags.iter()).chain(posts).collect()
+    home.chain(std::iter::once(&*RUBRIC_ROW)).chain(pages).chain(site.tags.iter()).chain(posts).collect()
 }
 
 /// Index in `rows(s)` of the currently open document, or 0 if not listed.
 pub fn open_index(s: &State) -> usize {
     if s.uri.is_empty() {
         return 0;
+    }
+    if crate::rubric::is_doc(s) {
+        return rows(s).iter().position(|e| e.kind == "rubric").unwrap_or(0);
     }
     let open_uri = state::unescaped(&s.uri);
     rows(s).iter().position(|e| state::unescaped(&e.uri) == open_uri).unwrap_or(0)
@@ -229,7 +241,6 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     s.drawer.sites_hover = false;
     s.drawer.foot_hover = false;
     s.drawer.palette_hover = false;
-    s.drawer.layout_hover = false;
     s.drawer.parts_hover = false;
     s.drawer.at = At::Row;
     s.drawer.menu = None;
@@ -339,6 +350,11 @@ pub fn open_row(s: &mut State, index: usize, tx: &mut Tx) {
         s.drawer.selected = index;
         s.drawer.moved = true;
         sync_selection(s);
+        return;
+    }
+    if rows(s).get(index).is_some_and(|e| e.kind == "rubric") {
+        close_no_focus(s, tx);
+        crate::rubric::open(s, tx);
         return;
     }
     let uri = rows(s).get(index).map(|e| e.uri.clone());
@@ -678,8 +694,9 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 crate::site_theme::open(s, tx);
                 true
             }
-            Shortcut::Layout => {
-                crate::layout::open(s, tx);
+            Shortcut::Rubric => {
+                close_no_focus(s, tx);
+                crate::rubric::toggle(s, tx);
                 true
             }
             Shortcut::Themes | Shortcut::ReloadPage | Shortcut::PostDetails => true,
@@ -707,8 +724,7 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         (Key::Escape, _) => {
             close(s, tx);
         }
-        // Tab goes along the foot as it is drawn (Theme, Parts, Layout, Settings), then back to
-        // the rows.
+        // Tab goes along the foot as it is drawn (Theme, Parts, Settings), then back to the rows.
         (Key::Tab, At::Gear) => {
             s.drawer.at = At::Row;
             s.drawer.moved = true;
@@ -718,18 +734,10 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.drawer.moved = true;
         }
         (Key::Tab, At::Parts) | (Key::Right, At::Parts) => {
-            s.drawer.at = At::Layout;
-            s.drawer.moved = true;
-        }
-        (Key::Tab, At::Layout) | (Key::Right, At::Layout) => {
             s.drawer.at = At::Gear;
             s.drawer.moved = true;
         }
         (Key::Left, At::Gear) => {
-            s.drawer.at = At::Layout;
-            s.drawer.moved = true;
-        }
-        (Key::Left, At::Layout) => {
             s.drawer.at = At::Parts;
             s.drawer.moved = true;
         }
@@ -741,7 +749,7 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.drawer.at = At::Header;
             s.drawer.moved = true;
         }
-        (Key::Up, At::Gear | At::Palette | At::Layout | At::Parts) if len > 0 => {
+        (Key::Up, At::Gear | At::Palette | At::Parts) if len > 0 => {
             s.drawer.at = At::Row;
             s.drawer.moved = true;
             s.drawer.selected = len - 1;
@@ -768,9 +776,6 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         (Key::Enter, At::Palette) => {
             crate::site_theme::open(s, tx);
-        }
-        (Key::Enter, At::Layout) => {
-            crate::layout::toggle(s, tx);
         }
         (Key::Enter, At::Parts) => {
             crate::parts::toggle(s, tx);
@@ -913,6 +918,9 @@ pub fn view(s: &State) -> Vec<El> {
         for (idx, entry) in home {
             list = list.child(row_el(s, entry, idx, open_uri.as_deref(), None, &p));
         }
+        for (idx, entry) in of("rubric") {
+            list = list.child(row_el(s, entry, idx, open_uri.as_deref(), Some(RUBRIC_SUB.into()), &p));
+        }
         list = list.child(add_head(s, "Pages", true, &p));
         for (idx, entry) in pages {
             list = list.child(row_el(s, entry, idx, open_uri.as_deref(), None, &p));
@@ -940,8 +948,8 @@ pub fn view(s: &State) -> Vec<El> {
     let viewport = col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).instant_changes().child(list);
     let scrolled = crate::scroll_bar(&kit, "drawer-scroll", viewport).w_full().grow(1.0).min_h(0.0);
 
-    // The foot: a hairline, the palette at the left, which opens the site's theme, Layout and
-    // Parts beside it, and the gear at the right, which opens Settings.
+    // The foot: a hairline, the palette at the left, which opens the site's theme, Parts beside
+    // it, and the gear at the right, which opens Settings.
     let palette_on = s.drawer.at == At::Palette;
     let palette = crate::chrome::icon_button("drawer-theme", "Theme", &crate::icons::PALETTE, s.drawer.palette_hover || palette_on, &p)
         .on_hover_change(|s: &mut State, on, tx| {
@@ -950,14 +958,6 @@ pub fn view(s: &State) -> Vec<El> {
         })
         .on_press_tx(|s: &mut State, tx| crate::site_theme::open(s, tx));
     let palette = tip::with::<State>(palette, "drawer-theme", Tip::new("Theme").side(rune::Side::Right));
-    let layout_on = s.drawer.at == At::Layout;
-    let layout = crate::chrome::icon_button("drawer-layout", "Layout", &crate::icons::PANELS_TOP_LEFT, s.drawer.layout_hover || layout_on, &p)
-        .on_hover_change(|s: &mut State, on, tx| {
-            tx.color_motion(Spring::NONE);
-            s.drawer.layout_hover = on;
-        })
-        .on_press_tx(|s: &mut State, tx| crate::layout::toggle(s, tx));
-    let layout = tip::with::<State>(layout, "drawer-layout", Tip::new("Layout").side(rune::Side::Right));
     let parts_on = s.drawer.at == At::Parts;
     let parts = crate::chrome::icon_button("drawer-parts", "Parts", &crate::icons::LAYOUT_GRID, s.drawer.parts_hover || parts_on, &p)
         .on_hover_change(|s: &mut State, on, tx| {
@@ -978,7 +978,6 @@ pub fn view(s: &State) -> Vec<El> {
         .border_sides([1.0, 0.0, 0.0, 0.0], p.line)
         .child(palette)
         .child(parts)
-        .child(layout)
         .child(el().grow(1.0))
         .child(gear);
 
@@ -1074,8 +1073,12 @@ fn row_el(
 ) -> El {
     let entry_bytes = state::unescaped(&entry.uri);
     // The open page, or the tag pressed, has the row's fill.
-    let is_open = open_uri.is_some_and(|u| entry_bytes == u)
-        || entry.tag_slug().is_some_and(|t| s.drawer.tag.as_deref() == Some(t));
+    let is_open = if entry.kind == "rubric" {
+        crate::rubric::is_doc(s)
+    } else {
+        open_uri.is_some_and(|u| entry_bytes == u) && !crate::rubric::is_doc(s)
+            || entry.tag_slug().is_some_and(|t| s.drawer.tag.as_deref() == Some(t))
+    };
     let is_post = has_menu(&entry.kind);
     let is_selected = s.drawer.selected == idx;
     let has_menu = s.drawer.menu.as_ref().is_some_and(|m| state::unescaped(&m.uri) == entry_bytes);

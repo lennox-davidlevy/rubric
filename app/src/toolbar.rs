@@ -168,8 +168,8 @@ pub enum Shortcut {
     PostDetails,
     NewPost,
     Sites,
-    /// Layout (`layout.rs`): what is around the writing.
-    Layout,
+    /// Rubric (`rubric.rs`): what is around the writing, as a document.
+    Rubric,
 }
 
 /// The single source of truth for window-wide shortcuts: `(action, key, shift, alt)`.
@@ -195,7 +195,7 @@ pub const SHORTCUTS: &[(Shortcut, char, bool, bool)] = &[
     (Shortcut::PostDetails, 'i', true, false),
     (Shortcut::NewPost, 'n', false, false),
     (Shortcut::Sites, 'o', true, false),
-    (Shortcut::Layout, 'l', true, false),
+    (Shortcut::Rubric, 'l', true, false),
 ];
 
 fn make_chord(ch: char, shift: bool, alt: bool) -> Chord {
@@ -312,8 +312,8 @@ pub fn set_panes(s: &mut State, mode: Panes, tx: &mut Tx) {
 pub fn writing_keys(s: &State) -> &'static str {
     if s.site_theme.open {
         crate::site_theme::FIELD
-    } else if s.layout.open {
-        "layout"
+    } else if s.rubric.open && crate::rubric::is_doc(s) {
+        if s.rubric.links_from.is_some() { crate::rubric::LINKS } else { crate::rubric::LIST }
     } else if s.parts.open {
         crate::parts::FIELD
     } else {
@@ -463,8 +463,6 @@ pub fn sync_cover(s: &mut State) {
         crate::drawer::WIDTH
     } else if crate::site_theme::in_column(s) {
         crate::site_theme::COLUMN
-    } else if crate::layout::in_column(s) {
-        crate::layout::COLUMN
     } else if crate::parts::in_column(s) {
         crate::parts::COLUMN
     } else if view_open(s) {
@@ -672,8 +670,8 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             crate::site_theme::toggle(s, tx);
             true
         }
-        Some(Shortcut::Layout) if !s.sites.open => {
-            crate::layout::toggle(s, tx);
+        Some(Shortcut::Rubric) if !s.sites.open => {
+            crate::rubric::toggle(s, tx);
             true
         }
         Some(Shortcut::Settings) => {
@@ -703,7 +701,7 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Some(
             Shortcut::Themes
             | Shortcut::SiteTheme
-            | Shortcut::Layout
+            | Shortcut::Rubric
             | Shortcut::ReloadPage
             | Shortcut::PostDetails
             | Shortcut::WritingZoomOut
@@ -829,25 +827,22 @@ pub fn bar(s: &State) -> El {
     // (`tip_shown`).
     let view_btn = tip::with::<State>(view_btn, "toolbar-view", Tip::new("View").side(Side::Right));
 
-    let mut left_group = row().key("toolbar-left").gap(4.0).center_y().no_window_drag()
+    let left_group = row().key("toolbar-left").gap(4.0).center_y().no_window_drag()
         .child(drawer_btn)
         .child(view_btn);
-    if let Some(back) = crate::layout::bar_back(s) {
-        left_group = left_group.child(el().w(8.0)).child(back);
-    }
 
     // Centered title and saved state: nothing when saved, a dot when edited, words when not saved.
     // While the theme picker is open the title is the screen's, and says nothing of saving.
     let title = if s.site_theme.open {
         "Theme".to_string()
-    } else if let Some(t) = crate::layout::title(s).or_else(|| crate::parts::title(s)) {
+    } else if let Some(t) = crate::parts::title(s) {
         t.to_string()
     } else {
         s.title.clone()
     };
     let mut words = row().key("title-group").gap(8.0).items_end()
         .child(text(title).key("title").font(fonts::ui(400.0)).color(p.ink).max_w(lay.title_max).truncate().shrink());
-    if !s.waiting_for_page && !s.site_theme.open && !s.layout.open && !s.parts.open {
+    if !s.waiting_for_page && !s.site_theme.open && !s.parts.open {
         match crate::state::save_state(s) {
             crate::state::SaveState::Saved => {}
             crate::state::SaveState::Edited => {

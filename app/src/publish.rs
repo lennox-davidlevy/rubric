@@ -271,8 +271,7 @@ pub fn asked(s: &mut State, ask: Ask, tx: &mut Tx) {
         Ask::Page(uri) => {
             if let Some(path) = state::uri_path(&uri) {
                 close(s);
-                // The page opens in the writing's place, not behind Layout or the theme picker.
-                crate::layout::leave(s, tx);
+                // The page opens in the writing's place, not behind Parts or the theme picker.
                 crate::parts::leave(s, tx);
                 crate::site_theme::leave(s, tx);
                 state::switch_document(s, path, tx);

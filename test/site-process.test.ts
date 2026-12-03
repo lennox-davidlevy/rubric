@@ -384,8 +384,45 @@ test("an answer still being written when its editor leaves fails quietly", async
   }
 });
 
-test("parseClick takes a page and a whole line, nothing else", () => {
+test("a click on a frame part reaches the editors with rubric.md open, as the part's line", async () => {
+  const root = join(tmp, "click-frame");
+  newSite(root);
+  const rubric = join(root, "rubric.md");
+  const text = "::: theme paper\n\n::: header\n- [About](/about/)\n:::\n\n::: footer\nSmall.\n:::\n";
+  writeFileSync(rubric, text);
+  const server = await openSiteServer(root, { stub: true });
+  const { PassThrough } = await import("node:stream");
+  const toServer = new PassThrough();
+  const toEditor = new PassThrough();
+  const conn = createMessageConnection(new StreamMessageReader(toEditor), new StreamMessageWriter(toServer));
+  try {
+    void server.attach(toServer, toEditor);
+    const got: unknown[] = [];
+    conn.onNotification("rubric/clicked", (p) => void got.push(p));
+    conn.listen();
+    await conn.sendRequest("initialize", { processId: null, rootUri: pathToFileURL(root).href, capabilities: {} });
+    await conn.sendNotification("initialized", {});
+    expect(await server.clickFrame("footer")).toBe(true);
+    await Bun.sleep(50);
+    expect(got).toEqual([]);
+    const uri = pathToFileURL(rubric).href;
+    await conn.sendNotification("textDocument/didOpen", { textDocument: { uri, languageId: "markdown", version: 1, text } });
+    await Bun.sleep(50);
+    expect(await server.clickFrame("footer")).toBe(true);
+    expect(await until(() => got.length > 0)).toBe(true);
+    expect(got[0]).toEqual({ uri, line: 6, part: "footer" });
+    // A part that is not on is no click.
+    expect(await server.clickFrame("banner")).toBe(false);
+  } finally {
+    conn.dispose();
+    server.dispose();
+  }
+});
+
+test("parseClick takes a page and a whole line, or a frame part's name, nothing else", () => {
   expect(parseClick('{"source":"posts/a.md","line":3}')).toEqual({ source: "posts/a.md", line: 3 });
+  expect(parseClick('{"frame":"footer"}')).toEqual({ frame: "footer" });
+  expect(parseClick('{"frame":"Footer!"}')).toBeUndefined();
   for (const bad of ['{"source":"posts/a.md","line":-1}', '{"source":"posts/a.md","line":1.5}', '{"source":"","line":1}', '{"line":1}', "[]", "null", "x"]) {
     expect(parseClick(bad)).toBeUndefined();
   }

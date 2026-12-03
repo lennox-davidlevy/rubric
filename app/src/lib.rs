@@ -11,7 +11,7 @@ pub mod fonts;
 pub mod ghost;
 pub mod icons;
 pub mod insert;
-pub mod layout;
+pub mod rubric;
 pub mod links;
 pub mod look;
 pub mod lsp;
@@ -254,8 +254,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Page-only view: the theme picker in the column the page gave up.
     if site_theme::in_column(s) {
         window = window.child(site_theme::view(s));
-    } else if layout::in_column(s) {
-        window = window.child(layout::view(s));
     } else if crate::parts::in_column(s) {
         window = window.child(crate::parts::view(s));
     }
@@ -269,7 +267,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // line's right end when the line's text does not reach it. Lines scrolled out of the writing
     // viewport draw nothing.
     let ed = s.editor_rect;
-    if ed[2] > 0.0 && s.pane[2] > 0.0 && !s.draft_marks.is_empty() && !s.site_theme.open && !s.layout.open && !s.parts.open {
+    if ed[2] > 0.0 && s.pane[2] > 0.0 && !s.draft_marks.is_empty() && !s.site_theme.open && !s.rubric.open && !s.parts.open {
         let pane_top = s.pane[1];
         let pane_bottom = s.pane[1] + s.pane[3] - if draft::line(s).is_some() { STATUS } else { 0.0 };
         let bar_x = (ed[0] - 18.0).max(s.pane[0] + 2.0);
@@ -293,6 +291,24 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             }
         }
     }
+    // Rubric's Text: each frame part's scope at its `:::` line's right end, in 12 `ink3`, when the
+    // line's text does not reach it; nothing on a wrapped line or one scrolled out of view.
+    if ed[2] > 0.0 && s.pane[2] > 0.0 && !s.rubric.boxes.is_empty() && !s.rubric.open && !s.site_theme.open && !s.parts.open && crate::rubric::is_doc(s) {
+        let pane_top = s.pane[1];
+        let pane_bottom = s.pane[1] + s.pane[3];
+        for (line, label) in crate::rubric::scope_marks(s) {
+            let Some(b) = s.rubric.boxes.get(&line) else { continue };
+            let y = ed[1] + b.dy;
+            let label_w = draft::caption_width(&label);
+            if b.wrapped || y < pane_top || y + b.h > pane_bottom || b.text_w + 12.0 + label_w > ed[2] {
+                continue;
+            }
+            window = window.child(
+                row().key(format!("rubric-scope-line-{line}")).absolute((ed[0] + ed[2] - label_w).max(ed[0]), y).h(b.h).center_y()
+                    .child(text(label).font(fonts::caption(400.0)).color(p.ink3)),
+            );
+        }
+    }
     // Same-frame layout sync when writing zoom changes: runs inside `deliver_mounts` after
     // `"editor"` lays out at the new size and before painting, so draft boxes and `quiet_rect`
     // never draw a frame at the old size.
@@ -308,7 +324,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let wz = s.writing_scale();
     // The pick, dimmed, right after the caret; the caret is read only while there is one, so
     // the view does not re-run on every caret move.
-    if let Some(g) = state::showing(s).filter(|_| !s.site_theme.open && !s.layout.open && !s.parts.open)
+    if let Some(g) = state::showing(s).filter(|_| !s.site_theme.open && !s.rubric.open && !s.parts.open)
         && let Some([x, y, w, _]) = cx.caret("editor")
     {
         window = window.child(
@@ -318,7 +334,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // An empty block's starter, faded, laid over the lines under its opening line while the
     // caret is at that line's end; it covers only as many lines as it has, inside the pane.
     if !s.site_theme.open
-        && !s.layout.open
+        && !s.rubric.open
         && !s.parts.open
         && s.panels.is_empty()
         && s.split > 0.0
@@ -365,10 +381,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         );
         let rect = drawer::current_menu_rect(s);
         layer.push(panel_view(s, &s.panels[0], 0, rect, None));
-    } else if crate::layout::menu_open(s) {
+    } else if crate::rubric::menu_open(s) {
         // A press outside a Layout row's menu closes it, and goes no further.
-        layer.push(rune_kit::scrim_tx("panel-scrim", crate::layout::close_menu));
-        layer.push(panel_view(s, &s.panels[0], 0, crate::layout::menu_rect(s), None));
+        layer.push(rune_kit::scrim_tx("panel-scrim", crate::rubric::close_menu));
+        layer.push(panel_view(s, &s.panels[0], 0, crate::rubric::menu_rect(s), None));
     } else if crate::parts::menu_open(s) {
         // A press outside a Parts row's menu closes it, and goes no further.
         layer.push(rune_kit::scrim_tx("panel-scrim", crate::parts::close_menu));
@@ -424,13 +440,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         let ed = s.editor_rect;
         let (at, start) = state::caret_line_start(s);
         let kept = s.anchor.filter(|a| a.holds(at, start, ed[2]));
-        let line = match (kept, kept.is_none().then(|| cx.caret("editor")).flatten()) {
-            (Some(a), _) => [ed[0], ed[1] + a.dy, 1.0, a.h],
-            (None, Some(c)) if ed[2] > 0.0 => [ed[0], c[1], 1.0, c[3]],
-            (None, Some(c)) => c,
+        // Opened from a List row's `···`, they hang from it.
+        let from_list = crate::rubric::panel_anchor(s);
+        let line = match (from_list, kept, kept.is_none().then(|| cx.caret("editor")).flatten()) {
+            (Some(r), _, _) => r,
+            (None, Some(a), _) => [ed[0], ed[1] + a.dy, 1.0, a.h],
+            (None, None, Some(c)) if ed[2] > 0.0 => [ed[0], c[1], 1.0, c[3]],
+            (None, None, Some(c)) => c,
             // Before anything was laid out, the top of the column.
-            (None, None) => s.anchor.map_or([s.pane[0] + PAD, s.pane[1] + TOP, 1.0, fonts::line_at(wz)], |a| [ed[0], ed[1] + a.dy, 1.0, a.h]),
+            (None, None, None) => s.anchor.map_or([s.pane[0] + PAD, s.pane[1] + TOP, 1.0, fonts::line_at(wz)], |a| [ed[0], ed[1] + a.dy, 1.0, a.h]),
         };
+        if from_list.is_none() {
         window = window.child(
             el().key("panel-anchor").absolute(line[0], line[1]).w(1.0).h(line[3])
                 .on_layout(move |s: &mut State, rect| {
@@ -440,6 +460,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     }
                 }),
         );
+        }
         // The drafter's chooser takes the menu's place, hung from the line as a first panel is.
         let chooser = s.panels.get(1).is_some_and(|p| p.chooser.is_some());
         let placed = if chooser {
@@ -1171,7 +1192,7 @@ fn writing(s: &State, show_status: bool) -> El {
         .label("Writing")
         // Until a page is open there is nothing to save writing into; under the theme picker or
         // key sheet it takes no keys.
-        .disabled(s.waiting_for_page || s.site_theme.open || s.layout.open || s.parts.open || s.jev_key_sheet.is_some())
+        .disabled(s.waiting_for_page || s.site_theme.open || s.rubric.open || s.parts.open || s.jev_key_sheet.is_some())
         .w_full()
         .color(p.ink)
         .caret(p.accent, p.accent.alpha(0.25))
@@ -1268,6 +1289,18 @@ fn writing(s: &State, show_status: bool) -> El {
             .child(col().w_full().px(PAD).pb(6.0 * z).child(title_field))
             .child(row().w_full().px(PAD - 6.0).pb(22.0 * z).child(quiet_btn))
             .child(col().w_full().px(PAD).child(field));
+    } else if crate::rubric::is_doc(s) {
+        // Rubric: its head, then the text, or List or the header's links in its place.
+        if s.rubric.links_from.is_some() {
+            column = column.child(col().w_full().px(PAD).child(crate::rubric::links_view(s)));
+        } else {
+            column = column.child(col().w_full().px(PAD).pb(22.0 * z).child(crate::rubric::head(s)));
+            column = if s.rubric.open {
+                column.child(col().w_full().px(PAD - 4.0).child(crate::rubric::list_view(s)))
+            } else {
+                column.child(col().w_full().px(PAD).child(field))
+            };
+        }
     } else if let Some(b) = s.post.block() {
         // A block of rubric.md: the part's name over its writing, as a title is, and no details.
         column = column
@@ -1281,7 +1314,7 @@ fn writing(s: &State, show_status: bool) -> El {
         // A click in the margins places the caret where a click on that line's text would; only
         // below the last line does it go to the end. A background press: the column is no button.
         .on_background_press_tx(|s: &mut State, tx| {
-            if s.waiting_for_page {
+            if s.waiting_for_page || s.rubric.open {
                 return;
             }
             let end = s.edit.text.len();
@@ -1316,8 +1349,6 @@ fn writing(s: &State, show_status: bool) -> El {
     // In page-only view it is a column of the window's instead.
     if s.site_theme.open && !site_theme::in_column(s) {
         pane = pane.child(site_theme::view(s));
-    } else if s.layout.open && !layout::in_column(s) {
-        pane = pane.child(layout::view(s));
     } else if s.parts.open && !crate::parts::in_column(s) {
         pane = pane.child(crate::parts::view(s));
     }

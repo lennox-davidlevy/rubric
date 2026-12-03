@@ -9,7 +9,7 @@ import { appendFile, copyFile, mkdir, readFile, readdir, rename, rm, unlink, wri
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-  applyRefine, atPlace, Cache, fixesFor, frontMatterProblem, liveContent, settingsOf, formatPlain, frame, FRAME_PAGE, framePage, parsePlain, preprocess, refineWords, scan, lines as splitLines,
+  applyRefine, atPlace, Cache, SCOPE, scopeAllowed, scopeDefault, scopeOf, scopeValue, scopeWords, fixesFor, frontMatterProblem, liveContent, settingsOf, formatPlain, frame, FRAME_PAGE, framePage, parsePlain, preprocess, refineWords, scan, lines as splitLines,
   formatThemeLine, PIECES, THEME, THRESHOLDS, writeWhole, type Fix, type Piece, drawnForm, PLAIN, VARIANT, type DrawAs,
   type Catalog, type Code, type Diagnostic, type Directive, type Entry, type JevErrorKind, type PageKind, type Part, type Place, type Refined, type Resolution, type Resolve, type Setting, type ThemeChoice,
 } from "../core/index.ts";
@@ -1008,6 +1008,16 @@ export class Workspace {
     const own = Object.entries(def.settings).filter(([k]) => k !== VARIANT);
     const look = def.place === "writing" ? Object.entries(catalog.look) : [];
     const given = new Map(form.settings.map((s) => [s.key, s.value]));
+    // Where a frame part shows: a list of kinds of page, its default leaving none.
+    if (set && set.name === SCOPE && def.place === "site") {
+      const value = scopeValue(catalog, form.part, set.value.split(",").map((k) => k.trim()));
+      const at = form.settings.findIndex((x) => x.key === SCOPE);
+      const settings = form.settings.filter((x) => x.key !== SCOPE).map((x) => ({ key: x.key, value: x.value }));
+      if (value !== undefined) settings.splice(at >= 0 ? at : settings.length, 0, { key: SCOPE, value });
+      const text = splitLines(doc.text)[line] ?? "";
+      const words = d.refine ? ` ${text.slice(d.refine.colon)}` : "";
+      return { replace: `${opener(text)} ${formatPlain({ part: form.part, settings })}${words}` };
+    }
     if (set) {
       const found = [...own, ...look].find(([k]) => k === set.name)?.[1];
       if (!found) return { error: `${form.part} has no setting "${set.name}"` };
@@ -1038,7 +1048,10 @@ export class Workspace {
       kind: kind.variant ? "variant" : kind.catalog ? "catalog" : "own",
       ...(kind.variant ? { variant: { of: kind.variant.of, name: kind.variant.name, everywhere: kind.variant.everywhere === true } } : {}),
       uses,
-      ...(def.place === "site" ? { place: "site" as const } : {}),
+      ...(def.place === "site" ? {
+        place: "site" as const,
+        scope: { value: scopeOf(catalog, form.part, given.get(SCOPE)), default: scopeDefault(catalog, form.part), allowed: scopeAllowed(catalog, form.part) },
+      } : {}),
       settings: own.map(([k, x]) => view(k, x)),
       look: look.map(([k, x]) => view(k, x)),
       ...(d.close !== undefined ? { close: d.close } : {}),
@@ -1078,17 +1091,31 @@ export class Workspace {
     const doc = this.#docs.get(file);
     const page: PageKind = doc?.page ?? (file === this.#rubric ? "site" : pageKind(relative(this.site.pages, file)));
     const catalog = atPlace(this.site.catalog, page === "site" ? "site" : "writing");
-    const entry = ([name, p]: [string, Part]): PartEntry => p.origin === "site"
+    // In rubric.md, grouped by where each shows, the parts already there in use.
+    const framed = page === "site" ? await this.frame() : undefined;
+    const used = framed ? new Set([...framed.page, ...framed.post].filter((p) => p.on).map((p) => p.name)) : undefined;
+    const entry = ([name, p]: [string, Part]): PartEntry => used
+      ? { name, description: p.description, group: scopeDefault(catalog, name).length === 1 ? FRAME_GROUPS[1] : FRAME_GROUPS[0], ...(used.has(name) ? { inUse: true as const } : {}), ...(p.empty ? { empty: true as const } : {}) }
+      : p.origin === "site"
       ? { name, description: p.description, own: true, ...(p.empty ? { empty: true as const } : {}) }
       : { name, description: p.description, ...(p.group ? { group: p.group } : {}), ...(p.empty ? { empty: true as const } : {}) };
     const all = Object.entries(catalog.parts);
     const wanted = words?.trim();
+    if (used) {
+      if (wanted) return this.#rankedParts(page, wanted, catalog, entry);
+      const rank = (name: string) => (scopeDefault(catalog, name).length === 1 ? 1 : 0);
+      return { parts: all.map((e, i) => ({ e, i })).sort((a, b) => rank(a.e[0]) - rank(b.e[0]) || a.i - b.i).map(({ e }) => entry(e)) };
+    }
     if (!wanted) {
       const order = this.site.catalog.groups ?? [];
       const rank = (p: Part) => (p.group && order.includes(p.group) ? order.indexOf(p.group) : order.length);
       const theirs = all.filter(([, p]) => p.origin !== "site").map((e, i) => ({ e, i })).sort((a, b) => rank(a.e[1]) - rank(b.e[1]) || a.i - b.i).map(({ e }) => e);
       return { parts: [...all.filter(([, p]) => p.origin === "site"), ...theirs].map(entry) };
     }
+    return this.#rankedParts(page, wanted, catalog, entry);
+  }
+
+  async #rankedParts(page: PageKind, wanted: string, catalog: Catalog, entry: (e: [string, Part]) => PartEntry): Promise<{ parts: PartEntry[] } | { error: string }> {
     await this.#ask(page, wanted);
     const hit = this.#cache.get(this.site.catalog, page, wanted);
     if (!hit) return { error: this.#errors.get(this.#key(page, wanted))?.message ?? "no answer for the words" };
@@ -1747,7 +1774,7 @@ export class Workspace {
         .filter(([name]) => !used.has(name) && name.startsWith(token))
         .map(([name, s]) => ({
           label: name,
-          detail: s.type === "choice" || s.type === "level" ? `${s.type}, default ${s.default}` : s.type,
+          detail: name === SCOPE && part.place === "site" ? "where it shows" : s.type === "choice" || s.type === "level" ? `${s.type}, default ${s.default}` : s.type,
           kind: "setting",
           start: tokenStart,
           end: character,
@@ -1759,6 +1786,16 @@ export class Workspace {
     const typed = token.slice(eq + 1);
     const defs = settingsOf(this.site.catalog, first!);
     const def = Object.hasOwn(defs, key) ? defs[key] : undefined;
+    // Where a frame part shows: the kinds it may show on not yet named, after the last comma.
+    if (key === SCOPE && def && part.place === "site") {
+      const comma = typed.lastIndexOf(",");
+      const last = typed.slice(comma + 1);
+      const named = new Set(scopeWords(typed.slice(0, comma + 1)).map((w) => w.word));
+      const words: Record<string, string> = { home: "the home page", pages: "other pages and lists", posts: "posts" };
+      return scopeAllowed(this.site.catalog, first!)
+        .filter((k) => !named.has(k) && k.startsWith(last))
+        .map((k) => ({ label: k, detail: words[k]!, kind: "value" as const, start: tokenStart + eq + 1 + comma + 1, end: character, newText: k }));
+    }
     if (def?.type === "image") return this.#pictures(typed, tokenStart + eq + 1, character, true);
     const values =
       def?.type === "choice" ? def.values
@@ -2443,6 +2480,9 @@ export interface PartView {
   uses: { blocks: number; pages: number };
   // A frame part, in rubric.md: never kept for every theme.
   place?: "site";
+  // A frame part's kinds of page: where its line shows it, where it shows
+  // by default, and where it may show.
+  scope?: { value: string[]; default: string[]; allowed: string[] };
   settings: PartSetting[];
   look: PartSetting[];
   // The block's closing line, when it has one: removing the part takes it
@@ -2451,11 +2491,16 @@ export interface PartView {
 }
 
 // A part to put on a line (`rubric/parts`): a site's own has no group.
+// rubric.md's insert list's groups: where a frame part shows by default.
+export const FRAME_GROUPS = ["Every page", "Every post"] as const;
+
 export interface PartEntry {
   name: string;
   description: string;
   own?: true;
   group?: string;
+  // In rubric.md: on the page already.
+  inUse?: true;
   // Takes nothing inside: placed without a closer.
   empty?: true;
 }

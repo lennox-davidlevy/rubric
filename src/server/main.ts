@@ -35,6 +35,8 @@ export interface SiteServerOptions {
   // Where the writer's cursor goes, for the live preview, with its page and
   // the count of lines its line is counted in.
   cursor?: (body: string, source: string, lines: number) => void;
+  // The frame part an editor is on, to light in the live preview; none when null.
+  highlight?: (part: string | null) => void;
   // A page's text was drawn into content/ (Workspace's onWrote).
   wrote?: (rel: string, lines: number, changed: boolean) => void;
   // Said to each editor as it attaches: where the page is, or why there is none.
@@ -55,6 +57,9 @@ export interface SiteServer {
   // are told (`rubric/clicked`). `drawn` is the count of lines the page was drawn from; a click
   // on a page drawn from another count than the editor's text, or past its end, is dropped.
   click(source: string, line: number, drawn?: number): boolean;
+  // A plain click on a frame part in a page, by family: the editors with rubric.md open are
+  // told its line (`rubric/clicked`).
+  clickFrame(family: string): Promise<boolean>;
   dispose(): void;
 }
 
@@ -390,6 +395,11 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       opts.cursor?.(body, at.source, workspace.lines(f) ?? 0);
     });
 
+    // The frame part the writer is on in rubric.md (or none), lit in the live preview.
+    connection.onNotification("rubric/highlight", (params: { part?: string | null }) => {
+      opts.highlight?.(typeof params?.part === "string" && params.part ? params.part : null);
+    });
+
     // The writer is done with the line: Esc, or the accept key before any
     // ghost text showed.
     connection.onNotification("rubric/ask", (params: { uri: string }) => {
@@ -682,6 +692,15 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       if (f === undefined || lines === undefined || line >= lines || (drawn !== undefined && drawn !== lines)) return false;
       const uri = pathToFileURL(f).href;
       toOpen(f, (c) => void c.sendNotification("rubric/clicked", { uri, line }));
+      return true;
+    },
+    clickFrame: async (family) => {
+      const frame = await workspace.frame();
+      // The page names a part's family: a stand-in is clicked as the part it stands for.
+      const part = [...frame.page, ...frame.post].find((p) => p.on && (p.for ?? p.name) === family && p.line !== undefined);
+      if (!part) return false;
+      const f = fileURLToPath(frame.uri);
+      toOpen(f, (c) => void c.sendNotification("rubric/clicked", { uri: frame.uri, line: part.line, part: family }));
       return true;
     },
     dispose: () => {

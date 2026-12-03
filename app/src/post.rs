@@ -1381,25 +1381,34 @@ fn is_post(s: &State) -> bool {
     }
 }
 
-/// The parts the site has on that this page can leave out, as `(name, label)`, in Layout's order:
-/// `Every page`, then `Every post` for a post.
+/// The open page's kind, as a frame part's scope names it: home, pages or posts.
+fn page_kind(s: &State) -> &'static str {
+    match s.site_pages.as_ref().and_then(|p| p.pages.iter().find(|e| state::unescaped(&e.uri) == state::unescaped(&s.uri))) {
+        Some(e) if e.kind == "home" => "home",
+        Some(e) if e.kind == "post" => "posts",
+        Some(_) => "pages",
+        None if is_post(s) => "posts",
+        None => "pages",
+    }
+}
+
+/// The parts the site has on that show on this page, which it can leave out, as `(name,
+/// label)`: `Every page`, then `Every post` for a post.
 fn frame_on(s: &State) -> Vec<(String, String)> {
-    let Some(f) = &s.layout.frame else { return Vec::new() };
-    let post = is_post(s);
-    f.page.iter().chain(f.post.iter().filter(|_| post)).filter(|p| p.on).map(|p| (p.name.clone(), p.label.clone())).collect()
+    let Some(f) = &s.rubric.frame else { return Vec::new() };
+    let kind = page_kind(s);
+    f.page.iter().chain(&f.post).filter(|p| p.on && p.shows_on(kind)).map(|p| (p.name.clone(), p.label.clone())).collect()
 }
 
 /// The Leave out panel: the two groups of what is on, checked while this page shows it.
 pub fn leave_panel(s: &State) -> Panel {
     let hidden = s.post.front_matter().map(FrontMatter::hide).unwrap_or_default();
     let mut rows = Vec::new();
-    let f = s.layout.frame.clone().unwrap_or_default();
-    let groups: [(&str, &Vec<crate::layout::Part>); 2] = [("Every page", &f.page), ("Every post", &f.post)];
-    for (i, (name, parts)) in groups.into_iter().enumerate() {
-        if i == 1 && !is_post(s) {
-            break;
-        }
-        let on: Vec<_> = parts.iter().filter(|p| p.on).collect();
+    let f = s.rubric.frame.clone().unwrap_or_default();
+    let groups: [(&str, &Vec<crate::rubric::Part>); 2] = [("Every page", &f.page), ("Every post", &f.post)];
+    let kind = page_kind(s);
+    for (name, parts) in groups {
+        let on: Vec<_> = parts.iter().filter(|p| p.on && p.shows_on(kind)).collect();
         if on.is_empty() {
             continue;
         }
@@ -1578,7 +1587,7 @@ pub fn open_panel(s: &mut State, tx: &mut Tx) {
     crate::look::close_panels(s);
     s.cover_fallback = false;
     // What the site has on, for Leave out; the row comes when it is answered.
-    crate::layout::refresh(s);
+    crate::rubric::refresh(s);
     if let Some(p) = panel(s) {
         s.panels = vec![p];
         crate::look::sync_field(s);
