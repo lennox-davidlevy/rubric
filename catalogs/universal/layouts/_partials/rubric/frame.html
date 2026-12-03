@@ -1,6 +1,10 @@
 {{- /* Draws the frame parts that belong in one place on the page. Each is
      drawn by its part partial, with the page it is around, in the place of
-     its family: the built-in part it stands for or is a variant of. */ -}}
+     its family: the built-in part it stands for or is a variant of. In the
+     live preview only, an empty link before each names its part, as the
+     writing's line markers do (rubric-live.js): a click on the part says
+     which, and the editor can light it. Before it, not around it, so a
+     sticky header still sticks. Never in a built site. */ -}}
 {{- $p := .page -}}
 {{- $slot := .slot -}}
 {{- $places := dict
@@ -19,6 +23,8 @@
   {{- if $here -}}
     {{- $inner := "" -}}
     {{- with .body }}{{ $inner = $p.RenderString (dict "display" "block") . }}{{ end -}}
-    {{- partial "rubric/draw.html" (dict "name" .part "args" (dict "s" (.settings | default dict) "inner" $inner "page" $p)) -}}
+    {{- $drawn := partial "rubric/draw.html" (dict "name" .part "args" (dict "s" (.settings | default dict) "inner" $inner "page" $p)) -}}
+    {{- if and hugo.IsServer (trim $drawn " \n") }}<link data-rubric-frame="{{ .part }}" data-rubric-family="{{ $family }}">{{ end -}}
+    {{- $drawn -}}
   {{- end -}}
 {{- end -}}

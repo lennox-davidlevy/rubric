@@ -3,6 +3,7 @@
 // double quotes. Plain form is the source of truth; words resolve to it.
 
 import { NAME, settingsOf, type Catalog } from "./catalog.ts";
+import { SCOPE, scopeProblems } from "./scope.ts";
 import { PLAIN, VARIANT } from "./variant.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 
@@ -119,6 +120,14 @@ export function validatePlain(form: PlainForm, catalog: Catalog, line: number, d
       continue;
     }
 
+    // Where a frame part shows: each word a kind of page it may show on.
+    if (s.key === SCOPE && part.place === "site") {
+      const at = s.valueSpan.start + (s.valueSpan.end - s.valueSpan.start > s.value.length ? 1 : 0);
+      for (const p of scopeProblems(catalog, form.part, s.value)) {
+        out.push({ line, start: s.value === "" ? s.valueSpan.start : at + p.start, end: s.value === "" ? s.valueSpan.end : at + p.end, code: "unknown-scope", message: p.message });
+      }
+      continue;
+    }
     const allowed =
       def.type === "choice" ? Object.keys(def.values)
       : def.type === "level" ? Object.keys(def.levels)

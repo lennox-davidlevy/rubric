@@ -3,7 +3,8 @@
 
 import { settingsOf, type Catalog, type Place } from "./catalog.ts";
 import type { Diagnostic } from "./diagnostic.ts";
-import { parsePlain } from "./plain.ts";
+import { formatPlain, parsePlain } from "./plain.ts";
+import { SCOPE, scopeAllowed, scopeValue, scopeWords } from "./scope.ts";
 import { lines as splitLines, splitRefine } from "./scan.ts";
 import { PIECES, type Piece } from "./theme-line.ts";
 
@@ -180,6 +181,28 @@ export function fixesFor(text: string, catalog: Catalog, place: Place, d: Diagno
         title: "Remove variant",
         preferred: true,
         edit: deleteSpanWithLeadSpace(line, d.line, setting.keySpan.start, setting.valueSpan.end),
+      }];
+    }
+
+    // The words that are no kind the part shows on go; with none left, or what
+    // is left the part's default, so does `on=`.
+    case "unknown-scope": {
+      const plain = parseDirectivePlain(line);
+      if (!plain || !Object.hasOwn(catalog.parts, plain.part)) return [];
+      const setting = plain.settings.find((x) => x.key === SCOPE && x.valueSpan.start <= d.start && d.end <= x.valueSpan.end);
+      if (!setting) return [];
+      const allowed = scopeAllowed(catalog, plain.part) as string[];
+      const kept = scopeWords(setting.value).map((w) => w.word).filter((w) => allowed.includes(w));
+      const value = kept.length ? scopeValue(catalog, plain.part, kept) : undefined;
+      const settings = plain.settings.filter((x) => x !== setting).map((x) => ({ key: x.key, value: x.value }));
+      if (value !== undefined) settings.splice(plain.settings.indexOf(setting), 0, { key: SCOPE, value });
+      const start = plain.partSpan.start;
+      const end = plain.settings.at(-1)!.valueSpan.end;
+      const bad = line.slice(d.start, d.end);
+      return [{
+        title: `Remove ${bad || SCOPE}`,
+        preferred: true,
+        edit: { startLine: d.line, startChar: start, endLine: d.line, endChar: end, newText: formatPlain({ part: plain.part, settings }) },
       }];
     }
 

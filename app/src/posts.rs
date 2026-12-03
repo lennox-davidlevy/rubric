@@ -274,6 +274,10 @@ pub fn site_root(s: &State) -> Option<PathBuf> {
     if let Some(root) = state::site_of(&s.path) {
         return Some(root);
     }
+    // The `vimrc` is outside every site: the one it was opened from.
+    if s.post.is_vimrc() && s.current_site.is_some() {
+        return s.current_site.clone();
+    }
     s.site_pages.as_ref()
         .and_then(|sp| sp.pages.first())
         .and_then(|p| state::uri_path(&p.uri))
@@ -364,7 +368,7 @@ pub fn new_post(s: &mut State, tx: &mut Tx) -> bool {
         }
     };
     if let Some(c) = &s.client && !s.waiting_for_page && !s.uri.is_empty() {
-        c.notify("textDocument/didClose", json!({ "textDocument": { "uri": s.uri } }));
+        state::did_close(c, s);
     }
     crate::drawer::close_no_focus(s, tx);
     if s.split <= 0.0 {
@@ -399,7 +403,7 @@ pub fn new_page(s: &mut State, tx: &mut Tx) -> bool {
         }
     };
     if let Some(c) = &s.client && !s.waiting_for_page && !s.uri.is_empty() {
-        c.notify("textDocument/didClose", json!({ "textDocument": { "uri": s.uri } }));
+        state::did_close(c, s);
     }
     crate::drawer::close_no_focus(s, tx);
     if s.split <= 0.0 {
@@ -439,7 +443,7 @@ pub fn duplicate_post(s: &mut State, path: PathBuf, tx: &mut Tx) -> bool {
         }
     };
     if let Some(c) = &s.client && !s.waiting_for_page && !s.uri.is_empty() {
-        c.notify("textDocument/didClose", json!({ "textDocument": { "uri": s.uri } }));
+        state::did_close(c, s);
     }
     crate::drawer::close_no_focus(s, tx);
     state::open_document(s, copy_path, copy_text);
@@ -601,7 +605,7 @@ pub fn delete_post(s: &mut State, path: PathBuf, tx: &mut Tx) -> bool {
 
     if is_open {
         if let Some(c) = &s.client && !s.uri.is_empty() {
-            c.notify("textDocument/didClose", json!({ "textDocument": { "uri": s.uri } }));
+            state::did_close(c, s);
         }
         if let Some(next) = next_path
             && let Ok(text) = std::fs::read_to_string(&next)

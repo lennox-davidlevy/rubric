@@ -159,6 +159,13 @@ pub fn write(s: &mut State, text: &str) {
 
 /// `write`, saying `failed` when the file cannot be written.
 pub fn write_titled(s: &mut State, text: &str, failed: &str) {
+    write_titled_keeping(s, text, failed, false);
+}
+
+/// `write_titled`; with `keep`, the panels open stay (a scope list chosen in). In the open text
+/// it is one undo step, armed to be saved as typing is (`state::sent` sets `save_arm`, which the
+/// next frame's `state::poll` turns into a save on the autosave delay).
+pub fn write_titled_keeping(s: &mut State, text: &str, failed: &str, keep: bool) {
     let Some(path) = rubric_md(s) else { return };
     if !s.waiting_for_page && !s.uri.is_empty() && s.path == path {
         if state::full_text(s) == text {
@@ -167,7 +174,11 @@ pub fn write_titled(s: &mut State, text: &str, failed: &str) {
         let (post, body) = s.post.resplit(text);
         s.post = post;
         replace_all(&mut s.edit, &body);
-        state::changed(s);
+        if keep {
+            state::rewritten(s);
+        } else {
+            state::changed(s);
+        }
         return;
     }
     if std::fs::read_to_string(&path).is_ok_and(|old| old == text) {

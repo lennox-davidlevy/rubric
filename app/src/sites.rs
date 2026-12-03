@@ -10,7 +10,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rune::{Color, Cursor, El, FileDialogOptions, Key, KeyEvent, ResizeEdge, ScrollSpec, Spring, TextEdit, TextStyle, Transition, Tx, col, el, icon, row, text, text_input};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 
 use crate::panel::{Item, Panel, Row, Taken};
 use crate::tip::{self, Tip};
@@ -908,7 +907,7 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     crate::parts::leave(s, tx);
     crate::look::close_panels(s);
     crate::drawer::close_no_focus(s, tx);
-    s.site_settings.open = false;
+    crate::settings::close_site_settings(s);
     s.view_slide.set(None);
     let cfg = s.sites.config_dir.clone();
     s.sites.list = load_list(cfg.as_deref());
@@ -988,7 +987,7 @@ pub fn switch_to_site(s: &mut State, target_site: PathBuf, tx: &mut Tx) -> bool 
     let old_site = s.current_site.clone();
     if let Some(c) = s.client.take() {
         if !s.waiting_for_page && !s.uri.is_empty() {
-            c.notify("textDocument/didClose", json!({ "textDocument": { "uri": s.uri } }));
+            crate::state::did_close(&c, s);
         }
         // Done with the old site: its process stops if no other editor (Neovim) is on it.
         c.notify("rubric/leave", serde_json::Value::Null);
@@ -1026,7 +1025,7 @@ pub fn switch_to_site(s: &mut State, target_site: PathBuf, tx: &mut Tx) -> bool 
     s.pages_req = None;
     s.site_pages = None;
     crate::links::reset(s);
-    crate::layout::reset(s);
+    crate::rubric::reset(s);
     crate::parts::reset(s);
     // The old site's address, time, problems and any answer still owed are its own.
     crate::publish::reset(s);
@@ -1044,6 +1043,7 @@ pub fn switch_to_site(s: &mut State, target_site: PathBuf, tx: &mut Tx) -> bool 
     s.save_error = None;
     s.title = name;
     s.edit = TextEdit::new("");
+    crate::state::vim_new_text(s);
     s.title_edit = TextEdit::new("");
     s.saved.clear();
     s.spans.clear();

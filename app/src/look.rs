@@ -66,6 +66,10 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> Taken {
     let Some(top) = s.panels.last().map(|p| p.id.clone()) else { return Taken::Passed };
     // What a panel changes shows at once: the row lit, a theme drawn.
     tx.color_motion(Spring::NONE);
+    // A panel that opened by itself takes only its own keys; the rest are the writing's.
+    if crate::inline::owns(&top) {
+        return crate::inline::key(s, ev, tx);
+    }
     // The drafter's chooser takes its own keys.
     if s.panels.last().is_some_and(|p| p.chooser.is_some()) {
         return crate::draft::chooser_key(s, ev, tx);
@@ -258,7 +262,7 @@ pub fn typed_on_field(s: &mut State, tx: &mut Tx) -> bool {
 fn follow(s: &mut State, was_field: bool, tx: &mut Tx) {
     if was_field && !(s.field_live && on_field(s)) {
         s.field_live = false;
-        if !s.drawer.open && !s.sites.open && !s.site_settings.open && !s.layout.open && !s.parts.open {
+        if !s.drawer.open && !s.sites.open && !s.site_settings.open && !s.rubric.open && !s.parts.open {
             tx.focus("editor", false);
         }
     }
@@ -279,12 +283,14 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
         crate::post::act_in(s, id, taken, tx);
     } else if crate::drawer::owns_panel(id) {
         crate::drawer::act(s, id, taken, tx);
-    } else if crate::layout::owns_panel(id) {
-        crate::layout::act(s, id, taken, tx);
+    } else if crate::rubric::owns_panel(id) {
+        crate::rubric::act(s, id, taken, tx);
     } else if crate::parts::owns_panel(id) {
         crate::parts::act(s, id, taken, tx);
     } else if id == crate::sites::TILE_MENU {
         crate::sites::act(s, taken, tx);
+    } else if crate::inline::owns(id) {
+        crate::inline::act(s, id, taken, tx);
     } else {
         crate::draft::act(s, id, taken, tx);
     }
@@ -386,6 +392,8 @@ pub fn close_panels(s: &mut State) {
         s.drawer.menu = None;
     } else if id == crate::sites::TILE_MENU {
         s.sites.menu_tile = None;
+    } else if crate::inline::owns(&id) {
+        // Built again from where the caret is.
     } else if crate::insert::owns(&id) {
         crate::insert::closed(s, looking);
         crate::draft::closed(s, false);

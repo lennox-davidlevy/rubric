@@ -6,28 +6,25 @@
 import type { Catalog } from "./catalog.ts";
 import { parsePlain } from "./plain.ts";
 import { preprocess, type DrawAs, type Output, type Resolve } from "./preprocess.ts";
+import { familyOf, SCOPE, scopeOf, type Kind } from "./scope.ts";
 import type { ThemeChoice } from "./theme-line.ts";
-import { splitVariant, VARIANT } from "./variant.ts";
+import { VARIANT } from "./variant.ts";
+
+export { familyOf };
 
 export interface FrameEntry {
   part: string;
   // The built-in frame part it is drawn in place of (familyOf), when not itself.
   family?: string;
   settings: Record<string, string>;
+  // Where it shows: the kinds of page its line's `on=` names, else its
+  // default. Without it (a part's preview, a draft's check), a post's parts
+  // show on posts and the rest on every page.
+  on?: Kind[];
   body: string;
 }
 
 export const FRAME_PAGE = "rubric-frame/index.md";
-
-// The built-in frame part a frame part stands for or is drawn in place of:
-// its `for:`, the part a variant is of, or itself. The layouts place, hide
-// and fall back by it.
-export function familyOf(catalog: Catalog, name: string): string {
-  const own = Object.hasOwn(catalog.parts, name) ? catalog.parts[name]!.for : undefined;
-  if (own !== undefined) return own;
-  const v = splitVariant(name);
-  return v ? familyOf(catalog, v.of) : name;
-}
 
 // A line drawn by a variant names the variant; a draft on a `new:` line is
 // drawn in place of the part of its family, whose writing it takes while
@@ -53,7 +50,8 @@ export function frame(text: string, catalog: Catalog, resolve: Resolve, drawAs?:
     const body = part.empty || e.close === undefined ? "" : lines.slice(e.line + 1, e.close).join("\n").trim();
     const drawn = e.drawn ?? form.part;
     const family = familyOf(catalog, form.part);
-    entries.push({ part: drawn, ...(family !== drawn ? { family } : {}), settings, body, fresh: e.kind === "new", empty: part.empty === true });
+    const on = scopeOf(catalog, form.part, form.settings.find((s) => s.key === SCOPE)?.value);
+    entries.push({ part: drawn, ...(family !== drawn ? { family } : {}), settings, on, body, fresh: e.kind === "new", empty: part.empty === true });
   }
   const fam = (x: FrameEntry) => x.family ?? x.part;
   const drafted = new Set(entries.filter((x) => x.fresh).map(fam));

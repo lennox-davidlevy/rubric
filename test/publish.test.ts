@@ -10,7 +10,9 @@ import { PassThrough } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { createMessageConnection, StreamMessageReader, StreamMessageWriter } from "vscode-jsonrpc/node";
 import { buildSite, dropAddressPath, MARKER, MARKER_LINE, pageProblems, PUBLISHED, type Built } from "../src/build.ts";
-import { Cache } from "../src/core/index.ts";
+import { Cache, preprocess } from "../src/core/index.ts";
+import { liveContent } from "../src/core/live.ts";
+import { hugoSiteArgs } from "../src/hugo-config.ts";
 import { siteAddress } from "../src/hugo-config.ts";
 import { hugoPath } from "../src/hugo.ts";
 import { newSite } from "../src/new-site.ts";
@@ -203,7 +205,7 @@ test.skipIf(!hugo)("rubric/publish writes when and where it published, and two a
     conn.listen();
     await conn.sendRequest("initialize", { processId: null, rootUri: pathToFileURL(root).href, capabilities: {} });
     await conn.sendNotification("initialized", {});
-    expect(await conn.sendRequest("rubric/publishState", {})).toEqual({ address: null, at: null, problems: [] });
+    expect(await conn.sendRequest("rubric/publishState", {})).toMatchObject({ address: null, at: null, problems: [] });
     const out = join(tmp, "served-out");
     type Answer = { out: string; at: string };
     const [a, b] = await Promise.all([conn.sendRequest<Answer>("rubric/publish", { out }), conn.sendRequest<Answer>("rubric/publish", { out })]);
@@ -219,3 +221,70 @@ test.skipIf(!hugo)("rubric/publish writes when and where it published, and two a
     toEditor.destroy();
   }
 });
+
+test.skipIf(!hugo)("publishState counts what goes and the drafts left out, lists a not drafted new: line as a problem, and counts a draft it is told to include", async () => {
+  const root = join(tmp, "counted");
+  newSite(root);
+  writeFileSync(join(root, "pages/posts/unfinished.md"), "---\ntitle: Unfinished\ndraft: true\n---\n\nNot yet.\n");
+  writeFileSync(join(root, "pages/posts/timeline.md"), "---\ntitle: Timeline\n---\n\n::: new: a timeline of the walk\nMorning.\n:::\n");
+  const server = await openSiteServer(root, { stub: true });
+  const toServer = new PassThrough();
+  const toEditor = new PassThrough();
+  const conn = createMessageConnection(new StreamMessageReader(toEditor), new StreamMessageWriter(toServer));
+  try {
+    void server.attach(toServer, toEditor);
+    conn.onNotification(() => {});
+    conn.listen();
+    await conn.sendRequest("initialize", { processId: null, rootUri: pathToFileURL(root).href, capabilities: {} });
+    await conn.sendNotification("initialized", {});
+    type State = { posts: number; pages: number; drafts: number; problems: { uri: string }[] };
+    const left = await conn.sendRequest<State>("rubric/publishState", {});
+    const timeline = pathToFileURL(join(root, "pages/posts/timeline.md")).href;
+    expect(left.drafts).toBe(1);
+    expect(left.problems.map((p) => p.uri)).toEqual([timeline]);
+    const draft = pathToFileURL(join(root, "pages/posts/unfinished.md")).href;
+    const taken = await conn.sendRequest<State>("rubric/publishState", { include: draft });
+    expect(taken.drafts).toBe(0);
+    expect(taken.posts).toBe(left.posts + 1);
+    expect(taken.pages).toBe(left.pages);
+  } finally {
+    conn.dispose();
+    server.dispose();
+    toServer.destroy();
+    toEditor.destroy();
+  }
+});
+
+test.skipIf(!hugo)("a not drafted new: block is a dashed box in the live page and plain writing in rubric build", async () => {
+  const root = join(tmp, "placeholder");
+  newSite(root);
+  const text = "---\ntitle: Timeline\n---\n\n::: new: a timeline of the walk\nMorning at the gate.\n:::\n";
+  writeFileSync(join(root, "pages/posts/timeline.md"), text);
+  const site = await openSite(root);
+
+  // As published: the body, and nothing of the box.
+  const built = await buildSite(site, { say: () => {} });
+  if ("error" in built) throw new Error(built.error);
+  const published = readFileSync(join(built.out, "posts/timeline/index.html"), "utf8");
+  expect(published).toContain("Morning at the gate.");
+  expect(published).not.toContain("rubric-new");
+
+  // As the language server writes it for the preview, drawn by `hugo server`.
+  const live = liveContent(text, preprocess(text, site.catalog), site.catalog);
+  mkdirSync(join(root, "content/posts"), { recursive: true });
+  writeFileSync(join(root, "content/posts/timeline.md"), live);
+  const out = join(tmp, "placeholder-live");
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const proc = Bun.spawn([hugo!, "server", ...(await hugoSiteArgs(root)), "--destination", out, "--port", String(port), "--bind", "127.0.0.1"], { stdout: "ignore", stderr: "ignore" });
+  try {
+    const page = join(out, "posts/timeline/index.html");
+    for (let i = 0; i < 100 && !existsSync(page); i++) await Bun.sleep(50);
+    const html = readFileSync(page, "utf8");
+    expect(html).toContain("data-rubric-new");
+    expect(html).toContain("a timeline of the walk");
+    expect(html).toContain("Morning at the gate.");
+  } finally {
+    proc.kill();
+    await proc.exited;
+  }
+}, 20_000);

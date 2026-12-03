@@ -3,6 +3,7 @@
 
 import { readFile } from "node:fs/promises";
 import { parse } from "yaml";
+import { SCOPE, SCOPE_SETTING } from "./scope.ts";
 import { PLAIN, VARIANT } from "./variant.ts";
 
 // Choice, level and flag settings are asked of Jev; `question` overrides the
@@ -127,11 +128,12 @@ export function atPlace(catalog: Catalog, place: Place): Catalog {
 }
 
 // Every setting a part takes: its own, the skin's additions merged in, and
-// the look settings if it is in the writing.
+// the look settings if it is in the writing, or where it shows (`on`,
+// scope.ts) if it is around it.
 export function settingsOf(catalog: Catalog, part: string): Record<string, Setting> {
   const p = Object.hasOwn(catalog.parts, part) ? catalog.parts[part]! : undefined;
   if (!p) return {};
-  return p.place === "writing" ? { ...p.settings, ...catalog.look } : p.settings;
+  return p.place === "writing" ? { ...p.settings, ...catalog.look } : { ...p.settings, [SCOPE]: SCOPE_SETTING };
 }
 
 // The catalog as a site with `active` as its skin sees it: that skin's
@@ -255,6 +257,7 @@ export function parseOwnPart(text: string, catalog: Catalog, frame: readonly str
   }
   for (const k of Object.keys(part.settings)) {
     if (Object.hasOwn(catalog.look, k)) throw new CatalogError(`${name}.settings.${k}: every part already has it, from look`);
+    if (k === SCOPE && part.place === "site") throw new CatalogError(`${name}.settings.${k}: Rubric's own, for where a frame part shows`);
     if (k === VARIANT) throw new CatalogError(`${name}.settings.${k}: Rubric's own, for the part's variants`);
   }
   return { name, part: root.everywhere === true ? { ...part, everywhere: true } : part };

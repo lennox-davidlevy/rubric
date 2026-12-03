@@ -7,7 +7,13 @@ import {
   formatPlain,
   parsePlain,
   preprocess,
+  SCOPE,
+  scopeAllowed,
+  scopeDefault,
+  scopeOf,
+  scopeValue,
   type Catalog,
+  type Kind,
   type Part,
   type Resolve,
   type Setting,
@@ -44,8 +50,13 @@ export interface FramePartView {
   own?: true;
   for?: string;
   // Whether the site can have its own drawing of it: a variant, a stand-in,
-  // or another take of its own (Layout's `···`).
+  // or another take of its own.
   changeable: boolean;
+  // Where it shows (its line's `on=`, else its default), where it shows when
+  // its line says nothing, and where it may show at all.
+  scope: Kind[];
+  scopeDefault: Kind[];
+  scopeAllowed: Kind[];
 }
 
 export interface SiteFrame {
@@ -58,6 +69,9 @@ export interface SiteFrame {
 export interface FrameEditRequest {
   part: string;
   on?: boolean;
+  // Where it shows: the kinds of page, any of home, pages and posts. Its
+  // default (or all three, for a part every page has) leaves no `on=`.
+  scope?: string[];
   settings?: Record<string, string>;
   links?: FrameLink[];
 }
@@ -268,6 +282,9 @@ export function readSiteFrame(uri: string, text: string, catalog: Catalog, resol
       ...(part.origin === "site" ? { own: true as const } : {}),
       ...(part.for ? { for: part.for } : {}),
       changeable: part.origin === "site" || canChange(name),
+      scope: scopeOf(catalog, name, given.get(SCOPE)),
+      scopeDefault: scopeDefault(catalog, name),
+      scopeAllowed: scopeAllowed(catalog, name),
     };
   };
 
@@ -345,6 +362,10 @@ export function editSiteFrame(
     return { settings: next };
   };
 
+  if (req.scope !== undefined && (!Array.isArray(req.scope) || req.scope.some((k) => typeof k !== "string"))) {
+    return { error: "scope is a list of kinds of page" };
+  }
+
   // Case 1: turn OFF.
   if (req.on === false) {
     if (!existing) return { text };
@@ -356,8 +377,8 @@ export function editSiteFrame(
     // Already on: apply any settings/links update in place (and remove any duplicate sibling).
     if (existing) {
       let updated = text;
-      if (req.settings !== undefined || req.links !== undefined) {
-        const res = updateBlock(updated, existing, def, req.part, req.settings, req.links, eol, applySettings);
+      if (req.settings !== undefined || req.links !== undefined || req.scope !== undefined) {
+        const res = updateBlock(updated, existing, def, req.part, req.settings, req.links, eol, applySettings, catalog, req.scope);
         if ("error" in res) return res;
         updated = res.text;
       }
@@ -371,6 +392,12 @@ export function editSiteFrame(
 
     const built = applySettings([], def, req.part, req.settings);
     if ("error" in built) return built;
+    // Where it shows: as asked, else where the part it takes the place of showed.
+    const was = sibling?.settings.find((x) => x.key === SCOPE)?.value;
+    const scope = req.scope !== undefined ? scopeValue(catalog, req.part, req.scope)
+      : was !== undefined ? scopeValue(catalog, req.part, scopeOf(catalog, sibling!.part, was))
+      : undefined;
+    if (scope !== undefined) built.settings.push({ key: SCOPE, value: scope });
     const open = `::: ${formatPlain({ part: req.part, settings: built.settings })}`;
     const body = def.empty
       ? undefined
@@ -402,7 +429,7 @@ export function editSiteFrame(
   const target = existing ?? (req.links !== undefined ? sibling : undefined);
   if (!target) return { text };
   const targetDef = catalog.parts[target.part]!;
-  return updateBlock(text, target, targetDef, target.part, req.settings, req.links, eol, applySettings);
+  return updateBlock(text, target, targetDef, target.part, req.settings, req.links, eol, applySettings, catalog, req.scope);
 }
 
 function updateBlock(
@@ -419,6 +446,8 @@ function updateBlock(
     targetName: string,
     patch?: Record<string, string>,
   ) => { settings: { key: string; value: string }[] } | { error: string },
+  catalog: Catalog,
+  scope?: string[],
 ): { text: string } | { error: string } {
   const spans = lineSpans(text);
   const openSpan = spans[block.line]!;
@@ -426,11 +455,21 @@ function updateBlock(
   const closeSpan = spans[closeLine]!;
 
   let newOpen = text.slice(openSpan.start, openSpan.end);
-  if (settingsPatch !== undefined) {
+  if (settingsPatch !== undefined || scope !== undefined) {
     const res = applySettings(block.settings, def, partName, settingsPatch);
     if ("error" in res) return res;
+    let settings = res.settings;
+    if (scope !== undefined) {
+      // In its place on the line, or at the end; gone when it is the default.
+      const value = scopeValue(catalog, partName, scope);
+      const at = settings.findIndex((x) => x.key === SCOPE);
+      settings = settings.filter((x) => x.key !== SCOPE);
+      if (value !== undefined) settings.splice(at >= 0 ? at : settings.length, 0, { key: SCOPE, value });
+    }
     const prefix = /^\s*:{3,}/.exec(newOpen)?.[0] ?? ":::";
-    newOpen = `${prefix} ${formatPlain({ part: partName, settings: res.settings })}`;
+    // The words after a lone ":" stay as they were.
+    const words = /\s:\s.*$/.exec(newOpen)?.[0] ?? "";
+    newOpen = `${prefix} ${formatPlain({ part: partName, settings })}${words}`;
   }
 
   if (links !== undefined && !def.empty && block.close !== undefined) {
@@ -440,7 +479,7 @@ function updateBlock(
     return { text: text.slice(0, openSpan.start) + replacement + text.slice(closeSpan.end) };
   }
 
-  if (settingsPatch !== undefined) {
+  if (settingsPatch !== undefined || scope !== undefined) {
     return { text: text.slice(0, openSpan.start) + newOpen + text.slice(openSpan.end) };
   }
   return { text };
