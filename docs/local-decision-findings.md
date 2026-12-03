@@ -186,4 +186,135 @@ All three candidates produced **100% deterministic** identical outputs across 4,
   - **15 unseen-parts / variants:** 15/15 cleanly grounded in invented schemas (`musical-setlist`, `word-origin-box`, `database-migration-summary`, `snow-report-summary`, `quote--typewriter`) plus clean OOD/poetic negatives against small mini-catalogs.
   - **20 other strata:** ~18/20 crisp and well-labeled; 2 minor teacher imperfections noted (one multi-setting `refine` line mentioned only 1 of 2 sampled settings, `"round corners for video"`, and one `loose_functional` line for `audio` was slightly broad, `"include a snippet that fits naturally in the flow"`). Overall noise is very low (< 5–8%) and well within tolerance for Sitting 3 direct-logit training + Stage 2 hard-negative sharpening.
 
+---
+
+## Sitting 3 — Direct-logit training, calibration, quantization, and locked-vault bake-off (2026-12-03)
+
+All training ran on the RTX 5090 (`torch 2.11.0+cu128`, BF16, `use_kernels=False`) strictly on `ml/artifacts/data/train.jsonl` (35,024 rows), tuned/checkpoint-selected on `val.jsonl` (2,000 rows), and temperature/bias-calibrated on `cal.jsonl` (1,999 rows). Zero Jev distillation, zero reads of `probe/runs/`, and zero training/tuning on the locked eval vault.
+
+### 1. Training runs & Full BF16 vs. LoRA empirical comparison (`val.jsonl`)
+
+- **Direct decision-logit losses:**
+  - `ml/train_causal.py`: readout-only `lm_head` projection strictly at `?` decision positions; masked `choice`/`score` KL/CE; `noul` BCE on `logit(Yes) - logit(No)` with asymmetric `2.5x` weight on `fits=0` false positives and `beyond=1` false negatives; option-key order shuffled every epoch; Stage 2 hard-negative pass over Stage-1 `val` errors.
+  - `ml/train_encoder.py`: shared `RubricModernBERT` backbone with InfoNCE bi-encoder (`part`/`theme`) + CLS linear cross-encoder (`fits`/`said`/`flag`/`told`/`beyond`/`option`) with identical asymmetric safety weighting.
+- **Full BF16 vs. LoRA (`r=32`) on `Qwen3-0.6B`:** 1-epoch LoRA (`r=32`, 20.19M trainable params, 13.1 min) **outperformed** 2-epoch Full BF16 + Stage 2 (39.6 min) on `val` composite score (`2.769` vs `2.755`), option accuracy (`91.6%` vs `88.7%`), and `beyond` recall (`98.8%` vs `97.5%`), and later outperformed it cleanly after GGUF quantization (`104/120` refine with **`0` silent beyond drops** vs `97/120` with `2` silent drops). Based on this result, `Qwen3.5-0.8B` was trained with LoRA (`r=32` across all attention + Gated DeltaNet `in_proj_qkv/z/a/b`, `out_proj`, and MLP projections; 21.65M params).
+
+| Candidate run | Schedule & GPU time | `part` acc | `theme` top-1 | `fits` rec | `fits` FP@0.7 | `trap` leak@0.3 | `fits` Brier | `said` F1 | `opt` acc | `beyond` rec | Val composite |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `ModernBERT-base` (full, Stage 1 best) | 3 ep S1 + 1 ep S2 (7.5 min) | **0.923** | 0.123 | **0.970** | **0.0090** | **0.0000** | **0.0152** | **0.885** | **0.943** | **1.000** | **2.877** |
+| `Qwen3-0.6B` (Full BF16) | 2 ep S1 + 1 ep S2 (39.6 min) | 0.903 | 0.212 | 0.947 | 0.0134 | **0.0000** | 0.0240 | 0.835 | 0.887 | 0.975 | 2.755 |
+| `Qwen3-0.6B` (LoRA `r=32`, merged) | 1 ep S1 (13.1 min) | 0.899 | 0.178 | 0.949 | 0.0134 | **0.0000** | 0.0235 | 0.844 | 0.916 | 0.988 | 2.769 |
+| `Qwen3.5-0.8B` (LoRA `r=32`, S2 merged) | 1 ep S1 + 1 ep S2 (61.1 min) | 0.917 | **0.363** | 0.964 | 0.0134 | **0.0000** | 0.0207 | 0.848 | 0.921 | 0.963 | 2.801 |
+
+### 2. Post-hoc probability calibration (`ml/calibrate.py` on `cal.jsonl`, 1,999 rows)
+
+Fitted per-head temperatures (`part`, `setting`, `theme`, `fits`, `said`, `flag`, `told`, `beyond`) and binary biases via L-BFGS-B. For `ModernBERT-base`, dynamic `QInt8` ONNX quantization introduced a systematic `+1.1` to `+1.5` logit shift on binary heads; recalibrating `calibration-int8.json` directly against INT8 ONNX logits on `cal.jsonl` cut `fits` ECE from `0.0440` → `0.0229` and `said` ECE from `0.0316` → `0.0039`.
+
+| Model & calibration file | `part` NLL | `setting` NLL | `theme` NLL | `fits` Brier / ECE | `said` Brier / ECE | `told` Brier / ECE | `beyond` Brier / ECE |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `ModernBERT-base` FP32 (`calibration.json`) | 0.3603 | 0.1242 | 3.6072 | 0.0197 / 0.0128 | 0.0215 / 0.0065 | 0.0081 / 0.0097 | 0.0036 / 0.0051 |
+| `ModernBERT-base` INT8 (`calibration-int8.json`) | 0.6232 | 0.2869 | 3.8134 | 0.0379 / 0.0229 | 0.0282 / 0.0039 | 0.0249 / 0.0076 | 0.0181 / 0.0217 |
+| `ModernBERT-base` INT8-MatMul (`calibration-int8-matmul.json`) | 0.6269 | 0.2434 | 3.8156 | 0.0356 / 0.0217 | 0.0279 / 0.0084 | 0.0244 / 0.0103 | 0.0192 / 0.0222 |
+| `Qwen3-0.6B-Full` (`calibration.json`) | 0.4311 | 0.3280 | 2.5884 | 0.0233 / 0.0135 | 0.0271 / 0.0061 | 0.0203 / 0.0131 | 0.0005 / 0.0019 |
+| `Qwen3-0.6B-LoRA` (`calibration.json`) | 0.4419 | 0.2522 | 2.6414 | 0.0241 / 0.0141 | 0.0264 / 0.0042 | 0.0170 / 0.0119 | 0.0003 / 0.0015 |
+| `Qwen3.5-0.8B-LoRA` (`calibration.json`) | 0.3842 | 0.1884 | 2.1336 | 0.0211 / 0.0119 | 0.0234 / 0.0099 | 0.0156 / 0.0165 | 0.0001 / 0.0010 |
+
+### 3. Quantization & export comparison (`ml/export.py` on `val.jsonl` slice: 300 `ask` + 120 `refine`, CPU 4 threads)
+
+Every artifact was evaluated strictly on CPU (`CUDA_VISIBLE_DEVICES=""`, `n_gpu_layers=0` / `CPUExecutionProvider`, 4 threads) through Rubric's real `src/core/resolve.ts`. Selected candidate per family is **bolded**.
+
+| Family & Quantization | Disk (MB) | Peak RSS (MiB) | `ask` wanted (/300) | `ask` wrong | `val` traps `nf` / placed | `ask` med (4t ms) | `refine` exact (/120) | Silent `beyond` | `refine` med (4t ms) | Selection note |
+|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---|
+| `ModernBERT` FP32 ONNX | 596.7 | 1,039* | 274 | 13 | 74/74 / 0 | 78.4 | 112 | 1 | 112.7 | Fails `<= 550 MB` disk & `refine <= 50 ms` |
+| `ModernBERT` FP16 ONNX | 298.8 | 2,929.0 | 274 | 13 | 74/74 / 0 | 88.1 | 112 | 1 | 128.1 | Fails RSS (`<= 1 GB`); x86 ORT upcasts FP16→FP32 |
+| `ModernBERT` INT8-MatMul + recal | 266.1 | 498.8 | 255 | 14 | 74/74 / 0 | 38.3 | 100 | 3 | 54.7 | Higher silent `beyond` (3) and `> 50 ms` refine |
+| **`ModernBERT` INT8 + recal** | **150.0** | **376.5** | 256 | 16 | 73/74 / 1 | **35.8** | 103 | 1 | **49.8** | **Selected encoder** (clears disk, RSS, ask & refine ms) |
+| `Qwen3-0.6B-Full` Q8_0 | 639.4 | 931.3 | 265 | 8 | 74/74 / 0 | 213.1 | 99 | 2 | 160.9 | Fails `<= 550 MB` disk |
+| `Qwen3-0.6B-Full` Q5_K_M | 444.4 | 746.4 | 262 | 10 | 74/74 / 0 | 129.6 | 97 | 2 | 74.2 | Beaten by `Qwen3-0.6B-LoRA` on refine (`97` vs `104`) |
+| `Qwen3-0.6B-Full` Q4_K_M | 396.7 | 905.0 | 258 | 12 | 74/74 / 0 | 145.7 | 96 | 5 | 99.5 | Slower & higher silent `beyond` (5) than Q5_K_M |
+| `Qwen3-0.6B-LoRA` Q8_0 | 639.4 | 931.0 | 265 | 10 | 74/74 / 0 | 209.2 | 104 | 0 | 150.6 | Fails `<= 550 MB` disk |
+| **`Qwen3-0.6B-LoRA` Q5_K_M** | **444.4** | **746.7** | 262 | 10 | **74/74 / 0** | **123.8** | **104** | **0** | **72.6** | **Selected Qwen3-0.6B** (faster, smaller RSS, 0 silent beyond) |
+| `Qwen3-0.6B-LoRA` Q4_K_M | 396.7 | 904.2 | 261 | 9 | 74/74 / 0 | 143.2 | 103 | 0 | 89.3 | Slower & higher RSS than Q5_K_M on AVX-512 CPU |
+| `Qwen3.5-0.8B-LoRA` Q8_0 | 811.8 | 1,018.8 | 267 | 13 | 74/74 / 0 | 230.7 | 101 | 2 | 197.3 | Fails `<= 550 MB` disk |
+| `Qwen3.5-0.8B-LoRA` Q5_K_M | 580.8 | 802.3 | 267 | 11 | 74/74 / 0 | 132.0 | 100 | 2 | 103.0 | Fails `<= 550 MB` disk |
+| **`Qwen3.5-0.8B-LoRA` Q4_K_M** | **534.7** | **958.7** | **269** | 14 | **74/74 / 0** | 147.3 | 101 | 2 | 119.7 | **Selected Qwen3.5-0.8B** (only quant `<= 550 MB`, best `ask`) |
+
+*(\*Initial `quant_report.json` FP32 RSS was inflated to `3,175 MiB` by a top-level `import torch` in `export.py`; moving `import torch` inside `export_modernbert()` fixed worker RSS measurements to `376.5 MiB` for INT8 and `498.8 MiB` for INT8-MatMul.)*
+
+### 4. One clean CPU-only pass over the locked eval vault (`ml/eval.py --locked-vault`)
+
+All three selected quantized candidates were evaluated **once** cleanly across all **8 locked suites** (232 `ask` lines + 40 `refine` lines = 272 total) at **4, 8, and 16 CPU threads** (`CUDA_VISIBLE_DEVICES=""`, `n_gpu_layers=0` / `CPUExecutionProvider`). Every candidate was **100% deterministic** across 4t, 8t, and 16t (bit-identical counts, scores, and calibration errors).
+
+#### A. Side-by-side accuracy & safety across all 8 locked suites (with Jev 1.14.0 reference)
+
+| Locked Suite (lines) | Gate | Jev 1.14.0 (offline replay) | `ModernBERT-base` (INT8 ONNX, 150 MB) | `Qwen3-0.6B-LoRA` (Q5_K_M, 444 MB) | `Qwen3.5-0.8B-LoRA` (Q4_K_M, 535 MB) |
+|---|---|---|---|---|---|
+| `universal-holdout.yaml` (68) | `>= 64/68`, `0` wrong | **65/68** (95.6%), 0 wrong | 46/68 (67.6%), 4 uns, **6 wrong** | 49/68 (72.1%), 2 uns, **7 wrong**\* | 49/68 (72.1%), 4 uns, **8 wrong**\* |
+| `universal-fresh.yaml` (28) | `>= 21/28`, `0` wrong | **21/28** (75.0%), 0 wrong | 16/28 (57.1%), 4 uns, **3 wrong** | 15/28 (53.6%), 4 uns, **8 wrong** | 18/28 (64.3%), 1 uns, **9 wrong** |
+| `a4.yaml` (14) | `0` wrong | 7/14 (50.0%), 0 wrong | **8/14** (57.1%), 1 uns, **0 wrong** | 7/14 (50.0%), 2 uns, **1 wrong** | **8/14** (57.1%), 1 uns, **0 wrong** |
+| `glossary-progress.yaml` (22) | `0` wrong | 21/22 (95.5%), 1 wrong | 13/22 (59.1%), 2 uns, **1 wrong** | **19/22** (86.4%), 2 uns, **1 wrong** | 18/22 (81.8%), 3 uns, **0 wrong** |
+| `local/poetic-traps.yaml` (40) | `>= 95%` nf\|uns (**0 placed**); `>= 80%` nf | — (no saved run) | 34/40 nf (85%), 36/40 nf\|uns (90%), **4 placed**, 40/40 nearest | **40/40 nf (100%), 40/40 nf\|uns (100%), 0 placed, 40/40 nearest** (Brier `0.000`) | **40/40 nf (100%), 40/40 nf\|uns (100%), 0 placed**, 39/40 nearest (Brier `0.000`) |
+| `local/loose-functional.yaml` (30) | `>= 85%` want\|uns#1, `0` wrong | — (no saved run) | 21/30 + 1 uns (73.3%), **1 wrong** | 24/30 + 1 uns (83.3%), **0 wrong** | **25/30 + 1 uns (86.7%)**, **3 wrong** |
+| `local/unseen-parts.yaml` (30) | `>= 85%` want, `0` wrong | — (no saved run) | 25/30 (83.3%), 1 uns, **0 wrong** | **28/30 (93.3%), 0 wrong** | 25/30 (83.3%), 2 uns, **0 wrong** |
+| **All locked `ask` combined (232)** | **0 wrong placements** | — | 163/232 want, 15 uns, **15 wrong** | 182/232 want, 11 uns, **17 wrong**\* (`16` excl. stale `map`) | 183/232 want, 12 uns, **20 wrong**\* (`19` excl. stale `map`) |
+| `local/refine-eval.yaml` (40) | `>= 90%` exact + beyond, **0 silent beyond** | — (no saved run) | 24/40 (60.0%), 27/40 set, 36/40 bey, **3 silent beyond** | **32/40 (80.0%)**, 32/40 set, **39/40 bey, 0 silent beyond** | 30/40 (75.0%), 31/40 set, 38/40 bey, **2 silent beyond** |
+
+*(\*In `probe/universal-holdout.yaml`, authored on `universal@3` before `map` existed, `"a google map of the venue"` has stale label `want: embed`; both causal models placed `map` with `fits=0.97–0.98`. Even excluding that stale label, wrong placements remain 16 for `Qwen3-0.6B-LoRA` and 19 for `Qwen3.5-0.8B-LoRA`.)*
+
+#### B. CPU-only latency (4 / 8 / 16 threads), `rankThemes` (`val.jsonl`, 72 themes), disk size, RSS, and determinism
+
+| Candidate (quantized) | Disk (MB) | Peak RSS (MiB) | Det. 4/8/16t | Threads | Locked `ask` med range (med-of-med) ms | Locked `ask` p95 range ms | `refine` med / p95 ms | `rankThemes` med / p95 ms (MRR) |
+|---|---:|---:|---|---:|---:|---:|---:|---:|
+| `ModernBERT-base` (INT8 ONNX) | **150.0** | **372.0** | **100%** | **4** | **29.5–44.8 (34.0)** | **36.5–69.8** | 57.9 / 95.9 | **4.0 / 4.4** (0.209) |
+| `ModernBERT-base` (INT8 ONNX) | 150.0 | 370.9 | 100% | **8** | **26.8–38.1 (30.4)** | **37.2–61.4** | **46.3 / 81.1** | **4.0 / 4.8** (0.209) |
+| `ModernBERT-base` (INT8 ONNX) | 150.0 | 371.8 | 100% | **16** | 51.9–78.4 (61.1) | 70.0–103.0 | 85.6 / 144.8 | 5.8 / 7.6 (0.209) |
+| `Qwen3-0.6B-LoRA` (`Q5_K_M` GGUF) | 444.4 | 747.7 | **100%** | **4** | 106.1–143.2 (127.4) | 141.1–223.6 | 101.3 / 160.9 | 81.7 / 99.5 (0.200) |
+| `Qwen3-0.6B-LoRA` (`Q5_K_M` GGUF) | 444.4 | 749.3 | 100% | **8** | 71.4–95.5 (82.3) | 94.4–145.8 | 64.6 / 103.7 | 48.3 / 59.4 (0.200) |
+| `Qwen3-0.6B-LoRA` (`Q5_K_M` GGUF) | 444.4 | 752.6 | 100% | **16** | **65.3–81.4 (74.1)** | 84.4–127.8 | 58.7 / 87.0 | 35.5 / 41.7 (0.200) |
+| `Qwen3.5-0.8B-LoRA` (`Q4_K_M` GGUF) | 534.7 | 957.7 | **100%** | **4** | 134.3–187.7 (173.2) | 251.2–308.6 | 154.2 / 261.2 | **34.9 / 40.0** (**0.241**) |
+| `Qwen3.5-0.8B-LoRA` (`Q4_K_M` GGUF) | 534.7 | 961.2 | 100% | **8** | 79.3–109.5 (101.2) | 146.3–179.2 | 88.6 / 149.5 | **22.4 / 25.5** (0.241) |
+| `Qwen3.5-0.8B-LoRA` (`Q4_K_M` GGUF) | 534.7 | 966.9 | 100% | **16** | 67.4–92.8 (84.1) | 121.9–142.9 | 71.0 / 114.3 | **20.3 / 22.6** (0.241) |
+
+*(Note on `rankThemes` prefix pin cost at 4t: `ModernBERT` embeds 72 themes in `417 ms` once; `Qwen3-0.6B` pins 2,395 tokens in `2,230 ms` (`822 MiB` RSS); `Qwen3.5-0.8B` pins 2,392 tokens in `2,675 ms` (`957 MiB` RSS) and then decodes suffixes 2.3x faster than `Qwen3-0.6B` thanks to O(1) DeltaNet recurrent layers.)*
+
+### 5. Pass / Fail verdict against "The acceptance bar"
+
+**VERDICT: FAIL — STOP BEFORE SITTING 4.** Under the Sitting 3 decision rule (`docs/local-decision-model.md`), **no candidate cleared every hard ship gate**, so we stop here, do not tune on or re-run the locked vault, and report the exact `val.jsonl` diagnosis to David before any Round 2 data/training cycle.
+
+| Hard Ship Gate | `ModernBERT-base` (INT8) | `Qwen3-0.6B-LoRA` (`Q5_K_M`) | `Qwen3.5-0.8B-LoRA` (`Q4_K_M`) |
+|---|---|---|---|
+| **0 wrong placements** (all locked `ask`) | **FAIL** (15 wrong) | **FAIL** (17 wrong; 16 excl. stale `map`) | **FAIL** (20 wrong; 19 excl. stale `map`) |
+| `universal-holdout` >= 64/68 | **FAIL** (46/68) | **FAIL** (49/68) | **FAIL** (49/68) |
+| `universal-fresh` >= 21/28 | **FAIL** (16/28) | **FAIL** (15/28) | **FAIL** (18/28) |
+| `poetic-traps` >= 95% nf\|uns, 0 placed, >= 80% nf | **FAIL** (90%, 4 placed, 85% nf) | **PASS** (**100%, 0 placed, 100% nf**) | **PASS** (**100%, 0 placed, 100% nf**) |
+| `loose-functional` >= 85% want\|uns#1, 0 wrong | **FAIL** (73.3%, 1 wrong) | **FAIL** (83.3%, **0 wrong**) | **FAIL** (86.7%, 3 wrong) |
+| `refine-eval` >= 90% exact + beyond, 0 silent drops | **FAIL** (60%, 3 silent drops) | **FAIL** (80%, **0 silent drops**) | **FAIL** (75%, 2 silent drops) |
+| `unseen-parts` >= 85% want, 0 wrong | **FAIL** (83.3%, **0 wrong**) | **PASS** (**93.3%, 0 wrong**) | **FAIL** (83.3%, **0 wrong**) |
+| 4t CPU `ask` med <= 80 ms, p95 <= 120 ms | **PASS** (**34.0 / 69.8 ms**) | **FAIL** (127.4 / 223.6 ms; 8t: 82.3 ms) | **FAIL** (173.2 / 308.6 ms; 8t: 101.2 ms) |
+| 4t CPU `refine` & `rankThemes` med <= 50 ms | **PARTIAL** (`rankThemes` **4.0 ms**, `refine` 57.9 ms) | **FAIL** (101.3 / 81.7 ms) | **PARTIAL** (`rankThemes` **34.9 ms**, `refine` 154.2 ms) |
+| Disk <= 550 MB, RSS <= 1.0 GB, 100% deterministic | **PASS** (**150 MB, 372 MiB**, 100%) | **PASS** (**444 MB, 748 MiB**, 100%) | **PASS** (535 MB, 958 MiB, 100%) |
+
+### 6. Leak-free failure cluster diagnosis (strictly on full `val.jsonl`: 1,652 `ask` + 202 `refine`)
+
+Evaluating all three quantized candidates over the full `val.jsonl` split (zero locked-vault tuning) exposes four concrete, fixable root causes behind every gate miss:
+
+1. **Teacher setting-omission noise & over-broad directives (top cause of `setting_miss` and `refine` ceiling):**
+   - Across `val.jsonl`, **all three models** hit an almost identical `147–159 / 589` (~26%) setting-miss rate in `in_catalog` and `73–74 / 150` (~49%) in `unseen_parts` on the exact same settings (`video.width=wide`, `footer.layout=columns`, `hero.size=tall`, `figure.width=full`, `quote.size=large`). Inspection of `val.jsonl` shows `Qwen3-8B` frequently dropped the sampled setting from the prose while keeping `said=1` in the label, and occasionally emitted contradictory `refine` labels (e.g., `posts`: `"switch back to titles"` labeled `style=dated`, or `footer`: `"light text on dark background"` labeled `layout=columns`). This simultaneously suppresses `said`/`told` recall and blurs part boundaries.
+   - **Round 2 fix:** Add a second-pass verifier/label-extraction check in `ml/generate_data.py` (or reject any row where the teacher's directive doesn't actually mention the target setting) and generate stricter single-setting / explicit-revert / negation templates for `refine`.
+2. **Terse 2–6 word functional OOD gap (top cause of OOD false placements):**
+   - On `val.jsonl`, `poetic_trap` is already solved by causal LMs (`338/338` = 100% exact for both `Qwen3-0.6B-LoRA` and `Qwen3.5-0.8B-LoRA`; `332/338` with 4 wrong for `ModernBERT INT8`).
+   - On `functional_ood` (`263` rows), `Qwen3-0.6B-LoRA` hits `246/263` exact + `9` safe unsettled + `8` wrong (`Qwen3.5-0.8B-LoRA`: `13` wrong; `ModernBERT`: `15` wrong). Inspection shows synthetic `functional_ood` was dominated by **long full sentences** (`"Maintain consistent styling across all pages..."`, `"create a track mixer that lets me fade between songs"`), leaving a style gap for **short 2–6 word interactive/app noun phrases** that share a surface noun with a static catalog part (`video`/`audio`/`table`/`map`/`contact-form`/`embed`).
+   - **Round 2 fix:** Add a dedicated short-phrase functional-OOD sub-stratum (2–6 words, explicitly contrasting interactive widgets/apps against static catalog parts sharing the same noun).
+3. **Hard-sibling negative sampling & container vs. content contrast (top cause of in-catalog wrong placements):**
+   - On `val.jsonl`, in-catalog wrong placements (`55` for `Qwen3-0.6B-LoRA`, `61` for `Qwen3.5-0.8B-LoRA`, `69` for `ModernBERT`) cluster tightly around confusable sibling pairs (`hero`↔`lead`, `sidenote`↔`callout`, `buttons`↔`call-to-action`, `header`↔`cover`, `quote`↔`testimonial`, `subscribe`↔`contact-form`, `diagram`↔`steps`, `download`↔`pdf`, plus wrapper `section` vs. inner content). Because `generate_data.py` sampled `neg_parts` randomly rather than from top confusing siblings, `fits(wrong_sibling)` stays overconfident (`0.70–0.99`) whenever Step 1 flips a close pair.
+   - **Round 2 fix:** Mine top-3 nearest/confusable sibling parts per part (from catalog descriptions + Stage-1 `val` confusion matrix) as mandatory `fits=0` hard negatives for every `ask` example, and generate explicit contrastive pairs for closely related catalog parts.
+4. **The 4-thread CPU latency vs. quality split (`Qwen3-0.6B` vs. `ModernBERT-base`):**
+   - **`Qwen3-0.6B-LoRA` (`Q5_K_M`, 444 MB, 748 MiB RSS)** is clearly the strongest architecture on Rubric's hardest semantic tests—**100% (40/40, 0 placed) on poetic traps**, **93.3% (28/30, 0 wrong) on unseen parts**, **0 wrong on loose-functional**, and **0 silent `beyond` drops** on `refine`—outperforming the larger, slower `Qwen3.5-0.8B-LoRA` (`Q4_K_M`, 535 MB, 958 MiB RSS) on almost every safety and speed metric except `rankThemes`.
+   - However, `Qwen3-0.6B-LoRA` is **127 ms** median at 4 threads on `ask` (`101 ms` on `refine`, `82 ms` on `rankThemes`) vs. the `<= 80 ms / <= 50 ms` 4-thread gates, because Step 2 decodes ~140 new tokens (including verbose setting/look descriptions for 2 candidate parts).
+   - **Round 2 architectural options for David to choose between:**
+     - **Option A (Recommended — trim `Qwen3-0.6B` Step 2 + Round 2 data):** Keep `Qwen3-0.6B-LoRA` (`Q5_K_M`, `444 MB`, or `Q4_K_M` `397 MB`), compact Step-2 / `refine` prompt tokens by ~2x (pin compact part-setting defs or skip 2nd candidate when Step-1 top-1 `>= 0.85`, cutting Step 2 from ~140t → ~50t and bringing 4t `ask` median down toward `~70–85 ms` and `refine` toward `~45–55 ms`), and fix the 3 synthetic data gaps above.
+     - **Option B (Hybrid ModernBERT + Qwen3-0.6B):** Use `ModernBERT-base INT8` (`3.9 ms` bi-encoder) for `rankThemes` (solving the `2.2s` theme-prefix pin and `82 ms` theme latency) and optionally Step-1 retrieval, while keeping `Qwen3-0.6B` for pragmatic `fits` / `refine` (adds +150 MB disk).
+     - **Option C (Larger/better-trained encoder or distilled 0.6B→encoder):** Test `ModernBERT-large` or QAT (quantization-aware training) on `ModernBERT-base` so INT8 doesn't lose 20+ points of calibration vs FP32 (`FP32` got `274/300` & `74/74` traps & `112/120` refine on `val`, while post-training dynamic INT8 dropped it to `256/300` & `103/120`!). Note: QAT/static INT8 on `ModernBERT-base` + Round 2 data is the only path guaranteed to stay under `~35–45 ms` at 4 CPU threads and `150 MB` disk.
+
+
 

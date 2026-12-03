@@ -285,7 +285,12 @@ int main(int argc, char ** argv) {
                 int work_slot = req.value("work_slot", n_seq_max - 1);
                 int prefix_slot = req.value("prefix_slot", -1);
                 int prefix_len = req.value("prefix_len", 0);
-                auto toks = tokenize_text(vocab, req.at("text").get<std::string>(), req.value("add_special", prefix_slot < 0));
+                std::vector<llama_token> toks;
+                if (req.contains("tokens")) {
+                    toks = req.at("tokens").get<std::vector<llama_token>>();
+                } else {
+                    toks = tokenize_text(vocab, req.at("text").get<std::string>(), req.value("add_special", prefix_slot < 0));
+                }
                 auto readout_positions = req.at("readout_positions").get<std::vector<int>>();
                 auto cand_ids = req.at("candidate_ids").get<std::vector<int>>();
 

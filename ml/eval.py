@@ -659,8 +659,13 @@ def verify_parse_all(suites: list[Path], bridge: ResolveBridge, catalog_path: Pa
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Rubric unified decision-model evaluator")
-    ap.add_argument("--provider", choices=["jev-replay"], default="jev-replay")
+    ap.add_argument("--provider", choices=["jev-replay", "local-causal", "local-encoder"], default="jev-replay")
+    ap.add_argument("--model", help="Path to exported GGUF or ONNX model (for local-causal / local-encoder)")
+    ap.add_argument("--cal", help="Path to calibration.json (for local-causal / local-encoder)")
+    ap.add_argument("--tokenizer", help="Path to tokenizer.json (for local-encoder)")
+    ap.add_argument("--threads", type=int, default=4, help="CPU thread count for local providers")
     ap.add_argument("--suite", action="append", help="Suite YAML path(s) relative to repo root")
+    ap.add_argument("--locked-vault", action="store_true", help="Evaluate all 8 locked eval vault suites")
     ap.add_argument("--catalog", default=str(DEFAULT_CATALOG_PATH))
     ap.add_argument("--verify-parse", action="store_true", help="Parse and validate all suites + catalogs without running inference")
     ap.add_argument("--json-out", help="Optional JSON path to dump structured results")
@@ -695,7 +700,37 @@ def main() -> int:
                     json.dumps([r.__dict__ for r in results], indent=2) + "\n", encoding="utf-8"
                 )
             return 0
-    return 0
+
+        # Local CPU quantized provider evaluation
+        if not args.model or not args.cal:
+            raise ValueError("--model and --cal are required for local providers")
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from export import TrainedCausalCPUProvider, TrainedModernBERTCPUProvider
+
+        suite_rels = LOCKED_SUITES if args.locked_vault else (args.suite or ["probe/universal.yaml"])
+        model_path = Path(args.model)
+        cal_path = Path(args.cal)
+        if args.provider == "local-causal":
+            prov = TrainedCausalCPUProvider(model_path.name, model_path, cal_path, threads=args.threads)
+        else:
+            tok_path = Path(args.tokenizer) if args.tokenizer else model_path.parent / "tokenizer.json"
+            prov = TrainedModernBERTCPUProvider(model_path.name, model_path, tok_path, cal_path, threads=args.threads)
+
+        results = []
+        try:
+            for rel in suite_rels:
+                res = evaluate_suite(REPO_ROOT / rel, prov, bridge, catalog_path)
+                res.peak_rss_mib = round(prov.peak_rss_mib(), 1)
+                results.append(res)
+        finally:
+            prov.close()
+
+        print_scorecard(results, f"{args.provider}: {model_path.name} (CPU threads={args.threads})")
+        if args.json_out:
+            Path(args.json_out).write_text(
+                json.dumps([r.__dict__ for r in results], indent=2) + "\n", encoding="utf-8"
+            )
+        return 0
 
 
 if __name__ == "__main__":
