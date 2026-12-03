@@ -210,6 +210,7 @@ export async function runSite(root: string, opts: SiteOptions): Promise<RunningS
     ...(opts.drafter ? { drafter: opts.drafter } : {}),
     ...(opts.mode ? { mode: opts.mode } : {}),
     cursor: (body, source, lines) => hold.cursor(source, body, lines),
+    highlight: (part) => relay.light(part),
     wrote: (rel, lines, changed) => hold.wrote(rel, lines, changed),
     serving: () => ({ ...(url ? { url } : {}), ...(problem ? { problem } : {}) }),
     retryHugo: () => {
@@ -218,7 +219,10 @@ export async function runSite(root: string, opts: SiteOptions): Promise<RunningS
   });
 
   // A click in the page moves the writing there, unless the page is behind the editor's text.
-  relay.onClick = (source, line) => server.click(source, line, hold.drawn(source));
+  relay.onClick = (click) => {
+    if ("frame" in click) void server.clickFrame(click.frame);
+    else server.click(click.source, click.line, hold.drawn(click.source));
+  };
 
   // Saving from any editor updates the page: one with no server writes the
   // file, and the page is drawn from it. A page an editor holds open is the
@@ -386,14 +390,19 @@ interface Relay {
   port: number;
   push: (body: string) => void;
   built: () => void;
+  // The frame part the editor is on, lit in every page; none when null.
+  light: (part: string | null) => void;
   // A plain click in a page (`POST /click`, from rubric-live.js): its page and the line of the
-  // block clicked.
-  onClick: (source: string, line: number) => void;
+  // block clicked, or the frame part clicked.
+  onClick: (click: Click) => void;
   stop: () => void;
 }
 
-// What a page's click says, when it is one: `{ source, line }` with a page's path and a line.
-export function parseClick(body: string): { source: string; line: number } | undefined {
+export type Click = { source: string; line: number } | { frame: string };
+
+// What a page's click says, when it is one: `{ source, line }` with a page's path and a line,
+// or `{ frame }` with the frame part's family.
+export function parseClick(body: string): Click | undefined {
   let c: unknown;
   try {
     c = JSON.parse(body);
@@ -401,7 +410,8 @@ export function parseClick(body: string): { source: string; line: number } | und
     return undefined;
   }
   if (!c || typeof c !== "object") return undefined;
-  const { source, line } = c as { source?: unknown; line?: unknown };
+  const { source, line, frame } = c as { source?: unknown; line?: unknown; frame?: unknown };
+  if (typeof frame === "string") return /^[a-z][a-z0-9-]*$/.test(frame) ? { frame } : undefined;
   if (typeof source !== "string" || !source || typeof line !== "number" || !Number.isInteger(line) || line < 0) return undefined;
   return { source, line };
 }
@@ -409,6 +419,7 @@ export function parseClick(body: string): { source: string; line: number } | und
 function startRelay(port: number): Relay {
   const listeners = new Set<ReadableStreamDefaultController<string>>();
   let last: string | undefined;
+  let lit: string | undefined;
   let rev = 0;
   const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type" };
   const broadcast = (body: string) => {
@@ -428,7 +439,13 @@ function startRelay(port: number): Relay {
     rev++;
     broadcast(JSON.stringify({ built: rev }));
   };
-  const relay: Relay = { port, push, built, onClick: () => {}, stop: () => {} };
+  const light = (part: string | null) => {
+    const body = JSON.stringify({ highlight: part });
+    if (body === (lit ?? JSON.stringify({ highlight: null }))) return;
+    lit = part === null ? undefined : body;
+    broadcast(body);
+  };
+  const relay: Relay = { port, push, built, light, onClick: () => {}, stop: () => {} };
   const server = Bun.serve({
     port,
     hostname: "127.0.0.1",
@@ -440,7 +457,7 @@ function startRelay(port: number): Relay {
         const text = await req.text();
         const click = text.length <= 4096 ? parseClick(text) : undefined;
         if (!click) return new Response("bad click", { status: 400, headers: cors });
-        relay.onClick(click.source, click.line);
+        relay.onClick(click);
         return new Response(null, { status: 204, headers: cors });
       }
       if (url.pathname === "/events") {
@@ -452,6 +469,7 @@ function startRelay(port: number): Relay {
             c.enqueue(": rubric\n\n");
             c.enqueue(`data: ${JSON.stringify({ built: rev })}\n\n`);
             if (last) c.enqueue(`data: ${last}\n\n`);
+            if (lit) c.enqueue(`data: ${lit}\n\n`);
           },
           cancel() {
             listeners.delete(me);

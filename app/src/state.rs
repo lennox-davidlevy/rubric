@@ -284,7 +284,7 @@ pub struct State {
     /// The site's theme picker (`site_theme.rs`).
     pub site_theme: crate::site_theme::Picker,
     /// Layout: what is around the writing (`layout.rs`).
-    pub layout: crate::layout::Layout,
+    pub rubric: crate::rubric::Rubric,
     /// Parts: every part the site can use (`parts.rs`).
     pub parts: crate::parts::Parts,
     /// Publish's window: whether it is open, the address, the last time, the problems, and how
@@ -369,6 +369,8 @@ pub struct State {
     pub part_wait: Option<crate::part::Pending>,
     /// A setting changed while another change was on its way: sent once that one is answered.
     pub set_next: Option<(String, String)>,
+    /// The problem tip and the settings at the caret, and what they keep.
+    pub inline: crate::inline::Inline,
     /// A setting's change is on its way.
     pub setting: bool,
     /// The line Insert part… or a line of words' menu is for, and the parts it lists.
@@ -440,6 +442,9 @@ pub struct State {
     pub theme_before: Option<(String, crate::theme::Mode, bool)>,
     /// Markdown styling in the writing pane (`Styled` or `Plain`), persisted in `app.json`.
     pub markdown_mode: crate::markdown::MarkdownMode,
+    /// `Vim keys` in Settings, persisted in `app.json`; the writing's mode while on.
+    pub vim_on: bool,
+    pub vim: crate::vim::Vim,
     /// Last system light/dark flag observed from Rune (`Cx::system_dark()`).
     pub system_dark: bool,
     /// Full-window Site settings screen state (sitting 8).
@@ -610,12 +615,12 @@ impl State {
             path, post, title_edit, edit, quiet_rect: [0.0; 4], quiet_hover: false, req_shift: HashMap::new(),
             version: 1, saved: text, disk, disk_conflict: false, unsaved_kept, unsaved_remove_on_save: None, split: 0.5, left_cover: 0.0, last_range: (0, 0), uri, spans,
             save_error: None, save_arm: false, save_due: None, shut_done: false, waiting_for_page: false, pages_req: None, site_pages: None,
-            drawer: crate::drawer::Drawer::default(), site_theme: crate::site_theme::Picker::default(), layout: crate::layout::Layout::default(), parts: crate::parts::Parts::default(), publish: crate::publish::Publish::default(), switched: std::cell::Cell::new(None),
+            drawer: crate::drawer::Drawer::default(), site_theme: crate::site_theme::Picker::default(), rubric: crate::rubric::Rubric::default(), parts: crate::parts::Parts::default(), publish: crate::publish::Publish::default(), switched: std::cell::Cell::new(None),
             page: None, width: 0.0,
             bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_url: None, page_problem: None, hugo_retrying: false, page_path: None, ghost: None, starters: Vec::new(), links: crate::links::Sync::default(), asked: None, height: 0.0,
             view: None, choice: None, drafts: Vec::new(), jev_errors: Vec::new(), problems: Vec::new(), problems_len, jev_refused: false, flash: None, now_ms: draft::now_ms(),
             pending: HashMap::new(), looked: std::cell::Cell::new(None), looked_sent: None, looked_server_ms: 0.0, sent_at: HashMap::new(), ticker: None, look, title, pane: [0.0; 4],
-            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, setting: false, insert: None, drafter: None, drafter_tool: None, drafter_note: None, chooser_filter: TextEdit::new(""), chooser_filter_live: false, chooser_reveal: false, focus_field: false, focus_editor: false, reveal_caret: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, band_synced: false, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), page_frame_sent: std::cell::Cell::new((0.0, 1.0)), page_free: None, page_colors_sent: std::cell::RefCell::new(None), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_models_loading: false, tool_models: HashMap::new(), tool_models_reqs: HashMap::new(), tool_errors: HashMap::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_close_settings: None, settings_open: false, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
+            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, inline: crate::inline::Inline::default(), setting: false, insert: None, drafter: None, drafter_tool: None, drafter_note: None, chooser_filter: TextEdit::new(""), chooser_filter_live: false, chooser_reveal: false, focus_field: false, focus_editor: false, reveal_caret: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, band_synced: false, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), page_frame_sent: std::cell::Cell::new((0.0, 1.0)), page_free: None, page_colors_sent: std::cell::RefCell::new(None), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, vim_on: false, vim: crate::vim::Vim::default(), system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_models_loading: false, tool_models: HashMap::new(), tool_models_reqs: HashMap::new(), tool_errors: HashMap::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_close_settings: None, settings_open: false, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
             view_btn_rect: [0.0; 4], toolbar_hover: None, tips: crate::tip::Tips::default(),
             current_site, site_gen: 0, sites: crate::sites::Sites::default(), cover_fallback: false, on_switch_site: None, site_failed: false, date_typed: None, date_picker: None, jev_key_source: None, jev_key_req: None, jev_key_later: false, jev_key_sheet: None, jev_key_sheet_pending: false, jev_key_sheet_seen: false, focus_key_sheet: false, check_key_req: None, on_settings_key_check: None, harnesses_loaded: false,
         };
@@ -682,6 +687,7 @@ pub fn load_saved_settings(s: &mut State, config: Option<&std::path::Path>) {
     let Some(dir) = config else { return };
     let cfg = crate::settings::load_app_settings(dir);
     s.markdown_mode = cfg.markdown;
+    set_vim_from(s, cfg.vim, Some(dir));
     s.sites.default_parent = cfg.new_sites_in;
     s.jev_key_later = cfg.jev_key_later;
     if let Some(d) = cfg.drafter {
@@ -720,11 +726,44 @@ pub fn set_markdown_mode(s: &mut State, mode: crate::markdown::MarkdownMode) {
     s.spans = spans(s);
 }
 
+/// Turns Vim keys on (the writing in Normal, the maps of `<config>/vimrc` read again) or off
+/// (plain typing).
+pub fn set_vim(s: &mut State, on: bool) {
+    let config = s.look.config.clone();
+    set_vim_from(s, on, config.as_deref());
+}
+
+fn set_vim_from(s: &mut State, on: bool, config: Option<&std::path::Path>) {
+    if s.vim_on == on {
+        return;
+    }
+    s.vim_on = on;
+    s.vim = if on { crate::vim::Vim::start(&mut s.edit) } else { crate::vim::Vim::default() };
+    if on && let Some(text) = config.and_then(|d| std::fs::read_to_string(d.join("vimrc")).ok()) {
+        s.vim.keymap = crate::vim::parse_vimrc(&text);
+    }
+    s.last_range = s.edit.range();
+}
+
+/// Another text replaced the writing: Vim starts it clean in Normal, its register kept.
+pub fn vim_new_text(s: &mut State) {
+    if s.vim_on {
+        s.vim.open_document(&mut s.edit);
+    }
+}
+
+/// Whether the writing is modal and out of Insert: typed letters are commands, the caret a
+/// block, and no pick is offered.
+pub fn vim_command(s: &State) -> bool {
+    s.vim_on && !s.vim.inserting()
+}
+
 /// Builds a snapshot of main-window state for the Settings window.
 pub fn settings_snapshot(s: &State) -> crate::settings::Snapshot {
     crate::settings::Snapshot {
         look: s.look.clone(),
         markdown: s.markdown_mode,
+        vim: s.vim_on,
         new_sites_in: s.sites.default_parent.clone(),
         config_dir: s.look.config.clone(),
         has_server: s.client.is_some(),
@@ -1022,8 +1061,25 @@ pub fn line_shift(s: &State) -> u32 {
     s.post.line_offset(&s.edit.text)
 }
 
+/// Whether a method is about the open document, which the site server never hears of when it
+/// is the `vimrc`.
+fn for_document(s: &State, method: &str) -> bool {
+    s.post.is_vimrc()
+        && (method.starts_with("textDocument/") || matches!(method, "rubric/cursor" | "rubric/part" | "rubric/parts" | "rubric/draft" | "rubric/peek"))
+}
+
+/// Tells the site server the open document is closed (never the `vimrc`, which it never had).
+pub fn did_close(c: &crate::lsp::Client, s: &State) {
+    if !s.post.is_vimrc() {
+        c.notify("textDocument/didClose", json!({ "textDocument": { "uri": s.uri } }));
+    }
+}
+
 /// Sends an LSP notification, shifting any body line numbers to whole-file lines in one place.
 pub fn notify(s: &State, method: &str, params: serde_json::Value) {
+    if for_document(s, method) {
+        return;
+    }
     let Some(c) = &s.client else { return };
     let shifted = crate::post::outgoing_to_file(method, params, line_shift(s));
     c.notify(method, shifted);
@@ -1032,6 +1088,9 @@ pub fn notify(s: &State, method: &str, params: serde_json::Value) {
 /// Sends an LSP request, shifting any body line numbers to whole-file lines and remembering the
 /// shift for its response.
 pub fn request(s: &mut State, method: &str, params: serde_json::Value) -> Option<i64> {
+    if for_document(s, method) {
+        return None;
+    }
     let shift = line_shift(s);
     let shifted = crate::post::outgoing_to_file(method, params, shift);
     let id = s.client.as_ref()?.request(method, shifted);
@@ -1046,7 +1105,10 @@ pub fn display_title_for(path: &std::path::Path, post: &crate::post::Post, body:
         return b.label.clone();
     }
     if *post == crate::post::Post::Rubric {
-        return "rubric.md".into();
+        return "Rubric".into();
+    }
+    if post.is_vimrc() {
+        return "vimrc".into();
     }
     match post.details() {
         Some(d) => {
@@ -1067,7 +1129,7 @@ pub fn display_title(s: &State) -> String {
 /// server when connected.
 pub fn open_document(s: &mut State, path: PathBuf, text: String) {
     crate::look::close_panels(s);
-    let (post, body) = crate::post::split(&text);
+    let (post, body) = if is_vimrc(s, &path) { (crate::post::Post::Vimrc, text.clone()) } else { crate::post::split(&text) };
     let title_str = post.details().map(|d| d.title.clone()).unwrap_or_default();
     let mut title_edit = TextEdit::new(title_str);
     title_edit.set_caret(title_edit.text.len());
@@ -1086,6 +1148,7 @@ pub fn open_document(s: &mut State, path: PathBuf, text: String) {
     s.post = post;
     s.title_edit = title_edit;
     s.edit = edit;
+    vim_new_text(s);
     s.quiet_rect = [0.0; 4];
     s.quiet_hover = false;
     s.req_shift.clear();
@@ -1166,6 +1229,7 @@ pub fn open_block(s: &mut State, part: &str, label: &str, line: u32, close: u32,
     edit.focused = s.split > 0.0;
     edit.set_caret(edit.text.len());
     s.edit = edit;
+    vim_new_text(s);
     s.title_edit = TextEdit::new("");
     s.problems.clear();
     s.problems_len = s.edit.text.len();
@@ -1187,6 +1251,58 @@ pub fn open_block(s: &mut State, part: &str, label: &str, line: u32, close: u32,
     }
     tx.scroll_to_y("writing", 0.0);
     if s.split > 0.0 {
+        tx.focus("editor", false);
+    }
+    true
+}
+
+/// What a new `vimrc` opens with.
+pub const VIMRC_EXAMPLE: &str = "\" inoremap jk <Esc>\n\" nnoremap H ^\n\" nnoremap L $\n\" set timeoutlen=200\n";
+
+/// The app's `<config>/vimrc`, when there is a config folder.
+pub fn vimrc_path(s: &State) -> Option<PathBuf> {
+    s.look.config.as_ref().map(|d| d.join("vimrc"))
+}
+
+fn is_vimrc(s: &State, path: &std::path::Path) -> bool {
+    vimrc_path(s).is_some_and(|v| v == path)
+}
+
+/// Opens `<config>/vimrc` in the writing pane (an example when it is not there yet), the open
+/// post saved and closed as a switch does. The page and the site stay as they were.
+pub fn open_vimrc(s: &mut State, tx: &mut Tx) -> bool {
+    let Some(path) = vimrc_path(s) else { return false };
+    crate::site_theme::leave(s, tx);
+    crate::parts::leave(s, tx);
+    crate::drawer::close_no_focus(s, tx);
+    crate::look::close_panels(s);
+    s.rubric.open = false;
+    s.rubric.links_from = None;
+    if s.split <= 0.0 {
+        crate::toolbar::set_panes(s, crate::toolbar::Panes::Both, tx);
+    }
+    if !s.post.is_vimrc() {
+        if crate::posts::prepare_leave(s, Some(tx)).is_err() {
+            return false;
+        }
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => VIMRC_EXAMPLE.to_string(),
+            Err(e) => {
+                draft::flash(s, "vimrc not opened", draft::Tone::Warn, open_error_sentence(&e));
+                return false;
+            }
+        };
+        if let Some(c) = &s.client && !s.waiting_for_page && !s.uri.is_empty() {
+            did_close(c, s);
+        }
+        let page_path = s.page_path.clone();
+        open_document(s, path, text);
+        s.page_path = page_path;
+        tx.scroll_to_y("writing", 0.0);
+    }
+    if s.split > 0.0 {
+        s.edit.focused = true;
         tx.focus("editor", false);
     }
     true
@@ -1221,6 +1337,7 @@ pub fn open_rubric(s: &mut State, line: Option<u32>, tx: &mut Tx) -> bool {
         edit.set_caret(position::line_range(&edit.text, at).start);
         s.post = crate::post::Post::Rubric;
         s.edit = edit;
+        vim_new_text(s);
         s.title_edit = TextEdit::new("");
         s.problems.clear();
         s.problems_len = s.edit.text.len();
@@ -1276,7 +1393,7 @@ pub fn switch_document(s: &mut State, path: PathBuf, tx: &mut Tx) -> bool {
         }
     };
     if let Some(c) = &s.client && !s.waiting_for_page && !s.uri.is_empty() {
-        c.notify("textDocument/didClose", json!({ "textDocument": { "uri": s.uri } }));
+        did_close(c, s);
     }
     open_document(s, path, text);
     tx.scroll_to_y("writing", 0.0);
@@ -1309,6 +1426,7 @@ pub fn open_unsaved_kept(s: &mut State, tx: &mut Tx) -> bool {
     s.post = post;
     s.title_edit = title_edit;
     s.edit = edit;
+    vim_new_text(s);
     s.problems.clear();
     s.problems_len = s.edit.text.len();
     s.unsaved_kept = None;
@@ -1374,6 +1492,7 @@ fn apply_disk_text(s: &mut State, text: String, stamp: Option<DiskStamp>, keep_l
     s.post = post;
     s.title_edit = title_edit;
     s.edit = edit;
+    vim_new_text(s);
     s.problems.clear();
     s.problems_len = s.edit.text.len();
     s.saved = text;
@@ -1478,6 +1597,10 @@ pub fn marks(p: &crate::theme::Palette) -> markdown::Theme {
 /// The Markdown styles for the text as it is, scaled to `s.writing_zoom`, the `new:` lines by
 /// their drafts, honoring `s.markdown_mode` (`Styled` or `Plain`).
 pub fn spans(s: &State) -> Vec<Span> {
+    // The `vimrc` is plain text.
+    if s.post.is_vimrc() {
+        return Vec::new();
+    }
     let tones: Vec<(u32, draft::Tone)> = s.drafts.iter().map(|(l, st)| (*l, st.tone())).collect();
     let mut out = markdown::spans_with_mode(&s.edit.text, &marks(&s.look.palette), &tones, s.writing_scale(), s.markdown_mode);
     crate::problems::underline_spans(&s.problems, &s.edit.text, s.look.palette.ink.alpha(0.55), &mut out);
@@ -1698,9 +1821,22 @@ pub fn schedule_save(s: &mut State, tx: &mut Tx) {
 pub fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     let mut changed = crate::insert::poll(s, clock, tx);
     changed |= crate::site_theme::poll(s, clock, tx);
-    changed |= crate::layout::poll(s, tx);
+    changed |= crate::rubric::poll(s, tx);
     changed |= crate::parts::poll(s, clock, tx);
     changed |= crate::drawer::left(s, clock, tx);
+    // Vim keys a map held, played once its time is up.
+    if s.vim_on
+        && let Some(due) = s.vim.due()
+    {
+        let now = (clock * 1000.0) as u64;
+        if now >= due {
+            let out = s.vim.tick(&mut s.edit, now);
+            crate::editor::vim_out(s, out, tx);
+            changed = true;
+        } else {
+            tx.wake_after(std::time::Duration::from_millis(due - now));
+        }
+    }
     if s.save_arm {
         s.save_arm = false;
         s.save_due = Some(clock + AUTOSAVE_SECS);
@@ -1727,6 +1863,7 @@ pub fn changed(s: &mut State) {
     sent(s);
     moved(s);
     ask(s);
+    crate::inline::sync(s);
 }
 
 /// A panel rewrote its line (a setting changed): as `changed`, with the panels left open.
@@ -1734,6 +1871,7 @@ pub fn rewritten(s: &mut State) {
     sent(s);
     s.last_range = s.edit.range();
     ask(s);
+    crate::inline::sync(s);
 }
 
 /// Typing in the title field changed the post's title: closes open panels, updates front matter,
@@ -1836,6 +1974,7 @@ pub fn editor_laid_out(s: &mut State, rect: [f32; 4], tx: &mut Tx) {
 /// Refreshes `s.draft_boxes` via `Tx::text_line` when the text, draft lines, writing zoom, or
 /// editor size changed since the last query. Does nothing while idle or scrolling.
 pub fn sync_draft_boxes(s: &mut State, tx: &mut Tx) {
+    crate::rubric::sync_boxes(s, tx);
     let sig = marks_sig(&s.draft_marks);
     let stamp = (s.version, (s.editor_rect[2] * 10.0).round() as i32, (s.editor_rect[3] * 10.0).round() as i32, s.writing_zoom, sig);
     if s.draft_marks.is_empty() {
@@ -1855,23 +1994,47 @@ pub fn sync_draft_boxes(s: &mut State, tx: &mut Tx) {
     for m in s.draft_marks.clone() {
         let text_w = draft::writing_width(&s.edit.text[m.start..m.end], scale);
         let (line_no, m_start, m_end) = (m.line, m.start, m.end);
-        tx.text_line("editor", m_start, move |s: &mut State, box_, _| {
+        let keep = move |s: &mut State, box_: rune::TextLine| {
+            s.draft_boxes.insert(line_no, DraftBox {
+                dy: box_.rect[1] - s.editor_rect[1],
+                h: box_.rect[3],
+                wrapped: box_.next.is_some_and(|next| next <= m_end),
+                text_w,
+                start: m_start,
+                end: m_end,
+            });
+        };
+        // A read asked for in an edit sees the layout from before the edit. It is kept only when
+        // it fits the text as it is now; the read it asks for in turn sees the edit laid out.
+        tx.text_line("editor", m_start, move |s: &mut State, box_, tx| {
             if s.draft_boxes_seq != seq {
                 return;
             }
-            if let Some(box_) = box_ {
-                let wrapped = box_.next.is_some_and(|next| next <= m_end);
-                s.draft_boxes.insert(line_no, DraftBox {
-                    dy: box_.rect[1] - s.editor_rect[1],
-                    h: box_.rect[3],
-                    wrapped,
-                    text_w,
-                    start: m_start,
-                    end: m_end,
-                });
+            if let Some(box_) = box_
+                && fits(&s.edit.text, &box_, m_start, m_end)
+            {
+                keep(s, box_);
             }
+            tx.text_line("editor", m_start, move |s: &mut State, box_, _| {
+                if s.draft_boxes_seq == seq
+                    && let Some(box_) = box_
+                {
+                    keep(s, box_);
+                }
+            });
         });
     }
+}
+
+/// Whether a measured line box for the line `start..end` fits `text`: it starts there, and its
+/// next line starts either inside the line (a wrap) or right after its newline. A box measured
+/// before an edit reached the layout does not.
+pub fn fits(text: &str, b: &rune::TextLine, start: usize, end: usize) -> bool {
+    b.start == start
+        && match b.next {
+            Some(next) => (next > start && next < end) || next == end + 1,
+            None => end == text.len(),
+        }
 }
 
 fn marks_sig(marks: &[draft::Mark]) -> u64 {
@@ -1962,8 +2125,8 @@ pub fn status_shown(tx: &mut Tx, caret: usize) {
 /// come back to the writing and it shows the line. The text is not touched. A line in the front
 /// matter or past the end does nothing. Answers whether anything changed.
 pub fn page_clicked(s: &mut State, file_line: u32) -> bool {
-    // Under the theme picker or Layout the writing is hidden, and the sample is no one's writing.
-    if s.waiting_for_page || s.site_theme.open || s.layout.open || s.parts.open {
+    // Under the theme picker or Rubric's List the writing is hidden, and the sample is no one's writing.
+    if s.waiting_for_page || s.site_theme.open || s.rubric.open || s.parts.open {
         return false;
     }
     let Some(line) = file_line.checked_sub(line_shift(s)) else { return false };
@@ -1985,6 +2148,10 @@ pub fn page_clicked(s: &mut State, file_line: u32) -> bool {
 /// Run after each drawn frame (`App::on_frame_drawn`) and after each change: a caret that
 /// moved to another line tells the page, never twice for the same line.
 pub fn moved(s: &mut State) -> bool {
+    // A press in the writing while in Visual: Normal at the caret.
+    if s.vim_on {
+        s.vim.moved_elsewhere(&mut s.edit);
+    }
     let range = s.edit.range();
     if range == s.last_range {
         return false;
@@ -2002,12 +2169,16 @@ pub fn moved(s: &mut State) -> bool {
         s.ghost = None;
     }
     ask(s);
+    crate::inline::sync(s);
     true
 }
 
 /// On a `:::` line with the caret at its end, ask the server for its pick; not again for the
 /// same version and line while that question is unanswered.
 fn ask(s: &mut State) {
+    if vim_command(s) || s.post.is_vimrc() {
+        return;
+    }
     let Some(line) = ghost::wants(&s.edit.text, s.edit.focus) else { return };
     if s.asked.is_some_and(|(_, v, l)| v == s.version && l == line) {
         return;
@@ -2028,7 +2199,7 @@ fn ask(s: &mut State) {
 
 /// The ghost to draw: set, and the caret still at the end of its line.
 pub fn showing(s: &State) -> Option<&ghost::Ghost> {
-    s.ghost.as_ref().filter(|g| g.version == s.version && ghost::wants(&s.edit.text, s.edit.focus) == Some(g.line))
+    s.ghost.as_ref().filter(|g| !vim_command(s) && g.version == s.version && ghost::wants(&s.edit.text, s.edit.focus) == Some(g.line))
 }
 
 /// The server answered initialize: open the document as it is now (or ask `rubric/pages` when
@@ -2119,7 +2290,7 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
             if crate::links::answered(s, id, &result) {
                 return true;
             }
-            if crate::layout::answered(s, id, &result) {
+            if crate::rubric::answered(s, id, &result) {
                 return true;
             }
             if crate::parts::answered(s, id, &result) {
@@ -2380,8 +2551,11 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
         }
         Incoming::Notification { method, params } if method == "rubric/clicked" => {
             let for_me = params.get("uri").and_then(|u| u.as_str()).map(unescaped) == Some(unescaped(&s.uri));
-            match params.get("line").and_then(serde_json::Value::as_u64) {
-                Some(line) if for_me => page_clicked(s, u32::try_from(line).unwrap_or(u32::MAX)),
+            let line = params.get("line").and_then(serde_json::Value::as_u64).map(|l| u32::try_from(l).unwrap_or(u32::MAX));
+            // A frame part clicked: Rubric takes it, its row lit in List.
+            match (params.get("part").and_then(|p| p.as_str()), line) {
+                (Some(part), _) if for_me => crate::rubric::clicked(s, part, line),
+                (None, Some(line)) if for_me => page_clicked(s, line),
                 _ => false,
             }
         }
@@ -2393,6 +2567,7 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
             if let Some(shifted) = crate::post::incoming_notification_from_file(&method, params, line_shift(s)) {
                 crate::problems::update(s, &shifted);
                 draft::diagnostics(s, &shifted);
+                crate::inline::changed(s);
                 return true;
             }
             false
@@ -2563,7 +2738,7 @@ pub fn shut(s: &mut State) {
     }
     if let Some(c) = s.client.take() {
         if !s.waiting_for_page && !s.uri.is_empty() {
-            c.notify("textDocument/didClose", json!({ "textDocument": { "uri": s.uri } }));
+            did_close(&c, s);
         }
         // A theme looked at in the picker is not left on the site's pages for another editor.
         if s.site_theme.open {
@@ -2702,8 +2877,18 @@ fn check_disk_change(path: &std::path::Path, expected: &mut Option<DiskStamp>, s
 
 fn write_to_disk(s: &mut State) -> bool {
     let full = full_text(s);
+    // The config folder may not be there yet.
+    if s.post.is_vimrc()
+        && let Some(dir) = s.path.parent()
+    {
+        let _ = std::fs::create_dir_all(dir);
+    }
     match markdown::save(&s.path, &full) {
         Ok(()) => {
+            // A saved `vimrc` maps keys at once.
+            if s.post.is_vimrc() {
+                s.vim.keymap = crate::vim::parse_vimrc(&full);
+            }
             s.saved = full;
             s.disk = DiskStamp::of(&s.path);
             s.disk_conflict = false;
@@ -3417,7 +3602,7 @@ pub fn attached_bounds(s: &State, scale: f32) -> Option<(i32, i32, u32, u32)> {
 /// theme picker and Parts too, though a press in the page leaves them open: the page is their
 /// preview.
 pub fn covered(s: &State) -> bool {
-    s.settings_open || s.publish.open || s.jev_key_sheet.is_some() || !s.panels.is_empty() || s.drawer.open || s.sites.sheet.is_some() || s.site_theme.open || s.parts.open
+    s.settings_open || s.publish.open || s.site_settings.open || s.jev_key_sheet.is_some() || !(s.panels.is_empty() || crate::inline::showing(s)) || s.drawer.open || s.sites.sheet.is_some() || s.site_theme.open || s.parts.open
 }
 
 /// A press outside what is open: it closes, as its Esc closes it, and the press goes no further.
@@ -3431,6 +3616,10 @@ pub fn pressed_outside(s: &mut State, tx: &mut Tx) -> bool {
     }
     if s.publish.open {
         crate::publish::close(s);
+        return true;
+    }
+    if s.site_settings.open {
+        crate::settings::close_site_settings(s);
         return true;
     }
     if s.drawer.open {
@@ -3484,7 +3673,7 @@ pub fn page_pressed(s: &mut State) {
         s.drawer.at = crate::drawer::At::Row;
         s.drawer.renaming_uri = None;
         s.drawer.menu = None;
-        s.site_settings.open = false;
+        crate::settings::close_site_settings(s);
     }
     if crate::toolbar::view_open(s) || crate::post::open(s) || crate::drawer::menu_open(s) {
         crate::look::close_panels(s);

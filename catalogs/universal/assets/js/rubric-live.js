@@ -16,6 +16,9 @@
 // - A plain click in the page moves the writing there: the line of the block
 //   clicked goes to the relay, which tells the editors with the post open.
 //   The cursor that comes back for it moves the page only if out of view.
+//   A click in a part around the writing (rubric.md's) names that part
+//   instead, by the marker before it (rubric/frame.html), and the relay's
+//   `highlight` lights the part the editor is on.
 //
 // Anything unexpected falls back to the plain reload.
 (() => {
@@ -253,15 +256,48 @@
     }
     return Number.isInteger(line) ? line : undefined;
   };
+  // The part around the writing a click is in: the innermost one whose marker
+  // is just before it.
+  const frameAt = (el) => {
+    let found;
+    for (const m of document.querySelectorAll("link[data-rubric-frame]")) {
+      const part = m.nextElementSibling;
+      if (part?.contains(el) && (!found || found.el.contains(part))) found = { name: m.dataset.rubricFamily, el: part };
+    }
+    return found?.name;
+  };
+  // The part the editor is on, outlined; kept across redraws. Its rule is added with the first.
+  let lit = null;
+  let styled = false;
+  const light = () => {
+    for (const el of document.querySelectorAll("[data-rubric-lit]")) el.removeAttribute("data-rubric-lit");
+    if (!lit) return;
+    if (!styled) {
+      styled = true;
+      const style = document.createElement("style");
+      style.textContent = "[data-rubric-lit]{outline:2px solid color-mix(in srgb, currentColor 40%, transparent);outline-offset:-2px}";
+      document.head.append(style);
+    }
+    for (const m of document.querySelectorAll("link[data-rubric-frame]")) {
+      if (m.dataset.rubricFamily === lit) m.nextElementSibling?.setAttribute("data-rubric-lit", "");
+    }
+  };
+  if (relay) document.addEventListener("rubric:drawn", light);
   let down;
   document.addEventListener("pointerdown", (e) => { down = { x: e.clientX, y: e.clientY }; }, { capture: true, passive: true });
-  if (relay && source) {
+  if (relay) {
     document.addEventListener("click", (e) => {
       if (e.button !== 0 || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.defaultPrevented || e.detail > 1) return;
       if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
       const el = e.target instanceof Element ? e.target : e.target?.parentElement;
       if (!el || el.closest(TAKES)) return;
       if (getSelection()?.isCollapsed === false) return;
+      const frame = frameAt(el);
+      if (frame) {
+        fetch(`${relay}/click`, { method: "POST", body: JSON.stringify({ frame }) }).catch(() => {});
+        return;
+      }
+      if (!source) return;
       const line = lineAt(el, e.clientY);
       if (line === undefined) return;
       clicked = { line, at: Date.now() };
@@ -284,6 +320,11 @@
           lrTimer = undefined;
           redraw();
         }
+        return;
+      }
+      if ("highlight" in c) {
+        lit = typeof c.highlight === "string" ? c.highlight : null;
+        light();
         return;
       }
       if (c.source === source) {

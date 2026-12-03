@@ -1,8 +1,12 @@
 {{- /* The frame around every page, from rubric.md (content/rubric-frame/,
      written by Rubric), less what this page hides with `hide: [...]` in its
-     front matter. Parts that belong to a post only show on dated pages. Each
-     goes by its family: the built-in part it stands for or is a variant of,
-     so hiding the header hides the site's own header too. */ -}}
+     front matter, and less what shows on other kinds of page: each entry's
+     `on` lists the kinds it shows on, home, pages and posts, where a post is
+     a dated page and pages are the rest, tag and section lists too. An entry
+     without it (a part's preview) shows on posts when it belongs to one, and
+     everywhere when not. Each goes by its family: the built-in part it stands
+     for or is a variant of, so hiding the header hides the site's own header
+     too. */ -}}
 {{- $p := . -}}
 {{- $all := slice -}}
 {{- with site.GetPage "/rubric-frame" }}{{ $all = .Params.frame | default slice }}{{ end -}}
@@ -24,10 +28,12 @@
 {{- $hide := $p.Params.hide | default slice -}}
 {{- $postOnly := slice "cover" "post-meta" "author" "tags" "share" "related" "pager" "comments" -}}
 {{- $isPost := and $p.IsPage (not $p.Date.IsZero) -}}
+{{- $kind := cond $p.IsHome "home" (cond $isPost "posts" "pages") -}}
 {{- $out := slice -}}
 {{- range $all -}}
   {{- $family := .family | default .part -}}
-  {{- if and (not (in $hide $family)) (or $isPost (not (in $postOnly $family))) -}}
+  {{- $shows := cond (isset . "on") (in (.on | default slice) $kind) (or $isPost (not (in $postOnly $family))) -}}
+  {{- if and (not (in $hide $family)) $shows -}}
     {{- $out = $out | append . -}}
   {{- end -}}
 {{- end -}}

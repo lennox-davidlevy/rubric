@@ -221,7 +221,7 @@ fn a_new_part_is_drafted_rerolled_kept_and_cancelled_with_the_stub() {
     drafted("failed", "a failing bell");
     let view = View::parse(&ask(None, bell, json!({}))).unwrap();
     assert_eq!(view.status.as_deref(), Some("failed"));
-    assert_eq!(ids(&view)[0], "reroll");
+    assert_eq!(ids(&view)[0], "retry");
 
     // A draft cancelled: the line keeps its words, without `new:`.
     let brass = line_of(&edit.text, "::: new: a brass bell");
@@ -1089,7 +1089,7 @@ fn a_new_page_joins_the_header_follows_its_name_and_leaves_when_deleted() {
 
 #[test]
 #[ignore = "starts Bun, a site process and Hugo"]
-fn layout_turns_parts_on_and_off_and_a_blocks_writing_saves_into_rubric_md() {
+fn rubric_turns_parts_on_and_off_and_sets_where_they_show_in_its_open_text() {
     let site = std::env::temp_dir().join(format!("rubric-app-s28-layout-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&site);
     std::fs::create_dir_all(&site).unwrap();
@@ -1116,37 +1116,30 @@ fn layout_turns_parts_on_and_off_and_a_blocks_writing_saves_into_rubric_md() {
     rt.poll = Some(rubric_app::state::poll);
     rt.frame(0.0);
 
-    rt.update(|s, tx| rubric_app::layout::open(s, tx));
-    pump_until(&mut rt, &rx, "the frame", |s| s.layout.frame.is_some());
-    let banner = rt.state.layout.frame.as_ref().unwrap().part("banner").unwrap().clone();
+    rt.update(|s, tx| rubric_app::rubric::open(s, tx));
+    pump_until(&mut rt, &rx, "the frame", |s| s.rubric.frame.is_some());
+    assert_eq!(rt.state.path, rubric);
+    assert_eq!(rt.state.edit.text, start, "Rubric is rubric.md whole");
+    let banner = rt.state.rubric.frame.as_ref().unwrap().part("banner").unwrap().clone();
     assert!(banner.on && banner.holds_writing);
 
-    // Breadcrumbs on: its line at the end, every byte before it kept.
-    rt.update(|s, tx| rubric_app::layout::toggle_part(s, "breadcrumbs", tx));
-    pump_until(&mut rt, &rx, "breadcrumbs written", |_| read(&rubric).contains("::: breadcrumbs"));
-    assert!(read(&rubric).starts_with(start));
-    pump_until(&mut rt, &rx, "the frame again", |s| s.layout.frame.as_ref().and_then(|f| f.part("breadcrumbs")).is_some_and(|p| p.line.is_some()));
+    // In List, Breadcrumbs on: its line at the end of the open text, every byte before it kept.
+    rt.update(|s, tx| rubric_app::rubric::set_view(s, rubric_app::rubric::View::List, tx));
+    rt.update(|s, tx| rubric_app::rubric::toggle_part(s, "breadcrumbs", tx));
+    pump_until(&mut rt, &rx, "breadcrumbs in the open text", |s| s.edit.text.contains("::: breadcrumbs"));
+    assert!(rt.state.edit.text.starts_with(start));
+    pump_until(&mut rt, &rx, "the frame again", |s| s.rubric.frame.as_ref().and_then(|f| f.part("breadcrumbs")).is_some_and(|p| p.line.is_some()));
 
-    // The banner's block opened in the writing, written, saved: only its inside changes.
-    rt.update(|s, tx| rubric_app::layout::open_part(s, "banner", tx));
-    assert_eq!(rt.state.path, rubric);
-    assert_eq!(rt.state.edit.text, "A notice.");
-    rt.update(|s, _| {
-        s.edit.set_caret(s.edit.text.len());
-        s.edit.insert(" Read more.");
-        rubric_app::state::changed(s);
-        assert!(rubric_app::state::save(s));
-    });
+    // The banner on home only: on= on its line.
+    rt.update(|s, _| rubric_app::rubric::choose_scope(s, "banner", "home"));
+    pump_until(&mut rt, &rx, "the banner's scope", |s| s.edit.text.contains("::: banner on=home\n"));
+    rt.update(|s, _| assert!(rubric_app::state::save(s)));
     let saved = read(&rubric);
-    assert_eq!(saved, format!("{start}\n::: breadcrumbs\n").replace("A notice.", "A notice. Read more."));
+    assert_eq!(saved, format!("{start}\n::: breadcrumbs\n").replace("::: banner\n", "::: banner on=home\n"));
 
-    // Back in Layout with rubric.md open: Breadcrumbs off changes the open text, not the file.
-    rt.update(|s, tx| rubric_app::layout::open(s, tx));
-    pump_until(&mut rt, &rx, "the frame of the open text", |s| s.layout.frame.is_some() && s.layout.open);
-    rt.update(|s, tx| rubric_app::layout::toggle_part(s, "breadcrumbs", tx));
-    pump_until(&mut rt, &rx, "breadcrumbs gone from the open text", |s| !rubric_app::state::full_text(s).contains("breadcrumbs"));
-    assert_eq!(read(&rubric), saved, "never written under the open document");
-    assert_eq!(rt.state.edit.text, "A notice. Read more.", "the block is still the one held");
+    // Breadcrumbs off again: saved when the app shuts.
+    rt.update(|s, tx| rubric_app::rubric::toggle_part(s, "breadcrumbs", tx));
+    pump_until(&mut rt, &rx, "breadcrumbs gone from the open text", |s| !s.edit.text.contains("breadcrumbs"));
 
     rubric_app::state::shut(&mut rt.state);
     assert!(!read(&rubric).contains("breadcrumbs"), "saved when the app shuts");
@@ -1155,7 +1148,7 @@ fn layout_turns_parts_on_and_off_and_a_blocks_writing_saves_into_rubric_md() {
 
 #[test]
 #[ignore = "starts Bun, a site process and Hugo"]
-fn a_frame_part_is_drafted_from_layouts_new_and_kept_in_the_place_of_the_header() {
+fn a_frame_part_drafted_in_rubric_is_kept_in_the_place_of_the_header() {
     use rubric_app::draft::{self, What};
 
     let site = std::env::temp_dir().join(format!("rubric-app-s7-frame-{}", std::process::id()));
@@ -1185,19 +1178,22 @@ fn a_frame_part_is_drafted_from_layouts_new_and_kept_in_the_place_of_the_header(
     rt.frame(0.0);
 
     // The server says which parts can change.
-    rt.update(|s, tx| rubric_app::layout::open(s, tx));
-    pump_until(&mut rt, &rx, "the frame", |s| s.layout.frame.is_some());
-    let f = rt.state.layout.frame.clone().unwrap();
+    rt.update(|s, tx| rubric_app::rubric::open(s, tx));
+    pump_until(&mut rt, &rx, "the frame", |s| s.rubric.frame.is_some());
+    let f = rt.state.rubric.frame.clone().unwrap();
     assert!(f.part("header").unwrap().changeable && f.part("sidebar").unwrap().changeable);
     assert!(!f.part("search").unwrap().changeable);
 
-    // New… on the header: a `new:` block at rubric.md's end, open whole.
-    rt.update(|s, tx| rubric_app::layout::open_menu(s, "header", tx));
-    rt.update(|s, tx| rubric_app::layout::act(s, rubric_app::layout::MENU, rubric_app::panel::Taken::Chose("new".into()), tx));
-    rt.update(|s, tx| rubric_app::layout::act(s, rubric_app::layout::NEW, rubric_app::panel::Taken::Submitted("words".into(), "header with a big title".into()), tx));
+    // A `new:` block typed at rubric.md's end.
     assert_eq!(rt.state.path, rubric);
+    rt.update(|s, _| {
+        let end = s.edit.text.len();
+        s.edit.set_caret(end);
+        s.edit.insert("\n::: new: header with a big title\n:::\n");
+        rubric_app::state::changed(s);
+    });
     let line = 8;
-    assert_eq!(draft::caret_line(&rt.state), (line, "::: new: header with a big title"));
+    assert_eq!(rubric_app::position::line_range(&rt.state.edit.text, line).len(), "::: new: header with a big title".len());
     let text = "::: new: header with a big title".to_string();
     rt.update(|s, _| {
         draft::send(s, "rubric/draft", What::Build, line, text.clone(), draft::params(Some("build"), &s.uri, line));
@@ -1262,7 +1258,7 @@ fn parts_lists_the_sites_own_previews_a_part_alone_and_removes_one_by_name() {
     assert_eq!(first.name, "tide-table");
     assert_eq!(first.kind, rubric_app::parts::Kind::Own);
     assert_eq!(first.words.as_deref(), Some("when the water comes in"));
-    assert!(rt.state.parts.all.iter().any(|e| e.frame && e.name == "header"));
+    assert!(rt.state.parts.all.iter().all(|e| !e.frame), "frame parts are Rubric's");
 
     // Selected: the page shows its preview, drawn alone with its body.
     rt.update(|s, tx| rubric_app::parts::select(s, Some("tide-table".into()), tx));
@@ -1287,4 +1283,61 @@ fn parts_lists_the_sites_own_previews_a_part_alone_and_removes_one_by_name() {
 
     rubric_app::state::shut(&mut rt.state);
     wait_for("the server's process to end", || !alive(pid));
+}
+
+#[test]
+#[ignore = "starts Bun, a site process and Hugo"]
+fn publish_with_the_draft_included_clears_draft_on_disk_first_and_left_out_changes_nothing() {
+    let site = std::env::temp_dir().join(format!("rubric-app-publish-draft-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&site);
+    std::fs::create_dir_all(&site).unwrap();
+    let _cleanup = Cleanup(site.clone());
+    copy_site(&site);
+    let draft = site.join("pages/posts/unfinished.md");
+    let text = "---\ntitle: Unfinished walk\ndate: 2099-01-01\ndraft: true\n---\n\nNot yet.\n";
+    std::fs::write(&draft, text).unwrap();
+
+    let (tx, rx) = mpsc::channel::<Incoming>();
+    let client = Client::start(&repo(), &site, true, move |m| {
+        let _ = tx.send(m);
+    })
+    .expect("the server starts");
+    let bridge = client.pid().unwrap();
+    let mut s = rubric_app::state::State::open_folder(site.to_path_buf());
+    rubric_app::state::connected(&mut s, client);
+    let req = s.pages_req.expect("connected asks rubric/pages");
+    let answer = next(&rx, "rubric/pages", |m| match m {
+        Incoming::Response { id, .. } if *id == req => Some(m.clone()),
+        _ => None,
+    });
+    assert!(rubric_app::state::incoming(&mut s, answer));
+    assert_eq!(s.path.file_name(), draft.file_name(), "the newest post, the draft, is open");
+    assert!(rubric_app::publish::open_draft(&s).is_some());
+    let published = site.join("public/posts/unfinished/index.html");
+    let run = |s: &mut rubric_app::state::State| {
+        rubric_app::publish::run(s);
+        assert!(s.publish.running());
+        let end = Instant::now() + Duration::from_secs(30);
+        while s.publish.running() {
+            let m = rx.recv_timeout(end.saturating_duration_since(Instant::now())).expect("the publish answers");
+            rubric_app::state::incoming(s, m);
+        }
+        assert_eq!(s.publish.outcome, rubric_app::publish::Outcome::Done);
+    };
+
+    // Left out: the file is as it was and the folder has no page for it.
+    run(&mut s);
+    assert_eq!(std::fs::read_to_string(&draft).unwrap(), text);
+    assert!(site.join("public/index.html").is_file());
+    assert!(!published.exists());
+
+    // Included: `draft: true` is gone from the file, and the page is published.
+    s.publish.include = true;
+    run(&mut s);
+    let after = std::fs::read_to_string(&draft).unwrap();
+    assert!(!after.contains("draft:") && after.contains("Not yet."), "{after}");
+    assert!(published.is_file());
+
+    rubric_app::state::shut(&mut s);
+    wait_for("the bridge to end", || !alive(bridge));
 }

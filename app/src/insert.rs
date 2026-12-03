@@ -37,6 +37,8 @@ pub struct Entry {
     pub group: Option<String>,
     /// Takes nothing inside: no closer.
     pub empty: bool,
+    /// In Rubric: already on.
+    pub in_use: bool,
 }
 
 impl Entry {
@@ -47,11 +49,13 @@ impl Entry {
             own: v.get("own").and_then(Value::as_bool).unwrap_or(false),
             group: v.get("group").and_then(Value::as_str).map(str::to_string),
             empty: v.get("empty").and_then(Value::as_bool).unwrap_or(false),
+            in_use: v.get("inUse").and_then(Value::as_bool).unwrap_or(false),
         })
     }
 
     fn row(&self) -> Row {
-        Row::Item(Item::new(format!("part:{}", self.name), readable(&self.name)).note(self.description.clone()))
+        let note = if self.in_use { "In use".to_string() } else { self.description.clone() };
+        Row::Item(Item::new(format!("part:{}", self.name), readable(&self.name)).note(note))
     }
 }
 
@@ -521,7 +525,7 @@ mod tests {
     use super::*;
 
     fn entry(name: &str, own: bool, group: Option<&str>, empty: bool) -> Entry {
-        Entry { name: name.into(), description: String::new(), own, group: group.map(str::to_string), empty }
+        Entry { name: name.into(), description: String::new(), own, group: group.map(str::to_string), empty, in_use: false }
     }
 
     #[test]
@@ -558,7 +562,7 @@ mod tests {
     }
 
     fn entry_desc(name: &str, desc: &str, own: bool, group: Option<&str>) -> Entry {
-        Entry { name: name.into(), description: desc.into(), own, group: group.map(str::to_string), empty: false }
+        Entry { name: name.into(), description: desc.into(), own, group: group.map(str::to_string), empty: false, in_use: false }
     }
 
     #[test]

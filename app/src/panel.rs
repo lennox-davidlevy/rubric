@@ -13,7 +13,8 @@ pub const SEG: f32 = 32.0;
 pub const STEP: f32 = 32.0;
 pub const FIELD: f32 = 36.0;
 pub const TITLE: f32 = 28.0;
-pub const TEXT: f32 = 40.0;
+/// A text row's line: caption type and its leading.
+pub const TEXT_LINE: f32 = 16.0;
 pub const WARN: f32 = 56.0;
 /// The surface's padding and border, the gap to the line, between two panels, and what a
 /// panel keeps clear of the pane's edges.
@@ -94,6 +95,8 @@ pub struct Item {
     pub label: String,
     /// Words after the label, in the second color.
     pub note: Option<String>,
+    /// The note is a value: in the third color.
+    pub quiet: bool,
     /// The drafter's model, quiet at the row's right ("Opus"); pressed, the drafter's panel.
     pub chip: Option<String>,
     /// The chip drawn as this icon (a name in `icons::named`), `chip` its name and tip.
@@ -117,6 +120,12 @@ impl Item {
     }
     pub fn note(mut self, n: impl Into<String>) -> Item {
         self.note = Some(n.into());
+        self
+    }
+    /// A value at the row's right, in the third color.
+    pub fn value(mut self, v: impl Into<String>) -> Item {
+        self.note = Some(v.into());
+        self.quiet = true;
         self
     }
     /// The drafter: its tool's mark, its model's name and its effort's bars at the row's right.
@@ -180,7 +189,7 @@ pub enum Row {
     Head { name: String, note: String },
     /// A choice of a few: Left and Right change it.
     Seg { id: String, label: String, choices: Vec<String>, on: usize },
-    /// A choice of a few, each an icon with its name and key in its tip; no label. Left and
+    /// A choice of a few with no label, each its name after its icon if it has one. Left and
     /// Right change it, as a `Seg`.
     Icons { id: String, choices: Vec<IconChoice>, on: usize },
     /// A numeric/named stepper (`−  100%  +` with a reset key): Left/Right step, Return resets.
@@ -208,6 +217,23 @@ pub enum Row {
     Warn { id: String, name: String, fix: String },
 }
 
+/// A row's height in a panel `width` wide: a text row as tall as the lines it wraps to.
+pub fn row_height(r: &Row, width: f32) -> f32 {
+    match r {
+        Row::Text(t) => text_height(t, width),
+        _ => r.height(),
+    }
+}
+
+/// A text row's height in a panel `width` wide: one line, or as many as the words wrap to.
+pub fn text_height(t: &str, width: f32) -> f32 {
+    let room = (width - 2.0 * (PAD + BORDER) - 20.0).max(1.0);
+    let w = crate::draft::caption_width(t);
+    // Words wrap short of the full width, so a second line comes a little early.
+    let lines = if w <= room { 1.0 } else { (w / (room * 0.9)).ceil() };
+    4.0 + lines * TEXT_LINE + 8.0
+}
+
 impl Row {
     pub fn height(&self) -> f32 {
         match self {
@@ -218,7 +244,7 @@ impl Row {
             Row::Step { .. } => STEP,
             Row::Field { .. } => FIELD,
             Row::Title(_) => TITLE,
-            Row::Text(_) => TEXT,
+            Row::Text(t) => text_height(t, 250.0),
             Row::Warn { .. } => WARN,
         }
     }
@@ -320,12 +346,13 @@ impl Panel {
     /// The rows' heights, the padding and the border; a list's rows under its lead at most
     /// `LIST_ROWS` items tall.
     pub fn height(&self) -> f32 {
+        let height = |r: &Row| row_height(r, self.width);
         if self.chooser.is_some() {
             return ITEM + SEP + crate::chooser::BODY + 2.0 * (PAD + BORDER);
         }
         let lead = self.lead();
-        let fixed: f32 = self.rows[..lead].iter().map(Row::height).sum();
-        let mut rest: f32 = self.rows[lead..].iter().map(Row::height).sum();
+        let fixed: f32 = self.rows[..lead].iter().map(height).sum();
+        let mut rest: f32 = self.rows[lead..].iter().map(height).sum();
         if self.list {
             rest = rest.min(LIST_ROWS * ITEM);
         }
@@ -334,7 +361,7 @@ impl Panel {
 
     /// The top of row `i`, from the panel's top.
     pub fn row_top(&self, i: usize) -> f32 {
-        BORDER + PAD + self.rows.iter().take(i).map(Row::height).sum::<f32>()
+        BORDER + PAD + self.rows.iter().take(i).map(|r| row_height(r, self.width)).sum::<f32>()
     }
 
     fn step(&mut self, down: bool) -> bool {
@@ -427,7 +454,7 @@ pub fn key(stack: &mut Vec<Panel>, ev: &KeyEvent, text: &str, live: bool) -> Tak
         Key::Left | Key::Right if !ev.mods.shift && !in_field => {
             let right = ev.key == Key::Right;
             match &mut panel.rows[panel.active] {
-                Row::Icons { id, choices, on } => {
+                Row::Icons { id, choices, on, .. } => {
                     let next = if right { (*on + 1).min(choices.len().saturating_sub(1)) } else { on.saturating_sub(1) };
                     if next == *on {
                         return Taken::Moved;

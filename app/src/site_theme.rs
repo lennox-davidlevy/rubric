@@ -411,12 +411,11 @@ pub fn open(s: &mut State, tx: &mut Tx) {
         return;
     }
     tx.color_motion(Spring::NONE);
-    crate::layout::leave(s, tx);
     crate::parts::leave(s, tx);
     crate::drawer::close_no_focus(s, tx);
     crate::look::close_panels(s);
     s.date_picker = None;
-    s.site_settings.open = false;
+    crate::settings::close_site_settings(s);
     let title_had_focus = s.title_edit.focused;
     // From writing only, the page comes back beside it; from page only, the page gives up a
     // column at the left.
@@ -507,6 +506,8 @@ pub fn choose(s: &mut State, tx: &mut Tx) {
         },
     };
     let Some(site) = s.current_site.clone() else { return };
+    // Another theme can bring other parts.
+    crate::inline::forget(s);
     let piece = |k: &str| choice.get(k).and_then(Value::as_str).map(str::to_string);
     let name = piece("name").unwrap_or_default();
     let pieces: Vec<(String, String)> = ["palette", "pairing", "scale"].iter().filter_map(|&k| piece(k).map(|v| (k.to_string(), v))).collect();
@@ -605,7 +606,7 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             // panes in the writing's place; writing only does nothing while it is open.
             Shortcut::BothPanes | Shortcut::WritingOnly | Shortcut::PageOnly => toolbar::key(s, ev, tx),
             Shortcut::PageZoomIn | Shortcut::PageZoomOut | Shortcut::PageZoomReset | Shortcut::TogglePageWidth | Shortcut::OpenInBrowser | Shortcut::Save | Shortcut::Settings => toolbar::key(s, ev, tx),
-            Shortcut::CloseWindow | Shortcut::Drawer | Shortcut::NewPost | Shortcut::Sites | Shortcut::ReloadPage | Shortcut::Layout => {
+            Shortcut::CloseWindow | Shortcut::Drawer | Shortcut::NewPost | Shortcut::Sites | Shortcut::ReloadPage | Shortcut::Rubric => {
                 leave(s, tx);
                 toolbar::key(s, ev, tx);
                 true
@@ -806,46 +807,24 @@ pub fn view(s: &State) -> El {
     let kit = crate::kit(&c);
     let p = &s.site_theme;
     let narrow = p.width > 0.0 && p.width < NARROW;
-    let seg = |label: &str, mode: Mode| {
-        let on = p.mode == mode;
-        row().key(format!("site-theme-seg-{}", label.to_lowercase())).grow(1.0).h_full().justify_center().center_y().radius(4.0)
-            .role("button")
-            .label(label.to_string())
-            .fill(if on { c.pop } else { c.pop.alpha(0.0) })
-            .border(1.0, if on { c.line } else { c.line.alpha(0.0) })
-            .cursor(Cursor::Pointer)
-            .preserve_focus_on_press(true)
-            .on_press_tx(move |s: &mut State, tx| set_mode(s, mode, tx))
-            .child(text(label.to_string()).font(fonts::ui(if on { 500.0 } else { 400.0 })).color(if on { c.ink } else { c.ink2 }))
-    };
-    let mut switch = row().key("site-theme-switch").h(28.0).padding(2.0).gap(2.0).radius(6.0).fill(c.hover)
-        .child(seg("Theme", Mode::Theme))
-        .child(seg("Colors", Mode::Colors));
-    switch = if narrow { switch.grow(1.0).min_w(0.0) } else { switch.w(200.0) };
-    let close = row().key("site-theme-close").w(28.0).h(28.0).radius(5.0).center()
-        .role("button")
-        .label("Close")
-        .cursor(Cursor::Pointer)
-        .preserve_focus_on_press(true)
-        .on_press_tx(leave)
-        .child(icon(&icons::X, icons::PICKER).color(c.ink2));
+    let modes = [Mode::Theme, Mode::Colors];
+    let switch = crate::chrome::segmented::<State>(
+        "site-theme-seg",
+        &[crate::chrome::Choice::words("Theme"), crate::chrome::Choice::words("Colors")],
+        usize::from(p.mode == Mode::Colors),
+        narrow,
+        &c,
+        move |s, n, tx| set_mode(s, modes[n], tx),
+    );
+    let close = crate::chrome::close("site-theme-close", false, &c).on_press_tx(leave);
     let close = tip::with::<State>(close, "site-theme-close", Tip::new("Close").side(rune::Side::Bottom));
-    let mut top = row().key("site-theme-top").w_full().gap(6.0).center_y()
-        .child(switch)
-        .child(el().grow(1.0));
+    let mut buttons = Vec::new();
     if p.sample.is_some() {
-        let on = p.sample_shown;
-        let sample = row().key("site-theme-sample").w(28.0).h(28.0).radius(5.0).center()
-            .role("button")
-            .label("Sample")
-            .fill(if on { c.hover } else { c.hover.alpha(0.0) })
-            .cursor(Cursor::Pointer)
-            .preserve_focus_on_press(true)
-            .on_press_tx(flip_sample)
-            .child(icon(&icons::FILE_TEXT, icons::PICKER).color(if on { c.ink } else { c.ink2 }));
-        top = top.child(tip::with::<State>(sample, "site-theme-sample", Tip::new("Sample").side(rune::Side::Bottom)));
+        let sample = crate::chrome::icon_button("site-theme-sample", "Sample", &icons::FILE_TEXT, p.sample_shown, &c).on_press_tx(flip_sample);
+        buttons.push(tip::with::<State>(sample, "site-theme-sample", Tip::new("Sample").side(rune::Side::Bottom)));
     }
-    let top = top.child(close);
+    buttons.push(close);
+    let top = crate::chrome::bar("site-theme-top", switch, buttons);
     let ordered = ordered(p);
     let (glyph, glyph_name) = if ordered { (&icons::ARROW_DOWN_WIDE_NARROW, "Ordered by fit") } else { (&icons::SEARCH, "Filter") };
     let hint = if p.mode == Mode::Colors { "Filter colors" } else { "Filter or describe" };
@@ -860,17 +839,17 @@ pub fn view(s: &State) -> El {
         .on_edit(|s: &mut State| &mut s.site_theme.field)
         .on_input_change(typed)
         .on_input_key(key);
-    let field = row().key("site-theme-field-box").w_full().h(30.0).mt(8.0).pl(8.0).pr(9.0).gap(7.0).center_y().radius(6.0)
+    let field = row().key("site-theme-field-box").w_full().h(30.0).pl(8.0).pr(9.0).gap(7.0).center_y().radius(6.0)
         .fill(c.pane).border(1.0, c.line)
         .child(icon(glyph, icons::PICKER).key("site-theme-field-icon").role("img").label(glyph_name).color(c.ink2))
         .child(input);
-    let mut body = col().key("site-theme").fill(c.pane).pt(10.0).px(8.0)
+    let mut body = col().key("site-theme").fill(c.pane)
         // A press on the picker's ground keeps the field's keys and goes no further.
         .preserve_focus_on_press(true)
         .on_press(|_: &mut State| {})
         .on_layout(|s: &mut State, rect| s.site_theme.width = rect[2])
         .child(top)
-        .child(field);
+        .child(row().w_full().px(8.0).pb(8.0).child(field));
     body = if in_column(s) {
         body.absolute(0.0, crate::TITLE).w(COLUMN.min(s.width)).h((s.height - crate::TITLE).max(0.0)).border_sides([0.0, 1.0, 0.0, 0.0], c.line)
     } else {
@@ -881,21 +860,15 @@ pub fn view(s: &State) -> El {
             Note::NoMatch => ("No match", c.ink3),
             Note::NotOrdered => ("Not ordered", c.ink2),
         };
-        let mut line = row().key("site-theme-note").w_full().h(30.0).mt(6.0).pl(10.0).pr(4.0).gap(6.0).center_y()
+        let mut line = row().key("site-theme-note").w_full().h(30.0).px(8.0).pl(18.0).pr(12.0).gap(6.0).center_y()
             .child(text(words).key("site-theme-note-text").font(fonts::ui(400.0)).color(ink).grow(1.0));
         if n == Note::NotOrdered {
-            let b = row().key("site-theme-retry").w(26.0).h(24.0).radius(5.0).center()
-                .role("button")
-                .label("Retry")
-                .cursor(Cursor::Pointer)
-                .preserve_focus_on_press(true)
-                .on_press_tx(retry)
-                .child(icon(&icons::ROTATE_CW, icons::PICKER).color(c.ink));
+            let b = crate::chrome::icon_button("site-theme-retry", "Retry", &icons::ROTATE_CW, false, &c).on_press_tx(retry);
             line = line.child(tip::with::<State>(b, "site-theme-retry", Tip::new("Retry").side(rune::Side::Left)));
         }
         body = body.child(line);
     }
-    let mut list = col().w_full().pr(4.0);
+    let mut list = col().w_full().px(8.0);
     let rule = own_on_top(p);
     for (n, &i) in p.rows.iter().enumerate() {
         list = list.child(match p.mode {
@@ -908,7 +881,7 @@ pub fn view(s: &State) -> El {
     }
     let viewport = col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).instant_changes().child(list)
         .on_layout(|s: &mut State, rect| s.site_theme.list_h = rect[3]);
-    body = body.child(crate::scroll_bar(&kit, LIST, viewport).w_full().grow(1.0).min_h(0.0).mt(6.0));
+    body = body.child(crate::scroll_bar(&kit, LIST, viewport).w_full().grow(1.0).min_h(0.0));
     if let Some(r) = revealer(s) {
         body = body.child(r);
     }
@@ -924,9 +897,14 @@ fn blocks(s: &State, key: String, colors: &[Color]) -> El {
     b
 }
 
-/// The site's choice is checked at a row's end.
-fn check(s: &State) -> El {
-    icon(&icons::CHECK, icons::PICKER).key("site-theme-current").role("img").label("Current").color(s.look.palette.ink2)
+/// A row's last 28 points: the site's choice is checked there; every row keeps the room.
+fn check_slot(s: &State, current: bool) -> El {
+    let slot = row().w(crate::chrome::ICON_BUTTON).h(crate::chrome::ICON_BUTTON).center();
+    if current {
+        slot.child(icon(&icons::CHECK, icons::PICKER).key("site-theme-current").role("img").label("Current").color(s.look.palette.ink2))
+    } else {
+        slot
+    }
 }
 
 fn row_view(s: &State, t: &Theme, n: usize, narrow: bool) -> El {
@@ -935,16 +913,14 @@ fn row_view(s: &State, t: &Theme, n: usize, narrow: bool) -> El {
     let on = p.at == Some(n);
     let mut line = row().w_full().gap(10.0).center_y()
         .child(blocks(s, format!("site-theme-colors-{}", t.name), &t.colors))
-        .child(text(t.shown.clone()).font(fonts::ui(if on { 500.0 } else { 400.0 })).color(c.ink));
+        .child(text(t.shown.clone()).font(fonts::ui(400.0)).color(c.ink));
     line = if narrow {
         line.child(el().grow(1.0))
     } else {
-        line.child(text(t.sentence.clone()).font(fonts::ui(400.0)).color(c.ink2).truncate().shrink().grow(1.0).min_w(0.0))
+        line.child(text(t.sentence.clone()).font(fonts::ui(400.0)).color(c.ink3).truncate().shrink().grow(1.0).min_w(0.0))
     };
-    if p.current.as_deref() == Some(t.name.as_str()) {
-        line = line.child(check(s));
-    }
-    let mut r = col().key(row_key(&t.name)).w_full().min_h(ROW).px(10.0).justify_center().gap(2.0).radius(5.0)
+    line = line.child(check_slot(s, p.current.as_deref() == Some(t.name.as_str())));
+    let mut r = col().key(row_key(&t.name)).w_full().min_h(ROW).pl(10.0).pr(6.0).justify_center().gap(2.0).radius(6.0)
         .role("button")
         .label(t.shown.clone())
         .fill(if on { c.hover } else { c.pane.alpha(0.0) })
@@ -957,7 +933,7 @@ fn row_view(s: &State, t: &Theme, n: usize, narrow: bool) -> El {
         .child(line);
     // Narrow, the sentence is under the row looked at only.
     if narrow && on && !t.sentence.is_empty() {
-        r = r.pb(5.0).child(text(t.sentence.clone()).key("site-theme-sentence").font(fonts::caption(400.0)).color(c.ink2).wrap().w_full().pl(26.0));
+        r = r.pb(5.0).child(text(t.sentence.clone()).key("site-theme-sentence").font(fonts::caption(400.0)).color(c.ink3).wrap().w_full().pl(26.0));
     }
     r
 }
@@ -966,7 +942,7 @@ fn palette_view(s: &State, pal: &Palette, n: usize) -> El {
     let c = s.look.palette;
     let p = &s.site_theme;
     let on = p.at == Some(n);
-    let mut r = row().key(palette_key(&pal.name)).w_full().h(ROW).px(10.0).gap(10.0).center_y().radius(5.0)
+    let r = row().key(palette_key(&pal.name)).w_full().h(ROW).pl(10.0).pr(6.0).gap(10.0).center_y().radius(6.0)
         .role("button")
         .label(pal.shown.clone())
         .fill(if on { c.hover } else { c.pane.alpha(0.0) })
@@ -977,11 +953,8 @@ fn palette_view(s: &State, pal: &Palette, n: usize) -> El {
             choose(s, tx);
         })
         .child(blocks(s, format!("site-theme-palette-colors-{}", pal.name), &pal.colors))
-        .child(text(pal.shown.clone()).font(fonts::ui(if on { 500.0 } else { 400.0 })).color(c.ink).grow(1.0));
-    if current_palette(p) == Some(pal.name.as_str()) {
-        r = r.child(check(s));
-    }
-    r
+        .child(text(pal.shown.clone()).font(fonts::ui(400.0)).color(c.ink).grow(1.0));
+    r.child(check_slot(s, current_palette(p) == Some(pal.name.as_str())))
 }
 
 #[cfg(test)]

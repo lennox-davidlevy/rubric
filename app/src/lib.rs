@@ -2,6 +2,7 @@
 
 pub mod band;
 pub mod calendar;
+pub mod chrome;
 pub mod chooser;
 pub mod draft;
 pub mod drawer;
@@ -9,8 +10,9 @@ pub mod editor;
 pub mod fonts;
 pub mod ghost;
 pub mod icons;
+pub mod inline;
 pub mod insert;
-pub mod layout;
+pub mod rubric;
 pub mod links;
 pub mod look;
 pub mod lsp;
@@ -27,6 +29,7 @@ pub mod problems;
 pub mod publish;
 pub mod settings;
 pub mod site_theme;
+pub mod site_window;
 pub mod sites;
 pub mod split;
 pub mod starters;
@@ -36,6 +39,7 @@ pub mod theme;
 pub mod tip;
 pub mod toolbar;
 pub mod trace;
+pub mod vim;
 
 use rune::{Cursor, Curve, Cx, Easing, El, Phase, ScrollSpec, Spring, Transition, col, el, row, text, text_input};
 use rune_kit::{Kit, PaletteSeed, popover};
@@ -65,7 +69,7 @@ pub const DIVIDER: f32 = 6.0;
 pub const TITLE: f32 = 40.0;
 
 /// The status line's height, under the writing.
-pub const STATUS: f32 = 34.0;
+pub const STATUS: f32 = 40.0;
 
 /// Every word button's height, on a fill or in a hairline (Create, Save, Cancel, Use <today>):
 /// the Settings window's rows and the toolbar's buttons are this tall, so a word beside an icon
@@ -252,8 +256,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Page-only view: the theme picker in the column the page gave up.
     if site_theme::in_column(s) {
         window = window.child(site_theme::view(s));
-    } else if layout::in_column(s) {
-        window = window.child(layout::view(s));
     } else if crate::parts::in_column(s) {
         window = window.child(crate::parts::view(s));
     }
@@ -267,7 +269,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // line's right end when the line's text does not reach it. Lines scrolled out of the writing
     // viewport draw nothing.
     let ed = s.editor_rect;
-    if ed[2] > 0.0 && s.pane[2] > 0.0 && !s.draft_marks.is_empty() && !s.site_theme.open && !s.layout.open && !s.parts.open {
+    if ed[2] > 0.0 && s.pane[2] > 0.0 && !s.draft_marks.is_empty() && !s.site_theme.open && !s.rubric.open && !s.parts.open {
         let pane_top = s.pane[1];
         let pane_bottom = s.pane[1] + s.pane[3] - if draft::line(s).is_some() { STATUS } else { 0.0 };
         let bar_x = (ed[0] - 18.0).max(s.pane[0] + 2.0);
@@ -279,16 +281,31 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 continue;
             }
             window = window.child(draft_edge(m.line, &m.status, &p, bar_x, y, h));
-            let label = draft::mark_label(&m.status, s.now_ms);
-            let label_w = draft::caption_width(&label);
-            if !b.wrapped && b.text_w + 12.0 + label_w <= ed[2] {
-                let lx = (ed[0] + ed[2] - label_w).max(ed[0]);
-                let color = draft::mark_color(&m.status, &p);
-                window = window.child(
-                    row().key(format!("draft-label-{}", m.line)).absolute(lx, y).h(h).center_y()
-                        .child(text(label).font(fonts::caption(400.0)).color(color)),
-                );
+            // The state and its actions at the line's right end; a line that wraps or has no
+            // room for them shows none, and the bottom line says it.
+            let (status, w) = line_status(s, m.line, &m.status, &p);
+            if !b.wrapped && b.text_w + 12.0 + w <= ed[2] {
+                let lx = (ed[0] + ed[2] - w).max(ed[0]);
+                window = window.child(status.absolute(lx, y).h(h).center_y());
             }
+        }
+    }
+    // Rubric's Text: each frame part's scope at its `:::` line's right end, in 12 `ink3`, when the
+    // line's text does not reach it; nothing on a wrapped line or one scrolled out of view.
+    if ed[2] > 0.0 && s.pane[2] > 0.0 && !s.rubric.boxes.is_empty() && !s.rubric.open && !s.site_theme.open && !s.parts.open && crate::rubric::is_doc(s) {
+        let pane_top = s.pane[1];
+        let pane_bottom = s.pane[1] + s.pane[3];
+        for (line, label) in crate::rubric::scope_marks(s) {
+            let Some(b) = s.rubric.boxes.get(&line) else { continue };
+            let y = ed[1] + b.dy;
+            let label_w = draft::caption_width(&label);
+            if b.wrapped || y < pane_top || y + b.h > pane_bottom || b.text_w + 12.0 + label_w > ed[2] {
+                continue;
+            }
+            window = window.child(
+                row().key(format!("rubric-scope-line-{line}")).absolute((ed[0] + ed[2] - label_w).max(ed[0]), y).h(b.h).center_y()
+                    .child(text(label).font(fonts::caption(400.0)).color(p.ink3)),
+            );
         }
     }
     // Same-frame layout sync when writing zoom changes: runs inside `deliver_mounts` after
@@ -306,7 +323,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let wz = s.writing_scale();
     // The pick, dimmed, right after the caret; the caret is read only while there is one, so
     // the view does not re-run on every caret move.
-    if let Some(g) = state::showing(s).filter(|_| !s.site_theme.open && !s.layout.open && !s.parts.open)
+    if let Some(g) = state::showing(s).filter(|_| !s.site_theme.open && !s.rubric.open && !s.parts.open)
         && let Some([x, y, w, _]) = cx.caret("editor")
     {
         window = window.child(
@@ -316,7 +333,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // An empty block's starter, faded, laid over the lines under its opening line while the
     // caret is at that line's end; it covers only as many lines as it has, inside the pane.
     if !s.site_theme.open
-        && !s.layout.open
+        && !s.rubric.open
         && !s.parts.open
         && s.panels.is_empty()
         && s.split > 0.0
@@ -337,11 +354,26 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         }
         window = window.child(over);
     }
+    // Vim outside Insert: the block at a line's end, where there is no character to draw it on.
+    if vim_block(s)
+        && s.split > 0.0
+        && !s.site_theme.open
+        && !s.rubric.open
+        && !s.parts.open
+        && s.edit.text[s.vim.block_at(&s.edit)..].chars().next().is_none_or(|c| c == '\n')
+        && let Some([x, y, _, h]) = cx.caret("editor")
+    {
+        // As tall and as high as the block a character's span draws in the line; none once the
+        // line scrolls out of the writing's view (as the draft lines' edges).
+        let (top, height) = (y + h * 0.05, h * 0.8);
+        let pane_bottom = s.pane[1] + s.pane[3] - if draft::line(s).is_some() { STATUS } else { 0.0 };
+        if top >= s.pane[1] && top + height <= pane_bottom {
+            window = window.child(el().key("vim-block").absolute(x, top).w(fonts::BODY * wz * 0.5).h(height).radius(2.0).fill(p.accent));
+        }
+    }
     let mut layer = Vec::new();
     // The drawer sits below the toolbar over the left 300 points, sliding in and out in 140 ms.
     layer.extend(drawer::view(s));
-    // The site's form hangs under the site's name, over the drawer's rows.
-    layer.extend(settings::site_form_view(s));
     // A post's menu (or its Delete confirmation step) opens inside the drawer above its rows.
     if drawer::menu_open(s) {
         let h = (s.height - TITLE).max(0.0);
@@ -365,10 +397,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         );
         let rect = drawer::current_menu_rect(s);
         layer.push(panel_view(s, &s.panels[0], 0, rect, None));
-    } else if crate::layout::menu_open(s) {
+    } else if crate::rubric::menu_open(s) {
         // A press outside a Layout row's menu closes it, and goes no further.
-        layer.push(rune_kit::scrim_tx("panel-scrim", crate::layout::close_menu));
-        layer.push(panel_view(s, &s.panels[0], 0, crate::layout::menu_rect(s), None));
+        layer.push(rune_kit::scrim_tx("panel-scrim", crate::rubric::close_menu));
+        layer.push(panel_view(s, &s.panels[0], 0, crate::rubric::menu_rect(s), None));
     } else if crate::parts::menu_open(s) {
         // A press outside a Parts row's menu closes it, and goes no further.
         layer.push(rune_kit::scrim_tx("panel-scrim", crate::parts::close_menu));
@@ -409,6 +441,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else if !s.panels.is_empty() && !s.anchor_wait {
         // A press outside a line's menus closes them, as Esc does, and goes no further; a
         // right-click on another line of the writing opens that line's menu in its place.
+        // The panels that open by themselves have none: a press goes where it would.
+        let inline = crate::inline::showing(s);
+        if !inline {
         layer.push(
             el().key("panel-scrim").role("none").absolute(0.0, 0.0).w_full().h_full()
                 .on_press_tx(|s: &mut State, tx| {
@@ -418,19 +453,27 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .wheel_scrolls("writing")
                 .preserve_focus_on_press(true),
         );
+        }
         // The editor panels, in the layer above the window's, hang from the left edge of their
         // line's text and its bottom, taken when they open: a caret moving along the line (a
         // setting written) leaves them where they are; scrolling and a resize move them with it.
         let ed = s.editor_rect;
         let (at, start) = state::caret_line_start(s);
         let kept = s.anchor.filter(|a| a.holds(at, start, ed[2]));
-        let line = match (kept, kept.is_none().then(|| cx.caret("editor")).flatten()) {
-            (Some(a), _) => [ed[0], ed[1] + a.dy, 1.0, a.h],
-            (None, Some(c)) if ed[2] > 0.0 => [ed[0], c[1], 1.0, c[3]],
-            (None, Some(c)) => c,
+        // Opened from a List row's `···`, they hang from it.
+        let from_list = crate::rubric::panel_anchor(s);
+        // A problem's tip hangs under its word.
+        let word = (s.panels[0].id == crate::inline::PROBLEM).then(|| cx.caret("editor")).flatten()
+            .map(|c| [crate::inline::word_x(s, c[0]).max(ed[0]), c[1], 1.0, c[3]]);
+        let line = match (from_list.or(word), kept, kept.is_none().then(|| cx.caret("editor")).flatten()) {
+            (Some(r), _, _) => r,
+            (None, Some(a), _) => [ed[0], ed[1] + a.dy, 1.0, a.h],
+            (None, None, Some(c)) if ed[2] > 0.0 => [ed[0], c[1], 1.0, c[3]],
+            (None, None, Some(c)) => c,
             // Before anything was laid out, the top of the column.
-            (None, None) => s.anchor.map_or([s.pane[0] + PAD, s.pane[1] + TOP, 1.0, fonts::line_at(wz)], |a| [ed[0], ed[1] + a.dy, 1.0, a.h]),
+            (None, None, None) => s.anchor.map_or([s.pane[0] + PAD, s.pane[1] + TOP, 1.0, fonts::line_at(wz)], |a| [ed[0], ed[1] + a.dy, 1.0, a.h]),
         };
+        if from_list.is_none() && word.is_none() {
         window = window.child(
             el().key("panel-anchor").absolute(line[0], line[1]).w(1.0).h(line[3])
                 .on_layout(move |s: &mut State, rect| {
@@ -440,6 +483,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     }
                 }),
         );
+        }
         // The drafter's chooser takes the menu's place, hung from the line as a first panel is.
         let chooser = s.panels.get(1).is_some_and(|p| p.chooser.is_some());
         let placed = if chooser {
@@ -476,7 +520,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 /// While Settings or Publish is open, a press anywhere in this window closes it and does nothing
 /// else; the wheel still scrolls the writing.
 fn settings_scrim(s: &State) -> Option<El> {
-    (s.settings_open || s.publish.open).then(|| {
+    (s.settings_open || s.publish.open || s.site_settings.open).then(|| {
         rune_kit::scrim_tx("settings-scrim", |s: &mut State, tx| {
             state::pressed_outside(s, tx);
         })
@@ -518,7 +562,7 @@ fn page_problem_view(problem: &str, retrying: bool, p: &Palette) -> El {
         .max_w(320.0)
         .items_center()
         .gap(8.0)
-        .child(text(title).key("page-problem-title").font(fonts::ui(500.0)).color(p.ink));
+        .child(text(title).key("page-problem-title").font(fonts::ui(400.0)).color(p.ink));
     if !detail.is_empty() {
         body = body.child(text(detail).key("page-problem-detail").font(fonts::caption(400.0)).color(p.ink2).wrap());
     }
@@ -529,9 +573,9 @@ fn page_problem_view(problem: &str, retrying: bool, p: &Palette) -> El {
 /// First-run Jev key sheet shown over a site opened with no key.
 fn key_sheet_view(s: &State, sheet: &state::KeySheet, p: &Palette) -> El {
     let kit = kit(p);
-    let w = 400.0f32.min((s.width - 32.0).max(280.0));
+    let w = 520.0f32.min((s.width - 32.0).max(280.0));
     let x = ((s.width - w) * 0.5).max(16.0).round();
-    let y = (TITLE + 110.0).min((s.height - 260.0).max(TITLE + 16.0));
+    let y = (TITLE + 150.0).min((s.height - 400.0).max(TITLE + 16.0));
     let mono_125 = rune::TextStyle { family: rune::Family::Mono, ..rune::TextStyle::new(12.5, 400.0) };
 
     let input = text_input(&sheet.edit, mono_125)
@@ -563,94 +607,48 @@ fn key_sheet_view(s: &State, sheet: &state::KeySheet, p: &Palette) -> El {
                 false
             }
         });
-    let show_btn = row()
-        .key("key-sheet-show")
-        .w(28.0)
-        .h(BUTTON)
-        .radius(5.0)
-        .center()
-        .role("button")
-        .label(if sheet.revealed { "Hide key" } else { "Show key" })
-        .fill(if sheet.revealed { p.hover } else { p.pop.alpha(0.0) })
-        .border(1.0, p.line)
-        .cursor(Cursor::Pointer)
-        .preserve_focus_on_press(true)
+    let show_btn = chrome::icon_button("key-sheet-show", if sheet.revealed { "Hide key" } else { "Show key" }, &icons::EYE, sheet.revealed, p)
         .on_press(|s: &mut State| {
             if let Some(sh) = &mut s.jev_key_sheet {
                 sh.revealed = !sh.revealed;
             }
-        })
-        .child(rune::icon(&icons::EYE, icons::SETTINGS_WINDOW).color(p.ink));
+        });
     let field_row = row()
         .w_full()
-        .gap(6.0)
+        .gap(8.0)
         .center_y()
         .child(
             row()
                 .key("key-sheet-field")
                 .grow(1.0)
                 .min_w(0.0)
-                .h(BUTTON)
-                .px(9.0)
+                .h(30.0)
+                .px(10.0)
                 .center_y()
                 .radius(6.0)
-                .fill(p.pane)
+                .fill(p.bg)
                 .border(1.0, p.line)
                 .child(input),
         )
         .child(show_btn);
 
-    let get_btn = row()
-        .key("key-sheet-get")
-        .h(BUTTON)
-        .px(10.0)
-        .center_y()
-        .radius(6.0)
-        .role("button")
-        .label("Get a key")
-        .border(1.0, p.line)
-        .cursor(Cursor::Pointer)
-        .preserve_focus_on_press(true)
+    let get_btn = chrome::secondary("key-sheet-get", "Get a key", Some(&icons::EXTERNAL_LINK), p)
         .on_press_tx(|_: &mut State, tx| {
             let _ = tx.open_url(settings::GET_KEY_URL);
-        })
-        .child(text("Get a key").font(fonts::caption(400.0)).color(p.ink));
-
-    let later_btn = row()
-        .key("key-sheet-later")
-        .h(BUTTON)
-        .px(10.0)
-        .center_y()
-        .radius(6.0)
-        .role("button")
-        .label("Later")
-        .border(1.0, p.line)
-        .cursor(Cursor::Pointer)
-        .on_press_tx(|s: &mut State, tx| state::key_sheet_later(s, tx))
-        .child(text("Later").font(fonts::caption(400.0)).color(p.ink));
-
+        });
+    let later_btn = chrome::secondary("key-sheet-later", "Later", None, p)
+        .on_press_tx(|s: &mut State, tx| state::key_sheet_later(s, tx));
     let can_save = !sheet.edit.text.trim().is_empty() && !sheet.checking;
     let save_label = if sheet.checking { "Checking…" } else { "Save" };
-    let mut save_btn = row()
-        .key("key-sheet-save")
-        .h(BUTTON)
-        .px(12.0)
-        .center_y()
-        .radius(6.0)
-        .role("button")
-        .label(save_label)
-        .fill(if can_save { p.ink } else { p.hover })
-        .preserve_focus_on_press(true)
-        .child(text(save_label).font(fonts::caption(400.0)).color(if can_save { p.ground } else { p.ink3 }));
-    save_btn = if can_save {
-        save_btn.cursor(Cursor::Pointer).on_press_tx(|s: &mut State, tx| state::key_sheet_save(s, tx))
+    let save_btn = chrome::primary("key-sheet-save", save_label, can_save, p);
+    let save_btn = if can_save {
+        save_btn.on_press_tx(|s: &mut State, tx| state::key_sheet_save(s, tx))
     } else {
-        save_btn.disabled(true).on_press(|_: &mut State| {})
+        save_btn.on_press(|_: &mut State| {})
     };
 
     let foot = row()
         .w_full()
-        .pt(4.0)
         .gap(8.0)
         .center_y()
         .child(get_btn)
@@ -660,23 +658,51 @@ fn key_sheet_view(s: &State, sheet: &state::KeySheet, p: &Palette) -> El {
 
     let mut inner = col()
         .w_full()
-        .padding(16.0)
-        .gap(10.0)
-        .child(text("Jev key").key("key-sheet-title").font(fonts::ui(500.0)).color(p.ink))
-        .child(text("Picks parts from ::: lines.").key("key-sheet-desc").font(fonts::caption(400.0)).color(p.ink2))
+        .padding(22.0)
+        .gap(16.0)
+        .child(text("Jev key").key("key-sheet-title").font(fonts::ui(400.0)).color(p.ink))
+        .child(key_sheet_picture(p))
         .child(field_row);
     if let Some(err) = &sheet.error {
         inner = inner.child(text(err.clone()).key("key-sheet-error").font(fonts::caption(400.0)).color(p.fail));
     }
     inner = inner.child(foot);
 
-    popover::raised(&kit, col().key("key-sheet").w_full().child(inner), 10.0)
+    popover::raised(&kit, col().key("key-sheet").w_full().child(inner), 12.0)
         .fill(p.pop)
         .border(1.0, p.line)
         .absolute(x, y)
         .w(w)
         .transition(Transition::none())
         .on_press(|_: &mut State| {})
+}
+
+/// What the key is for, as a picture: a `:::` line in mono, an arrow, and the quote it becomes.
+fn key_sheet_picture(p: &Palette) -> El {
+    let mono = rune::TextStyle { family: rune::Family::Mono, ..rune::TextStyle::new(12.0, 400.0).lh(20.0) };
+    let fence = |rest: &str| row()
+        .child(text(":::").font(mono).color(p.ink3))
+        .child(text(rest.to_string()).font(mono).color(p.ink));
+    let source = col().grow(1.0).min_w(0.0)
+        .child(fence(" a large"))
+        .child(text("centered quote").font(mono).color(p.ink))
+        .child(text("Said or written.").font(mono).color(p.ink).mt(6.0))
+        .child(fence(""));
+    let quote = rune::TextStyle { family: fonts::WRITING, ..rune::TextStyle::new(20.0, 400.0).lh(25.0) };
+    let page = col().grow(1.0).min_w(0.0).py(16.0).px(10.0).radius(6.0).fill(p.bg).items_center().gap(8.0)
+        .child(row()
+            .child(text("\u{201c}").font(quote).color(p.accent))
+            .child(text("Said or written.").font(quote).color(p.ink))
+            .child(text("\u{201d}").font(quote).color(p.accent)))
+        .child(text("quote size=large align=center").font(fonts::small(400.0)).color(p.ink3));
+    row().key("key-sheet-picture").w_full().py(18.0).px(16.0).gap(8.0).center_y().radius(8.0).fill(p.pane).border(1.0, p.line)
+        .child(source)
+        .child(icon_el(&icons::ARROW_RIGHT, p.ink3))
+        .child(page)
+}
+
+fn icon_el(glyph: &'static rune::Icon, color: rune::Color) -> El {
+    row().w(28.0).justify_center().child(rune::icon(glyph, icons::PANEL).color(color))
 }
 
 /// A window whose every change lands in the frame that makes it: nothing fades, scales or
@@ -797,84 +823,68 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
             let mut segs = row().grow(1.0).h(26.0).padding(2.0).gap(2.0).radius(6.0).fill(c.hover);
             for (n, choice) in choices.iter().enumerate() {
                 let picked = n == *chosen;
-                let mut seg = row().key(look::row_key(&p.id, &choice.id)).grow(1.0).h_full().justify_center().center_y().radius(4.0)
+                let ink = if picked { c.ink } else { c.ink2 };
+                let mut seg = row().key(look::row_key(&p.id, &choice.id)).grow(1.0).h_full().gap(6.0).justify_center().center_y().radius(4.0)
                     .role("button")
                     .label(choice.name.clone())
                     .fill(if picked { c.pop } else { c.pop.alpha(0.0) })
                     .border(1.0, if picked { c.line } else { c.line.alpha(0.0) })
                     .cursor(Cursor::Pointer)
                     .on_press_tx(move |s: &mut State, tx| look::pressed(s, depth, i, Some(n), tx));
-                if let Some(ic) = toolbar::view_icon(&choice.id) {
-                    seg = seg.child(rune::icon(ic, crate::icons::PANEL).color(if picked { c.ink } else { c.ink2 }));
+                if let Some(ic) = toolbar::seg_icon(&choice.id) {
+                    seg = seg.child(rune::icon(ic, crate::icons::PICKER).color(ink));
                 }
-                let t = Tip::new(choice.name.clone()).key_opt(choice.key.as_ref().map(panel::Chord::label));
-                segs = segs.child(tip::with_grow::<State>(seg, look::row_key(&p.id, &choice.id), t));
+                segs = segs.child(seg.child(text(choice.name.clone()).font(fonts::caption(400.0)).color(ink)));
             }
             // The keyboard's row is shaded, as a menu's is.
-            row().w_full().h(panel::SEG).px(6.0).center_y().radius(5.0)
+            row().w_full().h(panel::SEG).px(4.0).center_y().radius(5.0)
                 .fill(if on { c.hover } else { c.pop.alpha(0.0) })
                 .child(segs)
                 .on_pointer_move_local(hover)
         }
-        Row::Step { id, label, value, changed, can_dec, can_inc, key: reset_key, dec_key, inc_key, .. } => {
+        Row::Step { id, label, value, changed, can_dec, can_inc, .. } => {
             let base_key = key.clone().unwrap_or_else(|| format!("step-{i}"));
-            let active_btn_bg = if on { c.line } else { c.hover };
-            // At an end the button stays where it is, outlined in the hairline, dimmed, and takes
-            // no press (the design's stepper `end`).
-            let end = |b: El, can: bool| if can {
-                b.fill(active_btn_bg).border(1.0, c.line.alpha(0.0))
-            } else {
-                b.fill(c.pop.alpha(0.0)).border(1.0, c.line).disabled(true)
+            // At an end the button stays where it is, dimmed, and takes no press.
+            let button = |k: String, name: &str, glyph: &'static rune::Icon, can: bool, delta: i8| {
+                // At an end it stays where it is, outlined in the hairline, dimmed.
+                let mut b = row().key(k.clone()).w(26.0).h(26.0).radius(6.0).center()
+                    .role("button")
+                    .label(name.to_string())
+                    .border(1.0, if can { c.line.alpha(0.0) } else { c.line })
+                    .preserve_focus_on_press(true)
+                    .child(rune::icon(glyph, icons::PICKER).color(if can { c.ink2 } else { c.ink3 }));
+                b = if can {
+                    b.cursor(Cursor::Pointer).on_press_tx(move |s: &mut State, tx| look::step_pressed(s, depth, i, delta, tx))
+                } else {
+                    b.disabled(true).on_press(|_: &mut State| {})
+                };
+                tip::with::<State>(b, k, Tip::new(name))
             };
-            // Each button's tip: its name and key, then the reset and its key.
-            let with_tip = |b: El, id: String, name: &str, k: &Option<panel::Chord>| {
-                let mut t = Tip::new(name).key_opt(k.as_ref().map(panel::Chord::label));
-                if let Some(r) = reset_key {
-                    t = t.row("Actual size").key(r.label());
-                }
-                tip::with::<State>(b.role("button").label(name.to_string()), id, t)
-            };
-            let mut dec = end(row().key(format!("{base_key}-dec")).w(24.0).h(24.0).radius(5.0).center(), *can_dec)
-                .preserve_focus_on_press(true)
-                .child(rune::icon(&icons::MINUS, icons::PANEL).color(if *can_dec { c.ink } else { c.ink3 }));
-            if *can_dec {
-                dec = dec.cursor(Cursor::Pointer)
-                    .on_press_tx(move |s: &mut State, tx| look::step_pressed(s, depth, i, -1, tx));
-            } else {
-                dec = dec.on_press(|_: &mut State| {});
-            }
+            let dec = button(format!("{base_key}-dec"), "Zoom out", &icons::MINUS, *can_dec, -1);
+            let inc = button(format!("{base_key}-inc"), "Zoom in", &icons::PLUS, *can_inc, 1);
             let val = row().key(format!("{base_key}-val")).w(44.0).justify_center().center_y()
-                .child(text(value.clone()).font(fonts::ui(400.0)).color(if *changed { c.ink } else { c.ink2 }));
-            let mut inc = end(row().key(format!("{base_key}-inc")).w(24.0).h(24.0).radius(5.0).center(), *can_inc)
-                .preserve_focus_on_press(true)
-                .child(rune::icon(&icons::PLUS, icons::PANEL).color(if *can_inc { c.ink } else { c.ink3 }));
-            if *can_inc {
-                inc = inc.cursor(Cursor::Pointer)
-                    .on_press_tx(move |s: &mut State, tx| look::step_pressed(s, depth, i, 1, tx));
+                .child(text(value.clone()).font(fonts::caption(400.0)).color(c.ink));
+            // The reset shows only away from 100%; its room is kept so nothing moves.
+            let reset = if *changed {
+                let k = format!("{base_key}-reset");
+                let b = row().key(k.clone()).w(26.0).h(26.0).radius(6.0).center()
+                    .role("button")
+                    .label("Actual size")
+                    .cursor(Cursor::Pointer)
+                    .preserve_focus_on_press(true)
+                    .on_press_tx(move |s: &mut State, tx| look::step_pressed(s, depth, i, 0, tx))
+                    .child(rune::icon(&icons::ROTATE_CCW, icons::PICKER).color(c.ink2));
+                tip::with::<State>(b, k, Tip::new("Actual size"))
             } else {
-                inc = inc.on_press(|_: &mut State| {});
+                el().w(26.0).h(26.0)
+            };
+            let mut r = row().w_full().h(panel::STEP).pl(10.0).pr(6.0).gap(8.0).center_y().radius(5.0)
+                .fill(if on { c.hover } else { c.pop.alpha(0.0) });
+            if let Some(ic) = toolbar::step_icon(id) {
+                r = r.child(rune::icon(ic, icons::PICKER).color(c.ink2));
             }
-            let dec = with_tip(dec, format!("{base_key}-dec"), "Zoom out", dec_key);
-            let inc = with_tip(inc, format!("{base_key}-inc"), "Zoom in", inc_key);
-            let controls = row().grow(1.0).gap(2.0).center_y()
-                .child(dec)
-                .child(val)
-                .child(inc)
-                .child(el().grow(1.0));
-            row().w_full().h(panel::STEP).pl(10.0).pr(6.0).gap(6.0).center_y().radius(5.0)
-                .fill(if on { c.hover } else { c.pop.alpha(0.0) })
-                .child(match toolbar::step_icon(id) {
-                    // The pane's icon from the row above, its name in its tip.
-                    Some(ic) => tip::with::<State>(
-                        row().key(format!("step-label-{i}")).w(16.0).h(16.0).role("img").label(label.clone())
-                            .child(rune::icon(ic, icons::PANEL).color(c.ink2)),
-                        format!("step-label-{i}"),
-                        // Under it, as the steppers' tips are: left of it is the window's edge.
-                        Tip::new(label.clone()),
-                    ),
-                    None => text(label.clone()).key(format!("step-label-{i}")).font(fonts::caption(400.0)).color(c.ink2).w(46.0),
-                })
-                .child(controls)
+            r.child(text(label.clone()).key(format!("step-label-{i}")).font(fonts::ui(400.0)).color(c.ink).grow(1.0))
+                .child(row().gap(2.0).center_y().child(dec).child(val).child(inc).child(reset))
                 .on_pointer_move_local(hover)
         }
         Row::Field { id, label, placeholder, value } if depth + 1 < s.panels.len() || !on => {
@@ -928,7 +938,7 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
         }
         Row::Title(t) => row().w_full().h(panel::TITLE).items_end().px(10.0).pb(2.0)
             .child(text(t.clone()).font(fonts::ui(400.0)).color(c.ink).truncate().shrink()),
-        Row::Text(t) => col().w_full().h(panel::TEXT).pt(4.0).px(10.0).pb(8.0)
+        Row::Text(t) => col().w_full().h(panel::text_height(t, p.width)).pt(4.0).px(10.0).pb(8.0)
             .child(text(t.clone()).font(fonts::caption(400.0)).color(c.ink2).wrap()),
         // Under a field: what is wrong, and its fix, indented to the field's left edge.
         Row::Warn { id, name, fix } => {
@@ -1076,7 +1086,7 @@ fn item_view(c: &Palette, item: &Item, depth: usize, i: usize) -> El {
         .child(text(item.label.clone()).font(fonts::ui(400.0)).color(if item.off { c.ink3 } else if item.danger { c.fail } else { c.ink }));
     r = r.child(el().grow(1.0));
     if let Some(n) = &item.note {
-        r = r.child(text(n.clone()).font(fonts::caption(400.0)).color(c.ink2).truncate().shrink());
+        r = r.child(text(n.clone()).font(fonts::caption(400.0)).color(if item.quiet { c.ink3 } else { c.ink2 }).truncate().shrink());
     }
     if let Some(note) = &item.note_of {
         // The drafter: its mark, its model and its effort's bars; pressed, the chooser.
@@ -1120,7 +1130,7 @@ fn item_view(c: &Palette, item: &Item, depth: usize, i: usize) -> El {
     r
 }
 
-/// The 2-point bar 18 points left of a draft line: dotted in `ink3` before a draft, dashed in
+/// The 2-point bar 18 points left of a draft line: dashed in `ink3` before a draft and in
 /// `accent` while drafting, solid in `accent` when ready, solid in `fail` when failed.
 fn draft_edge(line: u32, status: &draft::Status, p: &Palette, x: f32, y: f32, h: f32) -> El {
     let color = draft::mark_color(status, p);
@@ -1128,15 +1138,7 @@ fn draft_edge(line: u32, status: &draft::Status, p: &Palette, x: f32, y: f32, h:
     let bar_h = (h - 6.0).max(4.0);
     let key = format!("draft-edge-{line}");
     match status {
-        draft::Status::None { .. } => {
-            let n = ((bar_h + 3.0) / 5.0).floor().max(1.0) as usize;
-            let mut c = col().key(key).absolute(x, top).w(2.0).h(bar_h).gap(3.0).justify_center();
-            for i in 0..n {
-                c = c.child(el().key(format!("dot-{i}")).w(2.0).h(2.0).radius(1.0).fill(color));
-            }
-            c
-        }
-        draft::Status::Drafting { .. } => {
+        draft::Status::None { .. } | draft::Status::Drafting { .. } => {
             let n = ((bar_h + 3.0) / 8.0).floor().max(1.0) as usize;
             let mut c = col().key(key).absolute(x, top).w(2.0).h(bar_h).gap(3.0).justify_center();
             for i in 0..n {
@@ -1148,6 +1150,72 @@ fn draft_edge(line: u32, status: &draft::Status, p: &Palette, x: f32, y: f32, h:
             el().key(key).absolute(x, top).w(2.0).h(bar_h).radius(1.0).fill(color)
         }
     }
+}
+
+/// A ghost button at a draft's line: 24 high, its word in 12 `ink2`, filled on hover.
+const LINE_BUTTON_PAD: f32 = 8.0;
+const LINE_GAP: f32 = 6.0;
+
+/// A `new:` line's status at its right end, as the design's `Inline-Draft` draws it: the state's
+/// words (with its icon) and its actions as ghost buttons. Its width, for whether it fits.
+fn line_status(s: &State, line: u32, st: &draft::Status, p: &Palette) -> (El, f32) {
+    let label = draft::mark_label(st, s.now_ms);
+    let glyph: Option<(&'static rune::Icon, rune::Color)> = match st {
+        draft::Status::Drafting { .. } => Some((&icons::LOADER_CIRCLE, p.ink2)),
+        draft::Status::Failed { .. } => Some((&icons::CIRCLE_ALERT, p.fail)),
+        _ => None,
+    };
+    let color = match st {
+        draft::Status::None { no_tool: true, .. } => p.fail,
+        draft::Status::Ready { .. } => p.accent,
+        _ => p.ink2,
+    };
+    let icon_w = icons::LINE_STATUS + 5.0;
+    let mut r = row().key(format!("draft-label-{line}")).gap(LINE_GAP).center_y();
+    let mut w = 0.0;
+    let mut parts = 0;
+    if !label.is_empty() {
+        let mut words = row().gap(5.0).center_y();
+        if let Some((g, c)) = glyph {
+            words = words.child(rune::icon(g, icons::LINE_STATUS).color(c));
+            w += icon_w;
+        }
+        w += draft::caption_width(&label);
+        r = r.child(words.child(text(label).font(fonts::caption(400.0)).color(color)));
+        parts += 1;
+    }
+    let ids = if matches!(st, draft::Status::None { no_tool: true, .. }) { &[][..] } else { draft::actions(st) };
+    for id in ids {
+        let Some((word, _)) = draft::action(id) else { continue };
+        let id: &'static str = id;
+        if id == "more" {
+            r = r.child(
+                crate::chrome::icon_button(&format!("draft-line-{line}-more"), &word, &icons::ELLIPSIS, false, p)
+                    .hover_fill(p.hover)
+                    .on_press_tx(move |s: &mut State, tx| draft::line_pressed(s, line, "more", tx)),
+            );
+            w += crate::chrome::ICON_BUTTON;
+            parts += 1;
+            continue;
+        }
+        let mut b = row().key(format!("draft-line-{line}-{id}")).h(24.0).px(LINE_BUTTON_PAD).gap(5.0).center_y().radius(5.0)
+            .role("button")
+            .label(word.clone())
+            .fill(p.hover.alpha(0.0))
+            .hover_fill(p.hover)
+            .cursor(Cursor::Pointer)
+            .preserve_focus_on_press(true)
+            .on_press_tx(move |s: &mut State, tx| draft::line_pressed(s, line, id, tx));
+        w += 2.0 * LINE_BUTTON_PAD + draft::caption_width(&word);
+        if id == "build" {
+            b = b.child(rune::icon(&icons::PENCIL_LINE, icons::LINE_STATUS).color(p.ink2));
+            w += icon_w;
+        }
+        r = r.child(b.child(text(word).font(fonts::caption(400.0)).color(p.ink2)));
+        parts += 1;
+    }
+    w += LINE_GAP * (parts as f32 - 1.0).max(0.0);
+    (r, w.ceil())
 }
 
 /// The line under the writing: a label in the state's color, one fact, and zero, one, or two
@@ -1166,7 +1234,7 @@ fn status(s: &State) -> Option<El> {
         let t = text(said.label).key("status-label").font(fonts::caption(400.0)).color(color);
         if said.fact.is_empty() { t.shrink().truncate() } else { t }
     };
-    let mut line = row().key("status").w_full().h(STATUS).gap(10.0).center_y().pl(22.0).pr(12.0)
+    let mut line = row().key("status").w_full().h(STATUS).gap(10.0).center_y().pl(20.0).pr(12.0)
         .fill(p.pane).border_sides([1.0, 0.0, 0.0, 0.0], p.line)
         .child(label_el)
         .child(text(said.fact).key("status-words").font(fonts::caption(400.0)).color(p.ink2).shrink().truncate())
@@ -1177,6 +1245,16 @@ fn status(s: &State) -> Option<El> {
         let mut actions = row().gap(6.0).center_y();
         for (i, (name, key)) in said.actions.into_iter().enumerate() {
             let elem_key = if i == 0 { "status-action".to_string() } else { format!("status-action-{i}") };
+            // A draft's actions are its words, as secondary buttons (`Reroll`, `Keep`).
+            if said.words {
+                let b = if key.is_none() && Some(name.as_str()) == draft::action("more").map(|(w, _)| w).as_deref() {
+                    crate::chrome::icon_button(&elem_key, &name, &crate::icons::ELLIPSIS, false, &p).hover_fill(p.hover)
+                } else {
+                    crate::chrome::secondary(&elem_key, &name, None, &p)
+                };
+                actions = actions.child(b.on_press_tx(move |s: &mut State, tx| draft::status_pressed(s, i, tx)));
+                continue;
+            }
             let mut btn = row().key(elem_key.clone()).gap(6.0).center_y().radius(5.0)
                 .role("button")
                 .label(name.clone())
@@ -1196,21 +1274,44 @@ fn status(s: &State) -> Option<El> {
     Some(line)
 }
 
+/// Vim outside Insert with the writing focused: the caret is a block.
+fn vim_block(s: &State) -> bool {
+    state::vim_command(s) && s.edit.focused
+}
+
+/// The writing's spans, and with Vim outside Insert the block over the character under the
+/// caret: `accent` behind it, the glyph in `on`. A line's end has no character; `view` draws
+/// that block (`vim-block`).
+fn writing_spans(s: &State) -> Vec<rune::text::Span> {
+    let mut spans = s.spans.clone();
+    if vim_block(s) {
+        let p = s.look.palette;
+        let at = s.vim.block_at(&s.edit);
+        if let Some(c) = s.edit.text[at..].chars().next().filter(|&c| c != '\n') {
+            spans.push(rune::text::Span::new(at, at + c.len_utf8()).color(p.on).bg(p.accent, 0.0));
+        }
+    }
+    spans
+}
+
 fn writing(s: &State, show_status: bool) -> El {
     let p = s.look.palette;
     let z = s.writing_scale();
+    let block = vim_block(s);
     let field = text_input(&s.edit, fonts::writing_at(z))
         .key("editor")
         .on_layout_tx(|s: &mut State, rect, tx| state::editor_laid_out(s, rect, tx))
         .label("Writing")
         // Until a page is open there is nothing to save writing into; under the theme picker or
         // key sheet it takes no keys.
-        .disabled(s.waiting_for_page || s.site_theme.open || s.layout.open || s.parts.open || s.jev_key_sheet.is_some())
+        .disabled(s.waiting_for_page || s.site_theme.open || s.rubric.open || s.parts.open || s.jev_key_sheet.is_some())
         .w_full()
         .color(p.ink)
-        .caret(p.accent, p.accent.alpha(0.25))
+        // Outside Insert the caret is the block, and nothing types: no keys, no input method, no paste.
+        .caret(if block { p.accent.alpha(0.0) } else { p.accent }, p.accent.alpha(0.25))
+        .read_only(state::vim_command(s))
         .reveal_caret_on_focus(true)
-        .spans(s.spans.clone())
+        .spans(writing_spans(s))
         .on_edit(|s: &mut State| &mut s.edit)
         // Return types a newline; without this it goes to the default button. A submit is not
         // reported as a change, so it records its own.
@@ -1302,6 +1403,18 @@ fn writing(s: &State, show_status: bool) -> El {
             .child(col().w_full().px(PAD).pb(6.0 * z).child(title_field))
             .child(row().w_full().px(PAD - 6.0).pb(22.0 * z).child(quiet_btn))
             .child(col().w_full().px(PAD).child(field));
+    } else if crate::rubric::is_doc(s) {
+        // Rubric: its head, then the text, or List or the header's links in its place.
+        if s.rubric.links_from.is_some() {
+            column = column.child(col().w_full().px(PAD).child(crate::rubric::links_view(s)));
+        } else {
+            column = column.child(col().w_full().px(PAD).pb(22.0 * z).child(crate::rubric::head(s)));
+            column = if s.rubric.open {
+                column.child(col().w_full().px(PAD - 4.0).child(crate::rubric::list_view(s)))
+            } else {
+                column.child(col().w_full().px(PAD).child(field))
+            };
+        }
     } else if let Some(b) = s.post.block() {
         // A block of rubric.md: the part's name over its writing, as a title is, and no details.
         column = column
@@ -1315,7 +1428,7 @@ fn writing(s: &State, show_status: bool) -> El {
         // A click in the margins places the caret where a click on that line's text would; only
         // below the last line does it go to the end. A background press: the column is no button.
         .on_background_press_tx(|s: &mut State, tx| {
-            if s.waiting_for_page {
+            if s.waiting_for_page || s.rubric.open {
                 return;
             }
             let end = s.edit.text.len();
@@ -1343,15 +1456,21 @@ fn writing(s: &State, show_status: bool) -> El {
     let mut pane = col().key("writing-pane").h_full().fill(p.pane)
         .on_layout(|s: &mut State, rect| s.pane = rect)
         .child(scroll);
+    let mut status_h = 0.0;
     if show_status && let Some(line) = status(s) {
         pane = pane.child(line.on_mount(|s: &mut State, tx| state::status_shown(tx, s.edit.range().1)));
+        status_h = STATUS;
+    }
+    // Vim outside Insert: the mode's word at the pane's bottom left, above the bottom line.
+    if state::vim_command(s) && !s.rubric.open
+        && let Some(word) = s.vim.mode.word()
+    {
+        pane = pane.child(text(word).key("vim-mode").font(fonts::caption(400.0)).color(p.ink3).pin(Some(20.0), None, None, Some(12.0 + status_h)));
     }
     // The theme picker takes the pane's place over the writing, which stays as it was under it.
     // In page-only view it is a column of the window's instead.
     if s.site_theme.open && !site_theme::in_column(s) {
         pane = pane.child(site_theme::view(s));
-    } else if s.layout.open && !layout::in_column(s) {
-        pane = pane.child(layout::view(s));
     } else if s.parts.open && !crate::parts::in_column(s) {
         pane = pane.child(crate::parts::view(s));
     }

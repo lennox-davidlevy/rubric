@@ -87,6 +87,8 @@ pub enum Post {
     Block(Block),
     /// `rubric.md` whole, opened from Layout: no title or date, every byte in the writing.
     Rubric,
+    /// The app's `<config>/vimrc`: plain text, never the site server's.
+    Vimrc,
 }
 
 /// A block of `rubric.md` held in the writing pane: what comes before its inside (its opening
@@ -202,22 +204,26 @@ impl Post {
     pub fn details(&self) -> Option<&Details> {
         match self {
             Post::Managed(fm) => Some(&fm.details),
-            Post::Raw | Post::Block(_) | Post::Rubric => None,
+            Post::Raw | Post::Block(_) | Post::Rubric | Post::Vimrc => None,
         }
     }
 
     pub fn front_matter(&self) -> Option<&FrontMatter> {
         match self {
             Post::Managed(fm) => Some(fm),
-            Post::Raw | Post::Block(_) | Post::Rubric => None,
+            Post::Raw | Post::Block(_) | Post::Rubric | Post::Vimrc => None,
         }
     }
 
     pub fn front_matter_mut(&mut self) -> Option<&mut FrontMatter> {
         match self {
             Post::Managed(fm) => Some(fm),
-            Post::Raw | Post::Block(_) | Post::Rubric => None,
+            Post::Raw | Post::Block(_) | Post::Rubric | Post::Vimrc => None,
         }
+    }
+
+    pub fn is_vimrc(&self) -> bool {
+        matches!(self, Post::Vimrc)
     }
 
     /// Whether `rubric.md` is held from Layout: a block of it, or the whole file.
@@ -236,7 +242,7 @@ impl Post {
     /// Number of lines preceding line 0 of the body in the whole file.
     pub fn line_offset(&self, body: &str) -> u32 {
         match self {
-            Post::Raw | Post::Rubric => 0,
+            Post::Raw | Post::Rubric | Post::Vimrc => 0,
             Post::Managed(fm) => fm.line_offset(body),
             Post::Block(b) => count_lf(&b.before),
         }
@@ -245,7 +251,7 @@ impl Post {
     /// Joins the front matter (if present) and `body` back into the full file text.
     pub fn join(&self, body: &str) -> String {
         match self {
-            Post::Raw | Post::Rubric => body.to_string(),
+            Post::Raw | Post::Rubric | Post::Vimrc => body.to_string(),
             Post::Managed(fm) => fm.join(body),
             Post::Block(b) => b.join(body),
         }
@@ -254,7 +260,7 @@ impl Post {
     /// Zero-allocation check whether `self.join(body) == full`.
     pub fn matches_full(&self, body: &str, full: &str) -> bool {
         match self {
-            Post::Raw | Post::Rubric => body == full,
+            Post::Raw | Post::Rubric | Post::Vimrc => body == full,
             Post::Managed(fm) => fm.matches_full(body, full),
             Post::Block(b) => b.matches_full(body, full),
         }
@@ -263,8 +269,8 @@ impl Post {
     /// `text` split as this one is held: a block of `rubric.md` stays that block, found again by
     /// its part's name (the whole file when it is gone); anything else as `split` reads it.
     pub fn resplit(&self, text: &str) -> (Post, String) {
-        if let Post::Rubric = self {
-            return (Post::Rubric, text.to_string());
+        if matches!(self, Post::Rubric | Post::Vimrc) {
+            return (self.clone(), text.to_string());
         }
         if let Post::Block(b) = self {
             return match find_block(text, &b.part).and_then(|(l, c)| split_block(text, &b.part, &b.label, l, c)) {
@@ -1381,25 +1387,34 @@ fn is_post(s: &State) -> bool {
     }
 }
 
-/// The parts the site has on that this page can leave out, as `(name, label)`, in Layout's order:
-/// `Every page`, then `Every post` for a post.
+/// The open page's kind, as a frame part's scope names it: home, pages or posts.
+fn page_kind(s: &State) -> &'static str {
+    match s.site_pages.as_ref().and_then(|p| p.pages.iter().find(|e| state::unescaped(&e.uri) == state::unescaped(&s.uri))) {
+        Some(e) if e.kind == "home" => "home",
+        Some(e) if e.kind == "post" => "posts",
+        Some(_) => "pages",
+        None if is_post(s) => "posts",
+        None => "pages",
+    }
+}
+
+/// The parts the site has on that show on this page, which it can leave out, as `(name,
+/// label)`: `Every page`, then `Every post` for a post.
 fn frame_on(s: &State) -> Vec<(String, String)> {
-    let Some(f) = &s.layout.frame else { return Vec::new() };
-    let post = is_post(s);
-    f.page.iter().chain(f.post.iter().filter(|_| post)).filter(|p| p.on).map(|p| (p.name.clone(), p.label.clone())).collect()
+    let Some(f) = &s.rubric.frame else { return Vec::new() };
+    let kind = page_kind(s);
+    f.page.iter().chain(&f.post).filter(|p| p.on && p.shows_on(kind)).map(|p| (p.name.clone(), p.label.clone())).collect()
 }
 
 /// The Leave out panel: the two groups of what is on, checked while this page shows it.
 pub fn leave_panel(s: &State) -> Panel {
     let hidden = s.post.front_matter().map(FrontMatter::hide).unwrap_or_default();
     let mut rows = Vec::new();
-    let f = s.layout.frame.clone().unwrap_or_default();
-    let groups: [(&str, &Vec<crate::layout::Part>); 2] = [("Every page", &f.page), ("Every post", &f.post)];
-    for (i, (name, parts)) in groups.into_iter().enumerate() {
-        if i == 1 && !is_post(s) {
-            break;
-        }
-        let on: Vec<_> = parts.iter().filter(|p| p.on).collect();
+    let f = s.rubric.frame.clone().unwrap_or_default();
+    let groups: [(&str, &Vec<crate::rubric::Part>); 2] = [("Every page", &f.page), ("Every post", &f.post)];
+    let kind = page_kind(s);
+    for (name, parts) in groups {
+        let on: Vec<_> = parts.iter().filter(|p| p.on && p.shows_on(kind)).collect();
         if on.is_empty() {
             continue;
         }
@@ -1578,7 +1593,7 @@ pub fn open_panel(s: &mut State, tx: &mut Tx) {
     crate::look::close_panels(s);
     s.cover_fallback = false;
     // What the site has on, for Leave out; the row comes when it is answered.
-    crate::layout::refresh(s);
+    crate::rubric::refresh(s);
     if let Some(p) = panel(s) {
         s.panels = vec![p];
         crate::look::sync_field(s);

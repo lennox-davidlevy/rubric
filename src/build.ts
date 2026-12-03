@@ -47,12 +47,14 @@ export type BuildFailed = { error: string; refused?: true };
 interface Drawn {
   rel: string;
   content: string;
+  draft: boolean;
   problem?: PageProblem;
 }
 
 // One page as Hugo gets it, what is wrong with it said, and whether it is a
 // problem worth listing: drafts are not published, so are never listed.
-async function drawPage(site: Site, cache: Cache, rel: string, say: Say): Promise<Drawn | undefined> {
+// `include`: the page at this file is published as though it were no draft.
+async function drawPage(site: Site, cache: Cache, rel: string, say: Say, include?: string): Promise<Drawn | undefined> {
   const file = join(site.pages, rel);
   const text = await readFile(file, "utf8").catch(() => undefined);
   if (text === undefined) return undefined;
@@ -61,8 +63,9 @@ async function drawPage(site: Site, cache: Cache, rel: string, say: Say): Promis
   const unresolved = out.entries.filter((e) => e.reason === "unresolved");
   for (const e of unresolved) say(`${join("pages", rel)}:${e.line + 1}: words, not resolved yet: "${e.words}"`);
   const meta = parsePageMeta(file, text);
-  const problem = !meta.draft && (out.diagnostics.length > 0 || unresolved.length > 0);
-  return { rel, content: out.content, ...(problem ? { problem: { uri: pathToFileURL(file).href, title: meta.title } } : {}) };
+  const draft = meta.draft && resolve(file) !== include;
+  const problem = !draft && (out.diagnostics.length > 0 || unresolved.length > 0);
+  return { rel, content: out.content, draft, ...(problem ? { problem: { uri: pathToFileURL(file).href, title: meta.title } } : {}) };
 }
 
 async function pageFiles(site: Site): Promise<string[]> {
@@ -71,12 +74,31 @@ async function pageFiles(site: Site): Promise<string[]> {
 
 // The pages that will be published with a problem, without writing anything.
 export async function pageProblems(site: Site, cache: Cache): Promise<PageProblem[]> {
-  const problems: PageProblem[] = [];
+  return (await publishOutline(site, cache)).problems;
+}
+
+// What a publish would take: the posts and pages that go (the home page and
+// tag pages not counted), the drafts left out, and the pages with a problem.
+// `include`: this file goes though it is a draft.
+export interface Outline {
+  posts: number;
+  pages: number;
+  drafts: number;
+  problems: PageProblem[];
+}
+
+export async function publishOutline(site: Site, cache: Cache, include?: string): Promise<Outline> {
+  const outline: Outline = { posts: 0, pages: 0, drafts: 0, problems: [] };
   for (const rel of await pageFiles(site)) {
-    const drawn = await drawPage(site, cache, rel, () => {});
-    if (drawn?.problem) problems.push(drawn.problem);
+    const drawn = await drawPage(site, cache, rel, () => {}, include);
+    if (!drawn) continue;
+    if (drawn.problem) outline.problems.push(drawn.problem);
+    const kind = pageKind(rel);
+    if (drawn.draft) outline.drafts++;
+    else if (kind === "post") outline.posts++;
+    else if (kind === "page") outline.pages++;
   }
-  return problems;
+  return outline;
 }
 
 // rubric.md's frame, into the page Hugo reads but never publishes.

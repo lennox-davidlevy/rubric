@@ -134,6 +134,49 @@ fn main() {
     let (m, p, x) = stats(cpu);
     println!("METRIC case=type_new_line metric=cpu_ms median={m:.4} p95={p:.4} max={x:.4} n={samples}");
 
+    // Interface pass, sitting 4: Vim keys on. Typing in Insert mid-post (budget p95 < 1 ms).
+    {
+        let mut rt = runtime(&text, mid);
+        rt.update(|s, _| rubric_app::state::set_vim(s, true));
+        rt.key(rune::KeyEvent { key: rune::Key::Text("i".into()), mods: rune::Mods::default() });
+        rt.frame(1.0 / 120.0);
+        assert_eq!(rt.state.vim.mode, rubric_app::vim::Mode::Insert);
+        for _ in 0..3 {
+            rt.ime(Ime::Commit("w".into()));
+            rt.frame(1.0 / 120.0);
+        }
+        let mut cpu = Vec::new();
+        for i in 0..samples {
+            let ch = ["a", "b", "c", " "][i % 4];
+            let c0 = rune::thread_cpu_ms();
+            rt.ime(Ime::Commit(ch.into()));
+            rt.frame(1.0 / 120.0);
+            cpu.push(rune::thread_cpu_ms() - c0);
+        }
+        let (m, p, x) = stats(cpu);
+        println!("METRIC case=type_vim_insert metric=cpu_ms median={m:.4} p95={p:.4} max={x:.4} n={samples}");
+    }
+
+    // Vim keys on, Normal: one motion key and the frame that draws the block where it lands
+    // (`w`, `b`, `j`, `k`, `l`, `h` in turn, mid-post).
+    {
+        let mut rt = runtime(&text, mid);
+        rt.update(|s, _| rubric_app::state::set_vim(s, true));
+        rt.frame(1.0 / 120.0);
+        let before = rt.state.edit.text.clone();
+        let mut cpu = Vec::new();
+        for i in 0..samples {
+            let k = ["w", "b", "j", "k", "l", "h"][i % 6];
+            let c0 = rune::thread_cpu_ms();
+            rt.key(rune::KeyEvent { key: rune::Key::Text(k.into()), mods: rune::Mods::default() });
+            rt.frame(1.0 / 120.0);
+            cpu.push(rune::thread_cpu_ms() - c0);
+        }
+        assert_eq!(rt.state.edit.text, before, "motions change no text");
+        let (m, p, x) = stats(cpu);
+        println!("METRIC case=vim_normal_motion metric=cpu_ms median={m:.4} p95={p:.4} max={x:.4} n={samples}");
+    }
+
     // Sitting 25: typing through a problem line in the 20 KB post while other problem underlines sit below.
     {
         let mut with_problems = body_text.clone();

@@ -5,15 +5,15 @@
 //! site's own (`rubric/libraryRemove`).
 //!
 //! The list: the site's own newest first, each with its date and the words asked, its variants
-//! under it; then the catalog's groups; then the frame's parts. The field filters as it is typed
-//! over names, descriptions and words asked, and asks Jev only after a pause with no match; with
-//! still none, the one row is `New part` with the words. Enter or a press on a writing part puts
-//! it on the caret's line of the open document; a frame part opens Layout at its row. A row's
-//! `···` offers Change… and, for the site's own, Remove….
+//! under it; then the catalog's groups. Frame parts are Rubric's: the last row, `Header, footer
+//! and more`, opens it. The field filters as it is typed over names, descriptions and words
+//! asked, and asks Jev only after a pause with no match; with still none, the one row is `New
+//! part` with the words. Enter or a press on a part puts it on the caret's line of the open
+//! document. A row's `···` offers Change… and, for the site's own, Remove….
 
 use std::collections::HashMap;
 
-use rune::{Cursor, El, Key, KeyEvent, ScrollSpec, Spring, TextEdit, Tx, col, icon, row, text, text_input};
+use rune::{Cursor, El, Key, KeyEvent, ScrollSpec, Spring, TextEdit, Tx, col, el, icon, row, text, text_input};
 use serde_json::{Value, json};
 
 use crate::draft::readable;
@@ -38,12 +38,12 @@ pub const MENU: &str = "parts-menu";
 pub const CONFIRM: &str = "parts-confirm";
 pub const NEW: &str = "parts-new";
 
-/// The `New part` row's id, where a part's name would be.
+/// The `New part` row's id, where a part's name would be, and the last row's, which opens Rubric.
 pub const NEW_ROW: &str = "+new";
+pub const RUBRIC_ROW: &str = "+rubric";
 
-/// The groups that are not the catalog's own.
+/// The group that is not the catalog's own.
 pub const ON_SITE: &str = "On this site";
-pub const FRAME: &str = "Around the writing";
 
 /// How long after the last key Jev is asked, in seconds.
 pub const PAUSE: f64 = crate::insert::PAUSE;
@@ -145,6 +145,8 @@ pub enum Line {
     Part { entry: Entry, under: bool },
     /// No part fits the words: draft one.
     New(String),
+    /// What is around the writing: Rubric.
+    Rubric,
 }
 
 impl Line {
@@ -154,6 +156,7 @@ impl Line {
             Line::Head(_) => None,
             Line::Part { entry, .. } => Some(&entry.name),
             Line::New(_) => Some(NEW_ROW),
+            Line::Rubric => Some(RUBRIC_ROW),
         }
     }
 }
@@ -236,18 +239,25 @@ pub fn find(parts: &[Entry], query: &str) -> Vec<Entry> {
 /// Jev's order, else the one `New part` row.
 pub fn lines(p: &Parts) -> Vec<Line> {
     let q = query(p);
+    let mut out = if q.is_empty() {
+        grouped(&p.all)
+    } else {
+        let found = find(&p.all, &q);
+        if !found.is_empty() {
+            flat(found)
+        } else {
+            match &p.ranked {
+                Some((w, list)) if *w == q && !list.is_empty() => flat(list.clone()),
+                Some((w, _)) if *w == q => vec![Line::New(q.clone())],
+                _ => Vec::new(),
+            }
+        }
+    };
+    // Last, under the whole list: what is around the writing, in Rubric.
     if q.is_empty() {
-        return grouped(&p.all);
+        out.push(Line::Rubric);
     }
-    let found = find(&p.all, &q);
-    if !found.is_empty() {
-        return flat(found);
-    }
-    match &p.ranked {
-        Some((w, list)) if *w == q && !list.is_empty() => flat(list.clone()),
-        Some((w, _)) if *w == q => vec![Line::New(q)],
-        _ => Vec::new(),
-    }
+    out
 }
 
 /// A flat list: a variant right under its part stays under it.
@@ -260,8 +270,8 @@ fn flat(list: Vec<Entry>) -> Vec<Line> {
     out
 }
 
-/// The parts under their groups' heads: the site's own, the catalog's groups, the frame's. A
-/// variant goes with its part.
+/// The parts under their groups' heads: the site's own, then the catalog's groups. A variant
+/// goes with its part.
 pub fn grouped(all: &[Entry]) -> Vec<Line> {
     let mut out = Vec::new();
     let mut section_of: HashMap<&str, String> = HashMap::new();
@@ -270,7 +280,6 @@ pub fn grouped(all: &[Entry]) -> Vec<Line> {
         let section = match e.kind {
             Kind::Own => ON_SITE.to_string(),
             Kind::Variant => e.of.as_deref().and_then(|o| section_of.get(o).cloned()).unwrap_or_else(|| ON_SITE.to_string()),
-            Kind::Catalog if e.frame => FRAME.to_string(),
             Kind::Catalog => e.group.clone().unwrap_or_else(|| "Other".into()),
         };
         section_of.insert(&e.name, section.clone());
@@ -302,11 +311,10 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     }
     tx.color_motion(Spring::NONE);
     crate::site_theme::leave(s, tx);
-    crate::layout::leave(s, tx);
     crate::drawer::close_no_focus(s, tx);
     crate::look::close_panels(s);
     s.date_picker = None;
-    s.site_settings.open = false;
+    crate::settings::close_site_settings(s);
     if s.split >= 1.0 {
         s.parts.split_before = Some(s.split);
         toolbar::set_panes(s, toolbar::Panes::Both, tx);
@@ -406,7 +414,7 @@ pub fn select(s: &mut State, id: Option<String>, tx: &mut Tx) {
     }
     tx.color_motion(Spring::NONE);
     s.parts.selected = id.clone();
-    if let Some(id) = id.filter(|i| i != NEW_ROW) {
+    if let Some(id) = id.filter(|i| i != NEW_ROW && i != RUBRIC_ROW) {
         s.parts.want = Some(id);
         ask_preview(s);
     }
@@ -508,7 +516,8 @@ pub fn answered(s: &mut State, id: i64, result: &Result<Value, String>) -> bool 
     if s.parts.list_req == Some(id) {
         s.parts.list_req = None;
         match result.as_ref().ok().and_then(parse) {
-            Some(all) => s.parts.all = all,
+            // Frame parts are Rubric's.
+            Some(all) => s.parts.all = all.into_iter().filter(|e| !e.frame).collect(),
             None => eprintln!("rubric/library failed: {result:?}"),
         }
         if s.parts.selected.as_deref().is_some_and(|sel| !selectable(&s.parts).iter().any(|i| i == sel)) {
@@ -521,12 +530,12 @@ pub fn answered(s: &mut State, id: i64, result: &Result<Value, String>) -> bool 
     {
         s.parts.rank_req = None;
         // Failed or none near: the one row drafts a part for the words.
-        let list = result.as_ref().ok().and_then(parse).unwrap_or_default();
+        let list: Vec<Entry> = result.as_ref().ok().and_then(parse).unwrap_or_default().into_iter().filter(|e| !e.frame).collect();
         s.parts.ranked = Some((words.clone(), list));
         if s.parts.open && query(&s.parts) == words {
             let first = selectable(&s.parts).into_iter().next();
             s.parts.selected = first.clone();
-            if let Some(f) = first.filter(|f| f != NEW_ROW) {
+            if let Some(f) = first.filter(|f| f != NEW_ROW && f != RUBRIC_ROW) {
                 s.parts.want = Some(f);
                 ask_preview(s);
             }
@@ -554,6 +563,7 @@ pub fn answered(s: &mut State, id: i64, result: &Result<Value, String>) -> bool 
         s.parts.remove_req = None;
         match result.as_ref().ok().filter(|v| v.get("removed").is_some()) {
             Some(_) => {
+                crate::inline::forget(s);
                 let label = s.parts.all.iter().find(|e| e.name == name).map_or_else(|| readable(&name), Entry::full_label);
                 crate::draft::flash(s, "Removed", crate::draft::Tone::Ink, format!("{label}, from this site"));
             }
@@ -574,7 +584,7 @@ pub fn answered(s: &mut State, id: i64, result: &Result<Value, String>) -> bool 
 
 /// Whether a part for the writing can go in the open document: a page or a post, not rubric.md.
 pub fn can_insert(s: &State) -> bool {
-    !s.uri.is_empty() && !s.waiting_for_page && !crate::layout::in_rubric(s) && s.post.block().is_none()
+    !s.uri.is_empty() && !s.waiting_for_page && !crate::rubric::in_rubric(s) && s.post.block().is_none()
 }
 
 /// `head` on the caret's line when it is empty, else on a new line under it, with `:::` under it
@@ -595,8 +605,8 @@ pub fn put_block(edit: &mut TextEdit, head: &str, close: bool) -> u32 {
     line
 }
 
-/// Enter or a press on a row: a writing part goes on the caret's line and the writing comes
-/// back; a frame part opens Layout at its row; `New part` asks for the words.
+/// Enter or a press on a row: a part goes on the caret's line and the writing comes back; `New
+/// part` asks for the words; the last row opens Rubric.
 pub fn activate(s: &mut State, id: &str, change: bool, tx: &mut Tx) {
     if id == NEW_ROW {
         let words = query(&s.parts);
@@ -605,19 +615,12 @@ pub fn activate(s: &mut State, id: &str, change: bool, tx: &mut Tx) {
         }
         return;
     }
-    let Some(e) = entry(&s.parts, id) else { return };
-    if e.frame {
-        // Layout lists a frame variant's part, not the variant.
-        let row = e.of.clone().filter(|_| e.kind == Kind::Variant).unwrap_or(e.name.clone());
+    if id == RUBRIC_ROW {
         leave(s, tx);
-        if change {
-            crate::layout::open(s, tx);
-            crate::layout::change_when_listed(s, &row);
-        } else {
-            crate::layout::open_at(s, &row, tx);
-        }
+        crate::rubric::open(s, tx);
         return;
     }
+    let Some(e) = entry(&s.parts, id) else { return };
     if !can_insert(s) {
         return;
     }
@@ -662,7 +665,7 @@ pub fn open_menu(s: &mut State, name: &str, tx: &mut Tx) {
     tx.color_motion(Spring::NONE);
     let Some(e) = entry(&s.parts, name) else { return };
     let mut rows = Vec::new();
-    if e.changeable && (e.frame || can_insert(s)) {
+    if e.changeable && can_insert(s) {
         rows.push(Row::Item(Item::new("change", "Change…")));
     }
     if e.own() {
@@ -795,7 +798,7 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Shortcut::Themes | Shortcut::PostDetails | Shortcut::WritingZoomIn | Shortcut::WritingZoomOut | Shortcut::WritingZoomReset => true,
             Shortcut::BothPanes | Shortcut::WritingOnly | Shortcut::PageOnly | Shortcut::PageZoomIn | Shortcut::PageZoomOut | Shortcut::PageZoomReset
             | Shortcut::TogglePageWidth | Shortcut::OpenInBrowser | Shortcut::Save | Shortcut::Settings => toolbar::key(s, ev, tx),
-            Shortcut::CloseWindow | Shortcut::Drawer | Shortcut::NewPost | Shortcut::Sites | Shortcut::ReloadPage | Shortcut::SiteTheme | Shortcut::Layout => {
+            Shortcut::CloseWindow | Shortcut::Drawer | Shortcut::NewPost | Shortcut::Sites | Shortcut::ReloadPage | Shortcut::SiteTheme | Shortcut::Rubric => {
                 leave(s, tx);
                 toolbar::key(s, ev, tx);
                 true
@@ -836,16 +839,6 @@ fn day(iso: &str) -> Option<String> {
     crate::drawer::format_date(iso.get(..10)?, crate::drawer::current_year())
 }
 
-fn small_button(key: &str, label: &str, glyph: &'static rune::Icon, lit: bool, c: &crate::theme::Palette) -> El {
-    row().key(key.to_string()).w(28.0).h(28.0).radius(5.0).center()
-        .role("button")
-        .label(label.to_string())
-        .fill(if lit { c.hover } else { c.pane.alpha(0.0) })
-        .cursor(Cursor::Pointer)
-        .preserve_focus_on_press(true)
-        .child(icon(glyph, icons::PICKER).color(c.ink2))
-}
-
 /// Parts over the writing pane (or in page-only view's column).
 pub fn view(s: &State) -> El {
     let c = s.look.palette;
@@ -868,7 +861,7 @@ pub fn view(s: &State) -> El {
         .child(icon(&icons::SEARCH, icons::PICKER).color(c.ink2))
         .child(input);
     let new_lit = menu_open(s) && p.menu.as_deref() == Some(NEW_ROW);
-    let new = small_button("parts-new", "New part", &icons::PLUS, new_lit || p.hover.as_deref() == Some("+new-button"), &c)
+    let new = crate::chrome::icon_button("parts-new", "New part", &icons::PLUS, new_lit || p.hover.as_deref() == Some("+new-button"), &c)
         .on_hover_change(|s: &mut State, on, tx| hover(s, "+new-button", on, tx))
         .on_layout_tx(|s: &mut State, rect, tx| {
             if s.parts.more_rects.get(NEW_ROW) != Some(&rect) {
@@ -878,28 +871,29 @@ pub fn view(s: &State) -> El {
         })
         .on_press_tx(open_new);
     let new = tip::with::<State>(new, "parts-new", tip::Tip::new("New part").side(rune::Side::Bottom));
-    let close = small_button("parts-close", "Close", &icons::X, p.hover.as_deref() == Some("+close"), &c)
+    let close = crate::chrome::close("parts-close", p.hover.as_deref() == Some("+close"), &c)
         .on_hover_change(|s: &mut State, on, tx| hover(s, "+close", on, tx))
         .on_press_tx(leave);
     let close = tip::with::<State>(close, "parts-close", tip::Tip::new("Close").side(rune::Side::Bottom));
-    let top = row().key("parts-top").w_full().gap(4.0).center_y().child(field).child(new).child(close);
-    let mut list = col().w_full().pr(4.0).pb(16.0);
+    let top = crate::chrome::bar("parts-top", field, vec![new, close]);
+    let mut list = col().w_full().px(8.0).pb(16.0);
     for (n, l) in lines(p).into_iter().enumerate() {
         list = list.child(match l {
             Line::Head(name) => head(n, &name, &c),
             Line::Part { entry, under } => part_row(s, &entry, under),
             Line::New(words) => new_row(s, &words),
+            Line::Rubric => rubric_row(s),
         });
     }
     let viewport = col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).instant_changes().child(list)
         .on_layout(|s: &mut State, rect| s.parts.list_h = rect[3]);
-    let mut body = col().key("parts").fill(c.pane).pt(8.0).px(8.0)
+    let mut body = col().key("parts").fill(c.pane)
         .role("group")
         .label("Parts")
         .preserve_focus_on_press(true)
         .on_press(|_: &mut State| {})
         .child(top)
-        .child(crate::scroll_bar(&kit, LIST, viewport).w_full().grow(1.0).min_h(0.0).mt(6.0));
+        .child(crate::scroll_bar(&kit, LIST, viewport).w_full().grow(1.0).min_h(0.0));
     body = if in_column(s) {
         body.absolute(0.0, crate::TITLE).w(COLUMN.min(s.width)).h((s.height - crate::TITLE).max(0.0)).border_sides([0.0, 1.0, 0.0, 0.0], c.line)
     } else {
@@ -918,11 +912,7 @@ fn hover(s: &mut State, id: &str, on: bool, tx: &mut Tx) {
 }
 
 fn head(n: usize, name: &str, c: &crate::theme::Palette) -> El {
-    let mut h = row().key(format!("parts-head-{n}")).w_full().h(26.0).pl(12.0).center_y();
-    if n > 0 {
-        h = h.mt(6.0);
-    }
-    h.child(text(name.to_string()).font(fonts::caption(400.0)).color(c.ink2))
+    crate::chrome::heading(&format!("parts-head-{n}"), name, n == 0, c)
 }
 
 fn part_row(s: &State, e: &Entry, under: bool) -> El {
@@ -931,17 +921,19 @@ fn part_row(s: &State, e: &Entry, under: bool) -> El {
     let on = p.selected.as_deref() == Some(e.name.as_str());
     let name = e.name.clone();
     let label = if under { e.label.clone() } else { e.full_label() };
-    let mut first = row().w_full().gap(8.0).center_y()
-        .child(text(label.clone()).font(fonts::ui(400.0)).color(c.ink).truncate().shrink().grow(1.0).min_w(0.0));
+    let name_el = text(label.clone()).font(fonts::ui(400.0)).color(c.ink).truncate().shrink().w_full().min_w(0.0);
+    let mut more = None;
     if e.has_menu() {
         let more_name = name.clone();
         let rect_name = name.clone();
         let lit = menu_open(s) && p.menu.as_deref() == Some(e.name.as_str());
-        first = first.child(
-            row().key(format!("parts-more-{}", e.name)).w(26.0).h(24.0).radius(5.0).center()
+        // Always there, so the menu hangs from it; seen on hover or focus.
+        let seen = lit || on;
+        more = Some(
+            row().key(format!("parts-more-{}", e.name)).w(crate::chrome::ICON_BUTTON).h(crate::chrome::ICON_BUTTON).radius(6.0).center()
                 .role("button")
                 .label(format!("More for {label}"))
-                .fill(if lit { c.hover } else { c.pane.alpha(0.0) })
+                .fill(if lit { c.line } else { c.pane.alpha(0.0) })
                 .cursor(Cursor::Pointer)
                 .preserve_focus_on_press(true)
                 .on_layout_tx(move |s: &mut State, rect, tx| {
@@ -951,7 +943,7 @@ fn part_row(s: &State, e: &Entry, under: bool) -> El {
                     tx.live_only();
                 })
                 .on_press_tx(move |s: &mut State, tx| open_menu(s, &more_name, tx))
-                .child(icon(&icons::ELLIPSIS, icons::PICKER).color(c.ink2)),
+                .child(icon(&icons::ELLIPSIS, icons::PICKER).color(if seen { c.ink2 } else { c.ink2.alpha(0.0) })),
         );
     }
     let sub = e.own().then(|| {
@@ -965,7 +957,7 @@ fn part_row(s: &State, e: &Entry, under: bool) -> El {
     }).flatten();
     let hover_name = name.clone();
     let press_name = name.clone();
-    let mut r = col().key(row_key(&e.name)).w_full().min_h(if sub.is_some() { ROW2 } else { ROW }).pl(if under { 26.0 } else { 12.0 }).pr(6.0).justify_center().radius(5.0)
+    let mut r = row().key(row_key(&e.name)).w_full().h(if sub.is_some() { ROW2 } else { ROW }).pl(if under { 26.0 } else { 10.0 }).pr(6.0).gap(10.0).center_y().radius(6.0)
         .role("button")
         .label(label)
         .fill(if on { c.hover } else { c.pane.alpha(0.0) })
@@ -976,18 +968,16 @@ fn part_row(s: &State, e: &Entry, under: bool) -> El {
                 select(s, Some(hover_name.clone()), tx);
             }
         })
-        .on_press_tx(move |s: &mut State, tx| activate(s, &press_name, false, tx))
-        .child(first);
-    if let Some(sub) = sub {
-        r = r.child(text(sub).key(format!("parts-sub-{}", e.name)).font(fonts::caption(400.0)).color(c.ink2).truncate().w_full().pr(32.0));
-    }
+        .on_press_tx(move |s: &mut State, tx| activate(s, &press_name, false, tx));
+    let second = sub.map(|sub| text(sub).key(format!("parts-sub-{}", e.name)).font(fonts::caption(400.0)).color(c.ink2).truncate().w_full().min_w(0.0));
+    r = r.child(crate::chrome::row_words(name_el, second)).child(crate::chrome::trailing(more, None));
     r
 }
 
 fn new_row(s: &State, words: &str) -> El {
     let c = s.look.palette;
     let on = s.parts.selected.as_deref() == Some(NEW_ROW);
-    row().key(row_key(NEW_ROW)).w_full().h(ROW).pl(12.0).pr(6.0).gap(8.0).center_y().radius(5.0)
+    row().key(row_key(NEW_ROW)).w_full().h(ROW).pl(10.0).pr(6.0).gap(8.0).center_y().radius(6.0)
         .role("button")
         .label("New part")
         .fill(if on { c.hover } else { c.pane.alpha(0.0) })
@@ -1002,6 +992,29 @@ fn new_row(s: &State, words: &str) -> El {
         .child(icon(&icons::PLUS, icons::PICKER).color(c.ink2))
         .child(text("New part").font(fonts::ui(400.0)).color(c.ink))
         .child(text(words.to_string()).font(fonts::ui(400.0)).color(c.ink2).truncate().shrink().grow(1.0).min_w(0.0))
+        .child(crate::chrome::trailing(None, None))
+}
+
+/// The last row: what is around the writing, opening Rubric, under a hairline.
+fn rubric_row(s: &State) -> El {
+    let c = s.look.palette;
+    let on = s.parts.selected.as_deref() == Some(RUBRIC_ROW);
+    let r = row().key(row_key(RUBRIC_ROW)).w_full().h(ROW).pl(10.0).pr(6.0).gap(10.0).center_y().radius(6.0)
+        .role("button")
+        .label("Header, footer and more")
+        .fill(if on { c.hover } else { c.pane.alpha(0.0) })
+        .cursor(Cursor::Pointer)
+        .preserve_focus_on_press(true)
+        .on_hover_change(|s: &mut State, on, tx| {
+            if on {
+                select(s, Some(RUBRIC_ROW.into()), tx);
+            }
+        })
+        .on_press_tx(|s: &mut State, tx| activate(s, RUBRIC_ROW, false, tx))
+        .child(icon(&icons::PANELS_TOP_LEFT, icons::PICKER).color(c.ink2))
+        .child(text("Header, footer and more").font(fonts::ui(400.0)).color(c.ink).truncate().shrink().grow(1.0).min_w(0.0))
+        .child(crate::chrome::trailing(None, Some(crate::chrome::trailing_icon(&icons::CHEVRON_RIGHT, &c))));
+    col().w_full().pt(8.0).child(el().w_full().h(1.0).mb(8.0).fill(c.line)).child(r)
 }
 
 /// Whether the page shows a part's preview: the strip reads `Sample`.
@@ -1023,25 +1036,24 @@ mod tests {
     }
 
     #[test]
-    fn the_groups_are_the_sites_own_then_the_catalogs_then_the_frame_with_each_variant_under_its_part() {
+    fn the_groups_are_the_sites_own_then_the_catalogs_with_each_variant_under_its_part() {
         let all = vec![
             e("tide-table", Kind::Own, None, false, None),
             e("tide-table--dark", Kind::Variant, None, false, Some("tide-table")),
             e("quote", Kind::Catalog, Some("Writing"), false, None),
             e("quote--poet", Kind::Variant, None, false, Some("quote")),
             e("steps", Kind::Catalog, Some("Lists and steps"), false, None),
-            e("header", Kind::Catalog, None, true, None),
         ];
         let got: Vec<String> = grouped(&all).iter().map(|l| match l {
             Line::Head(h) => format!("# {h}"),
             Line::Part { entry, under } => format!("{}{}", if *under { "  " } else { "" }, entry.name),
             Line::New(w) => format!("+ {w}"),
+            Line::Rubric => "rubric".into(),
         }).collect();
         assert_eq!(got, [
             format!("# {ON_SITE}"), "tide-table".into(), "  tide-table--dark".into(),
             "# Writing".into(), "quote".into(), "  quote--poet".into(),
             "# Lists and steps".into(), "steps".into(),
-            format!("# {FRAME}"), "header".into(),
         ]);
     }
 

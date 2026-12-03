@@ -10,6 +10,9 @@
 // - The starter body in a block that is still empty, so a part Jev has
 //   placed shows its shape before anything is written in it, faded:
 //   {{< rubric-line 12 "starter" >}}.
+// - A `::: new:` block not drafted yet, its fences in place of the opening
+//   and closing lines, so it shows as a dashed box with its words:
+//   {{< rubric-new `a timeline of the walk` >}} … {{< /rubric-new >}}.
 //
 // The content keeps every line it had, in order; the markers are lines added
 // between them.
@@ -68,6 +71,13 @@ export function liveContent(text: string, out: Output, catalog: Catalog): string
     const starter = marked && part?.body && empty ? part.body.replace(/\n+$/, "") : undefined;
 
     if (marked) result.push(`{{< rubric-line ${l}${starter ? ` "starter"` : ""} >}}`, "");
+    if (d && entry && d.kind === "new" && !entry.placed && d.close !== undefined && d.parent === undefined) {
+      result.push(`{{< rubric-new \`${(d.words ?? "").replaceAll("`", "'")}\` >}}`);
+      for (let k = l + 1; k < d.close; k++) result.push(content[k]!);
+      result.push("{{< /rubric-new >}}");
+      l = d.close;
+      continue;
+    }
     result.push(content[l]!);
     if (starter && d?.close !== undefined) {
       result.push(...starter.split("\n"));

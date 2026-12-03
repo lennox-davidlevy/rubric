@@ -307,7 +307,9 @@ describe("a draft", () => {
     await ws.drafted();
     expect(ws.draft(page(), 4)?.status).toBe("failed");
     expect(codes(4)).toEqual(["draft-failed"]);
-    expect(content()).not.toMatch(/\{\{< (?!rubric-line)/);
+    // No part is drawn: the line shows as not drafted.
+    expect(content()).not.toMatch(/\{\{< (?!rubric-line|\/?rubric-new)/);
+    expect(content()).toContain("{{< rubric-new `failing widget` >}}");
   });
 
   test("words the catalog already has a part for are drafted all the same", async () => {
