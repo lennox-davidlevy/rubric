@@ -1,0 +1,1326 @@
+#!/usr/bin/env python3
+"""Sitting 2 synthetic dataset generator (100% Apache-2.0 local teacher on RTX 5090).
+
+Synthesizes ~40,000–50,000 diverse, natural writer directives across all 3 Jev
+tasks (`ask`, `refine`, `rankThemes`) and 7 explicit strata, seeded by David's
+hand-written phrasing bank (`ml/seeds/human-phrases.yaml`) and catalog schemas
+(`catalogs/universal/catalog.yaml`, `catalogs/blog/catalog.yaml`,
+`catalogs/universal/themes.yaml`).
+
+Zero Jev distillation: never reads `probe/runs/` or `probe/*.yaml` or `probe/local/*.yaml`.
+Outputs raw per-stratum JSONL files + synthetic catalog registry under
+`ml/artifacts/data/raw/` for `ml/audit_data.py` to validate, scrub for zero
+eval leakage, and stratify into train / val / cal splits.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import re
+import time
+from pathlib import Path
+from typing import Any
+
+import torch
+import yaml
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_TEACHER = REPO_ROOT / "ml" / "artifacts" / "teacher" / "Qwen3-8B"
+DEFAULT_OUT_DIR = REPO_ROOT / "ml" / "artifacts" / "data" / "raw"
+SEEDS_PATH = REPO_ROOT / "ml" / "seeds" / "human-phrases.yaml"
+UNIVERSAL_CATALOG = REPO_ROOT / "catalogs" / "universal" / "catalog.yaml"
+BLOG_CATALOG = REPO_ROOT / "catalogs" / "blog" / "catalog.yaml"
+THEMES_YAML = REPO_ROOT / "catalogs" / "universal" / "themes.yaml"
+
+NAME_RE = re.compile(r"^[a-z][a-z0-9-]*$")
+
+CONFUSABLE_PAIRS: list[tuple[str, str, str]] = [
+    ("quote", "testimonial", "writing"),
+    ("callout", "sidenote", "writing"),
+    ("cards", "section", "writing"),
+    ("cards", "gallery", "writing"),
+    ("tabs", "fold", "writing"),
+    ("steps", "timeline", "writing"),
+    ("stats", "progress", "writing"),
+    ("video", "embed", "writing"),
+    ("figure", "gallery", "writing"),
+    ("buttons", "call-to-action", "writing"),
+    ("posts", "cards", "writing"),
+    ("contact-form", "subscribe", "writing"),
+    ("table", "pricing", "writing"),
+    ("diagram", "chart", "writing"),
+    ("quote", "lead", "writing"),
+    ("callout", "section", "writing"),
+    ("download", "pdf", "writing"),
+    ("header", "banner", "site"),
+    ("page-contents", "reading-progress", "site"),
+    ("sidebar", "page-contents", "site"),
+]
+
+CONFUSABLE_MAP: dict[str, list[str]] = {}
+for a, b, _ in CONFUSABLE_PAIRS:
+    CONFUSABLE_MAP.setdefault(a, []).append(b)
+    CONFUSABLE_MAP.setdefault(b, []).append(a)
+
+VOICES = [
+    "a casual personal blogger writing quickly in lowercase",
+    "a terse software engineer using short shorthand",
+    "an essayist or journalist describing what the reader should experience",
+    "a small-business owner setting up a website with everyday plain English",
+    "a writer typing quick imperfect notes (occasional abbreviations or casual phrasing)",
+    "a designer thinking in layout and visual hierarchy terms",
+]
+
+POETIC_STYLES = [
+    ("surreal emotional mood", "invokes a specific strange memory, nostalgia, or emotional feeling (like an empty airport at 3am, rain on a bus window, forgetting to eat dinner)"),
+    ("vintage physical craft", "styled like a tangible physical artifact (crumpled receipt, letterpress chapbook, wax seal, brass hotel tag, typewriter index card, library slip)"),
+    ("hand-drawn illustration", "asks for custom hand-drawn, watercolor, charcoal, botanical ink, chalk, or collage artwork"),
+    ("bespoke animation and physics", "asks for custom motion, interactive physics, glowing CRT scanlines, drifting snow/ash, peeling origami, or kinetic effects"),
+    ("nostalgic object metaphor", "reimagines the UI element as a quirky real-world object (dented rural mailbox, cinema marquee, vinyl groove, jukebox, corkboard with yarn)"),
+    ("bespoke mood plus real layout words", "combines ordinary size/alignment/layout words with an impossible bespoke aesthetic texture, scent, or custom art direction"),
+]
+
+FUNCTIONAL_OOD_TOPICS_WRITING = [
+    "interactive mortgage, loan, tip, BMI, compound-interest, or carbon-footprint calculator",
+    "multiple-choice quiz, trivia game, personality test, or spaced-repetition flashcards",
+    "live reader poll, upvote widget, star-rating voting system, or emoji reaction bar",
+    "live ticking countdown timer, stopwatch, pomodoro clock, or world time-zone converter",
+    "real-time stock ticker, live sports scoreboard, live weather radar, or flight tracker",
+    "user login box, signup/OAuth portal, paywall gate, or member dashboard",
+    "e-commerce shopping cart, checkout form, Stripe payment box, or coupon code applicator",
+    "appointment booking calendar, meeting scheduler, or hotel room availability picker",
+    "drag-and-drop file uploader, image cropper, or browser-based PDF merger",
+    "collaborative live whiteboard, shared rich-text editor, or real-time drawing canvas",
+    "interactive 3D CAD viewer, WebGL globe, virtual room tour, or AR product preview",
+    "playable browser mini-game (chess, sudoku, wordle, snake, crossword, minesweeper)",
+    "editable spreadsheet with live formulas, Kanban task board, or interactive Gantt planner",
+    "interactive data table with live search, multi-column filtering, inline editing, and CSV export",
+    "interactive chart with hover tooltips, zoomable date range sliders, and live API polling",
+    "interactive map with turn-by-turn routing, live traffic overlay, and filterable pins",
+    "music drum machine, synthesizer keyboard, guitar tuner, or multitrack audio mixer",
+    "interactive code sandbox that compiles and runs Python/JS live in the browser",
+    "AI chat assistant widget, live customer support chat, or voice-to-text recorder",
+    "color palette generator, gradient builder, font pairing tester, or regex debugger",
+]
+
+FUNCTIONAL_OOD_TOPICS_SITE = [
+    "GDPR cookie consent popup banner with granular privacy toggle modal",
+    "floating live customer support chat bubble in the bottom corner",
+    "exit-intent promotional popup modal with spinning discount wheel",
+    "user account profile dropdown with notifications bell and unread badge",
+    "shopping bag drawer showing live cart item count and subtotal",
+    "floating music player bar persisting across page navigation",
+    "site-wide notification toast stack for real-time order alerts",
+    "accessibility toolbar with text-to-speech screen reader and dyslexia font switcher",
+    "paywall meter bar showing how many free articles remain this month",
+    "floating back-to-top rocket button with scroll-triggered confetti",
+    "live visitor counter badge showing how many people are currently online",
+    "interactive command palette modal (Cmd+K) running custom actions and plugins",
+]
+
+UNSEEN_PART_DOMAINS = [
+    "sports box score summary", "guitar chord diagram block", "weather forecast strip",
+    "podcast chapter timestamps", "day-by-day travel itinerary", "coffee tasting notes card",
+    "film review scorecard", "board game complexity box", "hardware spec sheet",
+    "REST API endpoint reference", "keyboard shortcut cheat sheet", "nutrition facts panel",
+    "university course syllabus block", "garden planting calendar", "workout routine log",
+    "pour-over brew guide", "backpacking gear weight breakdown", "museum artifact plaque",
+    "train departure timetable", "birdwatching field sighting card", "cocktail ingredient spec",
+    "vintage vinyl record metadata", "software deprecation notice", "release compatibility matrix",
+    "event schedule agenda", "book club discussion prompts", "hiking trail elevation summary",
+    "chess opening position note", "wine pairing table", "camera EXIF photo metadata",
+    "comic panel strip", "dramatic dialogue script block", "poetry stanza with line numbers",
+    "musical setlist", "laboratory experiment protocol", "architectural room dimensions",
+    "patent claim breakdown", "legal clause summary box", "restaurant menu section",
+    "flight boarding pass card", "real estate property summary", "car maintenance log",
+    "aquarium water parameter log", "fermentation batch tracker", "knitting stitch gauge box",
+    "astronomy sky-viewing alert", "volunteer shift roster", "scholarship deadline notice",
+    "internship role listing", "open-source sponsor wall", "bug bounty severity guide",
+    "database migration summary", "CLI flag reference block", "system status incident update",
+    "podcast guest credits", "film cast and crew list", "album track review strip",
+    "neighborhood walkability card", "language flash phrase card", "etymology word origin box",
+    "historical primary source excerpt", "statistical hypothesis box", "theorem and proof block",
+    "chemical safety datasheet summary", "medical dosage disclaimer strip", "pet adoption profile",
+    "plant care requirements card", "bicycle geometry chart", "sailboat rig specification",
+    "climbing route beta card", "ski resort snow report", "surf swell forecast block",
+]
+
+UNSEEN_VARIANT_IDEAS = [
+    ("quote", "blueprint", "drawn on crisp blue architectural blueprint grid paper with white technical lettering"),
+    ("quote", "typewriter", "typed in monospace ink on a narrow slip of ivory paper with faint ribbon texture"),
+    ("quote", "editorial-rule", "framed by thick double horizontal rules above and below with a bold oversized opening mark"),
+    ("quote", "marginalia", "indented sharply with a vertical accent bar and small-caps attribution tucked underneath"),
+    ("callout", "masking-tape", "looks like a cream paper note held down at the top by a strip of translucent tape"),
+    ("callout", "terminal-box", "drawn inside an ASCII-style monospace box with a dark slate header bar"),
+    ("callout", "ribbon-tab", "carries a small folded bookmark ribbon flag protruding from the top left edge"),
+    ("callout", "chalkboard", "set on a matte charcoal slate background with crisp chalk-white borders"),
+    ("divider", "knot", "a centered braided Celtic knot emblem flanked by tapering hairlines"),
+    ("divider", "asterism", "three centered triangular printer stars with wide breathing room"),
+    ("divider", "dotted-rail", "a sparse row of widely spaced small square dots running across the measure"),
+    ("divider", "double-rule", "a bold upper rule paired closely with a hairline rule beneath it"),
+    ("figure", "filmstrip", "bordered top and bottom with dark 35mm sprocket holes like a film negative frame"),
+    ("figure", "shadowbox", "recessed inside a deep beveled wooden gallery frame effect"),
+    ("figure", "postcard", "framed with a crisp white postcard margin and a subtle diagonal airmail corner mark"),
+    ("figure", "ink-plate", "set with a classic thin double-rule copperplate etching border and italic plate number"),
+    ("cards", "index-card", "styled like lined paper index cards with a pale red top rule and light blue horizontal lines"),
+    ("cards", "ticket-stub", "shaped with semicircular perforated notches on the left and right edges like event tickets"),
+    ("cards", "folder-tab", "each box carries a raised manila folder tab across its top-left corner"),
+    ("cards", "ledger-slip", "styled like minimalist accounting ledger slips with fine vertical column hairlines"),
+    ("section", "notebook-page", "backed by subtle faint dot-grid stationery paper"),
+    ("section", "newspaper-column", "framed by classic broadsheet column rules and a small running kicker line"),
+    ("steps", "subway-line", "connected vertically by a bold transit-map line with colored circular station stops"),
+    ("timeline", "roman-ledger", "uses classic serif Roman-numeral markers along a fine double vertical spine"),
+]
+
+
+class LocalTeacher:
+    """Batched BF16 Qwen3-8B generator on RTX 5090 with no-think ChatML formatting."""
+
+    def __init__(self, model_dir: Path, batch_size: int = 32) -> None:
+        self.batch_size = batch_size
+        print(f"Loading teacher {model_dir} in BF16 on CUDA...", flush=True)
+        self.tok = AutoTokenizer.from_pretrained(model_dir, padding_side="left")
+        if self.tok.pad_token_id is None:
+            self.tok.pad_token = self.tok.eos_token
+        self.model = AutoModelForCausalLM.from_pretrained(
+            model_dir,
+            dtype=torch.bfloat16,
+            attn_implementation="sdpa",
+            device_map="cuda",
+            use_kernels=False,
+        )
+        self.model.eval()
+        print("Teacher loaded.", flush=True)
+
+    def format_prompt(self, system: str, user: str) -> str:
+        return (
+            f"<|im_start|>system\n{system}<|im_end|>\n"
+            f"<|im_start|>user\n{user}<|im_end|>\n"
+            "<|im_start|>assistant\n<think>\n\n</think>\n\n"
+        )
+
+    @torch.inference_mode()
+    def generate_batch(
+        self,
+        prompts: list[tuple[str, str]],
+        *,
+        max_new_tokens: int = 320,
+        temperature: float = 0.92,
+        top_p: float = 0.95,
+    ) -> list[str]:
+        outputs: list[str] = []
+        t0 = time.perf_counter()
+        n = len(prompts)
+        for i in range(0, n, self.batch_size):
+            chunk = prompts[i : i + self.batch_size]
+            texts = [self.format_prompt(s, u) for s, u in chunk]
+            enc = self.tok(texts, padding=True, truncation=True, max_length=1536, return_tensors="pt").to("cuda")
+            in_len = enc["input_ids"].shape[1]
+            gen = self.model.generate(
+                **enc,
+                max_new_tokens=max_new_tokens,
+                do_sample=True,
+                temperature=temperature,
+                top_p=top_p,
+                pad_token_id=self.tok.pad_token_id,
+                eos_token_id=self.tok.eos_token_id,
+            )
+            for row in gen:
+                out_ids = row[in_len:]
+                outputs.append(self.tok.decode(out_ids, skip_special_tokens=True).strip())
+            if ((i // self.batch_size) + 1) % 10 == 0 or i + self.batch_size >= n:
+                elapsed = time.perf_counter() - t0
+                done = min(i + self.batch_size, n)
+                print(f"    generated {done}/{n} prompts ({elapsed:.1f}s)", flush=True)
+        return outputs
+
+
+SHORT_OK = {
+    "faq", "toc", "tldr", "breadcrumbs", "comments", "glossary", "pricing",
+    "timeline", "gallery", "stats", "sidebar", "footer", "header", "search",
+    "share", "tags", "video", "audio", "map", "pdf", "math", "chart", "table",
+    "tabs", "code", "diagram", "quote", "callout", "sidenote", "divider",
+    "subscribe", "hero", "lead", "people", "logos", "buttons", "steps",
+}
+
+
+SEED_BANNED: set[str] = set()
+
+
+def parse_lines(
+    text: str,
+    min_len: int = 3,
+    max_len: int = 160,
+    *,
+    banned_lower: set[str] | None = None,
+    allow_single_word: bool = False,
+) -> list[str]:
+    """Clean newline-separated directives emitted by the teacher."""
+    effective_banned = banned_lower if banned_lower is not None else SEED_BANNED
+    out: list[str] = []
+    for raw in text.splitlines():
+        s = raw.strip()
+        if not s:
+            continue
+        # Strip leading list markers: "1. ", "- ", "* ", "• ", "::: "
+        s = re.sub(r"^(?:(?:\d+[.)]\s*)|(?:[-*•]\s+)|(?::::\s*))", "", s).strip()
+        # Strip wrapping quotes
+        if len(s) >= 2 and s[0] == s[-1] and s[0] in ('"', "'", "`"):
+            s = s[1:-1].strip()
+        low = s.lower()
+        if not s or len(s) < min_len or len(s) > max_len:
+            continue
+        if effective_banned and low in effective_banned:
+            continue
+        if low.startswith(("here are", "sure", "note:", "example", "output:", "directives:", "theme", "part:")):
+            if low in ("theme", "themes", "directive", "directives", "section", "section title", "section content"):
+                continue
+            if low.startswith(("here are", "sure", "note:", "example", "output:", "directives:")):
+                continue
+        if ":" in s[:4] or "```" in s:
+            continue
+        words = s.split()
+        if len(words) < 2 and not (allow_single_word and low in SHORT_OK):
+            continue
+        out.append(s)
+    return out
+
+
+def load_seeds() -> dict[str, list[dict[str, Any]]]:
+    return yaml.safe_load(SEEDS_PATH.read_text(encoding="utf-8"))
+
+
+def sample_seed_style(seeds: dict[str, list[dict[str, Any]]], key: str, rng: random.Random, k: int = 3) -> str:
+    pool = seeds.get(key) or []
+    if not pool:
+        return ""
+    chosen = rng.sample(pool, min(k, len(pool)))
+    return "\n".join(f"- {item['words']}" for item in chosen)
+
+
+def asked_settings(pdef: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    return [(k, v) for k, v in (pdef.get("settings") or {}).items() if v.get("type") in ("choice", "level", "flag")]
+
+
+def pick_page(place: str, rng: random.Random) -> str:
+    if place == "site":
+        return rng.choice(["site", "home"])
+    return rng.choice(["post", "page", "home", "post", "post"])
+
+
+def write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+
+# ── Stratum 0: Human phrasing seeds (direct into train, upweighted) ─────────
+
+
+def build_human_seed_records(seeds: dict[str, list[dict[str, Any]]], univ: dict[str, Any]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for item in seeds.get("parts", []):
+        part = item["part"]
+        place = univ["parts"][part].get("place", "writing")
+        rows.append({
+            "task": "ask",
+            "stratum": "human_seed",
+            "catalog_id": "universal",
+            "place": place,
+            "page": "site" if place == "site" else "post",
+            "directive": item["words"],
+            "part_targets": {part: 1.0},
+            "eval_part": part,
+            "fits": 1.0,
+            "settings": {str(k): str(v) for k, v in (item.get("settings") or {}).items()},
+            "look": {str(k): str(v) for k, v in (item.get("look") or {}).items()},
+            "neg_parts": CONFUSABLE_MAP.get(part, [])[:2],
+            "weight": 3.0,
+        })
+    for item in seeds.get("loose", []):
+        part = item["part"]
+        place = univ["parts"][part].get("place", "writing")
+        rows.append({
+            "task": "ask",
+            "stratum": "human_seed",
+            "catalog_id": "universal",
+            "place": place,
+            "page": "site" if place == "site" else "post",
+            "directive": item["words"],
+            "part_targets": {part: 1.0},
+            "eval_part": part,
+            "fits": 1.0,
+            "settings": {},
+            "look": {},
+            "neg_parts": CONFUSABLE_MAP.get(part, [])[:2],
+            "weight": 3.0,
+        })
+    for item in seeds.get("poetic_traps", []):
+        nearest = item["nearest"]
+        place = univ["parts"][nearest].get("place", "writing")
+        rows.append({
+            "task": "ask",
+            "stratum": "human_seed",
+            "catalog_id": "universal",
+            "place": place,
+            "page": "site" if place == "site" else "post",
+            "directive": item["words"],
+            "part_targets": {nearest: 1.0},
+            "eval_part": nearest,
+            "fits": 0.0,
+            "settings": {},
+            "look": {},
+            "neg_parts": [],
+            "weight": 3.0,
+        })
+    for item in seeds.get("refine", []):
+        part = item["part"]
+        place = univ["parts"][part].get("place", "writing")
+        merged = {str(k): str(v) for k, v in (item.get("settings") or {}).items()}
+        for k, v in (item.get("look") or {}).items():
+            merged[str(k)] = str(v)
+        rows.append({
+            "task": "refine",
+            "stratum": "human_seed",
+            "catalog_id": "universal",
+            "place": place,
+            "page": "site" if place == "site" else "post",
+            "part": part,
+            "words": item["words"],
+            "told": list(merged.keys()),
+            "settings": merged,
+            "beyond": 1.0 if item.get("beyond") else 0.0,
+            "weight": 3.0,
+        })
+    return rows
+
+
+# ── Stratum 1: In-catalog ask (~35%) ────────────────────────────────────────
+
+
+def gen_in_catalog(
+    teacher: LocalTeacher,
+    univ: dict[str, Any],
+    blog: dict[str, Any],
+    seeds: dict[str, list[dict[str, Any]]],
+    rng: random.Random,
+    scale: float,
+) -> list[dict[str, Any]]:
+    print("\n[Stratum 1] Generating in-catalog ask directives...", flush=True)
+    sys_msg = (
+        "You write short, natural website directives a writer would type after `:::` in Markdown. "
+        "Prefer natural casual noun phrases (like 'a shaded box around the next paragraphs', 'my recent posts as cards', 'tldr warning before step 2') "
+        "over stiff imperative commands ('Display a...', 'Feature a...'). "
+        "NEVER echo any example phrase or output bare header labels like 'section title'. "
+        "Output ONLY the requested lines, one directive per line, no numbering, no quotes, American English."
+    )
+    seed_banned = {item["words"].strip().lower() for grp in seeds.values() for item in grp}
+    look_defs = {k: v for k, v in (univ.get("look") or {}).items() if v.get("type") == "choice"}
+    specs: list[tuple[tuple[str, str], dict[str, Any]]] = []
+
+    def add_part_prompts(cat_id: str, cat: dict[str, Any], base_prompts_per_part: int) -> None:
+        for pname, pdef in cat["parts"].items():
+            place = pdef.get("place", "writing")
+            pset = asked_settings(pdef)
+            n_prompts = max(1, round(base_prompts_per_part * scale))
+            for idx in range(n_prompts):
+                voice = rng.choice(VOICES)
+                style_examples = sample_seed_style(seeds, "parts", rng, k=3)
+                chosen_settings: dict[str, str] = {}
+                chosen_look: dict[str, str] = {}
+                mode = idx % 5
+                # 0, 1: default-only (keeps said=0 balanced!)
+                # 2: single part setting (if available) or default
+                # 3: multi setting / part + look combo
+                # 4: terse shorthand / casual prose (with or without setting)
+                setting_instr_parts: list[str] = []
+                if mode in (2, 3, 4) and pset:
+                    k_set = 1 if mode in (2, 4) else min(len(pset), rng.choice([1, 2]))
+                    for sn, sd in rng.sample(pset, k_set):
+                        if sd["type"] == "flag":
+                            non_def_val = "false" if sd.get("default", False) else "true"
+                            chosen_settings[sn] = non_def_val
+                            desc = sd.get(non_def_val) or f"{sn}={non_def_val}"
+                            setting_instr_parts.append(f"{sn}={non_def_val} ({desc})")
+                        else:
+                            vals = sd["values"] if sd["type"] == "choice" else sd["levels"]
+                            non_defs = [(vk, vd) for vk, vd in vals.items() if vk != sd["default"]]
+                            vk, vd = rng.choice(non_defs)
+                            chosen_settings[sn] = vk
+                            setting_instr_parts.append(f"{sn}={vk} ({vd})")
+
+                if place == "writing" and cat_id == "universal" and mode == 3 and rng.random() < 0.65:
+                    # Respect `already` on part or chosen setting so we don't ask redundant look!
+                    already_look = dict(pdef.get("already") or {})
+                    for sn, sv in chosen_settings.items():
+                        sd = pdef["settings"][sn]
+                        if sd.get("type") == "choice" and sd.get("already", {}).get(sv):
+                            already_look.update(sd["already"][sv])
+                    avail_looks = [(lk, ld) for lk, ld in look_defs.items() if lk not in already_look]
+                    if avail_looks:
+                        lk, ld = rng.choice(avail_looks)
+                        non_defs = [(vk, vd) for vk, vd in ld["values"].items() if vk != ld["default"]]
+                        vk, vd = rng.choice(non_defs)
+                        chosen_look[lk] = vk
+                        setting_instr_parts.append(f"visual look {lk}={vk} ({vd})")
+
+                extra_style = ""
+                if mode == 4:
+                    extra_style = "Make half of them very terse shorthand (2–5 words, casual abbreviations or occasional minor typo)."
+                elif not setting_instr_parts:
+                    extra_style = "Do NOT ask for special colors, shadows, borders, sizes, or optional variants—keep it cleanly matching the default part."
+
+                req_text = (
+                    f"Target catalog part: `{pname}` ({place} part)\n"
+                    f"Description: {pdef['description']}\n"
+                )
+                if setting_instr_parts:
+                    # Show full option contrast for each chosen setting so teacher never confuses e.g. wide vs full
+                    contrast_lines: list[str] = []
+                    for sn, sv in chosen_settings.items():
+                        sd = pdef["settings"][sn]
+                        if sd["type"] in ("choice", "level"):
+                            vals = sd["values"] if sd["type"] == "choice" else sd["levels"]
+                            others = "; ".join(f"{k} ({v})" for k, v in vals.items() if k != sv)
+                            contrast_lines.append(f"- `{sn}` = `{sv}` ({vals[sv]}) — distinguish clearly from: {others}")
+                        else:
+                            contrast_lines.append(f"- `{sn}` = `{sv}` ({sd.get(sv) or sv})")
+                    for lk, lv in chosen_look.items():
+                        ld = look_defs[lk]
+                        others = "; ".join(f"{k} ({v})" for k, v in ld["values"].items() if k != lv)
+                        contrast_lines.append(f"- visual look `{lk}` = `{lv}` ({ld['values'][lv]}) — distinguish from: {others}")
+                    req_text += "The directive MUST clearly ask for these EXACT options (and NO other styling, shadows, borders, or animations):\n"
+                    req_text += "\n".join(contrast_lines) + "\n"
+                else:
+                    avoid_list = []
+                    for sn, sd in pset:
+                        if sd["type"] in ("choice", "level"):
+                            vals = sd["values"] if sd["type"] == "choice" else sd["levels"]
+                            avoid_list.append(f"{sn} ({'/'.join(k for k in vals if k != sd['default'])})")
+                    avoid_str = ("; ".join(avoid_list) + "; ") if avoid_list else ""
+                    req_text += (
+                        f"Default settings ONLY. Do NOT ask for any non-default option ({avoid_str}shadows, borders, outlines, "
+                        "rounded/square corners, larger/smaller text, centering, dark/tinted colors, or full width). "
+                        "Focus purely on WHAT the block is for in the writer's article/site.\n"
+                    )
+
+                req_text += (
+                    f"\nWrite 14 distinct natural directives in the voice of {voice}.\n"
+                    f"{extra_style}\n"
+                    f"Tone reference from OTHER parts (NEVER copy these lines):\n{style_examples}\n"
+                    "Use lowercase casual writer phrasing across varied topics (tech, cooking, travel, essays, business, photography, personal journal). "
+                    "Do NOT output bare part names or placeholder labels. Keep every directive plain and achievable by this part—no surreal poetry or custom artwork."
+                )
+                meta = {
+                    "catalog_id": cat_id,
+                    "place": place,
+                    "part": pname,
+                    "settings": chosen_settings,
+                    "look": chosen_look,
+                }
+                specs.append(((sys_msg, req_text), meta))
+
+    add_part_prompts("universal", univ, base_prompts_per_part=16)
+    add_part_prompts("blog", blog, base_prompts_per_part=6)
+
+    outputs = teacher.generate_batch([s[0] for s in specs], max_new_tokens=320)
+    rows: list[dict[str, Any]] = []
+    for (_, meta), text in zip(specs, outputs):
+        pname = meta["part"]
+        negs = CONFUSABLE_MAP.get(pname, [])
+        for d in parse_lines(text, allow_single_word=(not meta.get("settings") and not meta.get("look"))):
+            rows.append({
+                "task": "ask",
+                "stratum": "in_catalog",
+                "catalog_id": meta["catalog_id"],
+                "place": meta["place"],
+                "page": pick_page(meta["place"], rng),
+                "directive": d,
+                "part_targets": {pname: 1.0},
+                "eval_part": pname,
+                "fits": 1.0,
+                "settings": meta["settings"],
+                "look": meta["look"],
+                "neg_parts": rng.sample(negs, min(2, len(negs))) if negs else [],
+                "weight": 1.0,
+            })
+    print(f"  -> Stratum 1 produced {len(rows)} raw examples", flush=True)
+    return rows
+
+
+# ── Stratum 2: Loose functional intent (~10%) ───────────────────────────────
+
+
+def gen_loose_functional(
+    teacher: LocalTeacher,
+    univ: dict[str, Any],
+    seeds: dict[str, list[dict[str, Any]]],
+    rng: random.Random,
+    scale: float,
+) -> list[dict[str, Any]]:
+    print("\n[Stratum 2] Generating loose functional directives (zero part names)...", flush=True)
+    sys_msg = (
+        "You write natural website directives where a writer describes ONLY the reader experience or job to be done, "
+        "NEVER naming the UI component slug or catalog part name. Output one directive per line, no numbering, American English."
+    )
+    all_part_words = set()
+    for pn in univ["parts"]:
+        all_part_words.add(pn)
+        all_part_words.add(pn[:-1] if pn.endswith("s") else pn + "s")
+
+    specs: list[tuple[tuple[str, str], dict[str, Any]]] = []
+    n_per_part = max(1, round(6 * scale))
+    for pname, pdef in univ["parts"].items():
+        place = pdef.get("place", "writing")
+        pset = asked_settings(pdef)
+        for idx in range(n_per_part):
+            voice = rng.choice(VOICES)
+            style_ex = sample_seed_style(seeds, "loose", rng, k=3)
+            chosen_settings: dict[str, str] = {}
+            setting_line = ""
+            if idx % 3 == 2 and pset:
+                sn, sd = rng.choice(pset)
+                if sd["type"] in ("choice", "level"):
+                    vals = sd["values"] if sd["type"] == "choice" else sd["levels"]
+                    vk, vd = rng.choice([(k, v) for k, v in vals.items() if k != sd["default"]])
+                    chosen_settings[sn] = vk
+                    setting_line = f"Also naturally express this detail without jargon: {vd}.\n"
+            forbidden = ", ".join(sorted({pname, pname.replace("-", " "), pname.rstrip("s")}))
+            user_msg = (
+                f"Target intent ({place}): {pdef['description']}\n"
+                f"{setting_line}"
+                f"FORBIDDEN words (do NOT use any of these words or their plurals): {forbidden}.\n"
+                f"Write 14 distinct natural writer phrases in the voice of {voice} describing the reader goal or effect.\n"
+                f"Examples of the loose style (different parts, do NOT copy):\n{style_ex}\n"
+                "Keep every phrase genuinely satisfied by this standard web component (no quirky physical crafts or custom animations)."
+            )
+            specs.append(((sys_msg, user_msg), {"part": pname, "place": place, "settings": chosen_settings}))
+
+    outputs = teacher.generate_batch([s[0] for s in specs], max_new_tokens=320)
+    rows: list[dict[str, Any]] = []
+    for (_, meta), text in zip(specs, outputs):
+        pname = meta["part"]
+        forb = {pname, pname.rstrip("s"), pname + "s"}
+        for sub in pname.split("-"):
+            if len(sub) >= 4:
+                forb.add(sub)
+                forb.add(sub.rstrip("s"))
+        negs = CONFUSABLE_MAP.get(pname, [])
+        for d in parse_lines(text, allow_single_word=(not meta.get("settings") and not meta.get("look"))):
+            words = set(re.findall(r"[a-z]+(?:-[a-z]+)*", d.lower()))
+            if words & forb:
+                continue  # strictly enforce zero target part name leakage
+            rows.append({
+                "task": "ask",
+                "stratum": "loose_functional",
+                "catalog_id": "universal",
+                "place": meta["place"],
+                "page": pick_page(meta["place"], rng),
+                "directive": d,
+                "part_targets": {pname: 1.0},
+                "eval_part": pname,
+                "fits": 1.0,
+                "settings": meta["settings"],
+                "look": {},
+                "neg_parts": rng.sample(negs, min(2, len(negs))) if negs else [],
+                "weight": 1.2,
+            })
+    print(f"  -> Stratum 2 produced {len(rows)} raw examples", flush=True)
+    return rows
+
+
+# ── Stratum 3: Poetic / bespoke noun-traps (~15%) ───────────────────────────
+
+
+def gen_poetic_traps(
+    teacher: LocalTeacher,
+    univ: dict[str, Any],
+    seeds: dict[str, list[dict[str, Any]]],
+    rng: random.Random,
+    scale: float,
+) -> list[dict[str, Any]]:
+    print("\n[Stratum 3] Generating poetic / bespoke noun-traps (fits=0.0)...", flush=True)
+    sys_msg = (
+        "You write imaginative, bespoke, poetic, surreal, or heavily art-directed website directives that deliberately "
+        "mention a standard web component noun (like header, quote, card, divider, table, button, gallery) but ask for "
+        "a mood, physical craft, custom illustration, texture, or effect no standard template could ever achieve. "
+        "Output ONLY the directives, one per line, no numbering, American English."
+    )
+    specs: list[tuple[tuple[str, str], dict[str, Any]]] = []
+    n_per_part = max(1, round(8 * scale))
+    for pname, pdef in univ["parts"].items():
+        place = pdef.get("place", "writing")
+        noun = pname.replace("-", " ")
+        for idx in range(n_per_part):
+            style_name, style_desc = POETIC_STYLES[idx % len(POETIC_STYLES)]
+            seed_ex = sample_seed_style(seeds, "poetic_traps", rng, k=3)
+            user_msg = (
+                f"Catalog noun to include in EVERY directive: `{noun}` (part `{pname}`: {pdef['description']}).\n"
+                f"Trap style: {style_name} — {style_desc}.\n"
+                f"Reference tone (do NOT reuse these concepts or objects):\n{seed_ex}\n"
+                "Write 14 vivid, completely original directives (6–22 words each) that explicitly mention this noun "
+                "yet clearly require bespoke custom drafting/art rather than a plain template. "
+                "Never repeat the same metaphor twice."
+            )
+            specs.append(((sys_msg, user_msg), {"part": pname, "place": place}))
+
+    outputs = teacher.generate_batch([s[0] for s in specs], max_new_tokens=360, temperature=0.98)
+    rows: list[dict[str, Any]] = []
+    for (_, meta), text in zip(specs, outputs):
+        pname = meta["part"]
+        for d in parse_lines(text, min_len=12, max_len=190):
+            rows.append({
+                "task": "ask",
+                "stratum": "poetic_trap",
+                "catalog_id": "universal",
+                "place": meta["place"],
+                "page": pick_page(meta["place"], rng),
+                "directive": d,
+                "part_targets": {pname: 1.0},  # Step 1 still surfaces nearest part for Similar parts!
+                "eval_part": pname,
+                "fits": 0.0,                   # Pragmatic fits MUST be 0.0!
+                "settings": {},
+                "look": {},
+                "neg_parts": [],
+                "weight": 1.5,
+            })
+    print(f"  -> Stratum 3 produced {len(rows)} raw examples", flush=True)
+    return rows
+
+
+# ── Stratum 4: Functional OOD hard negatives (~12%) ─────────────────────────
+
+
+def gen_functional_ood(
+    teacher: LocalTeacher,
+    univ: dict[str, Any],
+    rng: random.Random,
+    scale: float,
+) -> list[dict[str, Any]]:
+    print("\n[Stratum 4] Generating functional OOD hard negatives (fits=0.0)...", flush=True)
+    sys_msg = (
+        "You write realistic, everyday website directives asking for interactive widgets, live data apps, "
+        "calculators, games, or auth/commerce features that a static writing catalog does NOT have. "
+        "Output ONLY the directives, one per line, no numbering, American English."
+    )
+    writing_parts = [k for k, v in univ["parts"].items() if v.get("place", "writing") == "writing"]
+    site_parts = [k for k, v in univ["parts"].items() if v.get("place") == "site"]
+
+    specs: list[tuple[tuple[str, str], dict[str, Any]]] = []
+    n_w = max(1, round(14 * scale))
+    for topic in FUNCTIONAL_OOD_TOPICS_WRITING:
+        for idx in range(n_w):
+            voice = rng.choice(VOICES)
+            nearest = rng.choice(writing_parts)
+            hybrid = (idx % 3 == 2)
+            extra = (
+                f"In half of the lines, casually include a noun like `{nearest.replace('-', ' ')}` combined with interactive app behavior it cannot do."
+                if hybrid else
+                "Vary between terse 3-word phrases and descriptive 12-word requests."
+            )
+            user_msg = (
+                f"Category of missing interactive/app feature: {topic}.\n"
+                f"Write 14 distinct realistic writer directives in the voice of {voice}.\n{extra}"
+            )
+            specs.append(((sys_msg, user_msg), {"place": "writing", "hint_part": nearest}))
+
+    n_s = max(1, round(8 * scale))
+    for topic in FUNCTIONAL_OOD_TOPICS_SITE:
+        for _ in range(n_s):
+            voice = rng.choice(VOICES)
+            nearest = rng.choice(site_parts)
+            user_msg = (
+                f"Category of missing site-level chrome/widget: {topic}.\n"
+                f"Write 14 distinct realistic writer directives in the voice of {voice} for a website's global frame."
+            )
+            specs.append(((sys_msg, user_msg), {"place": "site", "hint_part": nearest}))
+
+    outputs = teacher.generate_batch([s[0] for s in specs], max_new_tokens=320)
+    rows: list[dict[str, Any]] = []
+    for (_, meta), text in zip(specs, outputs):
+        pool = writing_parts if meta["place"] == "writing" else site_parts
+        for d in parse_lines(text, allow_single_word=(not meta.get("settings") and not meta.get("look"))):
+            # Pick a plausible candidate part to evaluate fits=0.0 against (and a second random confusable)
+            ep = meta["hint_part"]
+            rows.append({
+                "task": "ask",
+                "stratum": "functional_ood",
+                "catalog_id": "universal",
+                "place": meta["place"],
+                "page": pick_page(meta["place"], rng),
+                "directive": d,
+                "part_targets": {},   # No Step-1 forced part target for pure OOD
+                "eval_part": ep,
+                "fits": 0.0,
+                "settings": {},
+                "look": {},
+                "neg_parts": [rng.choice(pool)],
+                "weight": 1.3,
+            })
+    print(f"  -> Stratum 4 produced {len(rows)} raw examples", flush=True)
+    return rows
+
+
+# ── Stratum 5: Genuine ambiguous / split directives (~5%) ───────────────────
+
+
+def gen_ambiguous(
+    teacher: LocalTeacher,
+    univ: dict[str, Any],
+    rng: random.Random,
+    scale: float,
+) -> list[dict[str, Any]]:
+    print("\n[Stratum 5] Generating genuine ambiguous / split directives...", flush=True)
+    sys_msg = (
+        "You write concise, natural website directives that genuinely sit halfway between TWO valid components, "
+        "so a thoughtful human editor would reasonably offer both as choices. "
+        "Output ONLY the directives, one per line, no numbering, American English."
+    )
+    specs: list[tuple[tuple[str, str], dict[str, Any]]] = []
+    n_per_pair = max(1, round(8 * scale))
+    for pa, pb, place in CONFUSABLE_PAIRS:
+        da = univ["parts"][pa]["description"]
+        db = univ["parts"][pb]["description"]
+        for _ in range(n_per_pair):
+            voice = rng.choice(VOICES)
+            user_msg = (
+                f"Option A: `{pa}` — {da}\n"
+                f"Option B: `{pb}` — {db}\n"
+                f"Write 13 short natural directives in the voice of {voice} that genuinely straddle BOTH `{pa}` and `{pb}` "
+                "so neither is obviously dominant and offering both is the helpful response."
+            )
+            specs.append(((sys_msg, user_msg), {"pa": pa, "pb": pb, "place": place}))
+
+    outputs = teacher.generate_batch([s[0] for s in specs], max_new_tokens=300)
+    rows: list[dict[str, Any]] = []
+    for (_, meta), text in zip(specs, outputs):
+        pa, pb, place = meta["pa"], meta["pb"], meta["place"]
+        for d in parse_lines(text, allow_single_word=(not meta.get("settings") and not meta.get("look"))):
+            ep = rng.choice([pa, pb])
+            rows.append({
+                "task": "ask",
+                "stratum": "ambiguous",
+                "catalog_id": "universal",
+                "place": place,
+                "page": pick_page(place, rng),
+                "directive": d,
+                "part_targets": {pa: 0.5, pb: 0.5},
+                "eval_part": ep,
+                "fits": 0.55,  # calibrated unsettled band
+                "settings": {},
+                "look": {},
+                "neg_parts": [],
+                "weight": 1.0,
+            })
+    print(f"  -> Stratum 5 produced {len(rows)} raw examples", flush=True)
+    return rows
+
+
+# ── Stratum 6: Second-pass refine (~13%) ────────────────────────────────────
+
+
+def gen_refine(
+    teacher: LocalTeacher,
+    univ: dict[str, Any],
+    seeds: dict[str, list[dict[str, Any]]],
+    rng: random.Random,
+    scale: float,
+) -> list[dict[str, Any]]:
+    print("\n[Stratum 6] Generating second-pass refine examples...", flush=True)
+    sys_msg = (
+        "You write short follow-up tweak phrases a writer types after a colon (`::: part : words`) to adjust an already-chosen web component. "
+        "NEVER copy any style example phrase verbatim—write brand-new phrases matching ONLY the requested target settings. "
+        "Output ONLY the follow-up phrases (NOT the part name or colon), one per line, no numbering, American English."
+    )
+    seed_banned = {item["words"].strip().lower() for grp in seeds.values() for item in grp}
+    look_defs = {k: v for k, v in (univ.get("look") or {}).items() if v.get("type") == "choice"}
+    specs: list[tuple[tuple[str, str], dict[str, Any]]] = []
+
+    parts_list = list(univ["parts"].items())
+    # Give parts with own settings more prompts, plus every writing part gets look/beyond prompts
+    for pname, pdef in parts_list:
+        place = pdef.get("place", "writing")
+        pset = dict(asked_settings(pdef))
+        all_s = dict(pset)
+        if place == "writing":
+            all_s.update(look_defs)
+        if not all_s:
+            # Even settingless site parts get beyond=1 prompts
+            n_b = max(1, round(2 * scale))
+            for _ in range(n_b):
+                user_msg = (
+                    f"Pinned part: `{pname}` ({pdef['description']}). It has NO configurable settings.\n"
+                    "Write 12 short tweak requests asking for custom styling, animation, or features this part cannot do."
+                )
+                specs.append(((sys_msg, user_msg), {"part": pname, "place": place, "told": [], "settings": {}, "beyond": 1.0}))
+            continue
+
+        # 5 sub-modes: straight change, revert to default, negation, pure beyond, mixed setting + beyond
+        n_rounds = max(1, round((8 if pset else 5) * scale))
+        for r_idx in range(n_rounds):
+            sub = r_idx % 5
+            seed_ex = sample_seed_style(seeds, "refine", rng, k=3)
+            voice = rng.choice(VOICES)
+            chosen_keys: list[str] = []
+            chosen_vals: dict[str, str] = {}
+            beyond = 0.0
+
+            if sub == 0:
+                # Straight non-default setting change (1 or 2 settings)
+                pool = list(pset.keys()) if (pset and rng.random() < 0.7) else list(all_s.keys())
+                k_pick = min(len(pool), rng.choice([1, 1, 2]))
+                for sk in rng.sample(pool, k_pick):
+                    sd = all_s[sk]
+                    vals = sd["values"] if sd["type"] == "choice" else sd["levels"]
+                    vk, vd = rng.choice([(k, v) for k, v in vals.items() if k != sd["default"]])
+                    chosen_keys.append(sk)
+                    chosen_vals[sk] = vk
+                desc_lines_list = []
+                for sk, sv in chosen_vals.items():
+                    sd = all_s[sk]
+                    vals = sd["values"] if sd["type"] == "choice" else sd["levels"]
+                    others = "; ".join(f"{k}={v}" for k, v in vals.items() if k != sv)
+                    desc_lines_list.append(f"- set `{sk}` to `{sv}` ({vals[sv]}), clearly NOT {others}")
+                desc_lines = "\n".join(desc_lines_list)
+                user_msg = (
+                    f"Pinned part: `{pname}` — {pdef['description']}\n"
+                    f"Write 13 brand-new follow-up phrases in the voice of {voice} asking ONLY for these exact changes (and nothing else):\n{desc_lines}\n"
+                    "Keep phrases concise and natural (2–10 words, e.g. 'dark background and full width', 'two across with a shadow')."
+                )
+            elif sub == 1:
+                # Explicit revert to default!
+                pool = list(pset.keys()) if (pset and rng.random() < 0.65) else list(all_s.keys())
+                sk = rng.choice(pool)
+                sd = all_s[sk]
+                def_v = sd["default"]
+                vals = sd["values"] if sd["type"] == "choice" else sd["levels"]
+                chosen_keys = [sk]
+                chosen_vals = {sk: def_v}
+                user_msg = (
+                    f"Pinned part: `{pname}` — {pdef['description']}\n"
+                    f"The writer wants to REVERT `{sk}` back to its default `{def_v}` ({vals[def_v]}), "
+                    f"e.g. undoing one of {[k for k in vals if k != def_v]}.\n"
+                    f"Write 13 natural revert phrases in the voice of {voice} (like 'back to normal...', 'drop the...', 'remove the...', 'reset...').\n"
+                    "Do NOT ask for any other setting or unsupported effect."
+                )
+            elif sub == 2:
+                # Negation phrasing (e.g. "not centered", "no border", "don't make it dark")
+                pool = list(pset.keys()) if (pset and rng.random() < 0.65) else list(all_s.keys())
+                sk = rng.choice(pool)
+                sd = all_s[sk]
+                vals = sd["values"] if sd["type"] == "choice" else sd["levels"]
+                keys_v = list(vals.keys())
+                if len(keys_v) == 2:
+                    # Binary choice: negating the non-default clearly means the default!
+                    other = [k for k in keys_v if k != sd["default"]][0]
+                    target_v = sd["default"]
+                    chosen_keys = [sk]
+                    chosen_vals = {sk: target_v}
+                    user_msg = (
+                        f"Pinned part: `{pname}` — {pdef['description']}\n"
+                        f"Setting `{sk}` has ONLY two options: `{target_v}` ({vals[target_v]}) vs `{other}` ({vals[other]}).\n"
+                        f"Write 13 concise NEGATION phrases meaning NOT `{other}` (so `{sk}` becomes `{target_v}`), "
+                        "like 'not centered', 'no border', 'don't make it sticky'."
+                    )
+                else:
+                    # 3+ options: negate one option and explicitly name the desired target
+                    non_defs = [k for k in keys_v if k != sd["default"]]
+                    avoid = rng.choice(non_defs)
+                    target_v = rng.choice([k for k in keys_v if k != avoid])
+                    chosen_keys = [sk]
+                    chosen_vals = {sk: target_v}
+                    user_msg = (
+                        f"Pinned part: `{pname}` — {pdef['description']}\n"
+                        f"Setting `{sk}` options: {vals}.\n"
+                        f"Write 13 natural negation+contrast phrases rejecting `{avoid}` and asking for `{target_v}` ({vals[target_v]}), "
+                        "like 'not dark, just a light tint' or 'no deep shadow, keep it flat'."
+                    )
+            elif sub == 3:
+                # Pure beyond=1.0 (bespoke craft / animation / interactive feature)
+                beyond = 1.0
+                avail_desc = ", ".join(all_s.keys())
+                user_msg = (
+                    f"Pinned part: `{pname}` — {pdef['description']}\n"
+                    f"Supported settings are ONLY: {avail_desc}.\n"
+                    "Write 13 short follow-up requests asking for something NONE of those settings can do: "
+                    "bespoke physical textures (torn paper, wax seal, stitched leather), custom animations (snowfall, glow, parallax, typewriter reveal), "
+                    "or missing interactive behavior (live search filter, print button, zoom lightbox, click sound). "
+                    "Do NOT mention changing any of the supported settings."
+                )
+            else:
+                # Mixed: 1 valid setting change + 1 beyond=1.0 request
+                beyond = 1.0
+                pool = list(pset.keys()) if (pset and rng.random() < 0.7) else list(all_s.keys())
+                sk = rng.choice(pool)
+                sd = all_s[sk]
+                vals = sd["values"] if sd["type"] == "choice" else sd["levels"]
+                vk, vd = rng.choice([(k, v) for k, v in vals.items() if k != sd["default"]])
+                chosen_keys = [sk]
+                chosen_vals = {sk: vk}
+                user_msg = (
+                    f"Pinned part: `{pname}` — {pdef['description']}\n"
+                    f"Write 13 follow-up phrases that ask for BOTH:\n"
+                    f"1) Supported setting `{sk}` = `{vk}` ({vd}), AND\n"
+                    f"2) Something unsupported by any setting (e.g. hand-drawn botanical flourishes, glowing neon pulse, frosted glass, tilt angle, sparkle animation).\n"
+                    "Keep each phrase concise (7–18 words)."
+                )
+            specs.append(((sys_msg, user_msg), {"part": pname, "place": place, "told": chosen_keys, "settings": chosen_vals, "beyond": beyond}))
+
+    outputs = teacher.generate_batch([s[0] for s in specs], max_new_tokens=320)
+    rows: list[dict[str, Any]] = []
+    for (_, meta), text in zip(specs, outputs):
+        for w in parse_lines(text):
+            rows.append({
+                "task": "refine",
+                "stratum": "refine",
+                "catalog_id": "universal",
+                "place": meta["place"],
+                "page": "site" if meta["place"] == "site" else "post",
+                "part": meta["part"],
+                "words": w,
+                "told": meta["told"],
+                "settings": meta["settings"],
+                "beyond": meta["beyond"],
+                "weight": 1.2 if meta["beyond"] > 0.5 else 1.0,
+            })
+    print(f"  -> Stratum 6 produced {len(rows)} raw examples", flush=True)
+    return rows
+
+
+# ── Stratum 7: Procedurally invented unseen parts, skins & variants (~10%) ──
+
+
+def gen_unseen_catalogs_and_data(
+    teacher: LocalTeacher,
+    univ: dict[str, Any],
+    rng: random.Random,
+    scale: float,
+) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    print("\n[Stratum 7] Generating 72 invented unseen parts + 24 variants + directives...", flush=True)
+    sys_schema = (
+        "You design compact Rubric website component schemas as strict JSON objects. "
+        "Output ONLY valid JSON (no markdown fences, no commentary), American English."
+    )
+    # Exclude any names used in probe/local/unseen-parts.yaml
+    banned_names = {"recipe-card", "book-shelf", "changelog", "footnote-box", "before-after", "checklist", "playlist", "speaker-bio"}
+    banned_names |= set(univ["parts"].keys())
+
+    schema_prompts: list[tuple[str, str]] = []
+    domains = UNSEEN_PART_DOMAINS if scale >= 0.5 else UNSEEN_PART_DOMAINS[:12]
+    for i, dom in enumerate(domains):
+        stype_hint = ["choice", "level", "flag", "choice+flag", "choice+level"][i % 5]
+        u = (
+            f"Create 1 original website block part for: {dom}.\n"
+            f"Include 1 or 2 settings using types: {stype_hint}.\n"
+            "Return JSON with exact keys:\n"
+            '{"name":"kebab-case-slug","description":"One clear plain-English sentence describing what the part is.",'
+            '"settings":{"setting-name":{"type":"choice","default":"v1","values":{"v1":"desc","v2":"desc"}}}}\n'
+            'For type "level" use {"type":"level","default":"mid","levels":{"low":"desc","mid":"desc","high":"desc"}}.\n'
+            'For type "flag" use {"type":"flag","default":false,"true":"desc when true","false":"desc when false"}.\n'
+            "Use lowercase kebab-case names matching ^[a-z][a-z0-9-]*$. Do not use setting names shadow, border, corners, text, or variant."
+        )
+        schema_prompts.append((sys_schema, u))
+
+    raw_schemas = teacher.generate_batch(schema_prompts, max_new_tokens=260, temperature=0.8)
+    invented_parts: dict[str, dict[str, Any]] = {}
+    look_names = set((univ.get("look") or {}).keys()) | {"variant"}
+
+    for text in raw_schemas:
+        # Extract first JSON object
+        m = re.search(r"\{.*\}", text, re.DOTALL)
+        if not m:
+            continue
+        try:
+            obj = json.loads(m.group(0))
+        except Exception:
+            continue
+        name = str(obj.get("name", "")).strip().lower()
+        desc = str(obj.get("description", "")).strip()
+        if not NAME_RE.match(name) or name in banned_names or name in invented_parts or len(desc) < 12:
+            continue
+        clean_settings: dict[str, Any] = {}
+        for sk, sd in (obj.get("settings") or {}).items():
+            sk = str(sk).strip().lower()
+            if not NAME_RE.match(sk) or sk in look_names or not isinstance(sd, dict):
+                continue
+            st = sd.get("type")
+            if st in ("choice", "level"):
+                kfield = "values" if st == "choice" else "levels"
+                vals = sd.get(kfield)
+                if not isinstance(vals, dict) or len(vals) < 2:
+                    continue
+                cvals = {str(vk).strip().lower(): str(vd).strip() for vk, vd in vals.items() if NAME_RE.match(str(vk).strip().lower()) and str(vd).strip()}
+                default = str(sd.get("default", "")).strip().lower()
+                if len(cvals) < 2 or default not in cvals:
+                    continue
+                clean_settings[sk] = {"type": st, "default": default, kfield: cvals}
+            elif st == "flag":
+                default = bool(sd.get("default", False))
+                t_desc = str(sd.get("true", "")).strip() or f"the {name} is {sk}"
+                f_desc = str(sd.get("false", "")).strip() or f"the {name} is not {sk}"
+                clean_settings[sk] = {"type": "flag", "default": default, "true": t_desc, "false": f_desc}
+        invented_parts[name] = {
+            "description": desc,
+            "place": "writing",
+            "children": True,
+            "script": False,
+            "settings": clean_settings,
+        }
+
+    print(f"  -> Validated {len(invented_parts)} invented unseen parts", flush=True)
+
+    # Build 24 synthetic mini-catalogs spanning sizes 4 to 55 parts (mixing invented + universal subsets + variants)
+    univ_writing = {k: v for k, v in univ["parts"].items() if v.get("place", "writing") == "writing"}
+    inv_names = list(invented_parts.keys())
+    synth_catalogs: dict[str, dict[str, Any]] = {}
+    n_cats = 24 if scale >= 0.5 else 4
+    sizes = [4, 6, 8, 10, 12, 15, 18, 22, 28, 35, 45, 55]
+
+    for ci in range(n_cats):
+        cid = f"unseen_cat_{ci:02d}"
+        target_n = sizes[ci % len(sizes)]
+        n_inv = min(len(inv_names), max(3, min(10, target_n // 2 + 2)))
+        picked_inv = rng.sample(inv_names, n_inv)
+        parts_dict: dict[str, Any] = {n: json.loads(json.dumps(invented_parts[n])) for n in picked_inv}
+
+        # Add 2–4 universal base parts with synthetic custom variants
+        picked_vars = rng.sample(UNSEEN_VARIANT_IDEAS, min(3, len(UNSEEN_VARIANT_IDEAS)))
+        for base_p, vname, vdesc in picked_vars:
+            if base_p not in parts_dict:
+                parts_dict[base_p] = json.loads(json.dumps(univ_writing[base_p]))
+            vs = parts_dict[base_p].setdefault("settings", {}).get("variant")
+            if vs is None:
+                vs = {"type": "choice", "default": "plain", "values": {"plain": f"the {base_p} as it is, with no variant"}}
+                parts_dict[base_p]["settings"]["variant"] = vs
+            vs["values"][vname] = vdesc
+
+        # Fill remaining slots up to target_n from universal writing parts
+        rem = [k for k in univ_writing if k not in parts_dict]
+        need = max(0, target_n - len(parts_dict))
+        for k in rng.sample(rem, min(need, len(rem))):
+            parts_dict[k] = json.loads(json.dumps(univ_writing[k]))
+
+        synth_catalogs[cid] = {
+            "name": cid,
+            "version": 1,
+            "groups": list(univ.get("groups") or []),
+            "slots": [],
+            "look": json.loads(json.dumps(univ["look"])),
+            "parts": parts_dict,
+        }
+
+    # Generate directives for invented parts, custom variants, and OOD against these mini-catalogs
+    sys_dir = (
+        "You write short, natural Markdown `:::` directives for custom website parts. "
+        "Output ONLY the directives, one per line, no numbering, American English."
+    )
+    dir_specs: list[tuple[tuple[str, str], dict[str, Any]]] = []
+
+    # 1. Directives for every invented part (plain + with settings)
+    for pname, pdef in invented_parts.items():
+        # Find a synthetic catalog containing this part
+        cids_with = [cid for cid, c in synth_catalogs.items() if pname in c["parts"]]
+        if not cids_with:
+            continue
+        pset = asked_settings(pdef)
+        for mode in range(max(1, round(3 * scale))):
+            cid = rng.choice(cids_with)
+            chosen: dict[str, str] = {}
+            s_hint = ""
+            if mode >= 1 and pset:
+                sn, sd = rng.choice(pset)
+                if sd["type"] == "flag":
+                    nv = "false" if sd.get("default", False) else "true"
+                    chosen[sn] = nv
+                    s_hint = f"Clearly ask for `{sn}={nv}` ({sd[nv]}).\n"
+                else:
+                    vals = sd["values"] if sd["type"] == "choice" else sd["levels"]
+                    vk, vd = rng.choice([(k, v) for k, v in vals.items() if k != sd["default"]])
+                    chosen[sn] = vk
+                    s_hint = f"Clearly ask for `{sn}={vk}` ({vd}).\n"
+            u = (
+                f"Custom part `{pname}`: {pdef['description']}\n"
+                f"{s_hint}"
+                "Write 12 natural writer directives (4–16 words each) that ask for this part."
+            )
+            dir_specs.append(((sys_dir, u), {"cid": cid, "part": pname, "settings": chosen, "fits": 1.0}))
+
+    # 2. Directives for synthetic variants
+    for base_p, vname, vdesc in UNSEEN_VARIANT_IDEAS:
+        cids_with = [
+            cid for cid, c in synth_catalogs.items()
+            if base_p in c["parts"] and vname in (c["parts"][base_p].get("settings", {}).get("variant", {}).get("values", {}))
+        ]
+        if not cids_with:
+            continue
+        for _ in range(max(1, round(2 * scale))):
+            cid = rng.choice(cids_with)
+            u = (
+                f"Part `{base_p}` ({univ_writing[base_p]['description']}) with custom variant `{vname}`: {vdesc}.\n"
+                "Write 12 natural directives asking specifically for this variant style (so variant="
+                f"{vname} fits cleanly!)."
+            )
+            dir_specs.append(((sys_dir, u), {"cid": cid, "part": base_p, "settings": {"variant": vname}, "fits": 1.0}))
+
+    # 3. OOD & poetic traps against mini-catalogs (including parts absent from that small catalog!)
+    for cid, c in synth_catalogs.items():
+        present = list(c["parts"].keys())
+        absent = [k for k in univ_writing if k not in c["parts"]]
+        for mode in range(max(1, round(2 * scale))):
+            if mode == 0 and absent:
+                miss_p = rng.choice(absent)
+                u = (
+                    f"Write 12 natural directives asking for `{miss_p}` ({univ_writing[miss_p]['description']}). "
+                    "(This part is intentionally missing from the small catalog so the model learns to say nothing fits.)"
+                )
+                ep = rng.choice(present)
+            else:
+                trap_p = rng.choice(present)
+                u = (
+                    f"Write 12 poetic/bespoke trap directives that mention `{trap_p.replace('-', ' ')}` "
+                    "but ask for an impossible sensory mood, animation, or handmade craft."
+                )
+                ep = trap_p
+            dir_specs.append(((sys_dir, u), {"cid": cid, "part": ep, "settings": {}, "fits": 0.0, "ood_missing": mode == 0 and bool(absent)}))
+
+    outputs = teacher.generate_batch([s[0] for s in dir_specs], max_new_tokens=300)
+    rows: list[dict[str, Any]] = []
+    for (_, meta), text in zip(dir_specs, outputs):
+        cid = meta["cid"]
+        pname = meta["part"]
+        c_parts = list(synth_catalogs[cid]["parts"].keys())
+        for d in parse_lines(text, allow_single_word=(not meta.get("settings") and not meta.get("look"))):
+            other = [p for p in c_parts if p != pname]
+            rows.append({
+                "task": "ask",
+                "stratum": "unseen_parts",
+                "catalog_id": cid,
+                "place": "writing",
+                "page": pick_page("writing", rng),
+                "directive": d,
+                "part_targets": {} if meta.get("ood_missing") else {pname: 1.0},
+                "eval_part": pname,
+                "fits": meta["fits"],
+                "settings": meta["settings"],
+                "look": {},
+                "neg_parts": [rng.choice(other)] if other and meta["fits"] > 0.5 else [],
+                "weight": 1.2,
+            })
+    print(f"  -> Stratum 7 produced {len(rows)} raw examples across {len(synth_catalogs)} mini-catalogs", flush=True)
+    return synth_catalogs, rows
+
+
+# ── Task 3: rankThemes (~3,000 examples) ────────────────────────────────────
+
+
+def gen_rank_themes(
+    teacher: LocalTeacher,
+    themes_map: dict[str, str],
+    rng: random.Random,
+    scale: float,
+) -> list[dict[str, Any]]:
+    print("\n[Task 3] Generating rankThemes examples...", flush=True)
+    sys_msg = (
+        "You write short natural mood/aesthetic lines a writer types after `::: theme` to describe the look they want "
+        "for their whole website. Output ONLY the lines, one per line, no numbering, American English."
+    )
+    specs: list[tuple[tuple[str, str], str]] = []
+    n_per_theme = max(1, round(3 * scale))
+    for tname, tdesc in themes_map.items():
+        for _ in range(n_per_theme):
+            voice = rng.choice(VOICES)
+            u = (
+                f"Website theme `{tname}`: {tdesc}\n"
+                f"Write 14 distinct short writer lines (3–15 words each, voice of {voice}) describing this overall website look "
+                "without simply copying the theme's name verbatim."
+            )
+            specs.append(((sys_msg, u), tname))
+
+    outputs = teacher.generate_batch([s[0] for s in specs], max_new_tokens=280)
+    rows: list[dict[str, Any]] = []
+    for (_, tname), text in zip(specs, outputs):
+        for w in parse_lines(text):
+            rows.append({
+                "task": "theme",
+                "stratum": "rank_themes",
+                "themes_id": "universal_themes",
+                "words": w,
+                "theme_targets": {tname: 1.0},
+                "weight": 1.0,
+            })
+    print(f"  -> rankThemes produced {len(rows)} raw examples", flush=True)
+    return rows
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Generate Sitting 2 synthetic dataset on RTX 5090")
+    ap.add_argument("--teacher", default=str(DEFAULT_TEACHER))
+    ap.add_argument("--out-dir", default=str(DEFAULT_OUT_DIR))
+    ap.add_argument("--batch-size", type=int, default=32)
+    ap.add_argument("--scale", type=float, default=1.0, help="Scale factor on prompt counts (e.g. 0.05 for quick smoke test)")
+    ap.add_argument("--seed", type=int, default=20261202)
+    ap.add_argument("--only", nargs="+", help="Run only named strata (for resuming)")
+    args = ap.parse_args()
+
+    rng = random.Random(args.seed)
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    univ = yaml.safe_load(UNIVERSAL_CATALOG.read_text(encoding="utf-8"))
+    blog = yaml.safe_load(BLOG_CATALOG.read_text(encoding="utf-8"))
+    themes_raw = yaml.safe_load(THEMES_YAML.read_text(encoding="utf-8"))
+    themes_map = {k: v["description"] for k, v in themes_raw.items() if isinstance(v, dict) and "description" in v}
+    seeds = load_seeds()
+    SEED_BANNED.clear()
+    SEED_BANNED.update(item["words"].strip().lower() for grp in seeds.values() for item in grp)
+
+    only = set(args.only) if args.only else None
+    def want(name: str) -> bool:
+        return only is None or name in only
+
+    t_start = time.perf_counter()
+
+    # Always write human seeds + base catalogs
+    seed_rows = build_human_seed_records(seeds, univ)
+    write_jsonl(out_dir / "human_seed.jsonl", seed_rows)
+    print(f"Wrote {len(seed_rows)} human seed records.", flush=True)
+
+    teacher = LocalTeacher(Path(args.teacher), batch_size=args.batch_size)
+
+    catalogs_reg: dict[str, dict[str, Any]] = {"universal": univ, "blog": blog}
+    cat_reg_path = out_dir / "catalogs.json"
+    if cat_reg_path.exists():
+        catalogs_reg.update(json.loads(cat_reg_path.read_text(encoding="utf-8")))
+
+    if want("in_catalog"):
+        write_jsonl(out_dir / "in_catalog.jsonl", gen_in_catalog(teacher, univ, blog, seeds, rng, args.scale))
+    if want("loose_functional"):
+        write_jsonl(out_dir / "loose_functional.jsonl", gen_loose_functional(teacher, univ, seeds, rng, args.scale))
+    if want("poetic_trap"):
+        write_jsonl(out_dir / "poetic_trap.jsonl", gen_poetic_traps(teacher, univ, seeds, rng, args.scale))
+    if want("functional_ood"):
+        write_jsonl(out_dir / "functional_ood.jsonl", gen_functional_ood(teacher, univ, rng, args.scale))
+    if want("ambiguous"):
+        write_jsonl(out_dir / "ambiguous.jsonl", gen_ambiguous(teacher, univ, rng, args.scale))
+    if want("refine"):
+        write_jsonl(out_dir / "refine.jsonl", gen_refine(teacher, univ, seeds, rng, args.scale))
+    if want("unseen_parts"):
+        synth_cats, unseen_rows = gen_unseen_catalogs_and_data(teacher, univ, rng, args.scale)
+        catalogs_reg.update(synth_cats)
+        write_jsonl(out_dir / "unseen_parts.jsonl", unseen_rows)
+    if want("rank_themes"):
+        write_jsonl(out_dir / "rank_themes.jsonl", gen_rank_themes(teacher, themes_map, rng, args.scale))
+
+    cat_reg_path.write_text(json.dumps(catalogs_reg, indent=2) + "\n", encoding="utf-8")
+    (out_dir / "themes.json").write_text(json.dumps({"universal_themes": themes_map}, indent=2) + "\n", encoding="utf-8")
+
+    print(f"\nAll done in {(time.perf_counter() - t_start)/60.0:.2f} min.", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

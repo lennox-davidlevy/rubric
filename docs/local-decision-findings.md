@@ -134,3 +134,56 @@ All three candidates produced **100% deterministic** identical outputs across 4,
 3. **`Qwen/Qwen3-0.6B` & `Qwen/Qwen3.5-0.8B` with single-pass multi-readout Step 2 — CONDITIONAL PASS (`95.5 ms` and `96.2 ms` median at 4 threads with pinned `look`, `111.7 ms` and `128.0 ms` standalone; both `< 150 ms` physics gate).**
    - **Important pushback / caveat for Sitting 2 & 3:** Even with single-pass multi-readout + pinned `look` prefix, BOTH `Qwen3-0.6B` (`95.5 ms`) and `Qwen3.5-0.8B` (`96.2 ms`) sit **above the 80 ms 4-thread ship gate** (though comfortably below 80 ms at 8 threads: `55.6 ms` and `57.8 ms`). Reaching `<= 80 ms` at 4 threads with a causal LM will require **explicitly designing `ml/prompts.py` in Sitting 2 around single-pass multi-position readout** (shortening the Step-2 token budget to ~35–40 new tokens, or combining `part` + `fits` into a single 1-step pass on `Qwen3.5-0.8B`), plus keeping `n_ctx=1536, n_batch=256` to hold peak RSS comfortably below 850 MiB (currently 971–984 MiB vs the 1024 MiB ceiling). Neither causal model is eliminated yet because both pass the 150 ms Sitting-1 gate under single-pass Step 2.
 
+---
+
+## Sitting 2 — Prompt serialization, synthetic dataset, and zero-leakage audit (2026-12-02)
+
+### 1. Deterministic prompt & pair serialization (`ml/prompts.py`)
+
+- Maps 1:1 to `src/core/questions.ts` (`partQuestion`, `detailQuestions`, `lookQuestions`, `refineQuestions`, `themeQuestion`) dynamically over any catalog, skin, custom part, or variant.
+- **Causal LMs (`Qwen3-0.6B`, `Qwen3.5-0.8B`):**
+  - Verified **85 shared single-token ASCII keys** across both tokenizers (covers all 59 parts and all 72 themes).
+  - Step 1 (`part` / `theme`): static pinned catalog/theme prefix + ~10–17 token dynamic suffix (`Qwen3-0.6B`: `867+17t` writing, `2395+10t` 72 themes; `Qwen3.5-0.8B`: `909+17t` writing, `2392+10t` 72 themes). Option order is shuffled randomly during training.
+  - Step 2 (`ask` details + `look`) and `refine`: **single-pass multi-position readout** reusing a static pinned `look` prefix (`144t`) for writing parts, with segment-boundary tokenization ending on `?` (token `30`) followed by a fixed neutral placeholder `" _ "` (`140–144t` new tokens for a 2-setting writing part + all 4 look settings, 13 readouts in one forward pass, zero BPE boundary merges and zero train/inference mismatch).
+- **Encoder (`ModernBERT-base`):** Bi-encoder pairs `(query, candidate)` for `part`/`theme` and structured cross-encoder pairs `(query, question)` for `fits`, `said`, `flag`, `look-said`, `told`, `beyond`, and option scoring.
+
+### 2. Synthetic dataset generation (`ml/generate_data.py` on RTX 5090)
+
+- **Teacher:** Official Apache-2.0 `Qwen/Qwen3-8B` running locally in BF16 on the RTX 5090 (`batch_size=64`, `attn_implementation="sdpa"`, `use_kernels=False`, no-think ChatML). Zero Jev API calls, zero `probe/runs/` reads, zero reads of `probe/*.yaml` or `probe/local/*.yaml`.
+- **Sources:** `catalogs/universal/catalog.yaml` (v14), `catalogs/blog/catalog.yaml` (v2), `catalogs/universal/themes.yaml` (72 themes), and `ml/seeds/human-phrases.yaml` (15 hand-written seeds included directly in `train` at `3.0x` weight and used as style inspiration without verbatim echoing).
+- **Runtime:** Generated **43,616 raw examples** across all 7 strata + `rankThemes` + **71 validated invented parts** and **24 synthetic variants** across **24 synthetic mini-catalogs** (sizes 4–55 parts) in **7.19 minutes**.
+
+### 3. Automated schema validation, zero-leakage scrub & balance audit (`ml/audit_data.py`)
+
+- **Catalog validation:** All **26 / 26** catalogs (`universal`, `blog`, `unseen_cat_00..23`) validated cleanly through Rubric's real `src/core/catalog.ts` via `ml/resolve_bridge.ts`.
+- **Hygiene & dedup:** Dropped 869 malformed / raw `key=value` / negative-constraint filler lines, cleaned 338 accidental `<part> : ` refine prefixes, dropped 988 internal exact duplicates, and dropped 2,474 low-alignment generic filler lines (`in_catalog`: 1,758; `loose_functional`: 712; `unseen_parts`: 4) using `all-MiniLM-L6-v2` similarity against target part descriptions.
+- **Strict leakage scrub** against all **458** eval lines across all **12** files in `probe/*.yaml` and `probe/local/*.yaml`:
+  - Dense embedder: Apache-2.0 `sentence-transformers/all-MiniLM-L6-v2` (raw un-fine-tuned `ModernBERT-base` MLM embeddings are anisotropic with pairwise cosine `0.88–0.96` on unrelated English sentences, so a true contrastively trained sentence embedder is required for the `> 0.85` cosine gate).
+  - **Total near-duplicates dropped: 262** (`exact`: 31, `stemmed`: 1, `4gram_jaccard > 0.50`: 141, `dense_cosine > 0.85`: 89). **0 leaks remaining.**
+- **Zero cross-split overlap verified:** `train ∩ val = 0`, `train ∩ cal = 0`, `val ∩ cal = 0` on normalized directive text; all 15 `human_seed` entries placed strictly in `train`.
+
+| Stratum | Raw | Clean Train | Clean Val | Clean Cal |
+|---|---:|---:|---:|---:|
+| `in_catalog` | 14,160 | 10,303 | 589 | 589 |
+| `loose_functional` | 4,841 | 3,633 | 207 | 207 |
+| `poetic_trap` | 6,603 | 5,926 | 338 | 338 |
+| `functional_ood` | 5,203 | 4,606 | 263 | 263 |
+| `ambiguous` | 2,071 | 1,843 | 105 | 105 |
+| `refine` | 4,150 | 3,531 | 202 | 201 |
+| `unseen_parts` | 3,531 | 2,618 | 150 | 150 |
+| `rank_themes` | 3,042 | 2,549 | 146 | 146 |
+| `human_seed` | 15 | 15 | 0 | 0 |
+| **Total** | **43,616** | **35,024** | **2,000** | **1,999** |
+
+- **Class & label balance (clean 39,023 examples):**
+  - Universal catalog part coverage (`fits=1`): **59 / 59** parts (`min=167`, `max=289` per part).
+  - `fits`: `1.0` = **17,907** (55.5%), `0.0` = **12,285** (38.1%), `0.55` (ambiguous) = **2,053** (6.4%).
+  - `said` (part settings + look): `1` = **5,539**, `0` = **65,374** (7.8% positive — matches realistic ~0.5–1 mentioned setting per directive).
+  - `beyond` (`refine`): `1.0` = **1,487** (37.8%), `0.0` = **2,450** (62.2%).
+  - Word length: `min=1`, `p50=8.0`, `p90=14.0`, `max=28` words.
+- **Manual 50-sample inspection findings:**
+  - **15 poetic noun-traps:** 15/15 strong, vivid, and unambiguously bespoke (`"Header styled like a typewriter index card with smudged ink and a folded corner"`, `"A table where numbers bloom into delicate paper flowers"`, `"Breadcrumbs that trail behind like a comet's tail through a nebula"`).
+  - **15 unseen-parts / variants:** 15/15 cleanly grounded in invented schemas (`musical-setlist`, `word-origin-box`, `database-migration-summary`, `snow-report-summary`, `quote--typewriter`) plus clean OOD/poetic negatives against small mini-catalogs.
+  - **20 other strata:** ~18/20 crisp and well-labeled; 2 minor teacher imperfections noted (one multi-setting `refine` line mentioned only 1 of 2 sampled settings, `"round corners for video"`, and one `loose_functional` line for `audio` was slightly broad, `"include a snippet that fits naturally in the flow"`). Overall noise is very low (< 5–8%) and well within tolerance for Sitting 3 direct-logit training + Stage 2 hard-negative sharpening.
+
+
