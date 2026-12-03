@@ -40,6 +40,70 @@ BASE_MODEL = REPO_ROOT / "ml" / "artifacts" / "base" / "ModernBERT-base"
 DEFAULT_OUT = REPO_ROOT / "ml" / "artifacts" / "checkpoints" / "modernbert"
 
 
+class FakeQuantLinear(nn.Module):
+    """QAT drop-in for nn.Linear matching ONNX Runtime dynamic QInt8 per-channel quantization.
+
+    Simulates per-output-channel symmetric INT8 weights + per-token dynamic asymmetric UINT8
+    activations with Straight-Through Estimator (STE) so weights align to INT8 grid points and
+    activation outliers are suppressed before ONNX export.
+    """
+
+    def __init__(self, orig: nn.Linear) -> None:
+        super().__init__()
+        self.in_features = orig.in_features
+        self.out_features = orig.out_features
+        self.weight = orig.weight
+        self.bias = orig.bias
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        w = self.weight
+        # Per-output-channel symmetric INT8 weight fake-quantization
+        w_scale = w.detach().abs().amax(dim=1, keepdim=True).clamp(min=1e-8) / 127.0
+        w_q = (w / w_scale).round().clamp(-127.0, 127.0) * w_scale
+        w_ste = w + (w_q - w).detach()
+
+        # Per-token dynamic asymmetric UINT8 activation fake-quantization (ORT DynamicQuantizeLinear)
+        xf = x.float()
+        x_min = xf.detach().amin(dim=-1, keepdim=True).clamp(max=0.0)
+        x_max = xf.detach().amax(dim=-1, keepdim=True).clamp(min=0.0)
+        x_scale = (x_max - x_min).clamp(min=1e-8) / 255.0
+        x_zp = (-x_min / x_scale).round().clamp(0.0, 255.0)
+        x_q = ((xf / x_scale + x_zp).round().clamp(0.0, 255.0) - x_zp) * x_scale
+        x_ste = (xf + (x_q - xf).detach()).to(x.dtype)
+
+        return F.linear(x_ste, w_ste.to(x.dtype), self.bias.to(x.dtype) if self.bias is not None else None)
+
+    def to_linear(self) -> nn.Linear:
+        lin = nn.Linear(self.in_features, self.out_features, bias=self.bias is not None, device=self.weight.device, dtype=self.weight.dtype)
+        lin.weight = self.weight
+        lin.bias = self.bias
+        return lin
+
+
+def enable_fake_int8_qat(module: nn.Module) -> int:
+    """Replace all nn.Linear layers in `module` with FakeQuantLinear for QAT."""
+    replaced = 0
+    for name, child in list(module.named_children()):
+        if isinstance(child, nn.Linear):
+            setattr(module, name, FakeQuantLinear(child))
+            replaced += 1
+        else:
+            replaced += enable_fake_int8_qat(child)
+    return replaced
+
+
+def disable_fake_int8_qat(module: nn.Module) -> int:
+    """Restore all FakeQuantLinear layers back to plain nn.Linear (clean HF/ONNX checkpoint)."""
+    restored = 0
+    for name, child in list(module.named_children()):
+        if isinstance(child, FakeQuantLinear):
+            setattr(module, name, child.to_linear())
+            restored += 1
+        else:
+            restored += disable_fake_int8_qat(child)
+    return restored
+
+
 class RubricModernBERT(nn.Module):
     """Shared ModernBERT backbone for both bi-encoder retrieval and cross-encoder scoring."""
 
@@ -66,6 +130,7 @@ class RubricModernBERT(nn.Module):
         return self.cross_head(cls).squeeze(-1).float()
 
     def save_checkpoint(self, out_dir: Path) -> None:
+        was_qat = disable_fake_int8_qat(self) > 0
         out_dir.mkdir(parents=True, exist_ok=True)
         self.encoder.save_pretrained(out_dir / "encoder")
         torch.save(
@@ -75,6 +140,8 @@ class RubricModernBERT(nn.Module):
             },
             out_dir / "heads.pt",
         )
+        if was_qat:
+            enable_fake_int8_qat(self)
 
     @classmethod
     def from_checkpoint(cls, ckpt_dir: Path, attn_impl: str = "sdpa") -> RubricModernBERT:
@@ -688,8 +755,10 @@ def main() -> int:
     ap.add_argument("--out-dir", default=str(DEFAULT_OUT))
     ap.add_argument("--epochs", type=int, default=3)
     ap.add_argument("--stage2-epochs", type=int, default=1)
+    ap.add_argument("--qat-epochs", type=int, default=0, help="Optional Stage 3 Fake-INT8 QAT epochs matching ORT dynamic per-channel QInt8")
     ap.add_argument("--lr", type=float, default=3e-5)
     ap.add_argument("--stage2-lr", type=float, default=8e-6)
+    ap.add_argument("--qat-lr", type=float, default=1.2e-5)
     ap.add_argument("--batch-bin", type=int, default=96)
     ap.add_argument("--batch-bi", type=int, default=64)
     ap.add_argument("--seed", type=int, default=42)
@@ -731,6 +800,22 @@ def main() -> int:
     )
 
     winner_stage = "stage2" if s2_metrics["score"] >= s1_metrics["score"] else "stage1"
+    qat_metrics = None
+    if args.qat_epochs > 0:
+        print(f"\n=== Stage 3: Fake-INT8 Per-Channel QAT ({args.qat_epochs} ep, lr={args.qat_lr}) from {winner_stage} ===", flush=True)
+        model = RubricModernBERT.from_checkpoint(out_dir / winner_stage, attn_impl="sdpa").cuda()
+        n_q = enable_fake_int8_qat(model)
+        print(f"Enabled FakeQuantLinear (per-channel INT8 W + per-token UINT8 X) on {n_q} linear layers.", flush=True)
+        # Re-mine hard negatives under quantized weights so QAT sharpens the INT8 boundary directly!
+        hard_bin_q, hard_bi_q = mine_hard_negatives(model, tok, train_rows, catalogs, themes_reg)
+        qat_metrics = train_epochs(
+            model, tok, train_rows, val_rows, catalogs, themes_reg,
+            epochs=args.qat_epochs, lr=args.qat_lr, batch_bin=args.batch_bin, batch_bi=args.batch_bi,
+            out_dir=out_dir / "stage3_qat", seed=args.seed + 19, tag="QAT",
+            extra_bin_items=hard_bin_q, extra_bi_rows=hard_bi_q,
+        )
+        winner_stage = "stage3_qat"
+
     best_model = RubricModernBERT.from_checkpoint(out_dir / winner_stage, attn_impl="sdpa")
     best_model.save_checkpoint(out_dir / "best")
     tok.save_pretrained(out_dir / "best" / "encoder")
@@ -738,6 +823,7 @@ def main() -> int:
     summary = {
         "stage1_val": s1_metrics,
         "stage2_val": s2_metrics,
+        "stage3_qat_val": qat_metrics,
         "winner_stage": winner_stage,
         "train_minutes": round((time.perf_counter() - t_start) / 60.0, 2),
     }

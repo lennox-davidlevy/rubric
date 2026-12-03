@@ -115,11 +115,11 @@ def export_modernbert(ckpt_dir: Path, cal_path: Path, out_dir: Path) -> dict[str
         )
     print(f"Exported FP32 ONNX: {fp32_path.stat().st_size/1e6:.1f} MB", flush=True)
 
-    quantize_dynamic(str(fp32_path), str(int8_mm_path), weight_type=QuantType.QInt8, op_types_to_quantize=["MatMul"])
-    print(f"Exported INT8-MatMul ONNX: {int8_mm_path.stat().st_size/1e6:.1f} MB", flush=True)
+    quantize_dynamic(str(fp32_path), str(int8_mm_path), weight_type=QuantType.QInt8, per_channel=True, op_types_to_quantize=["MatMul"])
+    print(f"Exported INT8-MatMul ONNX (per-channel): {int8_mm_path.stat().st_size/1e6:.1f} MB", flush=True)
 
-    quantize_dynamic(str(fp32_path), str(int8_full_path), weight_type=QuantType.QInt8)
-    print(f"Exported INT8-Full ONNX: {int8_full_path.stat().st_size/1e6:.1f} MB", flush=True)
+    quantize_dynamic(str(fp32_path), str(int8_full_path), weight_type=QuantType.QInt8, per_channel=True)
+    print(f"Exported INT8-Full ONNX (per-channel): {int8_full_path.stat().st_size/1e6:.1f} MB", flush=True)
 
     shutil.copy2(cal_path, out_dir / "calibration.json")
     shutil.copy2(ckpt_dir / "encoder" / "tokenizer.json", out_dir / "tokenizer.json")
@@ -328,7 +328,7 @@ class TrainedCausalCPUProvider:
         bridge: Any,
     ) -> tuple[dict[str, Any], float]:
         pin = self._ensure_part_prefix(catalog, cat_id, place)
-        suf = f"\nPage: {page}\nDirective: {directive}\nPart?"
+        suf = P.causal_part_suffix(directive, page)
         suf_toks = self._encode(suf, False)
         r1 = self._send(
             {
@@ -367,7 +367,9 @@ class TrainedCausalCPUProvider:
 
         # Only evaluate runnerUp if resolve.ts will read it (fits >= 0.3 AND (top2 close or unsettled))
         fits1 = answers[f"fits:{top1}"]["noul"]
-        need_runner = top2 is not None and fits1 >= 0.3 and (top2_p >= 0.3 or top1_p < 0.5 or fits1 <= 0.7)
+        sure = top1_p >= 0.9 and len(catalog["parts"]) >= 15
+        placed = (fits1 > 0.7 and top1_p >= 0.5) or (sure and fits1 >= 0.4)
+        need_runner = top2 is not None and fits1 >= 0.3 and (top2_p >= 0.3 or not placed)
         if need_runner and top2 is not None:
             pr2b = P.build_causal_step2_prompt(catalog, top2, directive, place, page, include_look=False)
             ls2b, sp2b, ms2b = self._run_multi(pr2b, -1, 0)

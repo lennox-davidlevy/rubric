@@ -229,18 +229,22 @@ class CausalDatasetBuilder:
                 if t2:
                     samples.append(CausalSample(row_idx=r_idx, input_ids=full_ids2, targets=t2))
 
-                # 3. Hard-negative Step-2 fits=0.0 on confusable wrong part
-                negs = r.get("neg_parts") or []
-                if negs and rng.random() < neg_part_prob:
-                    np_name = rng.choice(negs)
-                    if np_name in cat["parts"] and np_name != ep:
+                # 3. Hard-negative Step-2 fits=0.0 on confusable wrong sibling / tempting OOD parts
+                negs = [n for n in (r.get("neg_parts") or []) if n in cat["parts"] and n != ep]
+                if negs:
+                    # For functional_ood, always train top tempting negative(s); for positive ask, train 1-2 nearest siblings
+                    if fits < 0.3:
+                        chosen_negs = negs[:2]
+                    else:
+                        chosen_negs = negs[:2] if rng.random() < max(neg_part_prob, 0.75) else negs[:1]
+                    for np_name in chosen_negs:
                         prn = P.build_causal_step2_prompt(cat, np_name, directive, place, page, include_look=False, rng=opt_rng)
                         pren, sufn, rosn = P.tokenize_causal_prompt(prn, self._encode)
                         posn, _ = rosn[0]
                         samples.append(CausalSample(
                             row_idx=r_idx,
                             input_ids=pren + sufn,
-                            targets=[ReadoutTarget(len(pren) + posn, "fits", "noul", [self.yes_id, self.no_id], 0.0, w_base * 1.5, "hard_neg_part")],
+                            targets=[ReadoutTarget(len(pren) + posn, "fits", "noul", [self.yes_id, self.no_id], 0.0, w_base * (2.5 if fits < 0.3 else 2.0), "hard_neg_part")],
                         ))
 
             elif task == "refine":

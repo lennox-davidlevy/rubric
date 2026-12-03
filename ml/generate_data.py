@@ -237,6 +237,37 @@ class LocalTeacher:
                 print(f"    generated {done}/{n} prompts ({elapsed:.1f}s)", flush=True)
         return outputs
 
+    @torch.inference_mode()
+    def score_yes_no_batch(
+        self,
+        prompts: list[tuple[str, str]],
+        *,
+        batch_size: int = 96,
+    ) -> list[float]:
+        """Fast single-forward-pass P(Yes) verifier on GPU (no autoregressive decoding)."""
+        if not prompts:
+            return []
+        yes_id = self.tok.encode("Yes", add_special_tokens=False)[0]
+        no_id = self.tok.encode("No", add_special_tokens=False)[0]
+        probs: list[float] = []
+        t0 = time.perf_counter()
+        n = len(prompts)
+        for i in range(0, n, batch_size):
+            chunk = prompts[i : i + batch_size]
+            texts = [self.format_prompt(s, u) for s, u in chunk]
+            enc = self.tok(texts, padding=True, truncation=True, max_length=512, return_tensors="pt").to("cuda")
+            hidden = self.model.model(**enc, use_cache=False).last_hidden_state[:, -1, :]
+            # Project only the Yes/No rows of lm_head for near-zero VRAM!
+            w_yn = self.model.lm_head.weight[[yes_id, no_id]]
+            logits_yn = torch.nn.functional.linear(hidden, w_yn)
+            diff = (logits_yn[:, 0] - logits_yn[:, 1]).float()
+            p = torch.sigmoid(diff).cpu().tolist()
+            probs.extend(float(x) for x in p)
+            if ((i // batch_size) + 1) % 25 == 0 or i + batch_size >= n:
+                done = min(i + batch_size, n)
+                print(f"    verified {done}/{n} checks ({time.perf_counter() - t0:.1f}s)", flush=True)
+        return probs
+
 
 SHORT_OK = {
     "faq", "toc", "tldr", "breadcrumbs", "comments", "glossary", "pricing",
@@ -1256,14 +1287,647 @@ def gen_rank_themes(
     return rows
 
 
+# ── Round 2 (Data v2): Verification, Contrastive Siblings, Terse OOD & Clean Refine ─
+
+
+CONTRASTIVE_SPECS: list[tuple[str, str, list[str], dict[str, str], str]] = [
+    (
+        "section",
+        "writing",
+        ["quote", "posts", "callout", "stats", "cards", "list"],
+        {"tone": "tint"},
+        "A soft tinted / pale / light-gray background band wrapping OTHER content (like a list, quote, summary, or paragraphs). "
+        "The writer is asking for the shaded wrapper panel behind the content—NOT a standalone quote, card grid, or post list.",
+    ),
+    (
+        "section",
+        "writing",
+        ["quote", "posts", "callout", "fold", "cards"],
+        {"tone": "dark"},
+        "A dark / black / inverted background band with light text wrapping content (like a quote, summary, or paragraphs). "
+        "The writer is asking for the dark section panel/band itself.",
+    ),
+    (
+        "buttons",
+        "writing",
+        ["call-to-action", "download", "pdf"],
+        {},
+        "A simple clickable link button or row of action buttons (e.g. 'a button linking to the docs', 'two action buttons side by side'). "
+        "Just the button(s)—NOT a full promotional call-to-action banner box, NOT a downloadable file card, NOT an inline PDF viewer.",
+    ),
+    (
+        "call-to-action",
+        "writing",
+        ["buttons", "banner", "callout"],
+        {},
+        "A full highlighted promotional call-to-action block with a headline, persuasive pitch sentence, and action button—NOT just a bare single button.",
+    ),
+    (
+        "columns",
+        "writing",
+        ["cards", "table", "gallery"],
+        {},
+        "Plain side-by-side text columns (e.g. 'split the notes across two columns', 'four side-by-side columns'). "
+        "Plain column layout—NOT boxed/bordered cards.",
+    ),
+    (
+        "cards",
+        "writing",
+        ["columns", "gallery", "posts"],
+        {},
+        "A grid of distinct boxed cards, each with its own heading and short summary—NOT plain unboxed text columns.",
+    ),
+    (
+        "timeline",
+        "writing",
+        ["steps", "progress"],
+        {},
+        "A chronological sequence of dated milestones, history events, or project phases along a line—NOT numbered how-to instructions and NOT a completion bar.",
+    ),
+    (
+        "steps",
+        "writing",
+        ["timeline", "stats", "contents"],
+        {},
+        "A numbered sequence of ordered procedural steps, instructions, or ranked reasons (1, 2, 3)—NOT dated history milestones and NOT big metric numbers.",
+    ),
+    (
+        "progress",
+        "writing",
+        ["stats", "chart", "timeline", "reading-progress"],
+        {},
+        "Labeled static completion/status bars showing how far along items or goals are (percentage or bar fill)—NOT a reading-progress bar on scroll and NOT a bar chart.",
+    ),
+    (
+        "video",
+        "writing",
+        ["audio", "embed", "figure"],
+        {},
+        "An embedded playable video clip or watchable talk/conference recording on the page—NOT audio-only and NOT a live video call.",
+    ),
+    (
+        "audio",
+        "writing",
+        ["video", "embed"],
+        {},
+        "An embedded listen-only audio player for a podcast episode, voice memo, or music clip—NOT a video recording.",
+    ),
+    (
+        "map",
+        "writing",
+        ["embed", "figure"],
+        {},
+        "A location map pinpointing a venue, address, or place—distinct from generic third-party embeds.",
+    ),
+    (
+        "download",
+        "writing",
+        ["pdf", "buttons"],
+        {},
+        "A file download card letting readers save a zip, spreadsheet, template, or document file—NOT an embedded inline PDF reader and NOT a plain web link button.",
+    ),
+    (
+        "pdf",
+        "writing",
+        ["download", "buttons", "embed"],
+        {},
+        "An inline embedded PDF viewer right on the page so readers read the document without downloading—NOT just a link button.",
+    ),
+    (
+        "hero",
+        "writing",
+        ["lead", "header", "cover"],
+        {},
+        "A prominent top-of-page hero banner with big headline, subtitle, and optional action button—NOT a small intro paragraph and NOT a site navigation bar.",
+    ),
+    (
+        "lead",
+        "writing",
+        ["hero", "quote", "callout"],
+        {},
+        "A slightly larger opening introduction paragraph at the start of an article—NOT a full hero banner.",
+    ),
+    (
+        "quote",
+        "writing",
+        ["testimonial", "sidenote", "callout"],
+        {},
+        "A literary pull quote or cited passage from a book, speech, or essay—NOT a customer review testimonial with headshot/company.",
+    ),
+    (
+        "testimonial",
+        "writing",
+        ["quote", "people"],
+        {},
+        "A customer endorsement or client review quoting praise with the person's name/role—NOT a generic literary quote.",
+    ),
+    (
+        "sidenote",
+        "writing",
+        ["callout", "quote", "sidebar"],
+        {},
+        "A quiet marginal note or parenthetical aside tucked off to the side of the text—NOT a loud boxed callout alert.",
+    ),
+    (
+        "callout",
+        "writing",
+        ["sidenote", "section", "banner"],
+        {},
+        "A highlighted boxed callout for a tip, warning, important note, or TL;DR inside the prose—NOT a quiet margin sidenote.",
+    ),
+    (
+        "subscribe",
+        "writing",
+        ["contact-form", "call-to-action"],
+        {},
+        "A newsletter / mailing-list email signup box for updates—NOT a general message/inquiry contact form.",
+    ),
+    (
+        "contact-form",
+        "writing",
+        ["subscribe", "comments"],
+        {},
+        "A simple message form with name, email, and message box to get in touch—NOT a newsletter signup and NOT a survey/quiz/booking/login form.",
+    ),
+    (
+        "chart",
+        "writing",
+        ["diagram", "progress", "stats", "table"],
+        {},
+        "A static data chart (bar, line, or pie chart) visualizing numeric values or monthly totals—NOT a flowchart diagram and NOT a progress bar.",
+    ),
+    (
+        "diagram",
+        "writing",
+        ["chart", "steps", "figure"],
+        {},
+        "A schematic flowchart, architecture diagram, or node-and-arrow graph—NOT a numeric bar/line chart and NOT an interactive drawing canvas.",
+    ),
+    (
+        "divider",
+        "writing",
+        ["section"],
+        {"style": "ornament"},
+        "A subtle decorative visual pause or printer's ornament/fleuron between stretches of prose—NOT a full wrapper section.",
+    ),
+    (
+        "page-contents",
+        "site",
+        ["sidebar", "reading-progress", "breadcrumbs"],
+        {},
+        "An in-page heading outline or section-jump list for the current article—NOT a generic sidebar and NOT a scroll progress bar.",
+    ),
+    (
+        "sidebar",
+        "site",
+        ["page-contents", "header", "footer"],
+        {},
+        "A general side column next to the main page holding site links, bio, or widgets—NOT specifically an on-this-page heading table of contents.",
+    ),
+    (
+        "header",
+        "site",
+        ["cover", "banner", "hero"],
+        {},
+        "The site-wide top navigation bar with site title and page links—NOT a full-bleed cover image and NOT an announcement strip.",
+    ),
+    (
+        "reading-progress",
+        "site",
+        ["page-contents", "progress"],
+        {},
+        "A live reading-progress indicator (thin bar or side ruler ticks) showing how far the reader has scrolled through the article—NOT a fundraising/project progress bar.",
+    ),
+]
+
+TERSE_OOD_CATEGORIES_WRITING = [
+    ("video or voice call / live meeting / screen share", ["video", "audio", "embed"]),
+    ("multiple-choice quiz / graded test / interactive flashcards", ["fold", "tabs", "steps"]),
+    ("reader survey / feedback questionnaire / voting poll / upvote widget", ["contact-form", "subscribe", "comments"]),
+    ("appointment booking form / calendar scheduler / table reservation widget", ["contact-form", "table", "timeline"]),
+    ("password reset form / user login / signup portal / two-factor auth", ["contact-form", "subscribe"]),
+    ("members-only area / paywall gate / subscriber-only portal / account dashboard", ["people", "subscribe", "section"]),
+    ("shopping cart / checkout page / credit-card payment form / donation checkout", ["call-to-action", "pricing", "buttons"]),
+    ("donation progress bar / fundraising thermometer / crowdfunding goal tracker", ["progress", "stats", "chart"]),
+    ("live sports score / real-time stock ticker / live weather radar / flight status", ["stats", "embed", "audio", "chart"]),
+    ("interactive drawing canvas / sketchpad / collaborative whiteboard", ["diagram", "figure", "code"]),
+    ("editable spreadsheet / live formula table / searchable filterable grid", ["table", "chart"]),
+    ("interactive calculator (mortgage, tip, pricing estimator, unit converter)", ["math", "pricing", "table"]),
+    ("live customer support chat / AI chatbot / comment moderation bot", ["comments", "contact-form", "audio"]),
+    ("browser mini-game (wordle, crossword, chess, trivia, sudoku)", ["tabs", "fold", "cards"]),
+    ("drag-and-drop file uploader / image cropper / PDF editor", ["download", "pdf", "figure"]),
+    ("live code runner / interactive Python or JS playground / sandbox", ["code", "embed"]),
+    ("interactive 3D viewer / AR preview / virtual tour", ["video", "figure", "embed"]),
+    ("live countdown timer / pomodoro clock / timezone converter", ["timeline", "stats", "progress"]),
+]
+
+TERSE_OOD_CATEGORIES_SITE = [
+    ("feedback modal / exit-intent dialog / newsletter popup overlay", ["comments", "banner", "subscribe"]),
+    ("cookie consent modal / GDPR privacy banner", ["banner", "footer"]),
+    ("floating live support chat bubble / customer help widget", ["comments", "sidebar"]),
+    ("floating scroll-to-top anchor / return-to-top shortcut", ["pager", "reading-progress", "header"]),
+    ("user account menu / login button in header / notifications bell", ["header", "theme-switch", "search"]),
+    ("shopping bag drawer / cart badge with item count", ["header", "banner"]),
+    ("live visitor counter / online users badge", ["footer", "banner"]),
+    ("floating persistent audio/music player bar across pages", ["footer", "banner"]),
+]
+
+
+def verify_ask_settings(
+    teacher: LocalTeacher,
+    rows: list[dict[str, Any]],
+    catalogs: dict[str, dict[str, Any]],
+    *,
+    thresh: float = 0.55,
+) -> list[dict[str, Any]]:
+    """Verify every non-default setting/look label in positive ask rows using Qwen3-8B Yes/No logits.
+
+    Strips settings the teacher failed to actually mention in the directive prose so we stop
+    teaching false `said=1` labels.
+    """
+    sys_v = "You are a strict label auditor. Answer with a single word: Yes or No."
+    checks: list[tuple[tuple[str, str], tuple[int, str, str]]] = []
+    for i, r in enumerate(rows):
+        if r.get("task") != "ask" or float(r.get("fits", 0.0)) < 0.7 or r.get("stratum") == "human_seed":
+            continue
+        cat = catalogs.get(r["catalog_id"])
+        if not cat:
+            continue
+        pdef = cat["parts"].get(r["eval_part"])
+        if not pdef:
+            continue
+        for sk, sv in list((r.get("settings") or {}).items()):
+            sd = (pdef.get("settings") or {}).get(sk)
+            if not sd:
+                continue
+            if sd["type"] == "flag":
+                vdesc = sd.get(str(sv)) or f"{sk}={sv}"
+                defv = str(sd.get("default", False)).lower()
+                ddesc = sd.get(defv) or f"{sk}={defv}"
+                opts_str = f"true ({sd.get('true', 'yes')}) vs false ({sd.get('false', 'no')})"
+            else:
+                vals = sd["values"] if sd["type"] == "choice" else sd["levels"]
+                vdesc = vals.get(str(sv), str(sv))
+                defv = str(sd["default"])
+                ddesc = vals.get(defv, defv)
+                opts_str = "; ".join(f"{k}={v}" for k, v in vals.items())
+            u = (
+                f"Part: {r['eval_part']} ({pdef['description']})\n"
+                f"Directive: \"{r['directive']}\"\n"
+                f"Setting `{sk}` options: {opts_str}\n"
+                f"Does the directive explicitly ask for `{sk}` = `{sv}` ({vdesc}) rather than the default `{defv}` ({ddesc})?\n"
+                "Answer Yes or No."
+            )
+            checks.append(((sys_v, u), (i, "settings", sk)))
+        look_defs = cat.get("look") or {}
+        for lk, lv in list((r.get("look") or {}).items()):
+            ld = look_defs.get(lk)
+            if not ld:
+                continue
+            vals = ld["values"]
+            vdesc = vals.get(str(lv), str(lv))
+            defv = str(ld["default"])
+            ddesc = vals.get(defv, defv)
+            opts_str = "; ".join(f"{k}={v}" for k, v in vals.items())
+            u = (
+                f"Directive: \"{r['directive']}\"\n"
+                f"Visual look `{lk}` options: {opts_str}\n"
+                f"Does the directive explicitly ask for `{lk}` = `{lv}` ({vdesc}) rather than default `{defv}` ({ddesc})?\n"
+                "Answer Yes or No."
+            )
+            checks.append(((sys_v, u), (i, "look", lk)))
+
+    print(f"  [Verify ask settings] Checking {len(checks)} non-default setting labels...", flush=True)
+    probs = teacher.score_yes_no_batch([c[0] for c in checks])
+    stripped = 0
+    kept = 0
+    for (_, (row_i, field, key)), p in zip(checks, probs):
+        if p < thresh:
+            rows[row_i][field].pop(key, None)
+            stripped += 1
+        else:
+            kept += 1
+    print(f"  -> Verified ask settings: kept {kept}, stripped {stripped} unmentioned labels ({100.0*stripped/max(1,len(checks)):.1f}%).", flush=True)
+    return rows
+
+
+def verify_refine_rows(
+    teacher: LocalTeacher,
+    rows: list[dict[str, Any]],
+    catalogs: dict[str, dict[str, Any]],
+    *,
+    setting_thresh: float = 0.55,
+    beyond_thresh: float = 0.45,
+) -> list[dict[str, Any]]:
+    """Verify every refine row's setting values & beyond flag using Qwen3-8B Yes/No logits."""
+    sys_v = "You are a strict label auditor. Answer with a single word: Yes or No."
+    setting_checks: list[tuple[tuple[str, str], tuple[int, str]]] = []
+    beyond_checks: list[tuple[tuple[str, str], int]] = []
+
+    for i, r in enumerate(rows):
+        if r.get("task") != "refine" or r.get("stratum") == "human_seed":
+            continue
+        cat = catalogs.get(r["catalog_id"])
+        if not cat:
+            continue
+        pdef = cat["parts"].get(r["part"])
+        if not pdef:
+            continue
+        all_s = dict(asked_settings(pdef))
+        if r.get("place", "writing") == "writing":
+            all_s.update({k: v for k, v in (cat.get("look") or {}).items() if v.get("type") == "choice"})
+
+        for sk, sv in (r.get("settings") or {}).items():
+            sd = all_s.get(sk)
+            if not sd:
+                continue
+            if sd["type"] == "flag":
+                opts_str = f"true ({sd.get('true', 'yes')}) vs false ({sd.get('false', 'no')})"
+                vdesc = sd.get(str(sv)) or str(sv)
+            else:
+                vals = sd["values"] if sd["type"] == "choice" else sd["levels"]
+                opts_str = "; ".join(f"{k}={v}" for k, v in vals.items())
+                vdesc = vals.get(str(sv), str(sv))
+            u = (
+                f"Pinned part: {r['part']} ({pdef['description']})\n"
+                f"Follow-up tweak: \"{r['words']}\"\n"
+                f"Setting `{sk}` options: {opts_str}\n"
+                f"Does this tweak clearly ask to set `{sk}` to `{sv}` ({vdesc})?\n"
+                "Answer Yes or No."
+            )
+            setting_checks.append(((sys_v, u), (i, sk)))
+
+        if float(r.get("beyond", 0.0)) > 0.5:
+            avail = "; ".join(
+                f"{k}({','.join((s['values'] if s['type']=='choice' else s['levels']).keys()) if s['type']!='flag' else 'flag'})"
+                for k, s in all_s.items()
+            ) or "none"
+            u = (
+                f"Pinned part: {r['part']} ({pdef['description']})\n"
+                f"Supported settings: {avail}\n"
+                f"Follow-up tweak: \"{r['words']}\"\n"
+                "Does this tweak ask for custom styling, animation, texture, or interactive behavior BEYOND those supported settings?\n"
+                "Answer Yes or No."
+            )
+            beyond_checks.append(((sys_v, u), i))
+
+    print(f"  [Verify refine] Checking {len(setting_checks)} setting labels + {len(beyond_checks)} beyond labels...", flush=True)
+    s_probs = teacher.score_yes_no_batch([c[0] for c in setting_checks])
+    b_probs = teacher.score_yes_no_batch([c[0] for c in beyond_checks])
+
+    bad_setting_rows: set[int] = set()
+    strip_keys: dict[int, set[str]] = {}
+    for (_, (row_i, sk)), p in zip(setting_checks, s_probs):
+        if p < setting_thresh:
+            if float(rows[row_i].get("beyond", 0.0)) > 0.5:
+                strip_keys.setdefault(row_i, set()).add(sk)
+            else:
+                bad_setting_rows.add(row_i)
+
+    bad_beyond_rows = {row_i for (_, row_i), p in zip(beyond_checks, b_probs) if p < beyond_thresh}
+
+    out: list[dict[str, Any]] = []
+    dropped = 0
+    for i, r in enumerate(rows):
+        if i in bad_setting_rows or i in bad_beyond_rows:
+            dropped += 1
+            continue
+        if i in strip_keys:
+            r = dict(r)
+            ns = {k: v for k, v in (r.get("settings") or {}).items() if k not in strip_keys[i]}
+            r["settings"] = ns
+            r["told"] = list(ns.keys())
+        if float(r.get("beyond", 0.0)) < 0.5 and not (r.get("settings") or {}):
+            dropped += 1
+            continue
+        out.append(r)
+    print(f"  -> Verified refine: kept {len(out)}/{len(rows)} (dropped {dropped} noisy/contradictory rows).", flush=True)
+    return out
+
+
+def gen_contrastive_in_catalog(
+    teacher: LocalTeacher,
+    univ: dict[str, Any],
+    rng: random.Random,
+    scale: float,
+) -> list[dict[str, Any]]:
+    print("\n[Data v2] Generating contrastive sibling in-catalog directives...", flush=True)
+    sys_msg = (
+        "You write short, natural website directives a writer types after `:::` in Markdown. "
+        "Prefer crisp casual noun phrases (3–12 words, lowercase) that clearly point to the target part "
+        "rather than its close neighbors. Output ONLY the directives, one per line, no numbering, no quotes, American English."
+    )
+    specs: list[tuple[tuple[str, str], dict[str, Any]]] = []
+    n_rep = max(1, round(7 * scale))
+    for pname, place, siblings, fixed_settings, guidance in CONTRASTIVE_SPECS:
+        pdef = univ["parts"][pname]
+        sib_str = "; ".join(f"`{s}` ({univ['parts'][s]['description']})" for s in siblings if s in univ["parts"])
+        for idx in range(n_rep):
+            voice = rng.choice(VOICES)
+            chosen_settings = dict(fixed_settings)
+            set_note = ""
+            if chosen_settings:
+                bits = []
+                for sk, sv in chosen_settings.items():
+                    sd = pdef["settings"][sk]
+                    vals = sd["values"] if sd["type"] == "choice" else sd["levels"]
+                    bits.append(f"`{sk}`=`{sv}` ({vals[sv]})")
+                set_note = "EVERY directive MUST explicitly ask for: " + ", ".join(bits) + ".\n"
+            else:
+                set_note = "Default settings ONLY (no dark/tinted colors, shadows, borders, or special sizes unless intrinsic to the part).\n"
+            u = (
+                f"Target part: `{pname}` ({place}) — {pdef['description']}\n"
+                f"Disambiguation focus: {guidance}\n"
+                f"Confusable neighbors to stay clearly distinct from: {sib_str}\n"
+                f"{set_note}"
+                f"Write 14 distinct natural directives (voice: {voice}). Mix short 2–6 word phrases and natural 7–12 word phrases."
+            )
+            specs.append(((sys_msg, u), {
+                "part": pname,
+                "place": place,
+                "settings": chosen_settings,
+                "siblings": [s for s in siblings if s in univ["parts"] and univ["parts"][s].get("place", "writing") == place],
+            }))
+
+    outputs = teacher.generate_batch([s[0] for s in specs], max_new_tokens=300)
+    rows: list[dict[str, Any]] = []
+    for (_, meta), text in zip(specs, outputs):
+        pname = meta["part"]
+        for d in parse_lines(text, allow_single_word=False):
+            rows.append({
+                "task": "ask",
+                "stratum": "in_catalog",
+                "catalog_id": "universal",
+                "place": meta["place"],
+                "page": pick_page(meta["place"], rng),
+                "directive": d,
+                "part_targets": {pname: 1.0},
+                "eval_part": pname,
+                "fits": 1.0,
+                "settings": dict(meta["settings"]),
+                "look": {},
+                "neg_parts": list(meta["siblings"][:3]),
+                "weight": 1.4,
+            })
+    print(f"  -> Contrastive in-catalog produced {len(rows)} raw examples", flush=True)
+    return rows
+
+
+def gen_terse_functional_ood(
+    teacher: LocalTeacher,
+    univ: dict[str, Any],
+    rng: random.Random,
+    scale: float,
+) -> list[dict[str, Any]]:
+    print("\n[Data v2] Generating terse 2–6 word functional OOD hard negatives...", flush=True)
+    sys_msg = (
+        "You write VERY SHORT, casual 2-to-6-word website directives a writer types after `:::` asking for interactive "
+        "widgets, live feeds, forms, apps, or popups that a static writing catalog does NOT have. "
+        "Lowercase noun phrases (like 'a live poll', 'a mortgage calculator', 'a signup box'). "
+        "Output ONLY the phrases, one per line, no numbering, no quotes, no periods, American English."
+    )
+    specs: list[tuple[tuple[str, str], dict[str, Any]]] = []
+    n_w = max(1, round(10 * scale))
+    for cat_desc, tempting in TERSE_OOD_CATEGORIES_WRITING:
+        for _ in range(n_w):
+            voice = rng.choice(VOICES)
+            u = (
+                f"Missing interactive/app widget category: {cat_desc}.\n"
+                f"Write 16 distinct VERY SHORT (2–6 words ONLY) lowercase noun phrases in the voice of {voice}.\n"
+                "Sound like quick everyday notes a writer types in a document—natural, plain, and concise (never long full sentences)."
+            )
+            specs.append(((sys_msg, u), {"place": "writing", "tempting": tempting}))
+
+    n_s = max(1, round(10 * scale))
+    for cat_desc, tempting in TERSE_OOD_CATEGORIES_SITE:
+        for _ in range(n_s):
+            voice = rng.choice(VOICES)
+            u = (
+                f"Missing site-chrome widget/popup category: {cat_desc}.\n"
+                f"Write 16 distinct VERY SHORT (2–6 words ONLY) lowercase noun phrases in the voice of {voice} for a website frame.\n"
+                "Keep every line concise (2–6 words), never long explanations."
+            )
+            specs.append(((sys_msg, u), {"place": "site", "tempting": tempting}))
+
+    outputs = teacher.generate_batch([s[0] for s in specs], max_new_tokens=240)
+    rows: list[dict[str, Any]] = []
+    for (_, meta), text in zip(specs, outputs):
+        tempting = [p for p in meta["tempting"] if p in univ["parts"] and univ["parts"][p].get("place", "writing") == meta["place"]]
+        if not tempting:
+            tempting = [next(k for k, v in univ["parts"].items() if v.get("place", "writing") == meta["place"])]
+        for d in parse_lines(text, min_len=4, max_len=70):
+            if len(d.split()) > 9:
+                continue
+            rows.append({
+                "task": "ask",
+                "stratum": "functional_ood",
+                "catalog_id": "universal",
+                "place": meta["place"],
+                "page": pick_page(meta["place"], rng),
+                "directive": d,
+                "part_targets": {},
+                "eval_part": tempting[0],
+                "fits": 0.0,
+                "settings": {},
+                "look": {},
+                "neg_parts": tempting[1:3],
+                "weight": 1.6,
+            })
+    print(f"  -> Terse functional OOD produced {len(rows)} raw examples", flush=True)
+    return rows
+
+
+def gen_clean_refine_v2(
+    teacher: LocalTeacher,
+    univ: dict[str, Any],
+    rng: random.Random,
+    scale: float,
+) -> list[dict[str, Any]]:
+    print("\n[Data v2] Generating clean high-precision refine examples (reverts, negations, terse beyond)...", flush=True)
+    sys_msg = (
+        "You write short follow-up tweak phrases a writer types after `::: part : words` to adjust a pinned web component. "
+        "Output ONLY the follow-up phrases (NOT the part name or colon), one per line, no numbering, no quotes, American English."
+    )
+    look_defs = {k: v for k, v in (univ.get("look") or {}).items() if v.get("type") == "choice"}
+    specs: list[tuple[tuple[str, str], dict[str, Any]]] = []
+    # Focus on clean reverts, negations, look tweaks, and short bespoke visual beyond triggers
+    writing_parts = [(k, v) for k, v in univ["parts"].items() if v.get("place", "writing") == "writing"]
+    site_parts = [(k, v) for k, v in univ["parts"].items() if v.get("place") == "site"]
+
+    # 1) Short bespoke visual/craft beyond triggers (3–12 words) that overlap with look words (corners, shadow, border, motion, tilt)
+    beyond_themes = [
+        "deckled / scalloped / notched / distressed paper edges or corners (beyond round/square/sharp corners)",
+        "ambient animated weather or particles behind the block (drifting mist, falling leaves, gentle rain, floating embers)",
+        "tactile physical props pinned to the corner/edge (brass tack, masking tape, paperclip, vintage postage stamp, foil emblem)",
+        "rotated / skewed / loosely strewn photo or card layouts (like prints tossed on a corkboard)",
+        "hand-drawn ink / watercolor / chalk / stitched-thread border or underline (beyond solid/dashed/plain border)",
+        "interactive micro-features the part lacks (copy button, click-to-zoom lightbox, live search filter, hover sound, print button)",
+    ]
+    n_b = max(1, round(3 * scale))
+    for pname, pdef in rng.sample(writing_parts, min(24, len(writing_parts))) + rng.sample(site_parts, min(6, len(site_parts))):
+        place = pdef.get("place", "writing")
+        for idx in range(n_b):
+            theme = beyond_themes[(hash(pname) + idx) % len(beyond_themes)]
+            u = (
+                f"Pinned part: `{pname}` ({pdef['description']}).\n"
+                f"Write 12 concise follow-up phrases (4–12 words, lowercase) asking for: {theme}.\n"
+                "Do NOT ask to change standard settings like width, size, alignment, or dark/tint tone."
+            )
+            specs.append(((sys_msg, u), {"part": pname, "place": place, "told": [], "settings": {}, "beyond": 1.0}))
+
+    # 2) Explicit reverts to default & negations across look + part settings
+    for pname, pdef in writing_parts + site_parts:
+        place = pdef.get("place", "writing")
+        all_s = dict(asked_settings(pdef))
+        if place == "writing":
+            all_s.update(look_defs)
+        if not all_s:
+            continue
+        for sk, sd in rng.sample(list(all_s.items()), min(2, len(all_s))):
+            if sd["type"] == "flag":
+                continue
+            vals = sd["values"] if sd["type"] == "choice" else sd["levels"]
+            def_v = sd["default"]
+            non_defs = [k for k in vals if k != def_v]
+            u = (
+                f"Pinned part: `{pname}` ({pdef['description']}).\n"
+                f"Setting `{sk}` options: " + "; ".join(f"{k}={v}" for k, v in vals.items()) + ".\n"
+                f"Write 10 very concise (2–7 words) revert or negation phrases explicitly setting `{sk}` back to `{def_v}` ({vals[def_v]}), "
+                f"undoing {'/'.join(non_defs)} (e.g. 'drop the ...', 'back to normal ...', 'no ...', 'not ...'). "
+                "Every phrase MUST clearly name or unambiguously imply `{sk}`—never write vague phrases like 'go back to none' without naming what!"
+            )
+            specs.append(((sys_msg, u), {"part": pname, "place": place, "told": [sk], "settings": {sk: def_v}, "beyond": 0.0}))
+
+    outputs = teacher.generate_batch([s[0] for s in specs], max_new_tokens=260)
+    rows: list[dict[str, Any]] = []
+    for (_, meta), text in zip(specs, outputs):
+        for w in parse_lines(text, min_len=4, max_len=110):
+            rows.append({
+                "task": "refine",
+                "stratum": "refine",
+                "catalog_id": "universal",
+                "place": meta["place"],
+                "page": "site" if meta["place"] == "site" else "post",
+                "part": meta["part"],
+                "words": w,
+                "told": list(meta["told"]),
+                "settings": dict(meta["settings"]),
+                "beyond": float(meta["beyond"]),
+                "weight": 1.4 if meta["beyond"] > 0.5 else 1.2,
+            })
+    print(f"  -> Clean refine v2 produced {len(rows)} raw examples", flush=True)
+    return rows
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Generate Sitting 2 synthetic dataset on RTX 5090")
+    ap = argparse.ArgumentParser(description="Generate Sitting 2 / Round 2 synthetic dataset on RTX 5090")
     ap.add_argument("--teacher", default=str(DEFAULT_TEACHER))
     ap.add_argument("--out-dir", default=str(DEFAULT_OUT_DIR))
     ap.add_argument("--batch-size", type=int, default=32)
     ap.add_argument("--scale", type=float, default=1.0, help="Scale factor on prompt counts (e.g. 0.05 for quick smoke test)")
     ap.add_argument("--seed", type=int, default=20261202)
     ap.add_argument("--only", nargs="+", help="Run only named strata (for resuming)")
+    ap.add_argument("--reuse-raw", help="Build Data v2 by reusing + verifying existing raw dir and adding v2 contrastive/terse-OOD/clean-refine strata")
     args = ap.parse_args()
 
     rng = random.Random(args.seed)
@@ -1291,7 +1955,45 @@ def main() -> int:
 
     teacher = LocalTeacher(Path(args.teacher), batch_size=args.batch_size)
 
-    catalogs_reg: dict[str, dict[str, Any]] = {"universal": univ, "blog": blog}
+    if args.reuse_raw:
+        import shutil
+        src_dir = Path(args.reuse_raw)
+        catalogs_reg: dict[str, dict[str, Any]] = json.loads((src_dir / "catalogs.json").read_text(encoding="utf-8"))
+        # Copy already-clean strata verbatim
+        for fname in ("catalogs.json", "themes.json", "poetic_trap.jsonl", "ambiguous.jsonl", "rank_themes.jsonl", "functional_ood.jsonl"):
+            if (src_dir / fname).exists():
+                shutil.copy2(src_dir / fname, out_dir / fname)
+        # Verify existing ask strata (strip unmentioned settings!)
+        for fname in ("in_catalog.jsonl", "loose_functional.jsonl", "unseen_parts.jsonl"):
+            src_p = src_dir / fname
+            if src_p.exists():
+                print(f"\n[Data v2] Verifying existing {fname}...", flush=True)
+                rows = [json.loads(l) for l in src_p.read_text(encoding="utf-8").splitlines() if l.strip()]
+                rows = verify_ask_settings(teacher, rows, catalogs_reg)
+                write_jsonl(out_dir / fname, rows)
+        # Verify existing refine stratum (drop contradictory/omitted rows!)
+        ref_p = src_dir / "refine.jsonl"
+        if ref_p.exists():
+            print("\n[Data v2] Verifying existing refine.jsonl...", flush=True)
+            rrows = [json.loads(l) for l in ref_p.read_text(encoding="utf-8").splitlines() if l.strip()]
+            rrows = verify_refine_rows(teacher, rrows, catalogs_reg)
+            write_jsonl(out_dir / "refine.jsonl", rrows)
+        # Generate & verify fresh Round 2 strata
+        c_rows = gen_contrastive_in_catalog(teacher, univ, rng, args.scale)
+        c_rows = verify_ask_settings(teacher, c_rows, catalogs_reg)
+        write_jsonl(out_dir / "in_catalog_contrastive.jsonl", c_rows)
+
+        t_rows = gen_terse_functional_ood(teacher, univ, rng, args.scale)
+        write_jsonl(out_dir / "functional_ood_terse.jsonl", t_rows)
+
+        r2_rows = gen_clean_refine_v2(teacher, univ, rng, args.scale)
+        r2_rows = verify_refine_rows(teacher, r2_rows, catalogs_reg)
+        write_jsonl(out_dir / "refine_v2.jsonl", r2_rows)
+
+        print(f"\nData v2 raw build complete in {(time.perf_counter() - t_start)/60.0:.2f} min.", flush=True)
+        return 0
+
+    catalogs_reg = {"universal": univ, "blog": blog}
     cat_reg_path = out_dir / "catalogs.json"
     if cat_reg_path.exists():
         catalogs_reg.update(json.loads(cat_reg_path.read_text(encoding="utf-8")))

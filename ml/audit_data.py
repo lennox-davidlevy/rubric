@@ -354,6 +354,7 @@ def main() -> int:
         max_sims[i : i + 2048] = sims.max(axis=1)
 
     clean_rows: list[dict[str, Any]] = []
+    clean_embs: list[np.ndarray] = []
     low_align_dropped = Counter()
     for idx_c, (rec, sim) in enumerate(zip(lexical_pass, max_sims)):
         if float(sim) > args.cosine_thresh:
@@ -370,6 +371,60 @@ def main() -> int:
                     low_align_dropped[rec["stratum"]] += 1
                     continue
         clean_rows.append(rec)
+        clean_embs.append(cand_embs[idx_c])
+
+    # 4b. Enrich hard-negative parts using dense sentence embeddings + lexical match:
+    # - For every functional_ood row: point eval_part + neg_parts at the top-3 most tempting catalog parts!
+    # - For every positive ask row: ensure neg_parts includes top-3 nearest confusing siblings!
+    parts_by_cat_place: dict[tuple[str, str], tuple[list[str], np.ndarray]] = {}
+    for cid, c in valid_catalogs.items():
+        for place in ("writing", "site"):
+            pnames = [pn for pn, pd in c["parts"].items() if pd.get("place", "writing") == place]
+            if pnames:
+                mat = np.stack([part_embs[(cid, pn)] for pn in pnames], axis=0)
+                parts_by_cat_place[(cid, place)] = (pnames, mat)
+
+    enriched_ood = 0
+    enriched_pos = 0
+    for rec, cemb in zip(clean_rows, clean_embs):
+        if rec.get("task") != "ask":
+            continue
+        cp_key = (rec["catalog_id"], rec.get("place", "writing"))
+        if cp_key not in parts_by_cat_place:
+            continue
+        pnames, pmat = parts_by_cat_place[cp_key]
+        sims = pmat @ cemb
+        # Add small lexical boost if a part's root noun appears in the directive
+        d_low = str(rec.get("directive", "")).lower()
+        d_words = set(re.findall(r"[a-z]+", d_low))
+        for j, pn in enumerate(pnames):
+            tokens = {t.rstrip("s") for t in pn.split("-") if len(t) >= 3}
+            if tokens & {w.rstrip("s") for w in d_words}:
+                sims[j] += 0.25
+        order = np.argsort(-sims)
+        if rec.get("stratum") == "functional_ood" and float(rec.get("fits", 0.0)) < 0.3:
+            # Keep top tempting parts (lexical/semantic nearest) as eval_part + neg_parts
+            top_tempt = [pnames[int(j)] for j in order[:3]]
+            existing = [p for p in [rec.get("eval_part")] + list(rec.get("neg_parts") or []) if p in pnames]
+            merged: list[str] = []
+            for p in top_tempt + existing:
+                if p not in merged:
+                    merged.append(p)
+            if merged:
+                rec["eval_part"] = merged[0]
+                rec["neg_parts"] = merged[1:4]
+                enriched_ood += 1
+        elif float(rec.get("fits", 0.0)) > 0.7:
+            ep = rec["eval_part"]
+            existing = [p for p in (rec.get("neg_parts") or []) if p in pnames and p != ep]
+            nearest = [pnames[int(j)] for j in order if pnames[int(j)] != ep][:4]
+            merged = []
+            for p in existing + nearest:
+                if p not in merged:
+                    merged.append(p)
+            rec["neg_parts"] = merged[:3]
+            enriched_pos += 1
+    print(f"   -> Hard-negative enrichment: updated {enriched_ood} functional_ood & {enriched_pos} positive ask rows with top-3 nearest sibling parts.", flush=True)
 
     total_leaks_dropped = sum(drop_reasons.values())
     print(

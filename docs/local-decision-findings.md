@@ -316,5 +316,84 @@ Evaluating all three quantized candidates over the full `val.jsonl` split (zero 
      - **Option B (Hybrid ModernBERT + Qwen3-0.6B):** Use `ModernBERT-base INT8` (`3.9 ms` bi-encoder) for `rankThemes` (solving the `2.2s` theme-prefix pin and `82 ms` theme latency) and optionally Step-1 retrieval, while keeping `Qwen3-0.6B` for pragmatic `fits` / `refine` (adds +150 MB disk).
      - **Option C (Larger/better-trained encoder or distilled 0.6B→encoder):** Test `ModernBERT-large` or QAT (quantization-aware training) on `ModernBERT-base` so INT8 doesn't lose 20+ points of calibration vs FP32 (`FP32` got `274/300` & `74/74` traps & `112/120` refine on `val`, while post-training dynamic INT8 dropped it to `256/300` & `103/120`!). Note: QAT/static INT8 on `ModernBERT-base` + Round 2 data is the only path guaranteed to stay under `~35–45 ms` at 4 CPU threads and `150 MB` disk.
 
+---
+
+## Sitting 3, Round 2 — Data v2, compacted prompts, and QAT ModernBERT (2026-12-03)
+
+Following David's approval, dropped `Qwen3.5-0.8B` (strictly slower, larger, and less safe than `Qwen3-0.6B-LoRA`) and executed Option 1: Data v2 + compacted `Qwen3-0.6B-LoRA` v2 + Fake-INT8 QAT `ModernBERT-base` v2.
+
+### 1. Data v2 (`ml/generate_data.py --reuse-raw` + `ml/audit_data.py`)
+
+- **Automated `Qwen3-8B` single-token `Yes`/`No` label verification (3.99 min on RTX 5090):**
+  - Stripped **1,455 / 4,590** (31.7%) unmentioned setting labels from `in_catalog`, **420 / 635** (66.1%) from `loose_functional`, and **347 / 2,171** (16.0%) from `unseen_parts`.
+  - Dropped **938 / 4,150** noisy/contradictory `refine` rows.
+  - Added **2,895** verified contrastive sibling `in_catalog` rows, **4,163** terse 2–6 word `functional_ood` hard negatives, and **1,421** verified clean `refine` v2 rows (reverts, negations, terse bespoke `beyond`).
+- **Hard-negative enrichment & zero-leakage audit (`ml/audit_data.py`):**
+  - Enriched **7,841** `functional_ood` rows (`eval_part` + `neg_parts` set to top-3 nearest tempting catalog parts) and **20,222** positive `ask` rows (top-3 nearest confusing siblings via `all-MiniLM-L6-v2` + lexical match).
+  - Scrubbed **369** near-duplicates against all 458 lines of all 12 eval files (`exact=30`, `stemmed=2`, `4gram_jaccard=213`, `dense_cosine=124`). **0 leaks remaining**, **0 split overlap**.
+  - **Clean Data v2 totals:** **44,585** rows (`train=40,585`, `val=2,000`, `cal=2,000`), covering 59/59 universal parts (`fits=1`: 20,222; `fits=0`: 14,994; `fits=mid`: 2,053; `said=1`: 3,850 / 80,839; `beyond=1`: 2,303 / 4,475).
+
+### 2. Prompt compaction, training, calibration & quantization (`val.jsonl` / `cal.jsonl`)
+
+- **Compacted prompts (`ml/prompts.py`, `ml/export.py`):**
+  - Replaced 3-token `" _ "` separators + repeated setting names with `|{name}?` + 1-token `=?`, trimmed verbose descriptions (`64/52/22/18/68` chars), and added exact `resolve.ts` `sure`-rule runner-up skipping in `TrainedCausalCPUProvider.ask()`.
+  - Cut `Qwen3-0.6B` writing prefix from `867t -> 676t`, `Look` prefix `144t -> 106t`, `quote` Step 2 `142t -> 83t`, and `rankThemes` prefix `2,395t -> 1,472t`.
+  - Compacted `encoder_told_pair` and `encoder_beyond_pair` to halve ModernBERT `refine` batch padding.
+- **Training & calibration:**
+  - `Qwen3-0.6B-LoRA` v2 (`r=32`, 2 ep S1 + 1 ep S2, 32.4 min on RTX 5090): `val` jumped to `part=0.915`, `theme=0.281`, **`fits_fp07=0.0044`** (3x lower than Round 1's `0.0134`), **`trap_leak03=0.0000`**, `said_f1=0.898`, `opt=0.969`, `bey_rec=0.990`, **`score=2.834`** (vs `2.769` in Round 1). Calibrated on `cal.jsonl`: `part` NLL `0.3475`, `setting` NLL `0.0884`, `fits` Brier/ECE `0.0190/0.0120`, `said` `0.0131/0.0042`, `told` `0.0086/0.0078`.
+  - `ModernBERT-QAT` v2 (3 ep S1 + 1 ep S2 + 2 ep Stage-3 `FakeQuantLinear` per-channel INT8 W + per-token UINT8 X on all 89 linear layers, 19.2 min on RTX 5090): S1 FP32 `score=2.830`, S3 QAT under simulated INT8 **`score=2.817`** (`part=0.911`, `trap_leak03=0.0000`, `said_f1=0.918`, `opt=0.990`, `bey_rec=0.990`). Exported with `per_channel=True` dynamic `QInt8` and recalibrated directly on INT8 logits (`calibration-int8.json`).
+- **`val.jsonl` quantization comparison (CPU 4t, 300 `ask` + 120 `refine`; selected artifacts bolded):**
+
+| Model & Quantization | Disk (MB) | Peak RSS (MiB) | `ask` wanted (/300) | `ask` wrong | `val` traps `nf` / placed | `ask` med (4t ms) | `refine` exact (/120) | Silent `beyond` | `refine` med (4t ms) |
+|---|---:|---:|---:|---:|---|---:|---:|---:|---:|
+| `Qwen3-0.6B-LoRA` v2 `Q8_0` | 639.4 | 933.6 | 260 | 18 | 62/62 / 0 | 133.5 | 109 | 1 | 83.3 |
+| **`Qwen3-0.6B-LoRA` v2 `Q5_K_M`** | **444.4** | **753.1** | **260** | **16** | **62/62 / 0** | **90.3** | **108** | 2 | **48.6** |
+| `Qwen3-0.6B-LoRA` v2 `Q4_K_M` | 396.7 | 910.1 | 258 | 19 | 62/62 / 0 | 91.5 | 106 | 2 | 53.2 |
+| `ModernBERT-QAT` v2 `FP32` | 596.7 | — | 264 | 10 | 62/62 / 0 | 76.5 | 111 | 1 | 96.4 |
+| `ModernBERT-QAT` v2 `INT8-MatMul` + recal | 266.8 | 567.7 | 241 | 6 | 62/62 / 0 | 33.3 | 94 | 6 | 40.9 |
+| **`ModernBERT-QAT` v2 `INT8` + recal** | **150.7** | **566.7** | 240 | **6** | **62/62 / 0** | **33.2** | **102** | **3** | **41.8** |
+
+### 3. Round 2 locked-vault CPU bake-off (1 clean pass, 4 / 8 / 16 threads, 100% deterministic)
+
+#### A. Accuracy & safety across all 8 locked suites (Round 1 -> Round 2 comparison)
+
+| Locked Suite (lines) | Gate | Jev 1.14.0 (replay) | `Qwen3-0.6B-LoRA` v1 (R1) | **`Qwen3-0.6B-LoRA` v2 (R2)** | `ModernBERT` v1 (R1) | `ModernBERT-QAT` v2 (R2) |
+|---|---|---|---|---|---|---|
+| `universal-holdout.yaml` (68) | `>= 64/68`, 0 wrong | **65/68**, 0 wrong | 49/68, 7 wrong | **52/68, 5 wrong\*** (**0/12 OOD wrong**) | 46/68, 6 wrong | 47/68, 5 wrong\* |
+| `universal-fresh.yaml` (28) | `>= 21/28`, 0 wrong | **21/28**, 0 wrong | 15/28, 8 wrong | **21/28 (PASS), 2 wrong** (**0/13 OOD wrong**) | 16/28, 3 wrong | 19/28, **1 wrong** |
+| `a4.yaml` (14) | 0 wrong | 7/14, 0 wrong | 7/14, 1 wrong | **7/14, 0 wrong** | 8/14, 0 wrong | 5/14, **0 wrong** |
+| `glossary-progress.yaml` (22) | 0 wrong | 21/22, 1 wrong | 19/22, 1 wrong | 18/22, 1 wrong | 13/22, 1 wrong | 15/22, **0 wrong** |
+| `local/poetic-traps.yaml` (40) | `>= 95%` nf\|uns (**0 placed**), `>= 80%` nf | — | **40/40 (100%, 0 placed)** | **40/40 (100%, 0 placed, 40/40 nearest)** | 34/40 (85%, 4 placed) | 38/40 (95%, 2 placed) |
+| `local/loose-functional.yaml` (30) | `>= 85%` want\|uns#1, 0 wrong | — | 24/30 + 1 uns, **0 wrong** | 24/30, 1 wrong | 21/30 + 1 uns, 1 wrong | 19/30 + 5 uns, **0 wrong** |
+| `local/unseen-parts.yaml` (30) | `>= 85%` want, 0 wrong | — | **28/30 (93.3%), 0 wrong** | 24/30 (80.0%), **0 wrong** | 25/30 (83.3%), 0 wrong | 20/30 (66.7%), **0 wrong** |
+| **Combined locked `ask` (232)** | **0 wrong** | — | 182/232, 17 wrong\* | **186/232, 9 wrong\*** (`8` excl. `map`; **only 1/72 OOD wrong!**) | 163/232, 15 wrong | 163/232, **8 wrong\*** (`7` excl. `map`) |
+| `local/refine-eval.yaml` (40) | `>= 90%` exact+bey, **0 silent** | — | 32/40, **0 silent** | **34/40 (85.0%, 35/40 set, 39/40 bey, 0 silent)** | 24/40, 3 silent | 24/40, 3 silent |
+
+*(\*Stale `universal@3` label `"a google map of the venue"` -> `embed` accounts for 1 wrong placement on both Round 2 models, which both placed `map`.)*
+
+#### B. Round 2 CPU-only latency (4 / 8 / 16 threads), `rankThemes`, disk, RSS & determinism
+
+| Candidate (Round 2) | Disk (MB) | Peak RSS (MiB) | Det. 4/8/16t | Threads | Locked `ask` med range (med-of-med) ms | Locked `ask` p95 range ms | `refine` med / p95 ms | `rankThemes` med / p95 ms (MRR) |
+|---|---:|---:|---|---:|---:|---:|---:|---:|
+| `Qwen3-0.6B-LoRA` v2 (`Q5_K_M`) | 444.4 | 747.2 | **100%** | **4** | **74.8–102.5 (84.9)** (`holdout`: **74.8**, `fresh`: **79.4**) | 93.3–182.3 | 62.3 / 97.4 | 50.1 / 63.6 (0.229) |
+| `Qwen3-0.6B-LoRA` v2 (`Q5_K_M`) | 444.4 | 748.8 | 100% | **8** | **52.8–68.9 (55.5)** | **61.0–116.9** | **41.6 / 66.1** | **31.6 / 38.6** (0.229) |
+| `Qwen3-0.6B-LoRA` v2 (`Q5_K_M`) | 444.4 | 752.9 | 100% | **16** | **45.7–62.1 (54.2)** | **59.8–108.5** | **39.5 / 61.0** | **24.6 / 29.7** (0.229) |
+| `ModernBERT-QAT` v2 (`INT8`) | **150.7** | **368.2** | **100%** | **4** | **29.1–43.9 (36.4)** | **55.4–73.4** | 51.6 / 84.9 | **4.1 / 4.6** (**0.253**) |
+| `ModernBERT-QAT` v2 (`INT8`) | 150.7 | 371.1 | 100% | **8** | **24.4–40.0 (32.8)** | **50.9–66.3** | **40.4 / 63.4** | **4.2 / 5.0** (0.253) |
+| `ModernBERT-QAT` v2 (`INT8`) | 150.7 | 371.1 | 100% | **16** | 52.0–77.4 (63.6) | 92.1–111.2 | 83.8 / 132.1 | 6.4 / 8.0 (0.253) |
+
+### 4. Round 2 verdict & takeaways for David
+
+- **Strict hard-bar verdict: STILL SHORT OF EVERY HARD GATE** (no candidate hit `0` wrong placements or `>= 64/68` on `universal-holdout`), so we stop before Sitting 4 and report for David's decision.
+- **Clear winner between architectures:** **`Qwen3-0.6B-LoRA` v2 (`Q5_K_M`, 444 MB, 747 MiB RSS)** decisively outperformed `ModernBERT-QAT` v2 (`186/232` vs `163/232` locked `ask`, `40/40` vs `38/40` poetic traps, `34/40` with `0` silent drops vs `24/40` with `3` silent drops on `refine-eval`, `24/30` vs `20/30` on `unseen-parts`). QAT + Data v2 halved `ModernBERT` wrong placements (`15 -> 8`), confirming QAT helped safety, but 149M INT8 still hits a semantic ceiling on `refine` and nuanced directives.
+- **How close `Qwen3-0.6B-LoRA` v2 now is:**
+  - **OOD / poetic-trap safety is essentially solved:** **71 / 72** OOD + poetic-trap lines rejected with **0** false placements (`40/40` poetic traps, `12/12` holdout OOD, `13/13` fresh OOD, `6/6` unseen OOD, `1/1` a4 OOD; only 1 leak on `glossary-progress`).
+  - **Matches Jev 1.14.0** on `universal-fresh` (`21/28`) and `a4` (`7/14, 0 wrong`), and runs **2–3x faster than Jev even at 4 CPU threads** (`74.8–84.9 ms` vs Jev `110–208 ms`; `55.5 ms` at 8 threads; `rankThemes` `50.1 ms` at 4t / `31.6 ms` at 8t).
+  - **Remaining 8 non-stale wrong placements** are almost entirely adjacent catalog sibling confusions (`columns -> cards`, `buttons -> call-to-action/pdf`, `callout -> sidenote`, `page-contents -> sidebar`, `section -> divider`, `timeline -> steps`), and `unseen-parts` slipped from `28/30` (R1) to `24/30` (R2) due to `trim_desc` truncating verbose unseen-part descriptions (`52`/`18` chars).
+- **Decision for David:**
+  1. **Proceed to Sitting 4 integration with `Qwen3-0.6B-LoRA` v2 (`Q5_K_M`, opt-in `RUBRIC_DECIDER=local`)** to live-test real writing feel right away (weights remain hot-swappable GGUF behind the exact `/v1/systemone` local runner), OR
+  2. **Run a quick Round 3 on `Qwen3-0.6B-LoRA`** (keep full descriptions for unseen parts, tighten `fits` calibration bias slightly to turn close sibling errors into safe `unsettled`, and add targeted sibling disambiguation) before Sitting 4.
+
+
 
 
