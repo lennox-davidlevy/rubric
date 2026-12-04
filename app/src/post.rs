@@ -4,7 +4,7 @@
 //! place, and the Post panel (Ctrl+Shift+I or the quiet line under the title).
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use rune::{FileDialogOptions, Spring, Tx};
 use serde_json::Value;
@@ -1481,10 +1481,10 @@ pub fn act_in(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
     }
 }
 
-/// Converts a chosen image file into a site-relative URL for `cover:`:
-/// - If `chosen` is already inside `<site>/static/`, strips `<site>/static` and returns `"/..."`.
-/// - Otherwise copies `chosen` into `<site>/static/images/<unique-name>` and returns `"/images/<name>"`.
-pub fn cover_url_for(site: &Path, chosen: &Path) -> io::Result<String> {
+/// A chosen image file as a site-relative URL: one inside `<site>/static/` is its path there
+/// (`"/..."`); any other is copied into `<site>/static/images/` under a unique name with no
+/// whitespace and is `"/images/<name>"`.
+pub fn site_image_url(site: &Path, chosen: &Path) -> io::Result<String> {
     let static_dir = site.join("static");
     let canon_static = std::fs::canonicalize(&static_dir).unwrap_or_else(|_| static_dir.clone());
     let canon_chosen = std::fs::canonicalize(chosen).unwrap_or_else(|_| chosen.to_path_buf());
@@ -1497,29 +1497,32 @@ pub fn cover_url_for(site: &Path, chosen: &Path) -> io::Result<String> {
     }
     let images_dir = static_dir.join("images");
     std::fs::create_dir_all(&images_dir)?;
-    let stem = chosen.file_stem().and_then(|s| s.to_str()).filter(|s| !s.is_empty()).unwrap_or("cover");
-    let ext = chosen.extension().and_then(|s| s.to_str()).filter(|s| !s.is_empty());
-    let mut dest_name = match ext {
-        Some(e) => format!("{stem}.{e}"),
-        None => stem.to_string(),
+    let stem = chosen.file_stem().and_then(|s| s.to_str()).map(no_whitespace).filter(|s| !s.is_empty()).unwrap_or_else(|| "image".into());
+    let ext = chosen.extension().and_then(|s| s.to_str()).map(no_whitespace).filter(|s| !s.is_empty());
+    let name = |n: u32| {
+        let stem = if n < 2 { stem.clone() } else { format!("{stem}-{n}") };
+        match &ext {
+            Some(e) => format!("{stem}.{e}"),
+            None => stem,
+        }
     };
-    let mut dest: PathBuf = images_dir.join(&dest_name);
-    let mut n = 2u32;
-    while dest.exists() {
-        dest_name = match ext {
-            Some(e) => format!("{stem}-{n}.{e}"),
-            None => format!("{stem}-{n}"),
-        };
-        dest = images_dir.join(&dest_name);
+    let mut n = 1u32;
+    let mut dest_name = name(n);
+    while images_dir.join(&dest_name).exists() {
         n += 1;
+        dest_name = name(n);
     }
-    std::fs::copy(chosen, &dest)?;
+    std::fs::copy(chosen, images_dir.join(&dest_name))?;
     Ok(format!("/images/{dest_name}"))
 }
 
-/// Opens the system image chooser for the open post's `cover:` (or switches Cover to an inline
-/// path field if no XDG portal answers).
-pub fn choose_cover(s: &mut State, tx: &mut Tx) {
+/// `name` with each run of whitespace as one `-`.
+pub fn no_whitespace(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join("-")
+}
+
+/// The system image chooser's options, starting in the site's `static/images` (else `static`).
+pub fn image_options(s: &State, title: &str) -> FileDialogOptions {
     let site = s.current_site.clone().or_else(|| state::site_of(&s.path));
     let dir = site.as_ref().and_then(|root| {
         let images = root.join("static/images");
@@ -1530,17 +1533,19 @@ pub fn choose_cover(s: &mut State, tx: &mut Tx) {
             st.is_dir().then_some(st)
         }
     });
-    let opts = FileDialogOptions {
-        title: "Choose cover image".into(),
-        directory: dir,
-        ..Default::default()
-    }
-    .filter("Images", &["png", "jpg", "jpeg", "gif", "webp", "avif", "svg"]);
+    FileDialogOptions { title: title.into(), directory: dir, ..Default::default() }
+        .filter("Images", &["png", "jpg", "jpeg", "gif", "webp", "avif", "svg"])
+}
+
+/// Opens the system image chooser for the open post's `cover:` (or switches Cover to an inline
+/// path field if no XDG portal answers).
+pub fn choose_cover(s: &mut State, tx: &mut Tx) {
+    let opts = image_options(s, "Choose cover image");
 
     tx.open_file(opts, |s: &mut State, res, tx| match res {
         Ok(Some(chosen)) => {
             let url = match s.current_site.clone().or_else(|| state::site_of(&s.path)) {
-                Some(site) => match cover_url_for(&site, &chosen) {
+                Some(site) => match site_image_url(&site, &chosen) {
                     Ok(u) => u,
                     Err(e) => {
                         eprintln!("cover copy failed: {e}");

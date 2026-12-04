@@ -1829,7 +1829,7 @@ fn right_click_on_an_empty_line_opens_insert_menu_at_that_line() {
     assert_eq!(rubric_app::position::line_char(&rt.state.edit.text, rt.state.edit.focus).0, 3);
     assert_eq!(top(&rt).as_deref(), Some("insert-menu"));
     let all_ids: Vec<&str> = rt.state.panels[0].rows.iter().filter_map(|r| r.id()).collect();
-    assert_eq!(all_ids, ["insert", "new", "cut", "copy", "paste"]);
+    assert_eq!(all_ids.first(), Some(&"insert"), "the empty line's insert menu: {all_ids:?}");
     assert!(sent_to(&sent, "rubric/part").is_empty());
     assert!(sent_to(&sent, "rubric/draft").is_empty());
     settle(&mut rt);
@@ -1897,19 +1897,19 @@ fn right_click_inside_a_selection_keeps_it_and_enables_copy() {
 
 #[test]
 fn right_click_with_a_panel_open_on_another_line_closes_it_and_opens_the_pressed_lines_panel() {
-    let text = "\nsecond line\nthird line\nfourth line";
+    let text = "\nsecond line\nthird line\nfourth line\nfifth line\nsixth line\nseventh line\neighth line\nninth line";
     let (mut rt, _sent) = on_line(text, 0);
     press(&mut rt, Key::Tab);
     assert_eq!(rt.state.panels.len(), 1);
-    assert_eq!(rt.state.panels[0].rows.iter().filter_map(|r| r.id()).collect::<Vec<_>>(), ["insert", "new", "cut", "copy", "paste"]);
-    // One right-click: the open menu closes and line 3's opens in its place.
-    let box_ = right_click_line(&mut rt, 3);
-    assert_eq!(rubric_app::position::line_char(&rt.state.edit.text, rt.state.edit.focus).0, 3);
+    assert_eq!(rt.state.panels[0].rows.iter().find_map(|r| r.id()), Some("insert"), "the empty line's insert menu");
+    // One right-click below the menu: it closes and line 8's opens in its place.
+    let box_ = right_click_line(&mut rt, 8);
+    assert_eq!(rubric_app::position::line_char(&rt.state.edit.text, rt.state.edit.focus).0, 8);
     assert_eq!(rt.state.panels.len(), 1);
     assert_eq!(rt.state.panels[0].rows.iter().filter_map(|r| r.id()).collect::<Vec<_>>(), ["cut", "copy", "paste"]);
     settle(&mut rt);
     let panel = rect_of(&rt, "panel-0");
-    assert!((panel[1] - (box_[1] + box_[3] + rubric_app::panel::GAP)).abs() < 1.5, "panel y {} != under line 3 {}", panel[1], box_[1] + box_[3]);
+    assert!((panel[1] - (box_[1] + box_[3] + rubric_app::panel::GAP)).abs() < 1.5, "panel y {} != under line 8 {}", panel[1], box_[1] + box_[3]);
 }
 
 #[test]
@@ -4732,12 +4732,12 @@ fn post_panel_cover_row_resolves_static_or_copies_image_and_falls_back_to_field_
     std::fs::write(&static_img, b"jpg-bytes").unwrap();
 
     // Image inside `<site>/static/` strips `<site>/static` cleanly.
-    assert_eq!(rubric_app::post::cover_url_for(&site, &static_img).unwrap(), "/images/cliff.jpg");
+    assert_eq!(rubric_app::post::site_image_url(&site, &static_img).unwrap(), "/images/cliff.jpg");
 
     // Image outside `<site>/static/` copies into `<site>/static/images/` with a unique filename.
     let outside = root.join("cliff.jpg");
     std::fs::write(&outside, b"outside-jpg").unwrap();
-    let copied_url = rubric_app::post::cover_url_for(&site, &outside).unwrap();
+    let copied_url = rubric_app::post::site_image_url(&site, &outside).unwrap();
     assert_eq!(copied_url, "/images/cliff-2.jpg");
     assert_eq!(std::fs::read(site.join("static/images/cliff-2.jpg")).unwrap(), b"outside-jpg");
 
@@ -4797,6 +4797,92 @@ fn post_panel_cover_row_resolves_static_or_copies_image_and_falls_back_to_field_
     rt.resolve_file_dialog(Some(dune)).unwrap();
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.state.post.details().and_then(|d| d.cover.as_deref()), Some("/images/dune.jpg"), "chosen cover written");
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// `path` open in a 1000×700 window, a server connected, the caret at the end of the first empty
+/// line after line `after`.
+fn site_doc_on_empty_line(path: &std::path::Path, after: usize) -> (Runtime<State>, std::sync::mpsc::Receiver<Value>, u32) {
+    let mut s = State::open(path.to_path_buf(), std::fs::read_to_string(path).unwrap());
+    s.width = 1000.0;
+    s.height = 700.0;
+    let mut rt = Runtime::with_text(s, rubric_app::view, (1000.0, 700.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.on_key = Some(rubric_app::editor::window_key);
+    let (client, sent) = rubric_app::lsp::Client::recording();
+    rubric_app::state::connected(&mut rt.state, client);
+    let line = rt.state.edit.text.split('\n').enumerate().skip(after).find(|(_, l)| l.is_empty()).expect("an empty line").0 as u32;
+    rt.update(|s, _| {
+        let end = rubric_app::position::line_range(&s.edit.text, line).end;
+        s.edit.set_caret(end);
+    });
+    rubric_app::state::moved(&mut rt.state);
+    rt.frame(0.0);
+    while sent.try_recv().is_ok() {}
+    (rt, sent, line)
+}
+
+fn menu_ids(rt: &Runtime<State>) -> Vec<String> {
+    rt.state.panels[0].rows.iter().filter_map(|r| r.id().map(str::to_string)).collect()
+}
+
+/// Tab on the caret's empty line, then Insert picture…: the chooser is asked for.
+fn tab_insert_picture(rt: &mut Runtime<State>) {
+    press(rt, Key::Tab);
+    assert_eq!(top(rt).as_deref(), Some("insert-menu"));
+    let ids = menu_ids(rt);
+    assert_eq!(&ids[..2], ["insert", "picture"], "Insert part… stays first, the picture under it");
+    press(rt, Key::Down);
+    press(rt, Key::Enter);
+    assert!(rt.state.panels.is_empty());
+    assert!(rt.file_dialog().is_some(), "asks for a picture");
+}
+
+#[test]
+fn insert_picture_copies_the_chosen_image_and_puts_it_on_the_empty_line() {
+    let root = std::env::temp_dir().join(format!("rubric-app-insert-picture-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let site = make_temp_site(&root, "coast-site", "Low Tide", "paper", "Walk");
+    std::fs::create_dir_all(site.join("static/images")).unwrap();
+    let post = site.join("pages/posts/first.md");
+    std::fs::write(&post, "---\ntitle: Walk\n---\n\nBefore.\n\nAfter.\n").unwrap();
+    let outside = root.join("low tide.jpg");
+    std::fs::write(&outside, b"jpg").unwrap();
+    let after_before = |rt: &Runtime<State>| rt.state.edit.text.split('\n').position(|l| l == "Before.").unwrap();
+
+    // Cancel: nothing written, the editor has the keys again.
+    let (rt, _, _) = site_doc_on_empty_line(&post, 0);
+    let after = after_before(&rt);
+    let (mut rt, _sent, _) = site_doc_on_empty_line(&post, after);
+    let before = rt.state.edit.text.clone();
+    tab_insert_picture(&mut rt);
+    assert_eq!(rt.file_dialog().unwrap().1.directory.as_deref(), Some(site.join("static/images").as_path()));
+    rt.resolve_file_dialog(None).unwrap();
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.edit.text, before);
+    assert!(editor_focused(&rt));
+
+    // Chosen from outside the site: copied with no whitespace in its name, on the line, caret in `[]`.
+    let (mut rt, sent, line) = site_doc_on_empty_line(&post, after);
+    let version = rt.state.version;
+    tab_insert_picture(&mut rt);
+    rt.resolve_file_dialog(Some(outside.clone())).unwrap();
+    rt.frame(1.0 / 60.0);
+    assert_eq!(std::fs::read(site.join("static/images/low-tide.jpg")).unwrap(), b"jpg");
+    let r = rubric_app::position::line_range(&rt.state.edit.text, line);
+    assert_eq!(&rt.state.edit.text[r.clone()], "![](/images/low-tide.jpg)");
+    assert_eq!(rt.state.edit.range(), (r.start + 2, r.start + 2));
+    assert!(rt.state.version > version, "the change counts as an edit");
+    assert!(std::iter::from_fn(|| sent.try_recv().ok()).any(|m| m["method"] == "textDocument/didChange"), "the server hears of it");
+    assert!(editor_focused(&rt));
+
+    // rubric.md: no picture.
+    std::fs::write(site.join("rubric.md"), "::: theme paper\n\n").unwrap();
+    let (mut rt, _sent, _) = site_doc_on_empty_line(&site.join("rubric.md"), 0);
+    press(&mut rt, Key::Tab);
+    assert_eq!(top(&rt).as_deref(), Some("insert-menu"));
+    let ids = menu_ids(&rt);
+    assert!(ids.contains(&"insert".to_string()) && !ids.contains(&"picture".to_string()), "{ids:?}");
 
     std::fs::remove_dir_all(&root).unwrap();
 }

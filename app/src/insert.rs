@@ -1,5 +1,5 @@
 //! Putting a part on a line: Tab on an empty line opens the design's `insert` menu (Insert
-//! part…, New part…, Cut, Copy, Paste); Insert part… is a field over the parts (`rubric/parts`),
+//! part…, Insert picture… outside rubric.md, New part…, Cut, Copy, Paste); Insert part… is a field over the parts (`rubric/parts`),
 //! grouped when it is empty, matched by name and description at once as the writer types, and
 //! asked of the server after a pause only when nothing matches. On a `:::` line of words that
 //! places no part, Tab opens `words-menu`: the best part, the others near the words, and Draft
@@ -96,11 +96,11 @@ pub fn tab(s: &mut State) -> bool {
     }
     let text = text.to_string();
     let selected = s.edit.range().0 != s.edit.range().1;
-    let mut rows = vec![
-        Row::Item(Item::new("insert", "Insert part…").more()),
-        Row::Item(Item::new("new", "New part…").more()),
-        Row::Sep,
-    ];
+    let mut rows = vec![Row::Item(Item::new("insert", "Insert part…").more())];
+    if !crate::rubric::in_rubric(s) {
+        rows.push(Row::Item(Item::new("picture", "Insert picture…")));
+    }
+    rows.extend([Row::Item(Item::new("new", "New part…").more()), Row::Sep]);
     rows.extend(clip_rows(selected));
     crate::look::close_panels(s);
     s.insert = Some(Insert { line, text, ..Insert::default() });
@@ -370,6 +370,10 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
                 s.panels = vec![Panel::new(LIST, "Insert part", 320.0, rows).as_list()];
                 ask_list(s, String::new());
             }
+            "picture" => {
+                close(s, false);
+                choose_picture(s, line, ins.text.clone(), tx);
+            }
             "new" => {
                 let rows = vec![
                     Row::Field { id: "words".into(), label: None, placeholder: "What it is".into(), value: String::new() },
@@ -470,6 +474,52 @@ pub fn closed(s: &mut State, peeking: bool) {
         peek(s, None);
     }
     s.insert = None;
+}
+
+/// Opens the system image chooser for empty line `at` (reading `text`); the chosen picture takes
+/// the line, a cancel leaves the writing as it was.
+fn choose_picture(s: &mut State, at: u32, text: String, tx: &mut Tx) {
+    let opts = crate::post::image_options(s, "Choose picture");
+    let path = s.path.clone();
+    tx.open_file(opts, move |s: &mut State, res, tx| {
+        tx.focus("editor", false);
+        let Ok(Some(chosen)) = res else { return };
+        if s.path != path {
+            return;
+        }
+        let Some(line) = draft::find(&s.edit.text, at, &text) else { return };
+        let url = match s.current_site.clone().or_else(|| state::site_of(&s.path)) {
+            Some(site) => match crate::post::site_image_url(&site, &chosen) {
+                Ok(u) => u,
+                Err(e) => {
+                    eprintln!("picture copy failed: {e}");
+                    return;
+                }
+            },
+            None => chosen.to_string_lossy().into_owned(),
+        };
+        put_picture(&mut s.edit, line, &url);
+        state::changed(s);
+    });
+}
+
+/// `![](url)`, the URL in angle brackets when it holds whitespace or parentheses.
+pub fn picture(url: &str) -> String {
+    if url.chars().any(|c| c.is_whitespace() || matches!(c, '(' | ')')) { format!("![](<{url}>)") } else { format!("![]({url})") }
+}
+
+/// The picture at `url` on empty line `at`, keeping its indent, one undo step; the caret inside
+/// its `[]`.
+pub fn put_picture(edit: &mut TextEdit, at: u32, url: &str) {
+    let r = position::line_range(&edit.text, at);
+    let line = &edit.text[r.clone()];
+    let indent = line[..line.len() - line.trim_start().len()].to_string();
+    let new = format!("{indent}{}", picture(url));
+    edit.undo_group(|x| {
+        x.set_selection(r.start, r.end);
+        x.insert(&new);
+        x.set_caret(r.start + indent.len() + 2);
+    });
 }
 
 /// The `:::` at the start of a line, with its indent, or `:::`.
@@ -580,6 +630,22 @@ mod tests {
         assert_eq!(names("Tide t"), ["tide-table"]);
         assert_eq!(names("tide-t"), ["tide-table"]);
         assert!(names("numbered steps").is_empty());
+    }
+
+    #[test]
+    fn a_picture_url_with_whitespace_or_parentheses_goes_in_angle_brackets() {
+        assert_eq!(picture("/images/dune.jpg"), "![](/images/dune.jpg)");
+        assert_eq!(picture("/images/low tide.jpg"), "![](</images/low tide.jpg>)");
+        assert_eq!(picture("/images/dune(1).jpg"), "![](</images/dune(1).jpg>)");
+        assert_eq!(crate::post::no_whitespace("low  tide\tat dawn"), "low-tide-at-dawn");
+    }
+
+    #[test]
+    fn a_picture_takes_its_empty_line_with_its_indent_and_the_caret_in_its_brackets() {
+        let mut edit = TextEdit::new("a\n  \nb");
+        put_picture(&mut edit, 1, "/images/dune.jpg");
+        assert_eq!(edit.text, "a\n  ![](/images/dune.jpg)\nb");
+        assert_eq!(edit.range(), (6, 6));
     }
 
     #[test]

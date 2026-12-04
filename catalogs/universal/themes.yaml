@@ -11,6 +11,13 @@ paper:
   pairing: source-serif
   scale: reading
 
+schematic:
+  description: warm, technical book serif on a white sheet with small pixel-mono labels, cobalt blue, and margin notes; after Making Software
+  palette: schematic
+  pairing: serif-departure
+  scale: schematic
+  skin: schematic
+
 papermod:
   description: white and near-black with no accent color, the reader's own sans, cards with a border; after PaperMod
   palette: papermod
@@ -500,10 +507,3 @@ geekdoc:
   pairing: metropolis-arimo
   scale: geekdoc
   skin: geekdoc
-
-schematic:
-  description: a white sheet on an almost-white page, a book serif with small pixel-mono labels, one cobalt blue, and terms explained in the margin; after Making Software
-  palette: schematic
-  pairing: serif-departure
-  scale: schematic
-  skin: schematic

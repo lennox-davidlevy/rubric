@@ -731,18 +731,27 @@ pub fn answered(s: &mut State, id: i64, result: &Result<Value, String>) -> bool 
     true
 }
 
-/// The page shows the sample while the picker is open, when the list gave one.
+/// The page shows the sample while the picker is open, when the list gave one. With no address
+/// or web view yet (a new site), the sample is loaded when they come (`sample_url`).
 fn show_sample(s: &mut State) {
     let p = &s.site_theme;
-    if !p.open || p.sample_shown {
+    if !p.open || p.sample_shown || p.sample.is_none() {
         return;
     }
-    let (Some(path), Some(root)) = (p.sample.clone(), s.page_url.clone()) else { return };
-    let url = format!("{}/{}", root.trim_end_matches('/'), path.trim_start_matches('/'));
-    if let Some(page) = &s.page {
+    s.site_theme.sample_shown = true;
+    if let (Some(page), Some(url)) = (&s.page, sample_url(s)) {
         page.send(crate::page::PageCmd::Load(url));
     }
-    s.site_theme.sample_shown = true;
+}
+
+/// The sample's address, while the page is to show it.
+pub fn sample_url(s: &State) -> Option<String> {
+    let p = &s.site_theme;
+    if !p.open || !p.sample_shown {
+        return None;
+    }
+    let (path, root) = (p.sample.as_deref()?, s.page_url.as_deref()?);
+    Some(format!("{}/{}", root.trim_end_matches('/'), path.trim_start_matches('/')))
 }
 
 /// The page shows the open post again, if it showed the sample.
@@ -977,6 +986,19 @@ mod tests {
         assert_eq!(filter(&t, "box d"), vec![2], "the name as shown, a space for its hyphen");
         assert_eq!(filter(&t, "warm"), vec![0, 2]);
         assert!(filter(&t, "qx").is_empty());
+    }
+
+    #[test]
+    fn a_new_site_shows_the_sample_once_its_address_comes() {
+        let mut s = State::open(std::path::PathBuf::from("/x/post.md"), String::new());
+        s.site_theme.open = true;
+        s.site_theme.list_req = Some(7);
+        assert!(answered(&mut s, 7, &Ok(json!({ "themes": [], "sample": "/posts/rubric-sample/" }))));
+        assert_eq!(crate::state::page_target(&s), None, "no address yet");
+        state::serving(&mut s, "http://127.0.0.1:1415/".into());
+        assert_eq!(crate::state::page_target(&s).as_deref(), Some("http://127.0.0.1:1415/posts/rubric-sample/"));
+        show_post(&mut s);
+        assert_eq!(crate::state::page_target(&s).as_deref(), Some("http://127.0.0.1:1415/"));
     }
 
     #[test]

@@ -44,7 +44,14 @@ There is no audience yet, so it borrows them, quiet first and loud once.
 
 ## Later, in no order
 
-The theme builder. More catalogs. A faster page while typing (words sent to the page ahead of Hugo). A model on the writer's own machine in Jev's place, which removes the key. A Rust rewrite of the server. Windows.
+The theme builder. More catalogs. A faster page while typing (words sent to the page ahead of Hugo). A Rust rewrite of the server. Windows.
+
+Post-application UX & polish backlog (logged 2026-12-04):
+- Inline image insertion: pick (or drop) a picture straight from the editor, auto-copying it into `static/images/` and inserting the Markdown link.
+- Autosave on/off toggle in Settings.
+- Whole-site unpublish action (destructive confirm in Site settings).
+- `Reroll with changes…` on a kept site part (edit in place without forcing `--variant`).
+- Local decision model Round 5: remove delimiter punctuation (`=`, `:`, etc.) from `OPTION_KEYS` in `src/local-decider.ts` so themes 63–72 never collide with prompt delimiters, close `universal-holdout` >= 64/68, and bring 4-thread `ask` <= 80 ms.
 
 ## Open, David's to decide
 

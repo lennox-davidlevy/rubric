@@ -2611,10 +2611,16 @@ pub fn serving(s: &mut State, url: String) {
     if s.page_url.as_deref() == Some(url.as_str()) {
         return;
     }
-    if let Some(page) = &s.page {
-        page.send(crate::page::PageCmd::Load(url.clone()));
-    }
     s.page_url = Some(url);
+    if let (Some(page), Some(url)) = (&s.page, page_target(s)) {
+        page.send(crate::page::PageCmd::Load(url));
+    }
+}
+
+/// What the page loads when its address or web view comes: the theme picker's sample while it
+/// shows it, else the site.
+pub fn page_target(s: &State) -> Option<String> {
+    crate::site_theme::sample_url(s).or_else(|| s.page_url.clone())
 }
 
 /// Tab asked for a line's menu: the time to its drawing starts now.
@@ -3610,8 +3616,8 @@ pub fn page_attached(s: &mut State, page: crate::page::Page, scale: f32) {
     if (z - 1.0).abs() > 1e-4 {
         page.send(crate::page::PageCmd::Zoom(z));
     }
-    if let Some(url) = &s.page_url {
-        page.send(crate::page::PageCmd::Load(url.clone()));
+    if let Some(url) = page_target(s) {
+        page.send(crate::page::PageCmd::Load(url));
     }
     s.page = Some(page);
 }

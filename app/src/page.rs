@@ -141,9 +141,11 @@ body::-webkit-scrollbar{display:none}
   });
   const src = __URL__;
   let tries = 40;
+  // Hugo answers 404 for a page just written until it has built it (the sample, a new post).
+  const again = () => { if (tries-- > 0) setTimeout(go, 80); else f.src = src; };
   const go = () => fetch(src, { method: "HEAD", cache: "no-store" }).then(
-    () => { f.src = src; },
-    () => { if (tries-- > 0) setTimeout(go, 80); else f.src = src; },
+    (r) => { if (r.ok) f.src = src; else again(); },
+    again,
   );
   go();
 })();
