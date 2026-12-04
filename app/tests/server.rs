@@ -116,6 +116,44 @@ fn publish_with_the_stub_builds_the_site_into_the_folder_asked() {
     wait_for("the server's process to end", || !alive(pid));
 }
 
+#[test]
+#[ignore = "starts Bun, a site process and Hugo"]
+fn publish_to_vercel_with_the_stub_builds_apart_from_public_and_answers_an_address() {
+    let site = std::env::temp_dir().join(format!("rubric-app-publish-vercel-{}", std::process::id()));
+    std::fs::create_dir_all(&site).unwrap();
+    let _cleanup = Cleanup(site.clone());
+    copy_site(&site);
+    let _ = std::fs::remove_dir_all(site.join("public"));
+
+    let (tx, rx) = mpsc::channel::<Incoming>();
+    let client = Client::start(&repo(), &site, true, move |m| {
+        let _ = tx.send(m);
+    })
+    .expect("the server starts");
+    let pid = client.pid().unwrap();
+    let id = client.request("rubric/publishState", json!({}));
+    let state = next(&rx, "an answer to rubric/publishState", |m| match m {
+        Incoming::Response { id: got, result } if *got == id => Some(result.clone()),
+        _ => None,
+    })
+    .unwrap();
+    assert_eq!(state["vercel"]["ready"], json!(true), "{state}");
+    let project = state["vercel"]["project"].as_str().expect("a project").to_string();
+
+    let id = client.request("rubric/publish", json!({ "target": "vercel" }));
+    let answer = next(&rx, "an answer to rubric/publish", |m| match m {
+        Incoming::Response { id: got, result } if *got == id => Some(result.clone()),
+        _ => None,
+    })
+    .unwrap();
+    assert_eq!(answer["url"], json!(format!("https://{project}.vercel.app")), "{answer}");
+    assert!(site.join(".rubric/publish/vercel/index.html").is_file());
+    assert!(!site.join("public").exists(), "the folder publish's folder is untouched");
+
+    client.stop();
+    wait_for("the server's process to end", || !alive(pid));
+}
+
 /// The next message `want` picks out, within 20 s.
 fn next<T>(rx: &mpsc::Receiver<Incoming>, what: &str, mut want: impl FnMut(&Incoming) -> Option<T>) -> T {
     let end = Instant::now() + Duration::from_secs(20);
@@ -1340,4 +1378,110 @@ fn publish_with_the_draft_included_clears_draft_on_disk_first_and_left_out_chang
 
     rubric_app::state::shut(&mut s);
     wait_for("the bridge to end", || !alive(bridge));
+}
+
+/// Every message from the server handed to the app for `dur`.
+fn pump_for(rt: &mut rune::Runtime<rubric_app::state::State>, rx: &mpsc::Receiver<Incoming>, dur: Duration) {
+    let end = Instant::now() + dur;
+    while let Some(left) = end.checked_duration_since(Instant::now()) {
+        if let Ok(m) = rx.recv_timeout(left.min(Duration::from_millis(50))) {
+            rt.update(|s, tx| {
+                rubric_app::state::incoming(s, m);
+                rubric_app::state::follow_up(s, tx);
+            });
+        }
+    }
+}
+
+#[test]
+#[ignore = "starts Bun, a site process and Hugo"]
+fn the_publish_dot_stays_lit_after_a_saved_edit_and_clears_on_republish_to_vercel() {
+    use rubric_app::publish::{self, Ask, Outcome, Target};
+    use rubric_app::state;
+    let site = std::env::temp_dir().join(format!("rubric-app-publish-dot-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&site);
+    std::fs::create_dir_all(&site).unwrap();
+    let _cleanup = Cleanup(site.clone());
+    copy_site(&site);
+    let walk = site.join("pages/posts/walk.md");
+    std::fs::write(&walk, "---\ntitle: Walk\ndate: 2099-02-01\n---\n\nBody.\n").unwrap();
+    let draft = site.join("pages/posts/long.md");
+
+    let (tx, rx) = mpsc::channel::<Incoming>();
+    let client = Client::start(&repo(), &site, true, move |m| {
+        let _ = tx.send(m);
+    })
+    .expect("the server starts");
+    let pid = client.pid().unwrap();
+    let mut s = state::State::open(walk.clone(), std::fs::read_to_string(&walk).unwrap());
+    s.width = 1000.0;
+    s.height = 700.0;
+    state::connected(&mut s, client);
+    let mut rt = rune::Runtime::with_text(s, rubric_app::view, (1000.0, 700.0), rune::Env::new(false, 1.0), rubric_app::fonts::text_system());
+    rt.on_key = Some(rubric_app::editor::window_key);
+    rt.frame(0.0);
+
+    // Publish's state, asked fresh by opening the window, then the window closed.
+    let open_publish = |rt: &mut rune::Runtime<state::State>| {
+        rt.state.publish.counts = None;
+        rt.update(|s, _| publish::toggle(s));
+        pump_until(rt, &rx, "rubric/publishState", |s| s.publish.counts.is_some());
+        let snap = publish::snapshot(&rt.state);
+        rt.update(|s, _| publish::toggle(s));
+        snap
+    };
+    let republish = |rt: &mut rune::Runtime<state::State>| {
+        rt.update(|s, tx| publish::asked(s, Ask::Publish, tx));
+        assert!(rt.state.publish.running());
+        pump_until(rt, &rx, "the publish to answer", |s| !s.publish.running());
+        assert_eq!(rt.state.publish.outcome, Outcome::Done);
+        // The server's status after the publish, and any after it, leave it clear.
+        pump_for(rt, &rx, Duration::from_millis(800));
+        assert!(!publish::toolbar_dot(&rt.state));
+    };
+    let type_and_save = |rt: &mut rune::Runtime<state::State>| {
+        rt.ime(rune::Ime::Commit("More. ".into()));
+        rt.frame(1.0 / 60.0);
+        // As autosave does: the server has drawn the typed text, from the editor, before the save.
+        pump_for(rt, &rx, Duration::from_millis(800));
+        assert!(!state::clean(&rt.state));
+        rt.update(|s, _| assert!(state::save(s)));
+        assert!(state::clean(&rt.state));
+    };
+
+    // Published to Vercel: no dot, and the record keeps what went.
+    assert!(open_publish(&mut rt).vercel_ready);
+    rt.update(|s, tx| publish::asked(s, Ask::Target(Target::Vercel), tx));
+    republish(&mut rt);
+    let record: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(site.join(".rubric/published.json")).unwrap()).unwrap();
+    assert!(record["vercel"]["hash"].as_str().is_some_and(|h| !h.is_empty()), "{record}");
+    assert!(!open_publish(&mut rt).has_unpublished());
+
+    // A published post edited and saved: lit through the save, after the server's answer, and in Publish.
+    type_and_save(&mut rt);
+    assert!(std::fs::read_to_string(&walk).unwrap().contains("More. "));
+    assert!(publish::toolbar_dot(&rt.state), "lit between the save and the server's answer");
+    pump_until(&mut rt, &rx, "the server's status after the save", |s| !s.publish.saved_unanswered);
+    assert!(rt.state.publish.vercel_changed);
+    pump_for(&mut rt, &rx, Duration::from_millis(800));
+    assert!(publish::toolbar_dot(&rt.state), "still lit once the server has answered");
+    assert!(open_publish(&mut rt).has_unpublished());
+
+    // Republished: clear again.
+    republish(&mut rt);
+    assert!(!open_publish(&mut rt).has_unpublished());
+
+    // A draft edited and saved: never lit.
+    rt.update(|s, tx| assert!(state::switch_document(s, draft.clone(), tx)));
+    pump_until(&mut rt, &rx, "the draft open", |s| !s.waiting_for_page);
+    assert!(publish::open_draft(&rt.state).is_some());
+    type_and_save(&mut rt);
+    assert!(std::fs::read_to_string(&draft).unwrap().contains("More. "));
+    assert!(!publish::toolbar_dot(&rt.state));
+    pump_for(&mut rt, &rx, Duration::from_millis(800));
+    assert!(!publish::toolbar_dot(&rt.state));
+    assert!(!rt.state.publish.vercel_changed);
+
+    state::shut(&mut rt.state);
+    wait_for("the server's process to end", || !alive(pid));
 }

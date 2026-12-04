@@ -7,7 +7,7 @@
 // preview owns.
 
 import { existsSync, statSync } from "node:fs";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Cache, frame, FRAME_PAGE, framePage, preprocess, writeWhole } from "./core/index.ts";
@@ -39,10 +39,27 @@ export interface PageProblem {
 export interface Built {
   out: string;
   at: string;
+  hash: string;
   problems: PageProblem[];
 }
 
 export type BuildFailed = { error: string; refused?: true };
+
+// The site's last Vercel deployment.
+export interface VercelPublished {
+  at: string;
+  url: string;
+  project: string;
+  hash?: string;
+}
+
+// .rubric/published.json: the last folder publish, and the last Vercel one.
+export interface PublishedRecord {
+  at?: string;
+  out?: string;
+  hash?: string;
+  vercel?: VercelPublished;
+}
 
 interface Drawn {
   rel: string;
@@ -78,26 +95,71 @@ export async function pageProblems(site: Site, cache: Cache): Promise<PageProble
 }
 
 // What a publish would take: the posts and pages that go (the home page and
-// tag pages not counted), the drafts left out, and the pages with a problem.
+// tag pages not counted), the drafts left out, the pages with a problem, and a
+// digest of every file that affects the published site, and when the newest
+// of those files last changed (ms since 1970).
 // `include`: this file goes though it is a draft.
 export interface Outline {
   posts: number;
   pages: number;
   drafts: number;
   problems: PageProblem[];
+  hash: string;
+  newest: number;
+}
+
+async function mtime(path: string): Promise<number> {
+  return (await stat(path).catch(() => undefined))?.mtimeMs ?? 0;
+}
+
+async function hashFolder(hasher: Bun.CryptoHasher, root: string, folder: string, outline: Outline): Promise<void> {
+  const dir = join(root, folder);
+  const entries = (await readdir(dir, { recursive: true, withFileTypes: true }).catch(() => [])).filter((e) => e.isFile());
+  const paths = entries.map((e) => relative(dir, join(e.parentPath, e.name)).replaceAll("\\", "/")).sort();
+  for (const rel of paths) {
+    const bytes = await readFile(join(dir, rel)).catch(() => undefined);
+    if (!bytes) continue;
+    outline.newest = Math.max(outline.newest, await mtime(join(dir, rel)));
+    hasher.update(`${folder}/${rel}\0`);
+    hasher.update(bytes);
+    hasher.update("\0");
+  }
+}
+
+// Whether a destination published at `recorded` is behind the site now. A
+// record written before publishes kept a digest has only its time: then any
+// published file changed since counts.
+export function hasUnpublishedChanges(recorded: { at?: string; hash?: string } | undefined, now: Pick<Outline, "hash" | "newest">): boolean {
+  if (!recorded?.at) return false;
+  if (recorded.hash) return recorded.hash !== now.hash;
+  const at = Date.parse(recorded.at);
+  return Number.isFinite(at) && now.newest > at;
 }
 
 export async function publishOutline(site: Site, cache: Cache, include?: string): Promise<Outline> {
-  const outline: Outline = { posts: 0, pages: 0, drafts: 0, problems: [] };
+  const outline: Outline = { posts: 0, pages: 0, drafts: 0, problems: [], hash: "", newest: Math.max(await mtime(join(site.root, "hugo.toml")), await mtime(join(site.root, "rubric.md"))) };
+  const hasher = new Bun.CryptoHasher("sha1");
+  hasher.update(`hugo.toml\0${readConfig(site.root)}\0`);
+  const frameText = await readFile(join(site.root, "rubric.md"), "utf8").catch(() => "");
+  const framed = frame(frameText, site.catalog, cache.resolver(site.catalog, "site"));
+  hasher.update(`rubric.md\0${framePage(framed.entries, framed.output.theme)}\0`);
   for (const rel of await pageFiles(site)) {
     const drawn = await drawPage(site, cache, rel, () => {}, include);
     if (!drawn) continue;
     if (drawn.problem) outline.problems.push(drawn.problem);
     const kind = pageKind(rel);
-    if (drawn.draft) outline.drafts++;
-    else if (kind === "post") outline.posts++;
-    else if (kind === "page") outline.pages++;
+    if (drawn.draft) {
+      outline.drafts++;
+    } else {
+      hasher.update(`pages/${rel.replaceAll("\\", "/")}\0${drawn.content}\0`);
+      outline.newest = Math.max(outline.newest, await mtime(join(site.pages, rel)));
+      if (kind === "post") outline.posts++;
+      else if (kind === "page") outline.pages++;
+    }
   }
+  await hashFolder(hasher, site.root, "parts", outline);
+  await hashFolder(hasher, site.root, "static", outline);
+  outline.hash = hasher.digest("hex");
   return outline;
 }
 
@@ -203,8 +265,9 @@ async function settleLinks(out: string, address: string | null): Promise<void> {
 }
 
 // The site, ready to publish, in `out` (<site>/public unless named), built
-// from `cache` (the cache file unless given) with no draft in it.
-export async function buildSite(given: Site, opts: { out?: string; cache?: Cache; say?: Say } = {}): Promise<Built | BuildFailed> {
+// from `cache` (the cache file unless given) with no draft in it. With
+// `record: false`, not written down as the site's folder publish.
+export async function buildSite(given: Site, opts: { out?: string; cache?: Cache; say?: Say; record?: boolean } = {}): Promise<Built | BuildFailed> {
   const say = opts.say ?? console.log;
   const root = given.root;
   const out = resolve(opts.out ?? join(root, "public"));
@@ -212,6 +275,8 @@ export async function buildSite(given: Site, opts: { out?: string; cache?: Cache
   if (refused) return { error: refused, refused: true };
   const site = await openSite(root, given.theme, false);
   const cache = opts.cache ?? (await Cache.load(site.cache));
+  // What goes, taken before it is built: a save during the build is not in it.
+  const { hash } = await publishOutline(site, cache);
   const content = join(root, PUBLISH_DIR, "content");
   await rm(content, { recursive: true, force: true });
   const problems = await writeContent(site, cache, say, content, `${PUBLISH_DIR}/hugo`);
@@ -233,16 +298,36 @@ export async function buildSite(given: Site, opts: { out?: string; cache?: Cache
   if (!owns) await settleLinks(out, address);
   await writeFile(join(out, MARKER), MARKER_LINE);
   const at = new Date().toISOString();
-  await writeWhole(join(root, PUBLISHED), `${JSON.stringify({ at, out })}\n`, join(root, ".rubric/tmp"));
-  return { out, at, problems };
+  if (opts.record !== false) await writeRecord(root, { ...(await lastPublished(root)), at, out, hash });
+  return { out, at, hash, problems };
 }
 
-// When and where the site was last published, if it has been.
-export async function lastPublished(root: string): Promise<{ at: string; out: string } | undefined> {
+async function writeRecord(root: string, record: PublishedRecord): Promise<void> {
+  await writeWhole(join(root, PUBLISHED), `${JSON.stringify(record)}\n`, join(root, ".rubric/tmp"));
+}
+
+// The site's last Vercel deployment, written beside its last folder publish.
+export async function recordVercelPublish(root: string, vercel: VercelPublished): Promise<void> {
+  await writeRecord(root, { ...(await lastPublished(root)), vercel });
+}
+
+// When and where the site was last published, to a folder and to Vercel, if
+// it has been.
+export async function lastPublished(root: string): Promise<PublishedRecord | undefined> {
+  let p: Record<string, unknown>;
   try {
-    const p = JSON.parse(await readFile(join(root, PUBLISHED), "utf8")) as { at?: unknown; out?: unknown };
-    return typeof p.at === "string" && typeof p.out === "string" ? { at: p.at, out: p.out } : undefined;
+    p = JSON.parse(await readFile(join(root, PUBLISHED), "utf8")) as Record<string, unknown>;
   } catch {
     return undefined;
   }
+  if (typeof p !== "object" || p === null) return undefined;
+  const record: PublishedRecord = {};
+  if (typeof p.at === "string" && typeof p.out === "string") {
+    Object.assign(record, { at: p.at, out: p.out, ...(typeof p.hash === "string" ? { hash: p.hash } : {}) });
+  }
+  const v = p.vercel as Record<string, unknown> | undefined;
+  if (v && typeof v.at === "string" && typeof v.url === "string" && typeof v.project === "string") {
+    record.vercel = { at: v.at, url: v.url, project: v.project, ...(typeof v.hash === "string" ? { hash: v.hash } : {}) };
+  }
+  return record;
 }

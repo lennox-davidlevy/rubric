@@ -111,7 +111,7 @@ pub const NARROW: f32 = 760.0;
 pub const EDITED_DOT: f32 = 6.0;
 pub const EDITED_DOT_LIFT: f32 = 5.0;
 /// The Publish button's width in points, as its word draws it.
-pub const PUBLISH_W: f32 = 64.0;
+pub const PUBLISH_W: f32 = 86.0;
 /// Maximum title widths in wide and narrow windows, in points.
 pub const TITLE_MAX: f32 = 520.0;
 pub const TITLE_MIN: f32 = 300.0;
@@ -727,27 +727,37 @@ fn hover_handler(which: Hover) -> impl Fn(&mut State, bool, &mut Tx) + 'static {
     }
 }
 
-/// Publish, at the toolbar's right: opens its window. Filled while hovered or open.
+/// Publish, at the toolbar's right: opens its window. Filled while hovered or open. Its globe
+/// says where the site stands, and unpublished changes outline it in ink. The border is always
+/// there, so the bar keeps its height.
 pub fn publish_button(s: &State) -> El {
+    use crate::publish::Mark;
     let p = s.look.palette;
     let ready = crate::publish::ready(s);
     let on = ready && (s.toolbar_hover == Some(Hover::Publish) || crate::publish::open(s));
-    let mut b = row().key("toolbar-publish").w(PUBLISH_W).h(26.0).radius(6.0).center()
+    let mark = crate::publish::toolbar_mark(s);
+    let (glyph, key) = match mark {
+        Mark::Quiet => (&crate::icons::GLOBE, "toolbar-publish-globe"),
+        Mark::Published => (&crate::icons::GLOBE_CHECK, "toolbar-publish-published"),
+        Mark::Changed => (&crate::icons::GLOBE_PLUS, "toolbar-publish-changed"),
+    };
+    let ink = if ready { p.ink } else { p.ink3 };
+    let b = row().key("toolbar-publish").w(PUBLISH_W).h(26.0).gap(5.0).radius(6.0).center()
         .role("button")
         .label("Publish")
         .fill(if on { p.hover } else { p.bg.alpha(0.0) })
-        .border(1.0, p.line)
+        .border(1.0, if mark == Mark::Changed { p.ink } else { p.line })
         .no_window_drag()
         .preserve_focus_on_press(true)
-        .child(text("Publish").font(fonts::caption(400.0)).color(if ready { p.ink } else { p.ink3 }));
-    b = if ready {
+        .child(el().key(key).child(icon(glyph, crate::icons::TOOLBAR).color(ink)))
+        .child(text("Publish").font(fonts::caption(400.0)).color(ink));
+    if ready {
         b.cursor(Cursor::Pointer)
             .on_hover_change(hover_handler(Hover::Publish))
             .on_press(|s: &mut State| crate::publish::toggle(s))
     } else {
         b.disabled(true).on_press(|_: &mut State| {})
-    };
-    tip::with::<State>(b, "toolbar-publish", Tip::new("Publish").side(Side::Left))
+    }
 }
 
 /// The Linux toolbar's gear, left of close: opens Settings, with its tip to its left.

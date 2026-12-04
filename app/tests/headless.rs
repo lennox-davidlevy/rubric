@@ -10740,6 +10740,177 @@ fn a_custom_folder_can_be_set_back_to_the_sites_public_folder() {
 }
 
 #[test]
+fn publish_to_vercel_waits_for_a_token_sends_the_target_keeps_its_own_time_and_is_forgotten_for_another_site() {
+    use rubric_app::publish::{Ask, Outcome, Target};
+    let (mut rt, sent, site, _post) = publish_runtime("vercel", (1000.0, 700.0));
+    let vercel = |ready: bool| json!({ "address": null, "at": null, "problems": [], "vercel": { "ready": ready, "project": "walk", "url": null, "at": null } });
+    open_publish(&mut rt, &sent, vercel(false));
+    assert!(!rt.state.publish.vercel_ready);
+    assert_eq!(rt.state.publish.vercel_project.as_deref(), Some("walk"));
+
+    ask(&mut rt, Ask::Target(Target::Vercel));
+    ask(&mut rt, Ask::Publish);
+    assert!(requests(&sent, "rubric/publish").is_empty(), "no token, nothing sent");
+    assert!(!rt.state.publish.running());
+
+    ask(&mut rt, Ask::Include(false));
+    answer(&mut rt, &requests(&sent, "rubric/publishState")[0], vercel(true));
+    ask(&mut rt, Ask::Publish);
+    let asked = requests(&sent, "rubric/publish");
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0]["params"], json!({ "target": "vercel" }));
+    // While it runs, the target stays.
+    ask(&mut rt, Ask::Target(Target::Folder));
+    assert_eq!(rt.state.publish.target, Target::Vercel);
+    answer(&mut rt, &asked[0], json!({ "at": "2026-12-04T10:00:00.000Z", "url": "https://walk.vercel.app", "project": "walk", "problems": [] }));
+    assert_eq!(rt.state.publish.outcome, Outcome::Done);
+    assert_eq!(rt.state.publish.vercel_url.as_deref(), Some("https://walk.vercel.app"));
+    assert_eq!(rt.state.publish.vercel_at.as_deref(), Some("2026-12-04T10:00:00.000Z"));
+    assert_eq!(rt.state.publish.at, None, "the folder's time is the folder's");
+
+    // Back to the folder: the outcome was Vercel's, and the folder is asked for.
+    ask(&mut rt, Ask::Target(Target::Folder));
+    assert_eq!(rt.state.publish.outcome, Outcome::None);
+    while sent.try_recv().is_ok() {}
+    ask(&mut rt, Ask::Publish);
+    assert!(requests(&sent, "rubric/publish")[0]["params"].get("out").is_some());
+
+    rt.update(|s, _| rubric_app::publish::reset(s));
+    let p = &rt.state.publish;
+    assert_eq!(p.target, Target::Folder);
+    assert!(!p.vercel_ready && p.vercel_project.is_none() && p.vercel_url.is_none() && p.vercel_at.is_none());
+    std::fs::remove_dir_all(&site).unwrap();
+}
+
+#[test]
+fn the_window_switches_to_vercel_takes_no_publish_without_a_token_and_opens_the_address() {
+    use rubric_app::publish::{Ask, Outcome, Snapshot, Target};
+    let folder = Some(std::path::PathBuf::from("/x/site/public"));
+    let (mut rt, asked) = publish_window(Snapshot { folder: folder.clone(), vercel_project: Some("walk".into()), ..Snapshot::default() });
+    press_in(&mut rt, "publish-target");
+    press_in(&mut rt, "publish-target-vercel");
+    assert_eq!(asked.try_recv().ok(), Some(Ask::Target(Target::Vercel)));
+    assert!(rt.find("publish-menu").is_none(), "choosing closes the menu");
+
+    let vercel = Snapshot { folder: folder.clone(), target: Target::Vercel, vercel_project: Some("walk".into()), ..Snapshot::default() };
+    rt.update({ let v = vercel.clone(); move |w, _| w.apply(v) });
+    rt.frame(1.0 / 60.0);
+    press_in(&mut rt, "publish-go");
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+    rt.frame(1.0 / 60.0);
+    assert!(asked.try_recv().is_err(), "no token: neither the button nor Return publishes");
+    assert!(rt.find("publish-change").is_none() && rt.find("publish-open-url").is_none());
+
+    rt.update({ let v = vercel.clone(); move |w, _| w.apply(Snapshot { vercel_ready: true, ..v }) });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("publish-open-url").is_none(), "nothing to open before a deploy");
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(asked.try_recv().ok(), Some(Ask::Publish));
+
+    rt.update({ let v = vercel.clone(); move |w, _| w.apply(Snapshot { vercel_ready: true, outcome: Outcome::Done, vercel_url: Some("https://walk.vercel.app".into()), ..v }) });
+    rt.frame(1.0 / 60.0);
+    press_in(&mut rt, "publish-open-url");
+    assert_eq!(asked.try_recv().ok(), Some(Ask::OpenUrl));
+
+    rt.update(move |w, _| w.apply(Snapshot { vercel_ready: true, running: true, ..vercel }));
+    rt.frame(1.0 / 60.0);
+    press_in(&mut rt, "publish-target");
+    assert!(rt.find("publish-menu").is_none(), "no menu while a publish runs");
+    assert!(asked.try_recv().is_err());
+}
+
+#[test]
+fn the_destination_menu_takes_arrows_return_and_escape_and_an_unconfigured_host_cannot_publish() {
+    use rubric_app::publish::{Ask, Snapshot, Target};
+    let key = |rt: &mut Runtime<rubric_app::publish::PublishWindow>, k: Key| {
+        rt.key(KeyEvent { key: k, mods: Mods::default() });
+        rt.frame(1.0 / 60.0);
+    };
+    let (mut rt, asked) = publish_window(Snapshot { folder: Some("/x/site/public".into()), ..Snapshot::default() });
+    let closed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let c = closed.clone();
+    rt.update(move |w, _| w.on_hidden = Some(Box::new(move || c.store(true, std::sync::atomic::Ordering::SeqCst))));
+
+    // Escape closes the menu, not the window.
+    press_in(&mut rt, "publish-target");
+    assert!(rt.find("publish-menu").is_some());
+    key(&mut rt, Key::Escape);
+    assert!(rt.find("publish-menu").is_none());
+    assert!(!closed.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(asked.try_recv().is_err());
+
+    // A press outside it closes it too, choosing nothing.
+    press_in(&mut rt, "publish-target");
+    rt.pointer_move(30.0, 300.0);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(30.0, 300.0);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_up(30.0, 300.0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("publish-menu").is_none());
+    assert!(asked.try_recv().is_err());
+
+    // Down twice from Folder and Return: Cloudflare, chosen at once.
+    press_in(&mut rt, "publish-target");
+    key(&mut rt, Key::Down);
+    key(&mut rt, Key::Down);
+    key(&mut rt, Key::Up);
+    key(&mut rt, Key::Down);
+    key(&mut rt, Key::Enter);
+    assert_eq!(asked.try_recv().ok(), Some(Ask::Target(Target::Cloudflare)));
+    assert!(rt.find("publish-menu").is_none());
+    assert_eq!(rt.state.shown.target, Target::Cloudflare);
+    assert!(rt.find("publish-unconfigured").is_some() && rt.find("publish-change").is_none());
+
+    // Not configured: neither the button nor Return publishes.
+    press_in(&mut rt, "publish-go");
+    key(&mut rt, Key::Enter);
+    assert!(asked.try_recv().is_err());
+
+    // The last row is reachable from the keys: the menu scrolls to it.
+    press_in(&mut rt, "publish-target");
+    for _ in 0..Target::ALL.len() {
+        key(&mut rt, Key::Down);
+    }
+    key(&mut rt, Key::Enter);
+    assert_eq!(asked.try_recv().ok(), Some(Ask::Target(Target::Custom)));
+
+    // A publish starting closes an open menu.
+    rt.update(|w, _| w.apply(Snapshot { target: Target::Folder, ..Snapshot::default() }));
+    press_in(&mut rt, "publish-target");
+    rt.update(|w, _| w.apply(Snapshot { running: true, ..Snapshot::default() }));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("publish-menu").is_none());
+}
+
+#[test]
+fn the_destination_menu_stays_in_the_window_and_scrolls() {
+    use rubric_app::publish::{Snapshot, WINDOW_HEIGHT, WINDOW_WIDTH};
+    let (mut rt, _) = publish_window(Snapshot { folder: Some("/x/site/public".into()), ..Snapshot::default() });
+    press_in(&mut rt, "publish-target");
+    let rect = |k: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(k)).unwrap_or_else(|| panic!("no {k}")).rect;
+    let menu = rect("publish-menu");
+    assert!(menu[0] + menu[2] <= WINDOW_WIDTH && menu[1] + menu[3] <= WINDOW_HEIGHT, "{menu:?}");
+    assert!(menu[1] >= rect("publish-target")[1] + rect("publish-target")[3], "under its button");
+    assert!(rt.find("publish-target-custom").map_or(true, |(_, y)| y > menu[1] + menu[3]), "the last rows are scrolled to");
+}
+
+#[test]
+fn with_an_open_draft_and_no_problems_publish_fits_without_scrolling() {
+    use rubric_app::publish::{Counts, Snapshot};
+    let (rt, _) = publish_window(Snapshot {
+        folder: Some("/x/site/public".into()),
+        draft: Some("Walk".into()),
+        counts: Some(Counts { posts: 11, pages: 3, drafts: 2 }),
+        at: Some("2026-12-01T14:02:00.000Z".into()),
+        ..Snapshot::default()
+    });
+    let rect = |k: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(k)).unwrap_or_else(|| panic!("no {k}")).rect;
+    assert!(rect("publish-body")[3] <= rect("publish-scroll")[3] + 0.5, "To, Draft, With it and Last fit");
+}
+
+#[test]
 fn esc_closes_the_publish_window_and_says_so() {
     use rubric_app::publish::Snapshot;
     let (mut rt, asked) = publish_window(Snapshot { folder: Some("/x/site/public".into()), ..Snapshot::default() });
@@ -10792,6 +10963,136 @@ fn with_no_site_open_publish_does_nothing() {
     click(&mut rt, "toolbar-publish");
     assert!(!rubric_app::publish::open(&rt.state));
     assert!(requests(&sent, "rubric/publishState").is_empty());
+}
+
+#[test]
+fn publish_dot_shows_on_toolbar_and_in_window_when_changes_are_unpublished() {
+    use rubric_app::publish::{Snapshot, Target};
+    let (mut rt, _sent, site, _post) = publish_runtime("unpublished-dot", (1000.0, 700.0));
+    assert!(rt.find("toolbar-publish-changed").is_none(), "never published: quiet toolbar");
+
+    // Server notifies site was published to Vercel and has changes since.
+    tell(&mut rt, Incoming::Notification {
+        method: "rubric/publishStatus".into(),
+        params: json!({
+            "at": null,
+            "changed": false,
+            "vercel": { "at": "2026-12-04T14:00:00Z", "changed": true }
+        }),
+    });
+    assert!(rt.find("toolbar-publish-changed").is_some(), "unpublished changes light the toolbar dot");
+
+    // Server notifies site is up to date again.
+    tell(&mut rt, Incoming::Notification {
+        method: "rubric/publishStatus".into(),
+        params: json!({
+            "at": null,
+            "changed": false,
+            "vercel": { "at": "2026-12-04T14:05:00Z", "changed": false }
+        }),
+    });
+    assert!(rt.find("toolbar-publish-changed").is_none(), "up to date hides the toolbar dot");
+
+    // Typing an unsaved edit in a non-draft post lights the dot immediately.
+    rt.update(|s, _| {
+        s.edit.insert("More.");
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("toolbar-publish-changed").is_some(), "unsaved edit in published site lights the dot");
+
+    // Publish window footer shows the unpublished-changes indicator when idle and dirty.
+    let (win, _asked) = publish_window(Snapshot {
+        target: Target::Vercel,
+        vercel_ready: true,
+        vercel_url: Some("https://first-kitchen.vercel.app".into()),
+        vercel_at: Some("2026-12-04T14:00:00Z".into()),
+        vercel_changed: true,
+        ..Snapshot::default()
+    });
+    assert!(win.find("publish-changes-dot").is_some(), "modal shows unpublished changes indicator");
+    std::fs::remove_dir_all(&site).unwrap();
+}
+
+#[test]
+fn saving_a_published_post_tells_the_server_and_keeps_the_dot_until_it_answers() {
+    let (mut rt, sent, site, _post) = publish_runtime("save-dot", (1000.0, 700.0));
+    let status = |changed: bool| Incoming::Notification {
+        method: "rubric/publishStatus".into(),
+        params: json!({ "at": null, "changed": false, "vercel": { "at": "2026-12-04T14:00:00Z", "changed": changed } }),
+    };
+    tell(&mut rt, status(false));
+    rt.ime(Ime::Commit("More. ".into()));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("toolbar-publish-changed").is_some());
+    while sent.try_recv().is_ok() {}
+
+    // Saved: the edits are on disk, the server is told, and the dot holds until it answers.
+    rt.update(|s, _| assert!(rubric_app::state::save(s)));
+    rt.frame(1.0 / 60.0);
+    assert!(rubric_app::state::clean(&rt.state));
+    let saves: Vec<Value> = sent.try_iter().filter(|m| m["method"] == "textDocument/didSave").collect();
+    assert_eq!(saves.len(), 1, "one didSave");
+    assert_eq!(saves[0]["params"]["textDocument"]["uri"].as_str(), Some(rt.state.uri.as_str()));
+    assert!(rt.find("toolbar-publish-changed").is_some(), "no gap between the save and the server's answer");
+
+    // The server's answer decides, both ways.
+    tell(&mut rt, status(true));
+    assert!(rt.find("toolbar-publish-changed").is_some());
+    tell(&mut rt, status(false));
+    assert!(rt.find("toolbar-publish-changed").is_none(), "an answer that the site is up to date clears it");
+
+    // A save with nothing new holds nothing.
+    rt.update(|s, _| assert!(rubric_app::state::save(s)));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("toolbar-publish-changed").is_none());
+    std::fs::remove_dir_all(&site).unwrap();
+}
+
+#[test]
+fn the_publish_button_checks_its_globe_only_after_a_publish_in_this_run() {
+    let (mut rt, sent, site, _post) = publish_runtime("globe", (1000.0, 700.0));
+    assert!(rt.find("toolbar-publish-globe").is_some(), "never published");
+
+    // Published before this run, nothing new: the plain globe still.
+    tell(&mut rt, Incoming::Notification {
+        method: "rubric/publishStatus".into(),
+        params: json!({ "at": "2026-12-01T10:00:00Z", "changed": false, "vercel": { "at": null, "changed": false } }),
+    });
+    assert!(rt.find("toolbar-publish-globe").is_some());
+    assert!(rt.find("toolbar-publish-published").is_none());
+
+    // Published now: checked, until there are changes again.
+    open_publish(&mut rt, &sent, json!({ "address": null, "at": "2026-12-01T10:00:00Z", "problems": [] }));
+    ask(&mut rt, rubric_app::publish::Ask::Publish);
+    let asked = requests(&sent, "rubric/publish");
+    answer(&mut rt, &asked[0], json!({ "out": site.join("public").display().to_string(), "at": "2026-12-04T15:00:00Z", "problems": [] }));
+    assert!(rt.find("toolbar-publish-published").is_some());
+    rt.ime(Ime::Commit("More. ".into()));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("toolbar-publish-changed").is_some());
+    assert!(rt.find("toolbar-publish-published").is_none());
+    std::fs::remove_dir_all(&site).unwrap();
+}
+
+#[test]
+fn saving_a_draft_does_not_light_the_publish_dot() {
+    let (mut rt, _sent, site, _post) = publish_runtime("save-draft-dot", (1000.0, 700.0));
+    rt.update(|s, tx| {
+        assert!(s.post.front_matter_mut().unwrap().set_draft(true));
+        rubric_app::state::details_changed(s, tx);
+    });
+    tell(&mut rt, Incoming::Notification {
+        method: "rubric/publishStatus".into(),
+        params: json!({ "at": null, "changed": false, "vercel": { "at": "2026-12-04T14:00:00Z", "changed": false } }),
+    });
+    rt.ime(Ime::Commit("More. ".into()));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("toolbar-publish-changed").is_none(), "unsaved draft edits");
+    rt.update(|s, _| assert!(rubric_app::state::save(s)));
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.publish.saved_unanswered);
+    assert!(rt.find("toolbar-publish-changed").is_none(), "saved draft edits");
+    std::fs::remove_dir_all(&site).unwrap();
 }
 
 #[test]

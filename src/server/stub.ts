@@ -11,9 +11,17 @@ import { stringify } from "yaml";
 import type { KeyCheck } from "../jev.ts";
 import type { Harness } from "./draft.ts";
 import type { Refiner, Resolver } from "./workspace.ts";
+import type { VercelDeployer } from "../vercel.ts";
 
 // Stand-in key check for `--stub`: empty or "refused"/"bad-*"/"invalid-*" is refused,
 // "unreachable"/"offline"/"offline-*" is unreachable, anything else is ok.
+// Vercel with no network: always ready (unless RUBRIC_STUB_NO_VERCEL is set),
+// and a deploy answers the project's production address.
+export const stubVercel: VercelDeployer = {
+  ready: () => !process.env.RUBRIC_STUB_NO_VERCEL,
+  deploy: async (_dir, project) => ({ url: `https://${project}.vercel.app`, project, id: "stub" }),
+};
+
 export async function stubCheckKey(key: string): Promise<KeyCheck> {
   const k = key.trim();
   if (!k || k === "refused" || k.startsWith("bad-") || k.startsWith("invalid-")) return { status: "refused" };

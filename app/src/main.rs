@@ -484,6 +484,10 @@ fn main() {
         // For `--snap out.png --scene <name>` in a debug build: drawn headless.
         scenes: &[
             ("themes", rubric_app::look::show_themes),
+            ("publish-published", |s: &mut State| {
+                s.publish.at = Some("2026-12-01T10:00:00Z".into());
+                s.publish.published_now = true;
+            }),
             ("key-sheet", |s: &mut State| {
                 s.jev_key_source = Some("none".into());
                 s.jev_key_sheet = Some(state::KeySheet {

@@ -14,4 +14,9 @@ One file a tool or provider, named as the server names it. Each is one flat shap
 - opencode.svg: [Lobe Icons](https://github.com/lobehub/lobe-icons), MIT license.
 - pi.svg: [Lobe Icons](https://github.com/lobehub/lobe-icons), MIT license.
 
+Publishing hosts:
+
+- aws.svg, cloudflare.svg, github.svg, vercel.svg: [Lobe Icons](https://github.com/lobehub/lobe-icons), MIT license.
+- gitlab.svg, netlify.svg, render.svg: [Simple Icons](https://github.com/simple-icons/simple-icons), CC0 1.0. Their root was given `fill="currentColor"` here.
+
 The logos are trademarks of their owners.

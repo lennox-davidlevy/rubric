@@ -1,13 +1,14 @@
 //! Every icon the app draws: Lucide (https://lucide.dev), `lucide-static` 1.84.0, ISC license
 //! (`icons.LICENSE` beside this file). Each body is the icon's SVG elements copied unchanged
 //! from the package's `icons/<name>.svg`, inside a group carrying the root's paint: no fill,
-//! `currentColor` strokes 2 units wide in the 24-unit box, round caps and joins. Nothing is
+//! `currentColor` strokes 1.5 units wide in the 24-unit box (thinner than Lucide's 2), round
+//! caps and joins. Nothing is
 //! fetched at run time. To add one, copy its elements from the same version.
 
 use rune::Icon;
 
 /// An icon's size in points, by the place it is drawn. One size and so one stroke width a place:
-/// a 24-unit Lucide icon drawn at `n` points has strokes `n / 12` points wide. Each is even, as
+/// a 24-unit Lucide icon drawn at `n` points has strokes `n / 16` points wide: 1 at 16. Each is even, as
 /// every button holding one is, so the icon sits on whole points in its button's middle.
 pub const TOOLBAR: f32 = 16.0;
 pub const DRAWER: f32 = 16.0;
@@ -29,7 +30,7 @@ macro_rules! lucide {
         pub static $name: Icon = Icon {
             name: concat!("lucide-", $id),
             view: 24.0,
-            body: concat!(r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">"#, $body, "</g>"),
+            body: concat!(r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">"#, $body, "</g>"),
         };
     };
 }
@@ -343,13 +344,34 @@ lucide!(
     r#"<circle cx="12" cy="12" r="10" /><line x1="12" x2="12" y1="8" y2="12" /><line x1="12" x2="12.01" y1="16" y2="16" />"#
 );
 
+lucide!(
+    /// Publish: never published, or nothing new since a publish before this run.
+    GLOBE,
+    "globe",
+    r#"<circle cx="12" cy="12" r="10" /><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" /><path d="M2 12h20" />"#
+);
+
+lucide!(
+    /// Publish: published in this run, nothing new since.
+    GLOBE_CHECK,
+    "globe-check",
+    r#"<path d="m15 6 2 2 4-4" /><path d="M2 12h20A10 10 0 1 1 12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 4-10" />"#
+);
+
+lucide!(
+    /// Publish: changes since the last publish.
+    GLOBE_PLUS,
+    "globe-plus",
+    r#"<path d="M15.929 10.563A14.5 14.5 0 0112 22a1 1 0 010-20 15 15 0 01.68.768" /><path d="M19 2v6" /><path d="M21.92 10.734A10 10 0 0112 22a14.5 14.5 0 010-20 10 10 0 011.266.08" /><path d="M22 12H2" /><path d="M22 5h-6" />"#
+);
+
 /// The icon named `name` (`lucide-<name>`), for a row that names its icon.
 pub fn named(name: &str) -> Option<&'static Icon> {
     ALL.iter().copied().find(|ic| ic.name == name)
 }
 
 /// Every icon above, for the test that each draws.
-pub const ALL: &[&Icon] = &[&SETTINGS, &LAYOUT_GRID, &SETTINGS_2, &PENCIL_LINE, &PANEL_LEFT, &COLUMNS_2, &FILE_TEXT, &APP_WINDOW, &MONITOR, &SMARTPHONE, &CHEVRON_DOWN, &CHEVRON_LEFT, &EXTERNAL_LINK, &X, &PLUS, &MINUS, &ELLIPSIS, &FOLDER, &FOLDER_OPEN, &EYE, &PENCIL, &TRASH_2, &IMAGE, &SQUARE, &ROTATE_CW, &CHECK, &CALENDAR, &CHEVRON_RIGHT, &FLASK_CONICAL, &SQUARE_TERMINAL, &SEARCH, &SLIDERS_HORIZONTAL, &PALETTE, &ARROW_DOWN_WIDE_NARROW, &PANELS_TOP_LEFT, &GRIP_VERTICAL, &TAG, &LINK, &FILE_PEN_LINE, &LIBRARY, &ROTATE_CCW, &ARROW_RIGHT, &LOADER_CIRCLE, &CIRCLE_ALERT];
+pub const ALL: &[&Icon] = &[&SETTINGS, &LAYOUT_GRID, &SETTINGS_2, &PENCIL_LINE, &PANEL_LEFT, &COLUMNS_2, &FILE_TEXT, &APP_WINDOW, &MONITOR, &SMARTPHONE, &CHEVRON_DOWN, &CHEVRON_LEFT, &EXTERNAL_LINK, &X, &PLUS, &MINUS, &ELLIPSIS, &FOLDER, &FOLDER_OPEN, &EYE, &PENCIL, &TRASH_2, &IMAGE, &SQUARE, &ROTATE_CW, &CHECK, &CALENDAR, &CHEVRON_RIGHT, &FLASK_CONICAL, &SQUARE_TERMINAL, &SEARCH, &SLIDERS_HORIZONTAL, &PALETTE, &ARROW_DOWN_WIDE_NARROW, &PANELS_TOP_LEFT, &GRIP_VERTICAL, &TAG, &LINK, &FILE_PEN_LINE, &LIBRARY, &ROTATE_CCW, &ARROW_RIGHT, &LOADER_CIRCLE, &CIRCLE_ALERT, &GLOBE, &GLOBE_CHECK, &GLOBE_PLUS];
 
 #[cfg(test)]
 mod tests {

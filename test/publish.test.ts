@@ -9,7 +9,7 @@ import { join, relative } from "node:path";
 import { PassThrough } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { createMessageConnection, StreamMessageReader, StreamMessageWriter } from "vscode-jsonrpc/node";
-import { buildSite, dropAddressPath, MARKER, MARKER_LINE, pageProblems, PUBLISHED, type Built } from "../src/build.ts";
+import { buildSite, dropAddressPath, hasUnpublishedChanges, MARKER, MARKER_LINE, pageProblems, PUBLISHED, type Built } from "../src/build.ts";
 import { Cache, preprocess } from "../src/core/index.ts";
 import { liveContent } from "../src/core/live.ts";
 import { hugoSiteArgs } from "../src/hugo-config.ts";
@@ -211,7 +211,7 @@ test.skipIf(!hugo)("rubric/publish writes when and where it published, and two a
     const [a, b] = await Promise.all([conn.sendRequest<Answer>("rubric/publish", { out }), conn.sendRequest<Answer>("rubric/publish", { out })]);
     expect(a.out).toBe(out);
     expect(b.at).toBe(a.at);
-    expect(JSON.parse(readFileSync(join(root, PUBLISHED), "utf8"))).toEqual({ at: a.at, out });
+    expect(JSON.parse(readFileSync(join(root, PUBLISHED), "utf8"))).toMatchObject({ at: a.at, out });
     expect(existsSync(join(out, "index.html"))).toBe(true);
     expect(await conn.sendRequest("rubric/publishState", {})).toMatchObject({ at: a.at });
   } finally {
@@ -219,6 +219,82 @@ test.skipIf(!hugo)("rubric/publish writes when and where it published, and two a
     server.dispose();
     toServer.destroy();
     toEditor.destroy();
+  }
+});
+
+// An editor attached to a server for `root`, initialized.
+async function attached(root: string, opts: Parameters<typeof openSiteServer>[1]) {
+  const server = await openSiteServer(root, opts);
+  const toServer = new PassThrough();
+  const toEditor = new PassThrough();
+  const conn = createMessageConnection(new StreamMessageReader(toEditor), new StreamMessageWriter(toServer));
+  void server.attach(toServer, toEditor);
+  conn.onNotification(() => {});
+  conn.listen();
+  await conn.sendRequest("initialize", { processId: null, rootUri: pathToFileURL(root).href, capabilities: {} });
+  await conn.sendNotification("initialized", {});
+  const close = () => {
+    conn.dispose();
+    server.dispose();
+    toServer.destroy();
+    toEditor.destroy();
+  };
+  return { conn, close };
+}
+
+test.skipIf(!hugo)("rubric/publish to Vercel builds apart from the folder, deploys, and keeps the folder publish's record", async () => {
+  const root = join(tmp, "to-vercel");
+  newSite(root);
+  writeFileSync(join(root, "hugo.toml"), 'title = "First Kitchen"\n');
+  const deployed: { dir: string; project: string }[] = [];
+  const vercel = {
+    ready: () => true,
+    deploy: async (dir: string, project: string) => {
+      deployed.push({ dir, project });
+      expect(existsSync(join(dir, "index.html"))).toBe(true);
+      return { url: `https://${project}.vercel.app`, project, id: "dpl_1" };
+    },
+  };
+  const { conn, close } = await attached(root, { stub: true, vercel });
+  try {
+    type State = { at: string | null; vercel: { ready: boolean; project: string; url: string | null; at: string | null; changed: boolean } };
+    expect((await conn.sendRequest<State>("rubric/publishState", {})).vercel).toEqual({ ready: true, project: "first-kitchen", url: null, at: null, changed: false });
+    const out = join(tmp, "to-vercel-out");
+    const folder = await conn.sendRequest<{ at: string }>("rubric/publish", { out });
+    type Answer = { at: string; url: string; project: string; problems: unknown[] };
+    const answer = await conn.sendRequest<Answer>("rubric/publish", { target: "vercel" });
+    expect(answer).toMatchObject({ url: "https://first-kitchen.vercel.app", project: "first-kitchen" });
+    expect(deployed).toEqual([{ dir: join(root, ".rubric/publish/vercel"), project: "first-kitchen" }]);
+    expect(existsSync(join(root, "public"))).toBe(false);
+    expect(JSON.parse(readFileSync(join(root, PUBLISHED), "utf8"))).toMatchObject({ at: folder.at, out, vercel: { at: answer.at, url: answer.url, project: "first-kitchen" } });
+
+    // The project is kept: a new title still deploys to it, marks it changed, and a folder publish keeps the Vercel record.
+    writeFileSync(join(root, "hugo.toml"), 'title = "Second Kitchen"\n');
+    const state = await conn.sendRequest<State>("rubric/publishState", {});
+    expect(state.vercel).toEqual({ ready: true, project: "first-kitchen", url: answer.url, at: answer.at, changed: true });
+    expect(state.at).toBe(folder.at);
+    await conn.sendRequest("rubric/publish", { target: "vercel" });
+    expect(deployed.at(-1)!.project).toBe("first-kitchen");
+    await conn.sendRequest("rubric/publish", { out });
+    expect(JSON.parse(readFileSync(join(root, PUBLISHED), "utf8")).vercel.project).toBe("first-kitchen");
+  } finally {
+    close();
+  }
+});
+
+test("rubric/publish to Vercel with no token builds nothing and says so", async () => {
+  const root = join(tmp, "no-token");
+  newSite(root);
+  let deploys = 0;
+  const { conn, close } = await attached(root, { stub: true, vercel: { ready: () => false, deploy: async () => ((deploys++), { error: "x" }) } });
+  try {
+    expect((await conn.sendRequest<{ vercel: { ready: boolean } }>("rubric/publishState", {})).vercel.ready).toBe(false);
+    expect(await conn.sendRequest("rubric/publish", { target: "vercel" })).toHaveProperty("error");
+    expect(deploys).toBe(0);
+    expect(existsSync(join(root, ".rubric/publish/vercel"))).toBe(false);
+    expect(existsSync(join(root, PUBLISHED))).toBe(false);
+  } finally {
+    close();
   }
 });
 
@@ -254,6 +330,66 @@ test.skipIf(!hugo)("publishState counts what goes and the drafts left out, lists
     toEditor.destroy();
   }
 });
+
+test.skipIf(!hugo)("publishState reports unpublished changes after a post edit, ignores drafts, and clears on republish", async () => {
+  const root = join(tmp, "unpublished-changes");
+  newSite(root);
+  writeFileSync(join(root, "pages/posts/draft.md"), DRAFT);
+  const toServer = new PassThrough();
+  const toEditor = new PassThrough();
+  const server = await openSiteServer(root, { stub: true });
+  const conn = createMessageConnection(new StreamMessageReader(toEditor), new StreamMessageWriter(toServer));
+  try {
+    void server.attach(toServer, toEditor);
+    type State = { changed: boolean; vercel: { changed: boolean } };
+    const told: State[] = [];
+    conn.onNotification("rubric/publishStatus", (status: State) => void told.push(status));
+    conn.listen();
+    await conn.sendRequest("initialize", { processId: null, rootUri: pathToFileURL(root).href, capabilities: {} });
+    await conn.sendNotification("initialized", {});
+
+    // Never published: no unpublished changes yet.
+    const before = await conn.sendRequest<State>("rubric/publishState", {});
+    expect(before.changed).toBe(false);
+    expect(before.vercel.changed).toBe(false);
+
+    // Publish to Vercel: clean immediately after.
+    await conn.sendRequest("rubric/publish", { target: "vercel" });
+    const clean = await conn.sendRequest<State>("rubric/publishState", {});
+    expect(clean.changed).toBe(false);
+    expect(clean.vercel.changed).toBe(false);
+
+    // Editing a draft does not mark Vercel as changed.
+    writeFileSync(join(root, "pages/posts/draft.md"), `${DRAFT}\nMore draft words.\n`);
+    const draftOnly = await conn.sendRequest<State>("rubric/publishState", {});
+    expect(draftOnly.vercel.changed).toBe(false);
+
+    // Editing a published post marks Vercel as changed, while never-published Folder stays false.
+    writeFileSync(join(root, "pages/posts/first.md"), "---\ntitle: First\n---\n\nEdited words.\n");
+    const dirty = await conn.sendRequest<State>("rubric/publishState", {});
+    expect(dirty.changed).toBe(false);
+    expect(dirty.vercel.changed).toBe(true);
+
+    // Republishing to Vercel clears it.
+    await conn.sendRequest("rubric/publish", { target: "vercel" });
+    const after = await conn.sendRequest<State>("rubric/publishState", {});
+    expect(after.vercel.changed).toBe(false);
+
+    // A published file changed by another program: the editors are told.
+    // Settled first: nothing still scheduled from the edits above.
+    await Bun.sleep(400);
+    expect(told.at(-1)?.vercel.changed).toBe(false);
+    mkdirSync(join(root, "static"), { recursive: true });
+    writeFileSync(join(root, "static/notes.txt"), "Kept.\n");
+    for (let i = 0; i < 100 && !told.at(-1)?.vercel.changed; i++) await Bun.sleep(20);
+    expect(told.at(-1)?.vercel.changed).toBe(true);
+  } finally {
+    conn.dispose();
+    server.dispose();
+    toServer.destroy();
+    toEditor.destroy();
+  }
+}, 20_000);
 
 test.skipIf(!hugo)("a not drafted new: block is a dashed box in the live page and plain writing in rubric build", async () => {
   const root = join(tmp, "placeholder");
@@ -294,3 +430,14 @@ test.skipIf(!hugo)("a not drafted new: block is a dashed box in the live page an
     await proc.exited;
   }
 }, 20_000);
+
+test("a destination is behind when its digest differs, or, recorded without one, when a published file is newer", () => {
+  const at = "2026-12-01T10:00:00.000Z";
+  const before = Date.parse(at) - 1000;
+  const after = Date.parse(at) + 1000;
+  expect(hasUnpublishedChanges(undefined, { hash: "a", newest: after })).toBe(false);
+  expect(hasUnpublishedChanges({ at, hash: "a" }, { hash: "a", newest: after })).toBe(false);
+  expect(hasUnpublishedChanges({ at, hash: "a" }, { hash: "b", newest: before })).toBe(true);
+  expect(hasUnpublishedChanges({ at }, { hash: "a", newest: before })).toBe(false);
+  expect(hasUnpublishedChanges({ at }, { hash: "a", newest: after })).toBe(true);
+});

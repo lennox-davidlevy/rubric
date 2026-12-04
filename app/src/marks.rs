@@ -1,4 +1,4 @@
-//! The drafting tools' own marks (`app/marks/<tool>.svg`, named as the server names the tool;
+//! The drafting tools' and publishing hosts' own marks (`app/marks/<name>.svg`, named as the server names the tool;
 //! where each came from and its license in `marks/SOURCES.md`). Each is one flat shape in a
 //! 24-unit box, compiled in and drawn in the text's color. A tool with none draws Lucide's
 //! `square-terminal`; the stand-in drafter draws `flask-conical`.
@@ -7,19 +7,26 @@ use std::sync::LazyLock;
 
 use rune::Icon;
 
-/// Each mark's file, by the tool's name.
+/// Each mark's file, by the tool's or host's name.
 const FILES: &[(&str, &str)] = &[
     ("anthropic", include_str!("../marks/anthropic.svg")),
     ("antigravity", include_str!("../marks/antigravity.svg")),
+    ("aws", include_str!("../marks/aws.svg")),
     ("claude", include_str!("../marks/claude.svg")),
+    ("cloudflare", include_str!("../marks/cloudflare.svg")),
     ("codex", include_str!("../marks/codex.svg")),
     ("gemini", include_str!("../marks/gemini.svg")),
+    ("github", include_str!("../marks/github.svg")),
+    ("gitlab", include_str!("../marks/gitlab.svg")),
     ("grok", include_str!("../marks/grok.svg")),
     ("meta", include_str!("../marks/meta.svg")),
+    ("netlify", include_str!("../marks/netlify.svg")),
     ("ollama", include_str!("../marks/ollama.svg")),
     ("openai", include_str!("../marks/openai.svg")),
     ("opencode", include_str!("../marks/opencode.svg")),
     ("pi", include_str!("../marks/pi.svg")),
+    ("render", include_str!("../marks/render.svg")),
+    ("vercel", include_str!("../marks/vercel.svg")),
 ];
 
 /// The value of `name="…"` in an SVG tag.
