@@ -679,7 +679,7 @@ test("the folders Hugo mounts are there before any part is, so a Hugo started fi
 });
 
 test("the brief shows each curated example's own files, and what it is there to teach", async () => {
-  const { brief, EXAMPLES } = await import("../src/server/draft.ts");
+  const { brief, EXAMPLES, EXAMPLE_LIBRARY, selectExamples } = await import("../src/server/draft.ts");
   const text = brief(ws.site, { words: "trail markers", inside: "" });
   for (const [name, why] of EXAMPLES) {
     expect(text).toContain(`### ${name}\n${why}`);
@@ -687,9 +687,37 @@ test("the brief shows each curated example's own files, and what it is there to 
     const kept = join(ws.site.themeDir, "examples", name, "part.html");
     const html = readFileSync(existsSync(kept) ? kept : join(ws.site.themeDir, "layouts/_partials/parts", `${name}.html`), "utf8").trim();
     expect(text).toContain(html);
-    // An example obeys the brief's own rules, or drafts learn to break them.
-    if (existsSync(kept)) expect((await checkDraft(ws.site, join(ws.site.themeDir, "examples", name), undefined, name)).problems).toEqual([]);
   }
+  // Every golden example in the full library obeys the brief's own rules (YAML, CSS lint, Hugo).
+  expect(EXAMPLE_LIBRARY.length).toBe(10);
+  for (const entry of EXAMPLE_LIBRARY) {
+    const keptDir = join(ws.site.themeDir, "examples", entry.name);
+    if (existsSync(join(keptDir, "part.html"))) {
+      expect((await checkDraft(ws.site, keptDir, undefined, entry.name)).problems).toEqual([]);
+    }
+  }
+  // Dynamic routing picks the matching craft archetypes and injects structural invariants alongside verbatim words.
+  expect(selectExamples({ interactive: 0.92, list: 0.8 }).map(([n]) => n)[0]).toBe("tab-folio");
+  expect(selectExamples({ ornament: 0.9 }).map(([n]) => n)[0]).toBe("chapter-mark");
+  expect(selectExamples({ picture: 0.95, surface: 0.8 }).map(([n]) => n)[0]).toBe("polaroid-strip");
+  expect(selectExamples({ band: 0.92 }).map(([n]) => n)[0]).toBe("night-plate");
+  const routed = brief(ws.site, {
+    words: "a quote scribbled on a boarding pass",
+    inside: "",
+    nearest: "quote",
+    traits: { surface: 0.9, typographic: 0.75, interactive: 0.05 },
+  });
+  expect(routed).toContain("Closest catalog ancestor: **quote**");
+  expect(routed).toContain("look-surface");
+  expect(routed).toContain("a quote scribbled on a boarding pass");
+  // Poetic frame requests resolve their built-in frame slot via `nearest` when no literal keyword appears.
+  const poeticFrame = brief(ws.site, {
+    words: "a top strip like an old ferry timetable",
+    inside: "",
+    frame: true,
+    nearest: "header",
+  });
+  expect(poeticFrame).toContain("in place of the built-in **header**");
 });
 
 describe("another take of the site's own part", () => {

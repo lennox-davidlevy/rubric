@@ -1,0 +1,19 @@
+name: margin-gloss
+description: A quiet marginalia note tucked to one side with a small hanging mark and fine vertical leader.
+children: true
+body: |
+  A brief aside or footnote tucked quietly beside the writing.
+settings:
+  side:
+    type: choice
+    default: right
+    values:
+      right: note sits toward the right edge
+      left: note sits toward the left edge
+  mark:
+    type: choice
+    default: diamond
+    values:
+      diamond: small lozenge glyph beside the note
+      bracket: vertical corner bracket framing the top edge
+      dash: single crisp accent dash

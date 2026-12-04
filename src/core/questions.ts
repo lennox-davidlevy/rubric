@@ -130,19 +130,20 @@ export function themeQuestion(themes: { name: string; description: string }[]): 
 }
 
 // What a request for a new part needs, one Noul each over the writer's
-// words, asked beside the draft and saved with its record (`traits` in
-// drafts.jsonl): the kinds of craft a request calls for, to study which
-// examples help which kind, and what a writer keeps. Nothing is decided
-// from them yet. Probed 2026-11-12 on the 39 requests of the first day's
-// record (docs/plan.md, "Faster drafts"); asking whether the request goes
-// with a heading was dropped, since nearly every request does.
+// words, asked beside the draft and used both for routing curated craft
+// examples + structural brief notes and for logging (`traits` in drafts.jsonl).
+// Works identically on remote Jev and the local decision model.
 export const TRAITS: Record<string, string> = {
-  moves: "Does `request` ask for something that moves?",
-  surface: "Does `request` ask for an object that holds the writing, such as a card, a sheet of paper, a sign or a frame?",
-  list: "Would the writer fill the thing `request` asks for with a list?",
-  amount: "Does `request` ask to show a number, an amount or progress?",
-  picture: "Does `request` ask for a place to put a photo or picture?",
-  abstract: "Does `request` describe a feeling or an idea without naming what to draw?",
+  moves: "Does `request` ask for something that moves or animates?",
+  surface: "Does `request` ask for a physical object holding the writing, such as a card, a sheet of paper, a ticket, a sign or a frame?",
+  list: "Would the writer fill the thing `request` asks for with a list or several labeled items?",
+  amount: "Does `request` ask to show a number, an amount, data or progress?",
+  picture: "Does `request` ask for a place to put photos or pictures?",
+  abstract: "Does `request` describe a feeling, mood or atmosphere without naming a literal object?",
+  interactive: "Does `request` ask for something the reader clicks, switches, flips or reveals in place?",
+  typographic: "Does `request` ask for typographic emphasis, a pull quote or a quiet marginal note rather than a heavy box?",
+  ornament: "Does `request` ask for a self-contained divider, chapter break or mark with no writing inside?",
+  band: "Does `request` ask for a dramatic dark, full-width or framed atmospheric banner or plate?",
 };
 export function traitQuestions(): Record<string, Question> {
   return Object.fromEntries(Object.entries(TRAITS).map(([id, instructions]) => [id, { type: "noul", instructions }]));

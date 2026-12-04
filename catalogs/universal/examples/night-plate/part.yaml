@@ -1,0 +1,20 @@
+name: night-plate
+description: A dramatic dark collector's plate with fine inset rules and optional soft radial glow, built strictly on dark-* theme slots.
+children: true
+body: |
+  ## Night edition
+
+  A short passage set against deep ink with crisp display contrast.
+settings:
+  frame:
+    type: choice
+    default: double
+    values:
+      double: classic inset double hairline frame
+      minimal: subtle corner ticks with open edges
+  mood:
+    type: choice
+    default: glow
+    values:
+      glow: gentle radial accent light behind the writing
+      deep: pure quiet dark ground with no glow

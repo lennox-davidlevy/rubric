@@ -1,0 +1,24 @@
+name: polaroid-strip
+description: Photos mounted as physical instant-film frames with weighted caption strips and paper tape at the top.
+children: true
+body: |
+  ### Morning harbor
+
+  ![Harbor at low tide](sample.jpg)
+
+  ### Afternoon ferry
+
+  ![Ferry crossing the channel](sample.jpg)
+settings:
+  layout:
+    type: choice
+    default: strip
+    values:
+      strip: frames laid side by side across the column
+      stack: one generous frame per row
+  tilt:
+    type: choice
+    default: slight
+    values:
+      slight: frames rest at gentle alternating angles
+      square: frames sit straight and aligned

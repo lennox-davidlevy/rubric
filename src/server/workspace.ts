@@ -1332,20 +1332,35 @@ export class Workspace {
     // A fast draft never stops to ask whether the catalog has the part; the
     // small model is asked beside it, for the line's note to say so if it
     // does. Words typed before `new:` were asked already.
-    if (mode === "fast" && of === undefined && !this.#cache.get(site.catalog, at.doc.page, words)) void this.#ask(at.doc.page, words);
-    // What the words ask for, for the record: asked once, beside the first
-    // draft, and carried by its takes. The draft never waits on it.
+    const cachedAsk = this.#cache.get(site.catalog, at.doc.page, words);
+    if (mode === "fast" && of === undefined && !cachedAsk) void this.#ask(at.doc.page, words);
+    const nearest = (() => {
+      if (!cachedAsk) return undefined;
+      const top = Object.entries(cachedAsk.parts).sort((a, b) => b[1] - a[1])[0];
+      if (!top || top[1] < 0.35) return undefined;
+      const part = site.catalog.parts[top[0]];
+      return part && part.origin !== "site" && part.origin !== "draft" ? top[0] : undefined;
+    })();
+    // What the words ask for: asked once beside the first draft (carried by
+    // takes), awaited briefly (<= 350 ms) to route curated craft examples and
+    // structural brief hints without noticeably delaying the draft.
     const carried = (previous ?? this.#shown(key))?.traits;
     const traits: Promise<Record<string, number> | undefined> = carried ? Promise.resolve(carried)
       : of === undefined && this.#traits ? this.#traits(words).catch(() => undefined) : Promise.resolve(undefined);
     run.done = (async () => {
       let end: DraftState;
       try {
+        const routedTraits = carried ?? (previous ? undefined : await Promise.race([
+          traits,
+          new Promise<undefined>((r) => setTimeout(() => r(undefined), 350)),
+        ]));
         end = await runDraft(site, dir, state, {
           words, inside,
           ...(previous ? { previous: { dir: join(this.site.root, DRAFTS, previous.id), change: change ?? "", ...(previous.original ? { original: true } : {}) } } : {}),
           ...(variant !== undefined ? { variant } : of !== undefined ? { of } : {}),
           ...(at.doc.page === "site" && variant === undefined && of === undefined ? { frame: true } : {}),
+          ...(routedTraits ? { traits: routedTraits } : {}),
+          ...(nearest ? { nearest } : {}),
           ...(previous?.session ? { resume: previous.session } : {}),
           ...(use ? { use } : {}),
           mode,

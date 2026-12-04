@@ -1,0 +1,19 @@
+{{- $sec := partial "rubric/sections.html" (dict "html" .inner "level" 3) -}}
+<div class="part part-polaroid-strip layout-{{ .s.layout }} tilt-{{ .s.tilt }}">
+  {{- if $sec.items -}}
+  <div class="polaroid-grid">
+    {{- range $i, $item := $sec.items -}}
+    <figure class="polaroid-frame look-surface" style="--i: {{ $i }};">
+      <span class="polaroid-tape" aria-hidden="true"></span>
+      <div class="polaroid-media">{{ $item.body }}</div>
+      {{- with $item.title }}<figcaption class="polaroid-caption">{{ . }}</figcaption>{{ end -}}
+    </figure>
+    {{- end -}}
+  </div>
+  {{- else -}}
+  <figure class="polaroid-frame look-surface" style="--i: 0;">
+    <span class="polaroid-tape" aria-hidden="true"></span>
+    <div class="polaroid-media">{{ .inner }}</div>
+  </figure>
+  {{- end -}}
+</div>

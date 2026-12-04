@@ -1,0 +1,13 @@
+<div class="part part-chapter-mark motif-{{ .s.motif }} size-{{ .s.size }}" role="separator">
+  <span class="chapter-mark-rule" aria-hidden="true"></span>
+  <span class="chapter-mark-glyph" aria-hidden="true">
+    {{- if eq .s.motif "leaf" -}}
+    <svg viewBox="0 0 32 18" focusable="false"><path d="M3 14C9 14 14 10 16 4c2 6 7 10 13 10-6 0-11-2-13-5-2 3-7 5-13 5Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+    {{- else if eq .s.motif "waves" -}}
+    <svg viewBox="0 0 44 14" focusable="false"><path d="M2 8c3.5-4 7-4 10.5 0s7 4 10.5 0 7-4 10.5 0 6.5 4 8.5 0" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    {{- else -}}
+    <svg viewBox="0 0 24 24" focusable="false"><path d="M12 2l2.1 7.9L22 12l-7.9 2.1L12 22l-2.1-7.9L2 12l7.9-2.1L12 2Z" fill="currentColor"/></svg>
+    {{- end -}}
+  </span>
+  <span class="chapter-mark-rule" aria-hidden="true"></span>
+</div>

@@ -1,0 +1,16 @@
+<aside class="part part-margin-gloss side-{{ .s.side }} mark-{{ .s.mark }}">
+  <div class="margin-gloss-inner">
+    <span class="margin-gloss-glyph" aria-hidden="true">
+      {{- if eq .s.mark "diamond" -}}
+      <svg viewBox="0 0 12 12" focusable="false"><polygon points="6,1 11,6 6,11 1,6"/></svg>
+      {{- else if eq .s.mark "bracket" -}}
+      <svg viewBox="0 0 12 12" focusable="false"><path d="M10 2H3v8h7" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+      {{- else -}}
+      <svg viewBox="0 0 12 12" focusable="false"><line x1="1" y1="6" x2="11" y2="6" stroke="currentColor" stroke-width="1.8"/></svg>
+      {{- end -}}
+    </span>
+    <div class="margin-gloss-copy">
+      {{ .inner }}
+    </div>
+  </div>
+</aside>

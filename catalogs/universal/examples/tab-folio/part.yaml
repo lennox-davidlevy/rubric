@@ -1,0 +1,28 @@
+name: tab-folio
+description: A zero-script interactive tabbed folder where each heading becomes a clickable index tab switching its panel in place.
+children: true
+body: |
+  ### Overview
+
+  First tab's writing.
+
+  ### Details
+
+  Second tab's writing.
+
+  ### Notes
+
+  Third tab's writing.
+settings:
+  style:
+    type: choice
+    default: folder
+    values:
+      folder: tactile index tabs joined to a paper sheet
+      underline: quiet editorial tabs over a hairline rule
+  density:
+    type: choice
+    default: comfortable
+    values:
+      comfortable: generous padding around tab labels and body
+      compact: tighter spacing for dense reference notes
