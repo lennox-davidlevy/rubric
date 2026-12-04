@@ -240,6 +240,18 @@ fn after_a_space_the_settings_show_and_typing_narrows_them_with_no_more_asking()
 }
 
 #[test]
+fn a_variant_on_the_line_shows_the_settings_it_adds_not_the_parts_alone() {
+    let (mut rt, sent) = after_space();
+    typed(&mut rt, "variant=worn ");
+    let asked = sent_of(&sent, "rubric/part");
+    assert_eq!(asked.len(), 1, "the variant's settings are asked for");
+    let mut worn = quote_part();
+    worn["settings"].as_array_mut().unwrap().push(json!({ "name": "wear", "type": "choice", "values": ["new", "used"], "default": "new" }));
+    answer(&mut rt, asked[0]["id"].as_i64().unwrap(), worn);
+    assert!(rows(&rt, 0).contains(&"set:wear".to_string()), "{:?}", rows(&rt, 0));
+}
+
+#[test]
 fn a_value_chosen_leaves_the_setting_on_the_line_once() {
     let (mut rt, sent) = after_space();
     typed(&mut rt, "si");

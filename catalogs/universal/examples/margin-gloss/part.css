@@ -1,0 +1,51 @@
+/* margin-gloss: quiet editorial annotation tucked to one side without heavy card chrome. */
+.part-margin-gloss {
+  display: flex;
+  justify-content: flex-end;
+  margin-block: var(--space-3);
+  min-inline-size: 0;
+}
+.part-margin-gloss.side-left { justify-content: flex-start; }
+
+.part-margin-gloss .margin-gloss-inner {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-2);
+  inline-size: 100%;
+  max-inline-size: min(100%, calc(var(--space-5) * 8));
+  padding-block: var(--space-1);
+  padding-inline-start: var(--space-3);
+  border-inline-start: var(--border) solid var(--rule);
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: var(--step--1);
+  line-height: var(--leading-body);
+}
+.part-margin-gloss.side-left .margin-gloss-inner {
+  padding-inline-start: 0;
+  padding-inline-end: var(--space-3);
+  border-inline-start: none;
+  border-inline-end: var(--border) solid var(--rule);
+}
+
+.part-margin-gloss .margin-gloss-glyph {
+  display: inline-flex;
+  align-items: center;
+  padding-block-start: calc(var(--space-1) * 0.65);
+  color: var(--accent);
+}
+.part-margin-gloss .margin-gloss-glyph svg {
+  inline-size: calc(var(--step--1) * 0.72);
+  block-size: calc(var(--step--1) * 0.72);
+  fill: currentColor;
+}
+
+.part-margin-gloss .margin-gloss-copy {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.part-margin-gloss .margin-gloss-copy > * { margin: 0; }
+.part-margin-gloss .margin-gloss-copy > * + * { margin-block-start: var(--space-1); }
+.part-margin-gloss .margin-gloss-copy strong { color: var(--ink); font-weight: var(--weight-strong); }
+.part-margin-gloss .margin-gloss-copy a { color: var(--link); }

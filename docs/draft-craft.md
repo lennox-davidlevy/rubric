@@ -6,7 +6,7 @@ A drafter—especially in fast single-turn mode—draws at the level of what it 
 
 ## 1. Golden craft example library (`catalogs/universal/examples/`)
 
-Build a curated library of **10 high-craft, kept examples** (HTML + CSS + inline SVG only—no `<script>`, slots only, dark-mode safe, 360px responsive, `--u` unit scaling, `prefers-reduced-motion`). Each teaches one distinct craft and engineering pattern:
+Build a curated library of **10 high-craft, kept examples** (HTML + CSS + inline SVG only—no `<script>`, slots only, dark-mode safe, 360px responsive, `--u` unit scaling, `prefers-reduced-motion`). **Every golden example should model 1–2 genuine domain settings in `part.yaml`** (never duplicating universal `look` settings `shadow`/`border`/`corners`/`text`, always useful writer-facing props like `tilt`, `pace`, `density`, `style`, `align`, `size`) so drafters consistently ship tunable parts rather than rigid one-offs. Each teaches one distinct craft and engineering pattern:
 
 | # | Archetype | Example | Pattern taught |
 |---|---|---|---|

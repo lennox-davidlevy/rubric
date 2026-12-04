@@ -1,0 +1,18 @@
+{{- $sec := partial "rubric/sections.html" (dict "html" .inner "level" 3) -}}
+{{- $uid := printf "tf-%s" (substr (md5 (printf "%s|%s" .page.RelPermalink .raw)) 0 8) -}}
+<div class="part part-tab-folio style-{{ .s.style }} density-{{ .s.density }}">
+  {{- with $sec.before }}<div class="tab-folio-before">{{ . }}</div>{{ end -}}
+  {{- if $sec.items -}}
+  <div class="tab-folio-deck">
+    {{- range $i, $item := $sec.items -}}
+    <input class="tab-folio-radio" type="radio" name="{{ $uid }}" id="{{ $uid }}-{{ $i }}"{{ if eq $i 0 }} checked{{ end }}>
+    <label class="tab-folio-tab" for="{{ $uid }}-{{ $i }}">{{ or $item.title (printf "Tab %d" (add $i 1)) }}</label>
+    <div class="tab-folio-panel look-surface">
+      {{ $item.body }}
+    </div>
+    {{- end -}}
+  </div>
+  {{- else -}}
+  <div class="tab-folio-panel tab-folio-solo look-surface">{{ .inner }}</div>
+  {{- end -}}
+</div>

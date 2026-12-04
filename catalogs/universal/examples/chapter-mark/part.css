@@ -1,0 +1,37 @@
+/* chapter-mark: self-contained empty:true ornamental break scaled from one unit. */
+.part-chapter-mark {
+  --k: 1;
+  --u: calc(var(--step-0) * var(--k));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--u) * 0.9);
+  margin-block: var(--space-4);
+  padding-block: calc(var(--u) * 0.4);
+  color: var(--accent);
+}
+.part-chapter-mark.size-small { --k: 0.78; }
+.part-chapter-mark.size-large { --k: 1.3; }
+
+.part-chapter-mark .chapter-mark-rule {
+  flex: 1 1 auto;
+  max-inline-size: calc(var(--u) * 9);
+  block-size: var(--border);
+  background: linear-gradient(to right, transparent, color-mix(in srgb, var(--muted) 45%, var(--rule)));
+}
+.part-chapter-mark .chapter-mark-rule:last-child {
+  background: linear-gradient(to left, transparent, color-mix(in srgb, var(--muted) 45%, var(--rule)));
+}
+
+.part-chapter-mark .chapter-mark-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.part-chapter-mark .chapter-mark-glyph svg {
+  block-size: calc(var(--u) * 1.15);
+  inline-size: auto;
+}
+.part-chapter-mark.motif-waves .chapter-mark-glyph svg {
+  block-size: calc(var(--u) * 0.85);
+}

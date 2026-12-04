@@ -86,6 +86,9 @@ export function preprocess(text: string, catalog: Catalog, resolve: Resolve = ()
     }
     let form = d.plain;
     let problems = d.problems;
+    // A variant take drawn on the line takes the settings it adds.
+    const takeOn = form ? drawAs(d, form) : undefined;
+    if (form && takeOn && takeOn.part !== form.part) problems = validatePlain(form, catalog, d.line, false, takeOn.part);
     if (!form && (d.kind === "words" || d.kind === "new") && d.words !== undefined) {
       form = resolve(d.words, d.kind);
       if (form) form = resolveAlias(form, catalog);

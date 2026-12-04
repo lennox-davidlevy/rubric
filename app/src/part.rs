@@ -74,7 +74,7 @@ pub struct Setting {
 }
 
 impl Setting {
-    fn parse(v: &Value) -> Option<Setting> {
+    pub fn parse(v: &Value) -> Option<Setting> {
         let text = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
         Some(Setting {
             name: text("name")?,
@@ -87,6 +87,12 @@ impl Setting {
     /// The value the line draws with: its own, else the default.
     fn shown(&self) -> Option<&str> {
         self.value.as_deref().or(self.default.as_deref())
+    }
+
+    /// A draft's setting before it is kept, to read and not to set: its values, else its default.
+    pub fn drafted_row(&self) -> Row {
+        let what = if self.values.is_empty() { self.default.clone().unwrap_or_default() } else { self.values.join(", ") };
+        Row::Item(Item::new(format!("drafted:{}", self.name), readable(&self.name)).value(what.replace('-', " ")).off())
     }
 
     fn row(&self) -> Row {
@@ -376,8 +382,13 @@ pub fn rows(part: &Part, view: &View, chip: Option<&draft::Note>) -> (Vec<Row>, 
             if view.takes >= 2 {
                 rows.push(Row::Item(Item::new("takes", format!("Takes ({})", view.takes)).more()));
             }
+            // The take's settings, the ones it adds with them, to try before keeping it.
+            if !part.settings.is_empty() {
+                rows.push(Row::Sep);
+                rows.extend(part.settings.iter().map(Setting::row));
+            }
             rows.extend([Row::Sep, back()]);
-            return (rows, 250.0);
+            return (rows, if part.settings.is_empty() { 250.0 } else { WIDTH });
         }
         Some("failed") => {
             let why = view.message.as_deref().map_or_else(|| "No reason given".into(), readable);
@@ -753,7 +764,26 @@ mod tests {
         let drafting = View { status: Some("drafting".into()), new_variant: Some("quote".into()), ..changeable() };
         assert_eq!(ids(&part("catalog", None), &drafting), ["stop", "cancel"]);
         let ready = View { status: Some("ready".into()), takes: 2, ..drafting };
-        assert_eq!(ids(&part("catalog", None), &ready), ["keep", "reroll", "notes", "takes", "cancel"]);
+        assert_eq!(ids(&part("catalog", None), &ready), ["keep", "reroll", "notes", "takes", "set:size", "set:cite", "cancel"], "the take's settings to try before keeping it");
+        let mut bare = part("catalog", None);
+        bare.settings.clear();
+        assert_eq!(ids(&bare, &ready), ["keep", "reroll", "notes", "takes", "cancel"]);
+    }
+
+    #[test]
+    fn a_new_lines_ready_draft_shows_its_settings_to_read_and_not_to_choose() {
+        let wear = Setting { name: "wear".into(), values: vec!["new".into(), "very-old".into()], default: Some("new".into()), value: None };
+        let view = View { status: Some("ready".into()), settings: vec![wear], ..View::default() };
+        let rows = draft::menu_rows(&view, None).0;
+        let row = rows.iter().find_map(|r| match r {
+            Row::Item(i) if i.id == "drafted:wear" => Some(i.clone()),
+            _ => None,
+        }).expect("the drafted setting is shown");
+        assert!(row.off && row.note.as_deref().is_some_and(|n| n.contains("very old")), "{row:?}");
+        let keep = rows.iter().position(|r| r.id() == Some("keep")).unwrap();
+        let at = rows.iter().position(|r| r.id() == Some("drafted:wear")).unwrap();
+        assert!(keep < at, "Keep comes first");
+        assert!(!draft::menu_rows(&View { status: Some("drafting".into()), ..view }, None).0.iter().any(|r| r.id() == Some("drafted:wear")), "only once it is ready");
     }
 
     #[test]

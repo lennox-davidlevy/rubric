@@ -1,0 +1,19 @@
+name: chapter-mark
+description: A self-contained ornamental chapter break drawn with an inline fleuron flanked by tapered hairline rules.
+empty: true
+children: false
+settings:
+  motif:
+    type: choice
+    default: star
+    values:
+      star: crisp eight-point compass fleuron
+      leaf: small botanical sprig
+      waves: gentle rolling wave line
+  size:
+    type: choice
+    default: medium
+    values:
+      small: subtle compact break
+      medium: balanced chapter mark
+      large: generous wide ornament

@@ -1,0 +1,69 @@
+/* editorial-pull: pure typographic emphasis with fine rules and no box chrome. */
+.part-editorial-pull {
+  --k: 1;
+  --u: calc(var(--step-0) * var(--k));
+  position: relative;
+  margin-block: var(--space-4);
+  margin-inline: 0;
+  padding-block: var(--space-3);
+  color: var(--heading);
+  min-inline-size: 0;
+}
+.part-editorial-pull.scale-dramatic { --k: 1.25; }
+
+.part-editorial-pull.align-left {
+  padding-inline-start: var(--space-4);
+  border-inline-start: calc(var(--border) * 3) solid var(--accent);
+}
+.part-editorial-pull.align-center {
+  text-align: center;
+  padding-block: var(--space-4);
+  padding-inline: var(--space-3);
+}
+.part-editorial-pull.align-center::before,
+.part-editorial-pull.align-center::after {
+  content: "";
+  display: block;
+  inline-size: min(44%, calc(var(--u) * 14));
+  block-size: var(--border);
+  margin-inline: auto;
+  background: linear-gradient(to right, transparent, var(--rule), transparent);
+}
+.part-editorial-pull.align-center::before { margin-block-end: var(--space-3); }
+.part-editorial-pull.align-center::after { margin-block-start: var(--space-3); }
+
+.part-editorial-pull .editorial-pull-mark {
+  display: block;
+  inline-size: calc(var(--u) * 1.9);
+  block-size: auto;
+  margin-block-end: var(--space-2);
+  fill: var(--accent);
+  opacity: 0.35;
+}
+.part-editorial-pull.align-center .editorial-pull-mark { margin-inline: auto; }
+
+.part-editorial-pull .editorial-pull-body {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--font-display);
+  font-size: calc(var(--u) * 1.38);
+  font-weight: var(--weight-heading);
+  line-height: var(--leading-heading);
+  letter-spacing: var(--tracking-display);
+}
+.part-editorial-pull .editorial-pull-body > * { margin: 0; }
+.part-editorial-pull .editorial-pull-body > * + * { margin-block-start: var(--space-2); }
+.part-editorial-pull .editorial-pull-body > p:last-child:not(:first-child) {
+  font-family: var(--font-ui);
+  font-size: var(--step--1);
+  font-weight: var(--weight-body);
+  letter-spacing: var(--tracking-label);
+  text-transform: var(--label-case);
+  color: var(--muted);
+}
+.part-editorial-pull .editorial-pull-body em { font-style: italic; color: var(--accent); }
+.part-editorial-pull .editorial-pull-body a { color: var(--link); }

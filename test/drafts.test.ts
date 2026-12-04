@@ -14,7 +14,7 @@ import { DRAFT_INDEX, DRAFT_LOGS, DRAFTS, HUGO_TREE, readDrafts, shownTake } fro
 import { checkDraft, type Harness } from "../src/server/draft.ts";
 import { modeFor, type Mode } from "../src/server/harness.ts";
 import { stubHarness, stubRefiner, stubResolver } from "../src/server/stub.ts";
-import { Workspace, type Note } from "../src/server/workspace.ts";
+import { Workspace, type Note, type PartView } from "../src/server/workspace.ts";
 import { openSite } from "../src/site.ts";
 import { copyTestingSite, siteArgs } from "./testing-site.ts";
 
@@ -679,7 +679,7 @@ test("the folders Hugo mounts are there before any part is, so a Hugo started fi
 });
 
 test("the brief shows each curated example's own files, and what it is there to teach", async () => {
-  const { brief, EXAMPLES } = await import("../src/server/draft.ts");
+  const { brief, EXAMPLES, EXAMPLE_LIBRARY, selectExamples } = await import("../src/server/draft.ts");
   const text = brief(ws.site, { words: "trail markers", inside: "" });
   for (const [name, why] of EXAMPLES) {
     expect(text).toContain(`### ${name}\n${why}`);
@@ -687,9 +687,37 @@ test("the brief shows each curated example's own files, and what it is there to 
     const kept = join(ws.site.themeDir, "examples", name, "part.html");
     const html = readFileSync(existsSync(kept) ? kept : join(ws.site.themeDir, "layouts/_partials/parts", `${name}.html`), "utf8").trim();
     expect(text).toContain(html);
-    // An example obeys the brief's own rules, or drafts learn to break them.
-    if (existsSync(kept)) expect((await checkDraft(ws.site, join(ws.site.themeDir, "examples", name), undefined, name)).problems).toEqual([]);
   }
+  // Every golden example in the full library obeys the brief's own rules (YAML, CSS lint, Hugo).
+  expect(EXAMPLE_LIBRARY.length).toBe(10);
+  for (const entry of EXAMPLE_LIBRARY) {
+    const keptDir = join(ws.site.themeDir, "examples", entry.name);
+    if (existsSync(join(keptDir, "part.html"))) {
+      expect((await checkDraft(ws.site, keptDir, undefined, entry.name)).problems).toEqual([]);
+    }
+  }
+  // Dynamic routing picks the matching craft archetypes and injects structural invariants alongside verbatim words.
+  expect(selectExamples({ interactive: 0.92, list: 0.8 }).map(([n]) => n)[0]).toBe("tab-folio");
+  expect(selectExamples({ ornament: 0.9 }).map(([n]) => n)[0]).toBe("chapter-mark");
+  expect(selectExamples({ picture: 0.95, surface: 0.8 }).map(([n]) => n)[0]).toBe("polaroid-strip");
+  expect(selectExamples({ band: 0.92 }).map(([n]) => n)[0]).toBe("night-plate");
+  const routed = brief(ws.site, {
+    words: "a quote scribbled on a boarding pass",
+    inside: "",
+    nearest: "quote",
+    traits: { surface: 0.9, typographic: 0.75, interactive: 0.05 },
+  });
+  expect(routed).toContain("Closest catalog ancestor: **quote**");
+  expect(routed).toContain("look-surface");
+  expect(routed).toContain("a quote scribbled on a boarding pass");
+  // Poetic frame requests resolve their built-in frame slot via `nearest` when no literal keyword appears.
+  const poeticFrame = brief(ws.site, {
+    words: "a top strip like an old ferry timetable",
+    inside: "",
+    frame: true,
+    nearest: "header",
+  });
+  expect(poeticFrame).toContain("in place of the built-in **header**");
 });
 
 describe("another take of the site's own part", () => {
@@ -1421,6 +1449,67 @@ describe("the record, to study the tools by", () => {
     const d = readDrafts(dir).find((x) => x.words === "broken bells")!;
     expect(d).toMatchObject({ status: "ready", runs: 2, refused: 1, stats: { cost: 0.2, turns: 4 } });
     await ws.cancel(page(), 4);
+  });
+});
+
+describe("settings a draft adds, and the page while a drawn block drafts again", () => {
+  const busy = () => content().includes("{{< rubric-busy >}}");
+
+  test("a new: line's ready draft says its settings; a reroll dims the drawn draft until it is done or stopped", async () => {
+    await write(`${front}::: new: slow tide gauge\nSome words.\n:::\n`);
+    await ws.build(page(), 4);
+    await Bun.sleep(30);
+    expect(busy()).toBe(false);
+    await ws.drafted();
+    const view = ws.draft(page(), 4)!;
+    expect(view.status).toBe("ready");
+    expect(view.settings).toEqual([expect.objectContaining({ name: "pace", values: ["slow", "fast"], default: "slow" })]);
+    await ws.build(page(), 4, { change: "" });
+    await Bun.sleep(30);
+    expect(ws.draft(page(), 4)?.status).toBe("drafting");
+    expect(content()).toMatch(/\{\{< rubric-busy >\}\}\n\n\{\{< tide-gauge >\}\}[\s\S]*\{\{< \/tide-gauge >\}\}\n\n\{\{< rubric-busy "end" >\}\}/);
+    await ws.drafted();
+    await Bun.sleep(30);
+    expect(busy()).toBe(false);
+    await ws.build(page(), 4, { change: "" });
+    await Bun.sleep(30);
+    expect(busy()).toBe(true);
+    await ws.stop(page(), 4);
+    await Bun.sleep(30);
+    expect(busy()).toBe(false);
+    await ws.cancel(page(), 4);
+  });
+
+  test("a variant take's own settings show and can be set before Keep, and are the line's once kept", async () => {
+    const line = "::: quote : slow worn ticket";
+    await write(`${front}${line}\nSaid.\n:::\n`);
+    await ws.build(page(), 4, { variant: true });
+    await Bun.sleep(30);
+    expect(busy()).toBe(true);
+    await ws.drafted();
+    await Bun.sleep(30);
+    expect(busy()).toBe(false);
+    const ready = (await ws.part(page(), 4)) as PartView;
+    expect(ready.settings.map((x) => x.name)).toContain("wear");
+    const set = (await ws.part(page(), 4, { name: "wear", value: "very-old" })) as { replace: string };
+    expect(set.replace).toBe("::: quote wear=very-old : slow worn ticket");
+    await write(`${front}${set.replace}\nSaid.\n:::\n`);
+    expect(codes(4)).toEqual(["draft-ready"]);
+    expect(content()).toContain(`{{< quote--worn-ticket wear="very-old" >}}`);
+
+    const done = await ws.keep(page(), 4, false);
+    expect(done.replace).toBe("::: quote wear=very-old variant=worn-ticket");
+    await write(`${front}${done.replace}\nSaid.\n:::\n\n::: quote\nWritten.\n:::\n`);
+    expect(codes(4)).toEqual([]);
+    const kept = (await ws.part(page(), 4)) as PartView;
+    expect(kept.settings.find((x) => x.name === "wear")).toMatchObject({ value: "very-old", values: ["new", "very-old"] });
+    expect(((await ws.part(page(), 8)) as PartView).settings.map((x) => x.name)).not.toContain("wear");
+    const typing = "::: quote variant=worn-ticket w";
+    await write(`${front}${typing}\nSaid.\n:::\n\n::: quote w\nWritten.\n:::\n`);
+    expect(ws.complete(page(), 4, typing.length).map((c) => c.label)).toContain("wear");
+    expect(ws.complete(page(), 8, "::: quote w".length).map((c) => c.label)).not.toContain("wear");
+    await write(`${front}${done.replace}\nSaid.\n:::\n`);
+    await ws.remove(page(), 4);
   });
 });
 

@@ -175,9 +175,8 @@ pub fn actions(status: &Status) -> &'static [&'static str] {
 }
 
 /// What a `new:` line's status says, and the ids of its actions.
-pub fn says(status: &Status, words: &str, now_ms: u64) -> (Said, &'static [&'static str]) {
-    let fact = readable(words);
-    said(status, &fact.clone(), fact, now_ms)
+pub fn says(status: &Status, now_ms: u64) -> (Said, &'static [&'static str]) {
+    said(status, now_ms)
 }
 
 /// "Drafting · 0:42": a draft running, and for how long.
@@ -185,8 +184,9 @@ pub fn drafting(started_ms: u64, now_ms: u64) -> String {
     format!("Drafting · {}", clock(now_ms.saturating_sub(started_ms)))
 }
 
-/// What the status of a draft of `name` says, with `fact` while it is not failed.
-fn said(status: &Status, name: &str, fact: String, now_ms: u64) -> (Said, &'static [&'static str]) {
+/// What the status of a draft says: its state and actions, and only a failure's reason, since
+/// the line above it already shows what is drafted.
+fn said(status: &Status, now_ms: u64) -> (Said, &'static [&'static str]) {
     let ids = actions(status);
     if matches!(status, Status::None { no_tool: true, .. }) {
         return (
@@ -201,29 +201,20 @@ fn said(status: &Status, name: &str, fact: String, now_ms: u64) -> (Said, &'stat
         );
     }
     let (label, fact) = match status {
-        Status::None { .. } => ("Not started".to_string(), fact),
+        Status::None { .. } => ("Not started".to_string(), String::new()),
         Status::Drafting { started_ms, .. } => (drafting(*started_ms, now_ms), String::new()),
-        Status::Ready { .. } => ("Ready".into(), fact),
-        Status::Failed { message } => (format!("{name} failed"), message.as_deref().map_or_else(|| "No reason given".into(), readable)),
+        Status::Ready { .. } => ("Ready".into(), String::new()),
+        Status::Failed { message } => ("Failed".into(), message.as_deref().map_or_else(|| "No reason given".into(), readable)),
     };
     (Said { words: true, label, tone: status.tone(), fact, actions: ids.iter().filter_map(|id| action(id)).collect() }, ids)
 }
 
-/// What the status of a placed part's take or new variant says: the part, and the change
-/// asked for after the line's `:` ("Quote, torn paper edge").
-pub fn says_for_part(status: &Status, line: &str, now_ms: u64) -> Option<(Said, &'static [&'static str])> {
+/// What the status of a placed part's take or new variant says, once one is on the way.
+pub fn says_for_part(status: &Status, now_ms: u64) -> Option<(Said, &'static [&'static str])> {
     if matches!(status, Status::None { .. }) {
         return None;
     }
-    let lead = crate::part::lead(line);
-    let part = lead.trim_start_matches([' ', '\t']).trim_start_matches(':').split_whitespace().next()?;
-    let name = readable(part);
-    let change = crate::part::refine_colon(line).map(|c| line[c + 1..].trim()).filter(|w| !w.is_empty());
-    let fact = match change {
-        Some(w) => format!("{name}, {w}"),
-        None => name.clone(),
-    };
-    Some(said(status, &name, fact, now_ms))
+    Some(said(status, now_ms))
 }
 
 /// The fields of the server's `DraftView` the app reads.
@@ -257,6 +248,8 @@ pub struct View {
     pub change: Option<String>,
     /// True when no drafting tool is installed.
     pub no_tool: bool,
+    /// A `new:` line's ready take: its settings.
+    pub settings: Vec<crate::part::Setting>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -303,6 +296,7 @@ impl View {
             new_variant: text("newVariant"),
             change: v.get("change").and_then(|c| c.get("words")).and_then(Value::as_str).map(str::to_string),
             no_tool: v.get("noTool").and_then(Value::as_bool).unwrap_or(false),
+            settings: v.get("settings").and_then(Value::as_array).map(|a| a.iter().filter_map(crate::part::Setting::parse).collect()).unwrap_or_default(),
         })
     }
 }
@@ -709,8 +703,8 @@ fn caret_status(s: &State) -> Option<(u32, String, Said, &'static [&'static str]
     let (line, text) = caret_line(s);
     let (said, ids) = match new_words(text) {
         Some(words) if words.is_empty() => return None,
-        Some(words) => says(&status_of(s, line), words, s.now_ms),
-        None if crate::part::names_something(text) => says_for_part(&status_of(s, line), text, s.now_ms)?,
+        Some(_) => says(&status_of(s, line), s.now_ms),
+        None if crate::part::names_something(text) => says_for_part(&status_of(s, line), s.now_ms)?,
         None => return None,
     };
     Some((line, text.to_string(), said, ids))
@@ -1127,6 +1121,10 @@ pub fn menu_rows(view: &View, chip: Option<&Note>) -> (Vec<Row>, f32) {
             let mut rows = vec![Row::Item(Item::new("keep", "Keep").key(Key::Enter)), reroll(), notes()];
             if view.takes >= 2 {
                 rows.push(Row::Item(Item::new("takes", format!("Takes ({})", view.takes)).more()));
+            }
+            if !view.settings.is_empty() {
+                rows.push(Row::Sep);
+                rows.extend(view.settings.iter().map(crate::part::Setting::drafted_row));
             }
             rows.extend([Row::Sep, cancel()]);
             (rows, 250.0)
@@ -2011,18 +2009,21 @@ mod tests {
 
     #[test]
     fn the_status_counts_the_time_and_offers_one_action_by_state() {
-        let (drafting, id) = says(&Status::Drafting { started_ms: 1_000, shown: None }, "a clock", 75_400);
+        let (drafting, id) = says(&Status::Drafting { started_ms: 1_000, shown: None }, 75_400);
         assert!(drafting.label.contains("1:14"), "{drafting:?}");
         assert!(drafting.fact.is_empty(), "the bar does not repeat the words while drafting: {drafting:?}");
         assert_eq!(id, ["stop"]);
         let ids: Vec<_> = [Status::None { earlier: 0, no_tool: false }, Status::Ready { name: "x".into(), settings: vec![] }, Status::Failed { message: Some("no part".into()) }]
-            .iter().map(|st| says(st, "a clock", 0).1.to_vec()).collect();
+            .iter().map(|st| says(st, 0).1.to_vec()).collect();
         assert_eq!(ids, [vec!["build"], vec!["keep", "more"], vec!["retry"]]);
         let words: Vec<_> = ids.iter().flatten().filter_map(|id| action(id).map(|a| a.0)).collect();
         assert_eq!(words, ["Draft", "Keep", "More", "Retry"], "one word for each action everywhere");
-        let (failed, _) = says(&Status::Failed { message: Some("no part".into()) }, "a clock", 0);
+        let (failed, _) = says(&Status::Failed { message: Some("no part".into()) }, 0);
         assert_eq!((failed.tone, failed.fact.as_str()), (Tone::Warn, "No part"), "the reason is the fact");
-        assert_eq!(says(&Status::None { earlier: 0, no_tool: false }, "a clock", 0).0.tone, Tone::Dim);
+        assert_eq!(says(&Status::None { earlier: 0, no_tool: false }, 0).0.tone, Tone::Dim);
+        for st in [Status::None { earlier: 0, no_tool: false }, Status::Ready { name: "tide-clock".into(), settings: vec![] }] {
+            assert!(says(&st, 0).0.fact.is_empty(), "the bar does not repeat the words or the part: {st:?}");
+        }
     }
 
     fn view(v: Value) -> View {

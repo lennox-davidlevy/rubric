@@ -4,8 +4,8 @@
 //! Tab and Esc; the settings Up, Down, Right, Return, Tab and Esc, while typing and Backspace go
 //! to the writing and narrow the list.
 //!
-//! The settings come from one `rubric/part` per part name and document, kept and filtered here
-//! as the writer types; the values on the line are read from the line itself.
+//! The settings come from one `rubric/part` per part name, variant and document, kept and
+//! filtered here as the writer types; the values on the line are read from the line itself.
 
 use std::collections::HashMap;
 
@@ -36,20 +36,33 @@ pub fn owns(id: &str) -> bool {
 pub struct Inline {
     /// The document the parts below were asked about.
     pub uri: String,
-    /// Each part name asked about: its settings, or none when the line places no part.
-    pub parts: HashMap<String, Option<Part>>,
-    /// The `rubric/part` on its way: its id, the part name, and whether the line held nothing
-    /// after the name but the setting being typed (only then is "no part" kept for the name).
-    pub asking: Option<(i64, String, bool)>,
+    /// Each part name and variant asked about: its settings, or none when the line places no
+    /// part. A variant adds settings of its own.
+    pub parts: HashMap<Drawn, Option<Part>>,
+    /// The `rubric/part` on its way: its id, the part asked about, and whether the line held
+    /// nothing after the name but the setting being typed (only then is "no part" kept for it).
+    pub asking: Option<(i64, Drawn, bool)>,
     /// A `rubric/part` that failed, or found no part on a line with more on it, at this version
-    /// and for this name: not asked again until the text changes.
-    pub failed: Option<(i32, String)>,
+    /// and for this part: not asked again until the text changes.
+    pub failed: Option<(i32, Drawn)>,
     /// Esc closed a panel at this version and caret; it stays closed until either changes.
     pub dismissed: Option<(i32, usize)>,
     /// What the panels were last built from: version, caret, and `seq`.
     pub built: Option<(i32, usize, u32)>,
     /// Goes up when problems or a part's settings arrive, so the panels are built again.
     pub seq: u32,
+}
+
+/// A part's name and the `variant=` its line sets, if any.
+pub type Drawn = (String, Option<String>);
+
+/// The part the line of `t` draws: its name, and the variant the line sets besides the setting
+/// being typed.
+pub fn drawn(text: &str, t: &Typing) -> Drawn {
+    let r = position::line_range(text, t.line);
+    let rest = format!("{} {}", &text[r.start..t.start.clamp(r.start, r.end)], &text[t.end.clamp(r.start, r.end)..r.end]);
+    let variant = given(&rest).into_iter().find(|(k, _)| k == "variant").map(|(_, v)| v);
+    (t.name.clone(), variant)
 }
 
 /// The caret on a `:::` line that places a part, after its name: the setting being typed.
@@ -201,7 +214,8 @@ pub fn sync(s: &mut State) {
     // A setting being typed comes before a problem over it: the server marks `size=` or
     // `size=l` as unfinished or not allowed while it is still being typed.
     if let Some(t) = typing(&s.edit.text, caret) {
-        match s.inline.parts.get(&t.name) {
+        let key = drawn(&s.edit.text, &t);
+        match s.inline.parts.get(&key) {
             Some(Some(part)) => {
                 if let Some(stack) = settings(part, &t, &s.edit.text) {
                     let keep = s.panels.first().filter(|p| p.id == COMPLETE).and_then(|p| p.active_id().map(str::to_string));
@@ -215,9 +229,9 @@ pub fn sync(s: &mut State) {
                 }
             }
             // Asked about first; the tip waits for the answer.
-            None if s.inline.failed.as_ref() != Some(&(s.version, t.name.clone())) => {
+            None if s.inline.failed.as_ref() != Some(&(s.version, key.clone())) => {
                 clear(s);
-                ask(s, &t);
+                ask(s, &t, key);
                 return;
             }
             _ => {}
@@ -229,16 +243,16 @@ pub fn sync(s: &mut State) {
     }
 }
 
-/// One `rubric/part` for a part name not asked about yet.
-fn ask(s: &mut State, t: &Typing) {
-    if s.inline.asking.as_ref().is_some_and(|(_, n, _)| *n == t.name) {
+/// One `rubric/part` for a part not asked about yet.
+fn ask(s: &mut State, t: &Typing, key: Drawn) {
+    if s.inline.asking.as_ref().is_some_and(|(_, n, _)| *n == key) {
         return;
     }
     let text = s.edit.text[position::line_range(&s.edit.text, t.line)].to_string();
     let clean = only_typing(&text, &t);
     let params = json!({ "uri": s.uri, "line": t.line });
     if let Some(id) = draft::send(s, "rubric/part", What::Complete, t.line, text, params) {
-        s.inline.asking = Some((id, t.name.clone(), clean));
+        s.inline.asking = Some((id, key, clean));
     }
 }
 
@@ -420,7 +434,7 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
         COMPLETE => {
             let Some(name) = row.strip_prefix("set:") else { return };
             let Some(t) = typing(&s.edit.text, s.edit.range().1) else { return };
-            let Some(Some(part)) = s.inline.parts.get(&t.name) else { return };
+            let Some(Some(part)) = s.inline.parts.get(&drawn(&s.edit.text, &t)) else { return };
             let Some(x) = part.settings.iter().chain(part.look.iter()).find(|x| x.name == name).cloned() else { return };
             if x.values.is_empty() {
                 // Text and numbers are typed: the key and its `=` in place of what was typed.
@@ -454,10 +468,11 @@ fn open_values(s: &mut State, t: &Typing, x: &crate::part::Setting, row: &str) {
 /// For `--snap`: the settings at the caret with `name`'s values open beside them, from `part`.
 pub fn show_values(s: &mut State, part: Part, name: &str) {
     s.inline.uri = s.uri.clone();
-    s.inline.parts.insert(part.name.clone(), Some(part));
-    sync(s);
     let Some(t) = typing(&s.edit.text, s.edit.range().1) else { return };
-    let Some(Some(part)) = s.inline.parts.get(&t.name) else { return };
+    let key = drawn(&s.edit.text, &t);
+    s.inline.parts.insert(key.clone(), Some(part));
+    sync(s);
+    let Some(Some(part)) = s.inline.parts.get(&key) else { return };
     let Some(x) = part.settings.iter().chain(part.look.iter()).find(|x| x.name == name).cloned() else { return };
     let row = format!("set:{name}");
     if let Some(first) = s.panels.first_mut() {
@@ -565,6 +580,19 @@ mod tests {
         let stack = settings(&part(), &at_end(text).unwrap(), text).unwrap();
         assert_eq!(ids(&stack[0]), ["set:size", "set:shadow"]);
         assert!(settings(&part(), &at_end("::: quote x").unwrap(), "::: quote x").is_none());
+    }
+
+    #[test]
+    fn the_settings_are_kept_by_the_part_and_the_variant_its_line_sets() {
+        let text = "::: ticket variant=worn ";
+        let key = drawn(text, &at_end(text).unwrap());
+        assert_eq!(key, ("ticket".to_string(), Some("worn".to_string())));
+        let plain = "::: ticket ";
+        assert_ne!(drawn(plain, &at_end(plain).unwrap()), key, "the plain part's settings are another entry");
+        let typed = "::: ticket variant=wo";
+        assert_eq!(drawn(typed, &at_end(typed).unwrap()).1, None, "a variant still being typed is not the line's yet");
+        let before = "::: ticket we variant=worn";
+        assert_eq!(drawn(before, &typing(before, 13).unwrap()).1.as_deref(), Some("worn"), "set after the caret");
     }
 
     #[test]

@@ -13,19 +13,23 @@
 // - A `::: new:` block not drafted yet, its fences in place of the opening
 //   and closing lines, so it shows as a dashed box with its words:
 //   {{< rubric-new `a timeline of the walk` >}} … {{< /rubric-new >}}.
+// - A drawn block whose part is being drafted again (a take, a variant, a
+//   reroll of a `new:` line's draft), between two markers that dim it and
+//   show a spinner: {{< rubric-busy >}} … {{< rubric-busy "end" >}}.
 //
 // The content keeps every line it had, in order; the markers are lines added
 // between them.
 
 import type { Catalog } from "./catalog.ts";
 import type { Output } from "./preprocess.ts";
-import { frontMatterEnd, lines as splitLines, scan } from "./scan.ts";
+import { frontMatterEnd, lines as splitLines, scan, type Directive } from "./scan.ts";
 
 const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s/;
 
 // `drafting` says whether a draft runs for a `new:` block's words: its box
-// says so in place of `Not drafted`.
-export function liveContent(text: string, out: Output, catalog: Catalog, drafting?: (words: string) => boolean): string {
+// says so in place of `Not drafted`. `busy` says whether a draft runs for a
+// drawn top-level block.
+export function liveContent(text: string, out: Output, catalog: Catalog, drafting?: (words: string) => boolean, busy?: (d: Directive) => boolean): string {
   const src = splitLines(text);
   const content = out.content.split("\n");
   const { directives, code } = scan(text, catalog);
@@ -35,7 +39,10 @@ export function liveContent(text: string, out: Output, catalog: Catalog, draftin
   // top-level block opens.
   const inside = new Set<number>();
   const opens = new Map<number, number>();
+  // Every top-level directive by its line, one with nothing inside too.
+  const tops = new Map<number, number>();
   directives.forEach((d, i) => {
+    if (d.parent === undefined) tops.set(d.line, i);
     if (d.parent !== undefined || d.close === undefined) return;
     opens.set(d.line, i);
     for (let l = d.line; l <= d.close; l++) inside.add(l);
@@ -61,6 +68,7 @@ export function liveContent(text: string, out: Output, catalog: Catalog, draftin
   };
 
   const result: string[] = [];
+  let busyEnd: number | undefined;
   for (let l = 0; l < content.length; l++) {
     const at = opens.get(l);
     const d = at === undefined ? undefined : directives[at]!;
@@ -73,6 +81,13 @@ export function liveContent(text: string, out: Output, catalog: Catalog, draftin
     const starter = marked && part?.body && empty ? part.body.replace(/\n+$/, "") : undefined;
 
     if (marked) result.push(`{{< rubric-line ${l}${starter ? ` "starter"` : ""} >}}`, "");
+    const top = tops.get(l);
+    const t = top === undefined ? undefined : directives[top]!;
+    if (t && out.entries[top!]?.placed && busy?.(t)) {
+      if (!marked) result.push("");
+      result.push("{{< rubric-busy >}}", "");
+      busyEnd = t.close ?? t.line;
+    }
     if (d && entry && d.kind === "new" && !entry.placed && d.close !== undefined && d.parent === undefined) {
       const running = drafting?.(d.words ?? "") ? ` "drafting"` : "";
       result.push(`{{< rubric-new \`${(d.words ?? "").replaceAll("`", "'")}\`${running} >}}`);
@@ -86,6 +101,10 @@ export function liveContent(text: string, out: Output, catalog: Catalog, draftin
       result.push(...starter.split("\n"));
       // The empty lines it replaces.
       l = d.close - 1;
+    }
+    if (l === busyEnd) {
+      result.push("", `{{< rubric-busy "end" >}}`);
+      busyEnd = undefined;
     }
   }
   return result.join("\n");

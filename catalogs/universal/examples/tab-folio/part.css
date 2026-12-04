@@ -1,0 +1,111 @@
+/* tab-folio: zero-script interactive CSS tabs using :checked + flex order. */
+.part-tab-folio {
+  --pad-y: var(--space-3);
+  --pad-x: var(--space-4);
+  --tab-y: var(--space-2);
+  --tab-x: var(--space-3);
+  margin-block: var(--space-4);
+  min-inline-size: 0;
+}
+.part-tab-folio.density-compact {
+  --pad-y: var(--space-2);
+  --pad-x: var(--space-3);
+  --tab-y: var(--space-1);
+  --tab-x: var(--space-2);
+}
+
+.part-tab-folio .tab-folio-before { margin-block-end: var(--space-2); }
+
+.part-tab-folio .tab-folio-deck {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0 var(--space-1);
+  min-inline-size: 0;
+}
+
+.part-tab-folio .tab-folio-radio {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.part-tab-folio .tab-folio-tab {
+  order: 1;
+  cursor: pointer;
+  user-select: none;
+  padding: var(--tab-y) var(--tab-x);
+  font-family: var(--font-ui);
+  font-size: var(--step--1);
+  font-weight: var(--weight-strong);
+  letter-spacing: var(--tracking-label);
+  color: var(--muted);
+  transition: color 0.18s ease, background-color 0.18s ease, border-color 0.18s ease;
+}
+.part-tab-folio .tab-folio-tab:hover { color: var(--ink); }
+
+.part-tab-folio.style-folder .tab-folio-tab {
+  background: var(--tint);
+  border: var(--border) solid var(--rule);
+  border-bottom: none;
+  border-radius: var(--control-radius) var(--control-radius) 0 0;
+}
+.part-tab-folio.style-folder .tab-folio-radio:checked + .tab-folio-tab {
+  position: relative;
+  z-index: 1;
+  margin-block-end: calc(var(--border) * -1);
+  padding-block-end: calc(var(--tab-y) + var(--border));
+  background: var(--raised);
+  color: var(--heading);
+  border-color: var(--rule);
+}
+
+.part-tab-folio.style-underline .tab-folio-tab {
+  border-bottom: calc(var(--border) * 2) solid transparent;
+}
+.part-tab-folio.style-underline .tab-folio-radio:checked + .tab-folio-tab {
+  color: var(--heading);
+  border-bottom-color: var(--accent);
+}
+
+.part-tab-folio .tab-folio-radio:focus-visible + .tab-folio-tab {
+  outline: calc(var(--border) * 2) solid var(--accent);
+  outline-offset: calc(var(--border) * 2);
+}
+
+.part-tab-folio .tab-folio-panel {
+  order: 2;
+  flex: 1 0 100%;
+  display: none;
+  box-sizing: border-box;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  padding: var(--pad-y) var(--pad-x);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: var(--step-0);
+  line-height: var(--leading-body);
+}
+.part-tab-folio .tab-folio-radio:checked + .tab-folio-tab + .tab-folio-panel,
+.part-tab-folio .tab-folio-solo {
+  display: block;
+}
+
+.part-tab-folio.style-folder .tab-folio-panel {
+  background: var(--raised);
+  border: var(--border) solid var(--rule);
+  border-radius: 0 var(--radius) var(--radius) var(--radius);
+  box-shadow: var(--shadow-soft);
+}
+.part-tab-folio.style-underline .tab-folio-panel {
+  padding-inline: 0;
+  border-top: var(--border) solid var(--rule);
+}
+
+.part-tab-folio .tab-folio-panel > * { margin: 0; }
+.part-tab-folio .tab-folio-panel > * + * { margin-block-start: var(--space-2); }
+.part-tab-folio .tab-folio-panel a { color: var(--link); }
+
+@media (prefers-reduced-motion: reduce) {
+  .part-tab-folio .tab-folio-tab { transition: none; }
+}

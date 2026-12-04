@@ -59,27 +59,103 @@ export function takePrompt(change: string): string {
 // examples or the prompt do, or the catalog and theme it shows, so runs can
 // be compared brief against brief.
 export function briefVersion(site: Pick<Site, "theme"> & { catalog: { version: number } }): string {
-  return createHash("sha1").update(brief.toString()).update(JSON.stringify(EXAMPLES)).update(PROMPT).update(takePrompt.toString())
+  return createHash("sha1").update(brief.toString()).update(JSON.stringify(EXAMPLE_LIBRARY)).update(PROMPT).update(takePrompt.toString())
     .update(`${site.catalog.version} ${site.theme}`).digest("hex").slice(0, 8);
 }
 
 // A part's files, in a draft's folder or the site's parts/.
 export const PART_FILES = ["part.yaml", "part.html", "part.css"];
 
-// Parts whose files the brief shows as examples, each for one kind of craft
-// rather than for being like what was asked: one of the catalog's own for
-// how a part is put together, and three drafted parts David kept. A model
-// that doesn't stop to plan draws at the level of what it is shown: with a
-// sheet of paper among them, Opus at low effort drew polaroids as real
-// cards, which it had not before (docs/plan.md, step 7). The kept ones are
-// in the catalog's examples/ folder, not among its parts: nothing places
-// them. The folder holds others that have been examples, to choose from.
-export const EXAMPLES: [string, string][] = [
-  ["steps", "Children drawn as a structure: each `###` in the block becomes a numbered item, through the catalog's `rubric/sections.html` helper, and the `body` starter has the `###`s, so the writer sees what to write."],
-  ["clipped-note", "An object that holds the writing: a sheet of paper drawn with the slots so it stands off the page in any theme, marked `look-surface` so the look settings land on the sheet, with a small inline SVG paperclip and a `tilt` setting."],
-  ["rain-window", "A scene that moves behind a heading, in CSS alone: streaks placed by the template's arithmetic, every measure a multiple of one unit so `size` scales the whole drawing, the writing kept readable, and the motion stopped for `prefers-reduced-motion`."],
-  ["tide-chart", "A list where the drawing carries meaning: each `###` becomes an item through `rubric/sections.html`, and its place in the list sets how high its water stands, through a custom property on the item."],
+export interface ExampleEntry {
+  name: string;
+  why: string;
+  traits: string[];
+  sections?: boolean;
+}
+
+// Curated craft examples (catalog's `examples/` plus catalog `steps`).
+// Each models 1–2 genuine domain props and one distinct HTML/CSS/SVG craft pattern.
+export const EXAMPLE_LIBRARY: ExampleEntry[] = [
+  {
+    name: "steps",
+    why: "Children drawn as a structure: each `###` in the block becomes a numbered item, through the catalog's `rubric/sections.html` helper, and the `body` starter has the `###`s, so the writer sees what to write.",
+    traits: ["list"],
+    sections: true,
+  },
+  {
+    name: "clipped-note",
+    why: "An object that holds the writing: a sheet of paper drawn with the slots so it stands off the page in any theme, marked `look-surface` so the look settings land on the sheet, with a small inline SVG paperclip and `side`/`tilt` settings.",
+    traits: ["surface"],
+  },
+  {
+    name: "rain-window",
+    why: "A scene that moves behind a heading, in CSS alone: streaks placed by the template's arithmetic, every measure a multiple of one unit so `size` scales the whole drawing, the writing kept readable, and the motion stopped for `prefers-reduced-motion`.",
+    traits: ["moves", "abstract"],
+  },
+  {
+    name: "tide-chart",
+    why: "A list where the drawing carries meaning: each `###` becomes an item through `rubric/sections.html`, and its place in the list sets how high its water stands, through a custom property on the item, with `rise` and `pace` settings.",
+    traits: ["amount", "list", "moves"],
+    sections: true,
+  },
+  {
+    name: "editorial-pull",
+    why: "Pure typographic craft with no box chrome: fine hairline rules, an oversized inline SVG mark, `--u` proportional display scaling, and `align`/`scale` settings.",
+    traits: ["typographic", "abstract"],
+  },
+  {
+    name: "margin-gloss",
+    why: "A quiet marginalia aside tucked to one side with a small hanging SVG glyph and fine leader line, keeping secondary notes light and readable down to 360px, with `side`/`mark` settings.",
+    traits: ["typographic"],
+  },
+  {
+    name: "polaroid-strip",
+    why: "Physical photo frames over `.inner` images and `###` captions: each frame carries `look-surface`, paper tape, gentle alternating tilt, and `layout`/`tilt` settings.",
+    traits: ["picture", "surface"],
+    sections: true,
+  },
+  {
+    name: "tab-folio",
+    why: "Zero-script CSS interactivity: each `###` becomes a clickable tab using `<input type=\"radio\">`, `:checked`, `md5` per-block unique names, keyboard `:focus-visible`, and `style`/`density` settings.",
+    traits: ["interactive", "list"],
+    sections: true,
+  },
+  {
+    name: "chapter-mark",
+    why: "A self-contained `empty: true` ornamental break with no body expected: inline SVG fleuron flanked by tapered hairline rules, scaled from one `--u` unit, with `motif`/`size` settings.",
+    traits: ["ornament"],
+  },
+  {
+    name: "night-plate",
+    why: "A dramatic dark collector's band built strictly on `dark-*` slots and `color-mix()` radial glow, keeping display contrast crisp in every theme, with `frame`/`mood` settings.",
+    traits: ["band", "abstract", "surface"],
+  },
 ];
+
+// Default fallback examples when no traits have been classified yet.
+export const EXAMPLES: [string, string][] = EXAMPLE_LIBRARY.slice(0, 4).map((e) => [e.name, e.why]);
+
+// Picks the 3 best-matching craft examples for a draft from trait scores and
+// what the writer already put inside the block; falls back to `EXAMPLES` when
+// no traits are available or none clear the threshold.
+export function selectExamples(traits?: Record<string, number>, inside = ""): [string, string][] {
+  if (!traits || Object.keys(traits).length === 0) return EXAMPLES;
+  const maxTrait = Math.max(0, ...Object.values(traits));
+  if (maxTrait < 0.45) return EXAMPLES;
+  const hasSections = /^###\s/m.test(inside);
+  const scored = EXAMPLE_LIBRARY.map((entry, idx) => {
+    const score = entry.traits.reduce((best, t) => Math.max(best, traits[t] ?? 0), 0)
+      + entry.traits.reduce((sum, t) => sum + Math.max(0, (traits[t] ?? 0) - 0.5) * 0.2, 0)
+      + (hasSections && entry.sections ? 0.25 : 0);
+    return { entry, score, idx };
+  }).sort((a, b) => b.score - a.score || a.idx - b.idx);
+  const picked = scored.slice(0, 3).map((s) => s.entry);
+  if (hasSections && !picked.some((e) => e.sections)) {
+    const sec = scored.find((s) => s.entry.sections)?.entry;
+    if (sec) picked[picked.length - 1] = sec;
+  }
+  return picked.map((e) => [e.name, e.why]);
+}
 
 // An example's files: the catalog's own part, or one in its examples/.
 function example(site: Site, name: string): { yaml: string; html: string; css: string } | undefined {
@@ -113,6 +189,11 @@ export interface DraftRequest {
   mode?: Mode;
   // A `new:` line in rubric.md: a frame part, standing for a built-in one.
   frame?: boolean;
+  // Craft/structure traits classified by Jev or the local decision model for routing
+  // curated examples and concise structural hints.
+  traits?: Record<string, number>;
+  // Closest catalog part ranked by `ask` (even when `fits` was low), for structural ergonomics.
+  nearest?: string;
 }
 
 // Where each built-in frame part is drawn (layouts/_partials/rubric/frame.html).
@@ -150,12 +231,48 @@ const KEEP: Record<string, string> = {
 function frameOf(site: Site, req: DraftRequest): string | undefined {
   const catalog = site.catalog;
   const choices = frameChangeable(site.shared, site.themeDir);
-  if (req.frame) return req.words.toLowerCase().split(/[^a-z0-9-]+/).find((w) => choices.includes(w)) ?? "";
+  if (req.frame) {
+    const named = req.words.toLowerCase().split(/[^a-z0-9-]+/).find((w) => choices.includes(w));
+    if (named) return named;
+    return req.nearest && choices.includes(req.nearest) ? req.nearest : "";
+  }
   const of = req.variant ?? req.of;
   // A kept variant is the site's own, not the catalog's.
   const part = of === undefined ? undefined : Object.hasOwn(catalog.parts, of) ? catalog.parts[of] : site.own[of]?.part;
   if (part?.place !== "site") return undefined;
   return familyOf(catalog, of!);
+}
+
+// Concise structural/engineering hints derived from `traits` and `nearest`,
+// handed to the drafter alongside the writer's verbatim prompt without
+// prescribing visual taste on poetic requests.
+function structuralNotes(site: Site, req: DraftRequest): string {
+  if (req.previous || req.variant !== undefined || req.of !== undefined) return "";
+  const notes: string[] = [];
+  if (req.nearest && Object.hasOwn(site.catalog.parts, req.nearest)) {
+    const desc = site.catalog.parts[req.nearest]!.description;
+    notes.push(`Closest catalog ancestor: **${req.nearest}** (${desc}) — keep its layout ergonomics while inventing a genuinely bespoke look for the writer's words.`);
+  }
+  const t = req.traits ?? {};
+  const high = (k: string) => (t[k] ?? 0) >= 0.65;
+  if (high("ornament") && !req.inside.trim()) {
+    notes.push("Content contract: likely `empty: true` and `children: false` (self-contained ornament/break with no body inside).");
+  } else if (high("list") || /^###\s/m.test(req.inside)) {
+    notes.push("Content contract: structured multi-item block using `###` headings via `partial \"rubric/sections.html\" (dict \"html\" .inner \"level\" 3)` with a matching `body` starter.");
+  }
+  if (high("interactive")) {
+    notes.push("Interactivity: implement in pure HTML/CSS (`<details>` or `:checked` radio tabs with `md5`-hashed per-block names and `:focus-visible`) — zero `<script>`.");
+  }
+  if (high("moves")) {
+    notes.push("Motion: CSS keyframes/transitions only, gated off under `@media (prefers-reduced-motion: reduce)`.");
+  }
+  if (high("surface") || high("picture")) {
+    notes.push("Surface: mark each drawn sheet/card/frame with `look-surface` so universal look settings land on the object itself.");
+  }
+  if (high("band")) {
+    notes.push("Dark/atmospheric band: use `dark-*` theme slots exclusively (`--dark-paper`, `--dark-ink`, `--dark-heading`, `--dark-accent`, `--dark-rule`) so legibility holds in every theme.");
+  }
+  return notes.length ? `\nStructure and craft notes (engineering invariants only — follow the writer's verbatim words above for visual craft):\n${notes.map((n) => `- ${n}`).join("\n")}\n` : "";
 }
 
 // The files in a fast draft's reply, each after a line naming it. Words
@@ -204,7 +321,7 @@ export function brief(site: Site, req: DraftRequest, mode: Mode = "tools"): stri
   const theme = themes[site.theme] ?? {};
   const piece = (kind: string, name?: string) => (name ? readText(join(site.themeDir, "themes", kind, `${name}.yaml`)) : undefined);
   const parts = Object.entries(catalog.parts).filter(([, p]) => p.place === "writing" && p.origin !== "draft");
-  const examples = EXAMPLES.flatMap(([n, why]) => {
+  const examples = selectExamples(req.traits, req.inside).flatMap(([n, why]) => {
     const files = example(site, n);
     return files ? [[
       `### ${n}`,
@@ -264,7 +381,7 @@ export function brief(site: Site, req: DraftRequest, mode: Mode = "tools"): stri
       // A fast draft isn't shown the catalog's parts, only what they are called.
       : `\`name\`: lowercase letters, digits and hyphens, short, naming what it is (\`timeline\`, not \`my-timeline-part\`). ${fast ? `These names are taken, so it must be none of them: ${taken.join(", ")}.` : "Not one of the names above."}`;
   const wanted = `> ${req.words || "(no words yet)"}
-${req.inside.trim() ? `\nWhat they have already written inside its block, which the part should draw well:\n\n${fence("markdown", req.inside.trim())}\n` : ""}`;
+${req.inside.trim() ? `\nWhat they have already written inside its block, which the part should draw well:\n\n${fence("markdown", req.inside.trim())}\n` : ""}${structuralNotes(site, req)}`;
   const builtInFiles = framed ? catalogFiles(site.themeDir, framed, site.skin) : undefined;
   const frameSection = framed === undefined ? "" : `## Where it goes
 
@@ -300,7 +417,7 @@ ${builtInFiles && !prev ? `\nThe built-in ${framed}'s files, to start from:\n\np
     ? "`description`: what this variant is, in a few words a writer would use for it (`with a torn paper edge`). A small model reads it to decide when a line asks for this variant."
     : "`description`: one plain sentence saying what the part is, in words a writer would use. A small model reads it to decide when to pick this part, so say what it is and nothing a writer would not say."}
    - \`children: true\` if the block holds Markdown the part draws (most do). \`empty: true\` instead for a part that takes nothing inside.
-   - \`settings\`: for a real variation the writer might ask for. When the words name a quantity, a speed, a direction, a size or a style ("a ring of moons", "a slow scroll"), offer it as a setting (\`count\`, \`pace\`); one or two, not more. Each \`choice\` has a \`default\` and at least two \`values\`, each a few words saying what it does. Value and setting names are lowercase with hyphens. None named ${Object.keys(catalog.look).join(", ")}: every part already has those.
+   - \`settings\`: give every new part 1–2 genuine, useful \`choice\` settings the writer can tune from the part menu (such as \`size\`, \`pace\`, \`tilt\`, \`align\`, \`style\`, \`density\`, \`mood\`, \`motif\`), unless the request is genuinely unconfigurable. Each \`choice\` has a \`default\` and at least two \`values\`, each a few words saying what it does. Value and setting names are lowercase with hyphens. Never name a setting ${Object.keys(catalog.look).join(", ")}: every part already has those.
    - \`body\`: a short starter written into an empty block, so the writer sees what the part expects. It has exactly the structure the drawing reads: if part.html draws each \`###\` as a step, the starter has the \`###\`s. It never commits to content (\`### When: What happened\`, not \`### 2024\`).
 2. **part.html**: the drawing, a Hugo partial. It gets \`.s\` (every setting, defaults filled in), \`.inner\` (the block's Markdown, already rendered to HTML), \`.raw\` (the block's Markdown as written) and \`.page\`. The outer element's class attribute starts with \`part part-<name>\`, so the theme can add classes to it. Turn settings into classes (\`size-{{ .s.size }}\`). To draw the block's \`###\` sections as items, use \`partial "rubric/sections.html" (dict "html" .inner "level" 3)\`: it gives \`.items\`, each with \`.title\` and \`.body\`, and \`.before\`, what comes before the first. A block can hold other parts (\`::: quote\` inside a slide): they arrive in \`.inner\` already drawn, their headings stay inside them, and the part only gives them room. Never redraw another part. Placed straight in a block with no \`###\`, each is an item of its own whose \`.title\` is empty, so draw a title only when there is one (\`{{ with .title }}\`).
 3. **part.css**: the part's CSS. Every rule starts with \`.part-<name>\`.`;

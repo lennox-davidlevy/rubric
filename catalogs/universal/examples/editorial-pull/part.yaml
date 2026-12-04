@@ -1,0 +1,20 @@
+name: editorial-pull
+description: A typographic pull quote or statement framed by fine rules and an oversized mark, with no box around it.
+children: true
+body: |
+  The sentence that holds the whole piece together.
+
+  — Attribution
+settings:
+  align:
+    type: choice
+    default: left
+    values:
+      left: anchored beside a vertical accent rule
+      center: centered between tapered horizontal rules
+  scale:
+    type: choice
+    default: normal
+    values:
+      normal: balanced display pull size
+      dramatic: oversized editorial headline scale
