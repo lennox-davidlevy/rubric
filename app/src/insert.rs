@@ -1,5 +1,5 @@
 //! Putting a part on a line: Tab on an empty line opens the design's `insert` menu (Insert
-//! part…, Insert picture… outside rubric.md, New part…, Cut, Copy, Paste); Insert part… is a field over the parts (`rubric/parts`),
+//! part…, Insert picture…, New part…, Cut, Copy, Paste); Insert part… is a field over the parts (`rubric/parts`),
 //! grouped when it is empty, matched by name and description at once as the writer types, and
 //! asked of the server after a pause only when nothing matches. On a `:::` line of words that
 //! places no part, Tab opens `words-menu`: the best part, the others near the words, and Draft
@@ -96,11 +96,12 @@ pub fn tab(s: &mut State) -> bool {
     }
     let text = text.to_string();
     let selected = s.edit.range().0 != s.edit.range().1;
-    let mut rows = vec![Row::Item(Item::new("insert", "Insert part…").more())];
-    if !crate::rubric::in_rubric(s) {
-        rows.push(Row::Item(Item::new("picture", "Insert picture…")));
-    }
-    rows.extend([Row::Item(Item::new("new", "New part…").more()), Row::Sep]);
+    let mut rows = vec![
+        Row::Item(Item::new("insert", "Insert part…").more()),
+        Row::Item(Item::new("picture", "Insert picture…")),
+        Row::Item(Item::new("new", "New part…").more()),
+        Row::Sep,
+    ];
     rows.extend(clip_rows(selected));
     crate::look::close_panels(s);
     s.insert = Some(Insert { line, text, ..Insert::default() });

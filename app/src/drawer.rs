@@ -75,6 +75,10 @@ pub struct Drawer {
     pub new_page_hover: bool,
     /// The tag pressed (its slug): Posts shows only its posts.
     pub tag: Option<String>,
+    /// Whether the Tags group shows its tags (closed until its heading is pressed).
+    pub tags_open: bool,
+    /// Whether the pointer is hovering over the Tags heading.
+    pub tags_hover: bool,
     /// Whether the pointer is hovering over the site's form button at the top.
     pub site_hover: bool,
     /// Whether the pointer is hovering over the Sites icon at the top.
@@ -114,6 +118,8 @@ impl Default for Drawer {
             new_hover: false,
             new_page_hover: false,
             tag: None,
+            tags_open: false,
+            tags_hover: false,
             site_hover: false,
             sites_hover: false,
             foot_hover: false,
@@ -159,15 +165,31 @@ pub static RUBRIC_ROW: std::sync::LazyLock<PageEntry> = std::sync::LazyLock::new
 /// Rubric's row's second line.
 pub const RUBRIC_SUB: &str = "Around every page";
 
-/// Selectable rows in display order (Home, Rubric, pages, tags, then posts, only the pressed
-/// tag's when one is), preserving the server's order within each section.
+/// Selectable rows in display order (Home, Rubric, pages, tags while their group is open, then
+/// posts, only the pressed tag's when one is), preserving the server's order within each section.
 pub fn rows(s: &State) -> Vec<&PageEntry> {
     let Some(site) = &s.site_pages else { return Vec::new() };
     let home = site.pages.iter().filter(|p| p.kind == "home");
     let pages = site.pages.iter().filter(|p| p.kind == "page");
     let tag = s.drawer.tag.as_deref();
     let posts = site.pages.iter().filter(move |p| p.kind == "post" && tag.is_none_or(|t| crate::tags::carries(p, t)));
-    home.chain(std::iter::once(&*RUBRIC_ROW)).chain(pages).chain(site.tags.iter()).chain(posts).collect()
+    let tags = site.tags.iter().filter(|_| s.drawer.tags_open);
+    home.chain(std::iter::once(&*RUBRIC_ROW)).chain(pages).chain(tags).chain(posts).collect()
+}
+
+/// Opens or closes the Tags group; closing it lets go of the pressed tag.
+pub fn toggle_tags(s: &mut State) {
+    s.drawer.renaming_uri = None;
+    if menu_open(s) {
+        crate::look::close_panels(s);
+    }
+    s.drawer.tags_open = !s.drawer.tags_open;
+    if !s.drawer.tags_open {
+        s.drawer.tag = None;
+    }
+    s.drawer.hovered = None;
+    s.drawer.more_hover = None;
+    sync_selection(s);
 }
 
 /// Index in `rows(s)` of the currently open document, or 0 if not listed.
@@ -237,6 +259,7 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     s.drawer.hovered = None;
     s.drawer.more_hover = None;
     s.drawer.new_hover = false;
+    s.drawer.tags_hover = false;
     s.drawer.site_hover = false;
     s.drawer.sites_hover = false;
     s.drawer.foot_hover = false;
@@ -277,6 +300,7 @@ pub fn close_no_focus(s: &mut State, tx: &mut Tx) {
     s.drawer.hovered = None;
     s.drawer.more_hover = None;
     s.drawer.new_hover = false;
+    s.drawer.tags_hover = false;
     s.drawer.site_hover = false;
     s.drawer.sites_hover = false;
     s.drawer.foot_hover = false;
@@ -925,8 +949,8 @@ pub fn view(s: &State) -> Vec<El> {
         for (idx, entry) in pages {
             list = list.child(row_el(s, entry, idx, open_uri.as_deref(), None, &p));
         }
-        if !tags.is_empty() {
-            list = list.child(section_head("Tags", &p));
+        if s.site_pages.as_ref().is_some_and(|sp| !sp.tags.is_empty()) {
+            list = list.child(tags_head(s, &p));
             for (idx, entry) in tags {
                 list = list.child(row_el(s, entry, idx, open_uri.as_deref(), None, &p));
             }
@@ -1028,8 +1052,28 @@ pub fn view(s: &State) -> Vec<El> {
     }
 }
 
-fn section_head(name: &str, p: &crate::theme::Palette) -> El {
-    crate::chrome::heading(&format!("drawer-head-{}", name.to_lowercase()), name, false, p)
+/// The `Tags` heading: pressed, it opens or closes the group, its chevron in the rows' trailing
+/// column.
+fn tags_head(s: &State, p: &crate::theme::Palette) -> El {
+    let open = s.drawer.tags_open;
+    let glyph = if open { &crate::icons::CHEVRON_DOWN } else { &crate::icons::CHEVRON_RIGHT };
+    let lit = s.drawer.tags_hover;
+    let chevron = row().w(crate::chrome::ICON_BUTTON).h(crate::chrome::ICON_BUTTON).center()
+        .child(icon(glyph, crate::icons::DRAWER).color(if lit { p.ink2 } else { p.ink3 }));
+    row().key("drawer-tags-toggle").w_full().mt(crate::chrome::HEAD_ABOVE).pl(10.0).pr(6.0).items_end().radius(6.0)
+        .role("button")
+        .label("Tags")
+        .fill(if lit { p.hover } else { p.hover.alpha(0.0) })
+        .cursor(Cursor::Pointer)
+        .preserve_focus_on_press(true)
+        .on_hover_change(|s: &mut State, on, tx| {
+            tx.color_motion(Spring::NONE);
+            s.drawer.tags_hover = on;
+        })
+        .on_press(|s: &mut State| toggle_tags(s))
+        .child(text("Tags").font(fonts::small(400.0)).color(p.ink3).pb(4.0))
+        .child(el().grow(1.0))
+        .child(row().w(crate::chrome::TRAIL).justify_end().child(chevron))
 }
 
 /// The `Pages` or `Posts` heading, with `+` at its right for a new page or post.

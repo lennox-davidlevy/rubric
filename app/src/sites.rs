@@ -1045,6 +1045,7 @@ pub fn switch_to_site(s: &mut State, target_site: PathBuf, tx: &mut Tx) -> bool 
     // The old site's address, time, problems and any answer still owed are its own.
     crate::publish::reset(s);
     s.drawer.tag = None;
+    s.drawer.tags_open = false;
     s.page_url = None;
     s.page_problem = None;
     s.hugo_retrying = false;

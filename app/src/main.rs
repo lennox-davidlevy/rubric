@@ -95,6 +95,7 @@ fn site_scene(s: &mut State, tag: bool) {
     });
     s.drawer.open = true;
     s.drawer.tag = tag.then(|| "cooking".into());
+    s.drawer.tags_open = tag;
     s.left_cover = rubric_app::drawer::WIDTH;
 }
 
@@ -533,6 +534,7 @@ fn main() {
             ("site-drawer-tag", |s: &mut State| site_scene(s, true)),
             ("tag-menu", |s: &mut State| {
                 site_scene(s, false);
+                s.drawer.tags_open = true;
                 s.drawer.menu = Some(rubric_app::drawer::PostMenu { uri: "tag:cooking".into(), title: "Cooking".into(), draft: false, row_rect: [8.0, 260.0, rubric_app::drawer::MENU_WIDTH, 30.0] });
                 s.panels = vec![rubric_app::drawer::tag_menu_panel()];
             }),

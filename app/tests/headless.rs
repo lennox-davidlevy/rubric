@@ -4876,13 +4876,13 @@ fn insert_picture_copies_the_chosen_image_and_puts_it_on_the_empty_line() {
     assert!(std::iter::from_fn(|| sent.try_recv().ok()).any(|m| m["method"] == "textDocument/didChange"), "the server hears of it");
     assert!(editor_focused(&rt));
 
-    // rubric.md: no picture.
+    // rubric.md also offers Insert picture… (e.g. for `::: author`).
     std::fs::write(site.join("rubric.md"), "::: theme paper\n\n").unwrap();
     let (mut rt, _sent, _) = site_doc_on_empty_line(&site.join("rubric.md"), 0);
     press(&mut rt, Key::Tab);
     assert_eq!(top(&rt).as_deref(), Some("insert-menu"));
     let ids = menu_ids(&rt);
-    assert!(ids.contains(&"insert".to_string()) && !ids.contains(&"picture".to_string()), "{ids:?}");
+    assert!(ids.contains(&"insert".to_string()) && ids.contains(&"picture".to_string()), "{ids:?}");
 
     std::fs::remove_dir_all(&root).unwrap();
 }
@@ -9827,6 +9827,54 @@ fn tagged_site(name: &str) -> (Runtime<State>, std::sync::mpsc::Receiver<Value>,
     (rt, sent, dir, vec![home, about, first, second, third])
 }
 
+/// Presses the drawer's Tags heading.
+fn press_tags(rt: &mut Runtime<State>) {
+    let (x, y) = rt.find("drawer-tags-toggle").expect("a Tags heading");
+    tap(rt, x, y);
+    settle(rt);
+}
+
+/// The kind of the row the drawer's keys are on.
+fn keys_on(rt: &Runtime<State>) -> String {
+    rubric_app::drawer::rows(&rt.state)[rt.state.drawer.selected].kind.clone()
+}
+
+#[test]
+fn tags_start_closed_open_and_close_on_their_heading_and_keys_skip_them_closed() {
+    let (mut rt, _sent, dir, _) = tagged_site("s27-tags-toggle");
+    let tag_rows = |rt: &Runtime<State>| rubric_app::drawer::rows(&rt.state).iter().filter(|e| e.kind == "tag").count();
+    assert!(!rt.state.drawer.tags_open);
+    assert_eq!(tag_rows(&rt), 0, "closed, no tag is a row");
+
+    // Closed: Down from About goes straight to the first post.
+    let about = row_at(&rt, "About");
+    rt.update(move |s, _| { s.drawer.selected = about; s.drawer.moved = true; });
+    press(&mut rt, Key::Down);
+    assert_eq!(keys_on(&rt), "post");
+
+    press_tags(&mut rt);
+    assert!(rt.state.drawer.tags_open);
+    assert_eq!(tag_rows(&rt), 2);
+    assert!(rt.find(&format!("drawer-row-{}", row_at(&rt, "Cooking"))).is_some(), "open, the tags are drawn");
+    let about = row_at(&rt, "About");
+    rt.update(move |s, _| { s.drawer.selected = about; s.drawer.selected_uri = None; });
+    press(&mut rt, Key::Down);
+    assert_eq!(keys_on(&rt), "tag", "open, Down reaches a tag");
+
+    // A tag pressed, then the group closed: the keys leave the tags and the posts are all back.
+    let cooking = row_at(&rt, "Cooking");
+    rt.update(move |s, tx| rubric_app::drawer::open_row(s, cooking, tx));
+    settle(&mut rt);
+    assert_eq!(rt.state.drawer.tag.as_deref(), Some("cooking"));
+    press_tags(&mut rt);
+    assert!(!rt.state.drawer.tags_open);
+    assert_eq!(tag_rows(&rt), 0);
+    assert_eq!(rt.state.drawer.tag, None);
+    assert_ne!(keys_on(&rt), "tag");
+    assert_eq!(rubric_app::drawer::rows(&rt.state).iter().filter(|e| e.kind == "post").count(), 3);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// The drawer's row titled `title`.
 fn row_at(rt: &Runtime<State>, title: &str) -> usize {
     rubric_app::drawer::rows(&rt.state).iter().position(|e| e.title == title).unwrap_or_else(|| panic!("no row {title}"))
@@ -9835,6 +9883,7 @@ fn row_at(rt: &Runtime<State>, title: &str) -> usize {
 #[test]
 fn a_tag_pressed_shows_only_its_posts_and_pressed_again_shows_all() {
     let (mut rt, _sent, dir, _) = tagged_site("s27-tag-filter");
+    press_tags(&mut rt);
     let cooking = format!("drawer-row-{}", row_at(&rt, "Cooking"));
     let raising = format!("drawer-row-{}", row_at(&rt, "Raising kids"));
     let (x, y) = rt.find(&cooking).unwrap();
@@ -9862,6 +9911,7 @@ fn a_tag_pressed_shows_only_its_posts_and_pressed_again_shows_all() {
 fn a_site_with_no_tags_has_no_tags_group() {
     let (rt, dir, _) = drawer_open("s27-no-tags");
     assert!(rubric_app::drawer::rows(&rt.state).iter().all(|e| e.kind != "tag"));
+    assert!(rt.find("drawer-tags-toggle").is_none());
     assert!(named(&rt, "New page").is_some(), "Pages keeps its + with no pages");
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -9869,6 +9919,7 @@ fn a_site_with_no_tags_has_no_tags_group() {
 #[test]
 fn renaming_a_tag_rewrites_it_in_every_post_that_has_it_and_in_the_header() {
     let (mut rt, sent, dir, files) = tagged_site("s27-tag-rename");
+    press_tags(&mut rt);
     let (first, second, third) = (&files[2], &files[3], &files[4]);
     let third_before = std::fs::read_to_string(third).unwrap();
     let at = row_at(&rt, "Cooking");
@@ -9954,6 +10005,7 @@ fn new_page_makes_a_dateless_draft_under_pages_and_adds_it_to_the_header() {
 #[test]
 fn a_page_or_tag_row_keeps_its_height_when_its_menu_button_shows() {
     let (mut rt, _sent, dir, _) = tagged_site("s27-row-height");
+    press_tags(&mut rt);
     for idx in [row_at(&rt, "About"), row_at(&rt, "Cooking")] {
         let key = format!("drawer-row-{idx}");
         let before = rect_of(&rt, &key);
