@@ -134,7 +134,7 @@ def compact_setting_line(
     sdef: dict[str, Any],
     option_order: list[tuple[str, str]] | None = None,
     *,
-    desc_chars: int = 18,
+    desc_chars: int = 36,
 ) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
     """Format one setting compactly with single-token option keys.
 
@@ -195,9 +195,10 @@ def build_causal_part_prompt(
         rng.shuffle(place_parts)
 
     keys = OPTION_KEYS[: len(place_parts)]
+    desc_chars = 128 if len(place_parts) <= 20 else 92
     prefix_lines = ["Parts:\n"]
     for key, (pname, desc) in zip(keys, place_parts):
-        prefix_lines.append(f"{key}:{pname}={trim_desc(desc, 64)}\n")
+        prefix_lines.append(f"{key}:{pname}={trim_desc(desc, desc_chars)}\n")
     prefix_text = "".join(prefix_lines)
 
     spec = ReadoutSpec(
@@ -224,7 +225,7 @@ def build_causal_look_prefix(
         items = list(ldef["values"].items())
         if rng is not None:
             rng.shuffle(items)
-        line, opt_names, opt_keys = compact_setting_line(lname, ldef, option_order=items, desc_chars=22)
+        line, opt_names, opt_keys = compact_setting_line(lname, ldef, option_order=items, desc_chars=36)
         lines.append(line)
         look_meta[lname] = (opt_names, opt_keys)
     return "".join(lines), look_meta
@@ -250,7 +251,7 @@ def build_causal_step2_prompt(
         prefix_text, look_meta = build_causal_look_prefix(catalog, rng=rng)
 
     header_lines = [
-        f"\n{part_name}:{trim_desc(part_def['description'], 52)}\n",
+        f"\n{part_name}:{trim_desc(part_def['description'], 90)}\n",
     ]
     p_settings = asked_settings(part_def)
     if rng is not None and len(p_settings) > 1:
@@ -267,7 +268,7 @@ def build_causal_step2_prompt(
                     rng.shuffle(opt_order)
             elif sdef["type"] == "level":
                 opt_order = list(sdef["levels"].items())
-            line, opt_names, opt_keys = compact_setting_line(sname, sdef, option_order=opt_order, desc_chars=18)
+            line, opt_names, opt_keys = compact_setting_line(sname, sdef, option_order=opt_order, desc_chars=36)
             header_lines.append(line)
             setting_meta.append((sname, sdef, opt_names, opt_keys))
 
@@ -338,11 +339,12 @@ def build_causal_refine_prompt(
     place: str,
     page: str,
     *,
+    include_look: bool = True,
     rng: random.Random | None = None,
 ) -> CausalPrompt:
     """Compact single-pass multi-readout prompt for `refineQuestions(catalog, part)`."""
     part_def = catalog["parts"][part_name]
-    use_look = place == "writing" and bool(asked_look(catalog, place))
+    use_look = include_look and place == "writing" and bool(asked_look(catalog, place))
     prefix_text = ""
     look_meta: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {}
     if use_look:
@@ -354,7 +356,7 @@ def build_causal_refine_prompt(
         rng.shuffle(p_settings)
 
     lines = [
-        f"\nRef|{part_name}:{trim_desc(part_def['description'], 52)}\n"
+        f"\nRef|{part_name}:{trim_desc(part_def['description'], 90)}\n"
     ]
     meta: list[tuple[str, dict[str, Any], tuple[str, ...], tuple[str, ...]]] = []
     if p_settings:
@@ -366,7 +368,7 @@ def build_causal_refine_prompt(
                     rng.shuffle(opt_order)
             elif sdef["type"] == "level":
                 opt_order = list(sdef["levels"].items())
-            line, opt_names, opt_keys = compact_setting_line(sname, sdef, option_order=opt_order, desc_chars=18)
+            line, opt_names, opt_keys = compact_setting_line(sname, sdef, option_order=opt_order, desc_chars=36)
             lines.append(line)
             meta.append((sname, sdef, opt_names, opt_keys))
 

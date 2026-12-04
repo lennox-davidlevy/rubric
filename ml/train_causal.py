@@ -145,14 +145,22 @@ class CausalDatasetBuilder:
         *,
         shuffle_options: bool = True,
         fits_neg_weight: float = 2.5,
-        beyond_pos_weight: float = 2.5,
-        said_pos_weight: float = 2.0,
-        neg_part_prob: float = 0.35,
+        beyond_pos_weight: float = 3.0,
+        said_pos_weight: float = 2.5,
+        neg_part_prob: float = 0.50,
+        lookless_prob: float = 0.20,
+        lookless_subset_prob: float = 0.10,
         max_themes: int = 24,
     ) -> list[CausalSample]:
         rng = random.Random(seed)
         opt_rng = rng if shuffle_options else None
         samples: list[CausalSample] = []
+        univ_cat = self.catalogs.get("universal")
+        univ_writing_parts = (
+            [pn for pn, pd in univ_cat["parts"].items() if pd.get("place", "writing") == "writing"]
+            if univ_cat
+            else []
+        )
 
         for r_idx, r in enumerate(rows):
             w_base = float(r.get("weight", 1.0))
@@ -166,6 +174,16 @@ class CausalDatasetBuilder:
                 directive = r["directive"]
                 ep = r["eval_part"]
                 fits = float(r["fits"])
+                r_set = r.get("settings") or {}
+                r_look = r.get("look") or {}
+
+                # Decide look presence consistently per row (for both positive AND hard-sibling negatives!)
+                # so the model handles both look-enabled writing catalogs and look-less catalogs (like `slice`).
+                has_look = place == "writing" and bool(P.asked_look(cat, place))
+                if has_look and shuffle_options and not r_look and rng.random() < lookless_prob:
+                    row_include_look = False
+                else:
+                    row_include_look = has_look
 
                 # 1. Step 1 (part choice)
                 ptargets = r.get("part_targets") or {}
@@ -185,11 +203,9 @@ class CausalDatasetBuilder:
                     ))
 
                 # 2. Step 2 (fits + settings + look)
-                pr2 = P.build_causal_step2_prompt(cat, ep, directive, place, page, include_look=True, rng=opt_rng)
+                pr2 = P.build_causal_step2_prompt(cat, ep, directive, place, page, include_look=row_include_look, rng=opt_rng)
                 pre2, suf2, ros2 = P.tokenize_causal_prompt(pr2, self._encode)
                 full_ids2 = pre2 + suf2
-                r_set = r.get("settings") or {}
-                r_look = r.get("look") or {}
                 pdef = cat["parts"][ep]
                 t2: list[ReadoutTarget] = []
 
@@ -229,23 +245,83 @@ class CausalDatasetBuilder:
                 if t2:
                     samples.append(CausalSample(row_idx=r_idx, input_ids=full_ids2, targets=t2))
 
+                # For genuine ambiguous split pairs (0.3 <= fits <= 0.7), also supervise co-target fits=0.55
+                if 0.3 <= fits <= 0.7 and len(ptargets) >= 2:
+                    for co_p in ptargets:
+                        if co_p != ep and co_p in cat["parts"]:
+                            pr_co = P.build_causal_step2_prompt(cat, co_p, directive, place, page, include_look=row_include_look, rng=opt_rng)
+                            pre_c, suf_c, ros_c = P.tokenize_causal_prompt(pr_co, self._encode)
+                            pos_c, _ = ros_c[0]
+                            samples.append(CausalSample(
+                                row_idx=r_idx,
+                                input_ids=pre_c + suf_c,
+                                targets=[ReadoutTarget(len(pre_c) + pos_c, "fits", "noul", [self.yes_id, self.no_id], fits, w_base, stratum)],
+                            ))
+
                 # 3. Hard-negative Step-2 fits=0.0 on confusable wrong sibling / tempting OOD parts
-                negs = [n for n in (r.get("neg_parts") or []) if n in cat["parts"] and n != ep]
+                # Never treat a co-target in `ptargets` as a hard negative on ambiguous rows!
+                negs = [
+                    n for n in (r.get("neg_parts") or [])
+                    if n in cat["parts"] and n != ep and (fits < 0.3 or n not in ptargets)
+                ]
                 if negs:
-                    # For functional_ood, always train top tempting negative(s); for positive ask, train 1-2 nearest siblings
                     if fits < 0.3:
                         chosen_negs = negs[:2]
                     else:
-                        chosen_negs = negs[:2] if rng.random() < max(neg_part_prob, 0.75) else negs[:1]
+                        chosen_negs = negs[:3] if (shuffle_options and rng.random() < neg_part_prob) else negs[:2]
                     for np_name in chosen_negs:
-                        prn = P.build_causal_step2_prompt(cat, np_name, directive, place, page, include_look=True, rng=opt_rng)
+                        prn = P.build_causal_step2_prompt(cat, np_name, directive, place, page, include_look=row_include_look, rng=opt_rng)
                         pren, sufn, rosn = P.tokenize_causal_prompt(prn, self._encode)
                         posn, _ = rosn[0]
                         samples.append(CausalSample(
                             row_idx=r_idx,
                             input_ids=pren + sufn,
-                            targets=[ReadoutTarget(len(pren) + posn, "fits", "noul", [self.yes_id, self.no_id], 0.0, w_base * (2.5 if fits < 0.3 else 2.0), "hard_neg_part")],
+                            targets=[ReadoutTarget(len(pren) + posn, "fits", "noul", [self.yes_id, self.no_id], 0.0, w_base * 2.5, "hard_neg_part")],
                         ))
+
+                # 4. Small look-less catalog subsets during training (covers 3..12-part look-less catalogs like `slice` & small custom catalogs)
+                if (
+                    shuffle_options
+                    and r["catalog_id"] == "universal"
+                    and place == "writing"
+                    and not r_look
+                    and univ_writing_parts
+                    and stratum in ("in_catalog", "loose_functional", "poetic_trap", "functional_ood")
+                    and rng.random() < lookless_subset_prob
+                ):
+                    k_sub = rng.randint(3, 12)
+                    if fits > 0.7 and negs and rng.random() < 0.25:
+                        # Out-of-subset OOD: exclude true part so closest sibling in the small look-less catalog gets fits=0.0
+                        cand_pool = [p for p in univ_writing_parts if p != ep]
+                        sub_names = list(dict.fromkeys([n for n in negs if n != ep][:2]))
+                        rem = [p for p in cand_pool if p not in sub_names]
+                        sub_names.extend(rng.sample(rem, min(max(1, k_sub - len(sub_names)), len(rem))))
+                        sub_cat = {"name": "sub", "version": 1, "look": {}, "parts": {p: cat["parts"][p] for p in sub_names}}
+                        pr_ood = P.build_causal_step2_prompt(sub_cat, sub_names[0], directive, "writing", page, include_look=False, rng=opt_rng)
+                        pre_o, suf_o, ros_o = P.tokenize_causal_prompt(pr_ood, self._encode)
+                        pos_o, _ = ros_o[0]
+                        samples.append(CausalSample(
+                            row_idx=r_idx,
+                            input_ids=pre_o + suf_o,
+                            targets=[ReadoutTarget(len(pre_o) + pos_o, "fits", "noul", [self.yes_id, self.no_id], 0.0, w_base * 2.0, "subset_ood")],
+                        ))
+                    elif ptargets:
+                        sub_names = list(dict.fromkeys([ep] + negs[:2]))
+                        rem = [p for p in univ_writing_parts if p not in sub_names]
+                        sub_names.extend(rng.sample(rem, min(max(0, k_sub - len(sub_names)), len(rem))))
+                        sub_cat = {"name": "sub", "version": 1, "look": {}, "parts": {p: cat["parts"][p] for p in sub_names}}
+                        pr_sub = P.build_causal_part_prompt(sub_cat, directive, "writing", page, rng=opt_rng)
+                        pre_s, suf_s, ros_s = P.tokenize_causal_prompt(pr_sub, self._encode)
+                        pos_s, spec_s = ros_s[0]
+                        cids_s = [self.key_to_id[k] for k in spec_s.option_keys]
+                        s_sum = sum(ptargets.get(name, 0.0) for name in spec_s.option_names)
+                        if s_sum > 0:
+                            dist_s = [float(ptargets.get(name, 0.0)) / s_sum for name in spec_s.option_names]
+                            samples.append(CausalSample(
+                                row_idx=r_idx,
+                                input_ids=pre_s + suf_s,
+                                targets=[ReadoutTarget(len(pre_s) + pos_s, "part", "choice", cids_s, dist_s, w_base, "lookless_subset")],
+                            ))
 
             elif task == "refine":
                 cat = self.catalogs[r["catalog_id"]]
@@ -257,7 +333,14 @@ class CausalDatasetBuilder:
                 r_set = r.get("settings") or {}
                 beyond = float(r["beyond"])
 
-                pr = P.build_causal_refine_prompt(cat, part, words, place, page, rng=opt_rng)
+                look_keys = set((cat.get("look") or {}).keys())
+                has_look = place == "writing" and bool(P.asked_look(cat, place))
+                if has_look and shuffle_options and not (told_set & look_keys) and rng.random() < 0.15:
+                    ref_include_look = False
+                else:
+                    ref_include_look = has_look
+
+                pr = P.build_causal_refine_prompt(cat, part, words, place, page, include_look=ref_include_look, rng=opt_rng)
                 pre, suf, ros = P.tokenize_causal_prompt(pr, self._encode)
                 full_ids = pre + suf
                 tr: list[ReadoutTarget] = []

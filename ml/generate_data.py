@@ -40,22 +40,29 @@ NAME_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 CONFUSABLE_PAIRS: list[tuple[str, str, str]] = [
     ("quote", "testimonial", "writing"),
     ("callout", "sidenote", "writing"),
+    ("cards", "columns", "writing"),
     ("cards", "section", "writing"),
     ("cards", "gallery", "writing"),
+    ("section", "divider", "writing"),
     ("tabs", "fold", "writing"),
     ("steps", "timeline", "writing"),
     ("stats", "progress", "writing"),
     ("video", "embed", "writing"),
+    ("video", "audio", "writing"),
     ("figure", "gallery", "writing"),
     ("buttons", "call-to-action", "writing"),
+    ("buttons", "download", "writing"),
+    ("buttons", "pdf", "writing"),
     ("posts", "cards", "writing"),
     ("contact-form", "subscribe", "writing"),
     ("table", "pricing", "writing"),
     ("diagram", "chart", "writing"),
+    ("hero", "lead", "writing"),
     ("quote", "lead", "writing"),
     ("callout", "section", "writing"),
     ("download", "pdf", "writing"),
     ("header", "banner", "site"),
+    ("header", "cover", "site"),
     ("page-contents", "reading-progress", "site"),
     ("sidebar", "page-contents", "site"),
 ]
@@ -1919,8 +1926,597 @@ def gen_clean_refine_v2(
     return rows
 
 
+# ── Round 3 (Data v3): Minimal-Pair Sibling Contrasts, Split Boundaries, Setting-Rich Ask & Refine v3 ─
+
+MINIMAL_PAIR_CLUSTERS: list[tuple[str, str, str, str, str, list[str]]] = [
+    (
+        "columns",
+        "cards",
+        "writing",
+        "Plain unboxed side-by-side text columns (splitting paragraphs, two ideas, or notes side by side with no individual card frames).",
+        "A grid of distinct titled boxes/cards (features, projects, or items each in its own box with title and short summary).",
+        ["section", "table", "gallery"],
+    ),
+    (
+        "buttons",
+        "call-to-action",
+        "writing",
+        "Just one or more clickable link buttons on their own (no surrounding promotional pitch block or headline).",
+        "A promotional pitch block with a headline, persuasive line, and a button urging the reader to sign up, buy, or try something.",
+        ["download", "pdf", "banner"],
+    ),
+    (
+        "buttons",
+        "pdf",
+        "writing",
+        "A clickable link button (or row of buttons) that takes the reader somewhere or triggers an action—NOT an inline embedded document reader.",
+        "An embedded PDF document displayed directly inside the page so readers can scroll through and read it right there.",
+        ["download", "call-to-action", "embed"],
+    ),
+    (
+        "download",
+        "pdf",
+        "writing",
+        "A file download block so readers can save/download a file (zip, guide, template, or PDF attachment) to their device.",
+        "An inline embedded PDF viewer showing the actual PDF pages right inside the article to scroll through.",
+        ["buttons", "embed"],
+    ),
+    (
+        "callout",
+        "sidenote",
+        "writing",
+        "A boxed in-flow note set off inside the main prose for a tip, warning, TL;DR, or important heads-up.",
+        "A quiet little margin note tucked off to the side of the text commenting on the sentence right next to it.",
+        ["section", "quote"],
+    ),
+    (
+        "section",
+        "divider",
+        "writing",
+        "A container box or shaded/bordered band that wraps a chunk of writing to set it apart from the rest of the page.",
+        "An empty visual break (thin line, printer's ornament, or blank breathing space) between two stretches of prose—holds NO content inside.",
+        ["callout", "cards"],
+    ),
+    (
+        "timeline",
+        "steps",
+        "writing",
+        "Chronological events or history milestones placed in the order they happened along a line, each with its date/year/time.",
+        "Numbered procedural instructions, how-to steps, or ordered lessons to follow in sequence (1, 2, 3)—NOT dated history events.",
+        ["progress", "diagram"],
+    ),
+    (
+        "page-contents",
+        "sidebar",
+        "site",
+        "This specific page's headings kept floating beside the writing as the reader scrolls so they can jump between sections of this article.",
+        "A general site-wide side column beside the writing on every page holding site navigation links, recent posts, tags, or author bio.",
+        ["reading-progress", "breadcrumbs"],
+    ),
+    (
+        "page-contents",
+        "reading-progress",
+        "site",
+        "A floating list of this page's headings beside the writing to jump between sections.",
+        "A scroll progress indicator at the edge of the screen (growing top bar or vertical ticks) showing how far down the page the reader has read.",
+        ["sidebar", "breadcrumbs"],
+    ),
+    (
+        "quote",
+        "testimonial",
+        "writing",
+        "A quotation of words someone said or wrote (from a book, essay, speech, or person)—not a product endorsement card.",
+        "A customer or reader review praising the product or work, shown with their name, role, and photo.",
+        ["lead", "sidenote", "people"],
+    ),
+    (
+        "hero",
+        "lead",
+        "writing",
+        "A big opening hero banner at the top of the page with a large title and room around it.",
+        "An opening intro paragraph set slightly larger than the rest of the prose to lead into the article.",
+        ["quote", "section"],
+    ),
+    (
+        "figure",
+        "gallery",
+        "writing",
+        "A single standalone photo or picture, optionally with a caption underneath.",
+        "A collection or set of multiple pictures shown together in a grid or slideshow.",
+        ["cards", "video"],
+    ),
+    (
+        "subscribe",
+        "contact-form",
+        "writing",
+        "An email signup box where readers enter their email address to subscribe to a newsletter or new posts.",
+        "A message form where readers send an inquiry with their name, email, and message text.",
+        ["call-to-action", "buttons"],
+    ),
+    (
+        "chart",
+        "diagram",
+        "writing",
+        "A numeric data chart (bar, line, or pie chart) plotting numbers or measurements.",
+        "A schematic flowchart, sequence diagram, or boxes-and-arrows graph showing how systems or steps connect.",
+        ["table", "stats", "progress"],
+    ),
+    (
+        "fold",
+        "tabs",
+        "writing",
+        "Collapsible hidden details or Q&A accordion that stays closed until the reader clicks to expand it.",
+        "Horizontal tabs letting the reader switch between a few views or panels in the exact same spot.",
+        ["section", "cards"],
+    ),
+    (
+        "header",
+        "cover",
+        "site",
+        "The site-wide top navigation bar showing the site's name and links to its main pages.",
+        "A single post's own big feature picture stretched across the top of the page above its title.",
+        ["banner", "footer"],
+    ),
+]
+
+
+def parse_minimal_pairs(text: str) -> list[tuple[str, str]]:
+    """Parse `A: ...` / `B: ...` minimal pairs from teacher output."""
+    pairs: list[tuple[str, str]] = []
+    cur_a: str | None = None
+    for raw in text.splitlines():
+        line = raw.strip().lstrip("-*• ").strip()
+        if not line:
+            continue
+        m_a = re.match(r"^(?:\d+[\.\)]\s*)?A\s*[:\-]\s*(.+)$", line)
+        m_b = re.match(r"^(?:\d+[\.\)]\s*)?B\s*[:\-]\s*(.+)$", line)
+        if m_a:
+            cand = m_a.group(1).strip().strip('"\'`').rstrip(".")
+            if 4 <= len(cand) <= 130 and cand.lower() not in SEED_BANNED:
+                cur_a = cand
+        elif m_b and cur_a is not None:
+            cand = m_b.group(1).strip().strip('"\'`').rstrip(".")
+            if 4 <= len(cand) <= 130 and cand.lower() not in SEED_BANNED and cand.lower() != cur_a.lower():
+                pairs.append((cur_a, cand))
+            cur_a = None
+    return pairs
+
+
+def gen_minimal_pair_contrastive(
+    teacher: LocalTeacher,
+    univ: dict[str, Any],
+    seeds: dict[str, list[dict[str, Any]]],
+    rng: random.Random,
+    scale: float,
+) -> list[dict[str, Any]]:
+    print("\n[Data v3] Generating minimal-pair contrastive sibling examples...", flush=True)
+    sys_msg = (
+        "You write pairs of short, casual website directives a real writer types after `:::` in Markdown. "
+        "Each pair (A and B) shares similar everyday phrasing and topic, differing by ONE clear functional cue "
+        "so A clearly asks for Part A and B clearly asks for Part B. "
+        "Use natural lowercase human phrasing (3–12 words), NO part-name jargon unless a real writer says it, "
+        "and default settings ONLY. Output strictly alternating `A: ...` and `B: ...` lines."
+    )
+    specs: list[tuple[tuple[str, str], dict[str, Any]]] = []
+    n_rep = max(1, round(12 * scale))
+    for pa, pb, place, cue_a, cue_b, extra_sibs in MINIMAL_PAIR_CLUSTERS:
+        da = univ["parts"][pa]["description"]
+        db = univ["parts"][pb]["description"]
+        for _ in range(n_rep):
+            voice = rng.choice(VOICES)
+            style_ex = sample_seed_style(seeds, rng.choice(["parts", "loose"]), rng, k=4)
+            u = (
+                f"Part A (`{pa}`): {da}\n"
+                f"  Key cue for A: {cue_a}\n"
+                f"Part B (`{pb}`): {db}\n"
+                f"  Key cue for B: {cue_b}\n"
+                f"Style inspiration from real human writers (match this casual voice, never copy verbatim):\n{style_ex}\n"
+                f"Write 8 minimal pairs (16 lines alternating `A: ...` then `B: ...`) in the voice of {voice}.\n"
+                "Each pair must be realistic, concise (3–12 words), and unambiguous about A vs B. Default settings only."
+            )
+            valid_extra = [s for s in extra_sibs if s in univ["parts"] and univ["parts"][s].get("place", "writing") == place]
+            specs.append(((sys_msg, u), {"pa": pa, "pb": pb, "place": place, "extra": valid_extra}))
+
+    outputs = teacher.generate_batch([s[0] for s in specs], max_new_tokens=360)
+    rows: list[dict[str, Any]] = []
+    for (_, meta), text in zip(specs, outputs):
+        pa, pb, place, extra = meta["pa"], meta["pb"], meta["place"], meta["extra"]
+        for da_txt, db_txt in parse_minimal_pairs(text):
+            rows.append({
+                "task": "ask",
+                "stratum": "in_catalog",
+                "catalog_id": "universal",
+                "place": place,
+                "page": pick_page(place, rng),
+                "directive": da_txt,
+                "part_targets": {pa: 1.0},
+                "eval_part": pa,
+                "fits": 1.0,
+                "settings": {},
+                "look": {},
+                "neg_parts": [pb] + [s for s in extra if s != pa and s != pb][:2],
+                "weight": 1.6,
+            })
+            rows.append({
+                "task": "ask",
+                "stratum": "in_catalog",
+                "catalog_id": "universal",
+                "place": place,
+                "page": pick_page(place, rng),
+                "directive": db_txt,
+                "part_targets": {pb: 1.0},
+                "eval_part": pb,
+                "fits": 1.0,
+                "settings": {},
+                "look": {},
+                "neg_parts": [pa] + [s for s in extra if s != pa and s != pb][:2],
+                "weight": 1.6,
+            })
+    print(f"  -> Minimal-pair contrastive produced {len(rows)} raw examples", flush=True)
+    return rows
+
+
+def gen_sibling_ambiguous(
+    teacher: LocalTeacher,
+    univ: dict[str, Any],
+    seeds: dict[str, list[dict[str, Any]]],
+    rng: random.Random,
+    scale: float,
+) -> list[dict[str, Any]]:
+    print("\n[Data v3] Generating borderline sibling split/`unsettled` examples...", flush=True)
+    sys_msg = (
+        "You write short, casual, genuinely ambiguous website directives (3–10 words) that honestly sit right "
+        "on the fence between two closely related components—so a smart editor should pause and offer both rather "
+        "than guessing. Output ONLY the directives, one per line, no numbering, no quotes, lowercase, American English."
+    )
+    target_pairs = [
+        ("columns", "cards", "writing"),
+        ("buttons", "call-to-action", "writing"),
+        ("buttons", "download", "writing"),
+        ("download", "pdf", "writing"),
+        ("callout", "sidenote", "writing"),
+        ("section", "divider", "writing"),
+        ("timeline", "steps", "writing"),
+        ("page-contents", "sidebar", "site"),
+        ("page-contents", "reading-progress", "site"),
+        ("quote", "testimonial", "writing"),
+        ("hero", "lead", "writing"),
+        ("subscribe", "contact-form", "writing"),
+        ("chart", "diagram", "writing"),
+        ("fold", "tabs", "writing"),
+    ]
+    specs: list[tuple[tuple[str, str], dict[str, Any]]] = []
+    n_rep = max(1, round(6 * scale))
+    for pa, pb, place in target_pairs:
+        da = univ["parts"][pa]["description"]
+        db = univ["parts"][pb]["description"]
+        for _ in range(n_rep):
+            style_ex = sample_seed_style(seeds, "loose", rng, k=3)
+            u = (
+                f"Component 1 (`{pa}`): {da}\n"
+                f"Component 2 (`{pb}`): {db}\n"
+                f"Casual voice reference:\n{style_ex}\n"
+                "Write 12 short, realistic writer phrases (3–10 words) that genuinely straddle BOTH components "
+                "without giving away a decisive cue for either one."
+            )
+            specs.append(((sys_msg, u), {"pa": pa, "pb": pb, "place": place}))
+
+    outputs = teacher.generate_batch([s[0] for s in specs], max_new_tokens=220)
+    rows: list[dict[str, Any]] = []
+    for (_, meta), text in zip(specs, outputs):
+        pa, pb, place = meta["pa"], meta["pb"], meta["place"]
+        for d in parse_lines(text, allow_single_word=False):
+            ep = rng.choice([pa, pb])
+            other = pb if ep == pa else pa
+            rows.append({
+                "task": "ask",
+                "stratum": "ambiguous",
+                "catalog_id": "universal",
+                "place": place,
+                "page": pick_page(place, rng),
+                "directive": d,
+                "part_targets": {pa: 0.5, pb: 0.5},
+                "eval_part": ep,
+                "fits": 0.55,
+                "settings": {},
+                "look": {},
+                "neg_parts": [other],
+                "weight": 1.3,
+            })
+    print(f"  -> Sibling ambiguous produced {len(rows)} raw examples", flush=True)
+    return rows
+
+
+def gen_setting_rich_ask(
+    teacher: LocalTeacher,
+    univ: dict[str, Any],
+    seeds: dict[str, list[dict[str, Any]]],
+    rng: random.Random,
+    scale: float,
+) -> list[dict[str, Any]]:
+    """Generate high-recall 1-setting and 2-setting everyday ask directives (part settings + look)."""
+    print("\n[Data v3] Generating setting-rich ask examples (part settings + look)...", flush=True)
+    sys_msg = (
+        "You write natural, everyday website directives a writer types after `:::` in Markdown. "
+        "Every directive MUST naturally and clearly convey the requested part AND EVERY requested setting "
+        "in plain English (never use `key=value` syntax). Output ONLY the directives, one per line, no numbering, no quotes."
+    )
+    look_defs = {k: v for k, v in (univ.get("look") or {}).items() if v.get("type") == "choice"}
+    specs: list[tuple[tuple[str, str], dict[str, Any]]] = []
+
+    # 1) Every non-default value of every choice/level setting on every part in universal
+    for pname, pdef in univ["parts"].items():
+        place = pdef.get("place", "writing")
+        pset = asked_settings(pdef)
+        if not pset:
+            continue
+        # Single-setting non-default directives (cover EVERY non-default value explicitly!)
+        for sk, sd in pset:
+            if sd["type"] == "flag":
+                continue
+            vals = sd["values"] if sd["type"] == "choice" else sd["levels"]
+            def_v = sd["default"]
+            non_defs = [(k, v) for k, v in vals.items() if k != def_v]
+            for val_k, val_desc in non_defs:
+                n_rep = max(1, round(2 * scale))
+                for _ in range(n_rep):
+                    voice = rng.choice(VOICES)
+                    style_ex = sample_seed_style(seeds, "parts", rng, k=3)
+                    u = (
+                        f"Part: `{pname}` ({place}) — {pdef['description']}\n"
+                        f"REQUIRED non-default setting: `{sk}` = `{val_k}` ({val_desc}).\n"
+                        f"Style examples:\n{style_ex}\n"
+                        f"Write 8 casual directives (4–12 words, voice: {voice}) that clearly ask for `{pname}` "
+                        f"with `{sk}`=`{val_k}` in natural words. Do NOT mention any other non-default styling."
+                    )
+                    specs.append(((sys_msg, u), {
+                        "part": pname,
+                        "place": place,
+                        "settings": {sk: val_k},
+                        "look": {},
+                        "sibs": CONFUSABLE_MAP.get(pname, [])[:3],
+                    }))
+
+        # Multi-setting combos (2 part settings, or 1 part setting + 1 look setting)
+        choice_pset = [(sk, sd) for sk, sd in pset if sd["type"] in ("choice", "level")]
+        if len(choice_pset) >= 2:
+            n_combos = max(1, round(4 * scale))
+            for _ in range(n_combos):
+                pair = rng.sample(choice_pset, 2)
+                chosen_s: dict[str, str] = {}
+                desc_bits: list[str] = []
+                for sk, sd in pair:
+                    vals = sd["values"] if sd["type"] == "choice" else sd["levels"]
+                    non_d = [k for k in vals if k != sd["default"]]
+                    vk = rng.choice(non_d)
+                    chosen_s[sk] = vk
+                    desc_bits.append(f"`{sk}`=`{vk}` ({vals[vk]})")
+                voice = rng.choice(VOICES)
+                u = (
+                    f"Part: `{pname}` ({place}) — {pdef['description']}\n"
+                    f"REQUIRED settings (MUST include BOTH in EVERY line): " + " AND ".join(desc_bits) + ".\n"
+                    f"Write 8 casual directives (5–14 words, voice: {voice}) clearly asking for `{pname}` with BOTH settings in natural prose."
+                )
+                specs.append(((sys_msg, u), {
+                    "part": pname,
+                    "place": place,
+                    "settings": chosen_s,
+                    "look": {},
+                    "sibs": CONFUSABLE_MAP.get(pname, [])[:3],
+                }))
+
+    # 2) Writing parts + non-default `look` settings (shadow, border, corners, text)
+    writing_parts = [(k, v) for k, v in univ["parts"].items() if v.get("place", "writing") == "writing"]
+    for lk, ld in look_defs.items():
+        non_defs = [(k, v) for k, v in ld["values"].items() if k != ld["default"]]
+        for lv, ldesc in non_defs:
+            chosen_parts = rng.sample(writing_parts, min(10, len(writing_parts)))
+            for pname, pdef in chosen_parts:
+                # Skip look values already implied by the part itself (`already`)
+                if (pdef.get("already") or {}).get(lk) == lv:
+                    continue
+                voice = rng.choice(VOICES)
+                u = (
+                    f"Part: `{pname}` (writing) — {pdef['description']}\n"
+                    f"REQUIRED visual look: `{lk}` = `{lv}` ({ldesc}).\n"
+                    f"Write 6 casual directives (4–12 words, voice: {voice}) asking for `{pname}` with that `{lk}` look in plain English. "
+                    "Do NOT add extra settings."
+                )
+                specs.append(((sys_msg, u), {
+                    "part": pname,
+                    "place": "writing",
+                    "settings": {},
+                    "look": {lk: lv},
+                    "sibs": CONFUSABLE_MAP.get(pname, [])[:3],
+                }))
+
+    outputs = teacher.generate_batch([s[0] for s in specs], max_new_tokens=220)
+    rows: list[dict[str, Any]] = []
+    for (_, meta), text in zip(specs, outputs):
+        pname = meta["part"]
+        for d in parse_lines(text, allow_single_word=False):
+            rows.append({
+                "task": "ask",
+                "stratum": "in_catalog",
+                "catalog_id": "universal",
+                "place": meta["place"],
+                "page": pick_page(meta["place"], rng),
+                "directive": d,
+                "part_targets": {pname: 1.0},
+                "eval_part": pname,
+                "fits": 1.0,
+                "settings": dict(meta["settings"]),
+                "look": dict(meta["look"]),
+                "neg_parts": [s for s in meta["sibs"] if s in univ["parts"] and univ["parts"][s].get("place", "writing") == meta["place"]][:3],
+                "weight": 1.4,
+                "_expected_settings": dict(meta["settings"]),
+                "_expected_look": dict(meta["look"]),
+            })
+    print(f"  -> Setting-rich ask produced {len(rows)} raw examples (pre-verification)", flush=True)
+    return rows
+
+
+def gen_clean_refine_v3(
+    teacher: LocalTeacher,
+    univ: dict[str, Any],
+    seeds: dict[str, list[dict[str, Any]]],
+    rng: random.Random,
+    scale: float,
+) -> list[dict[str, Any]]:
+    """Generate high-precision refine v3 examples: multi-setting, single non-default, reverts/negations, and mixed+beyond."""
+    print("\n[Data v3] Generating high-precision refine v3 examples...", flush=True)
+    sys_msg = (
+        "You write short, natural follow-up tweak phrases a writer types after `::: part : words` to adjust a pinned web component. "
+        "Output ONLY the follow-up phrases (NEVER include the part name or a colon), one per line, no numbering, no quotes, lowercase, American English."
+    )
+    look_defs = {k: v for k, v in (univ.get("look") or {}).items() if v.get("type") == "choice"}
+    all_parts = list(univ["parts"].items())
+    specs: list[tuple[tuple[str, str], dict[str, Any]]] = []
+
+    # 1) Non-default single-setting & 2-setting updates (part settings + look combos)
+    for pname, pdef in all_parts:
+        place = pdef.get("place", "writing")
+        pset = [(sk, sd) for sk, sd in asked_settings(pdef) if sd["type"] in ("choice", "level")]
+        all_s = dict(pset)
+        if place == "writing":
+            all_s.update(look_defs)
+        if not all_s:
+            continue
+
+        # Every non-default value of part's own settings
+        for sk, sd in pset:
+            vals = sd["values"] if sd["type"] == "choice" else sd["levels"]
+            for vk, vdesc in vals.items():
+                if vk == sd["default"]:
+                    continue
+                style_ex = sample_seed_style(seeds, "refine", rng, k=3)
+                u = (
+                    f"Pinned part: `{pname}` ({pdef['description']}).\n"
+                    f"Target change: set `{sk}` to `{vk}` ({vdesc}).\n"
+                    f"Style inspiration:\n{style_ex}\n"
+                    "Write 8 concise follow-up phrases (2–8 words) clearly asking for ONLY this change."
+                )
+                specs.append(((sys_msg, u), {"part": pname, "place": place, "told": [sk], "settings": {sk: vk}, "beyond": 0.0}))
+
+        # 2-setting combos (part setting + another part setting OR look setting)
+        keys_list = list(all_s.keys())
+        if len(keys_list) >= 2:
+            n_multi = max(1, round(3 * scale))
+            for _ in range(n_multi):
+                # Prefer at least 1 part setting when available
+                if pset:
+                    k1 = rng.choice([k for k, _ in pset])
+                    k2 = rng.choice([k for k in keys_list if k != k1])
+                    pair_keys = [k1, k2]
+                else:
+                    pair_keys = rng.sample(keys_list, 2)
+                chosen: dict[str, str] = {}
+                desc_bits: list[str] = []
+                for k in pair_keys:
+                    sd = all_s[k]
+                    vals = sd["values"] if sd["type"] == "choice" else sd["levels"]
+                    # Mix non-default and occasional explicit revert to default in combos!
+                    if rng.random() < 0.25:
+                        vk = sd["default"]
+                        desc_bits.append(f"revert `{k}` to default `{vk}` ({vals[vk]})")
+                    else:
+                        vk = rng.choice([v for v in vals if v != sd["default"]])
+                        desc_bits.append(f"set `{k}` to `{vk}` ({vals[vk]})")
+                    chosen[k] = vk
+                # Avoid already-implied look collisions
+                skip_combo = False
+                for k_c, v_c in chosen.items():
+                    if k_c in dict(pset):
+                        already_map = (dict(pset)[k_c].get("already") or {}).get(v_c) or {}
+                        for ak, av in already_map.items():
+                            if chosen.get(ak) == av:
+                                skip_combo = True
+                if skip_combo:
+                    continue
+                style_ex = sample_seed_style(seeds, "refine", rng, k=3)
+                u = (
+                    f"Pinned part: `{pname}` ({pdef['description']}).\n"
+                    f"Target changes (MUST clearly express BOTH in EVERY line): " + " AND ".join(desc_bits) + ".\n"
+                    f"Style inspiration:\n{style_ex}\n"
+                    "Write 8 natural follow-up phrases (4–12 words) expressing BOTH changes clearly and nothing else."
+                )
+                specs.append(((sys_msg, u), {"part": pname, "place": place, "told": list(chosen.keys()), "settings": chosen, "beyond": 0.0}))
+
+    # 2) Explicit negation & revert phrases on look & part settings
+    for pname, pdef in rng.sample(all_parts, min(35, len(all_parts))):
+        place = pdef.get("place", "writing")
+        all_s = dict([(sk, sd) for sk, sd in asked_settings(pdef) if sd["type"] in ("choice", "level")])
+        if place == "writing":
+            all_s.update(look_defs)
+        if not all_s:
+            continue
+        for sk, sd in rng.sample(list(all_s.items()), min(2, len(all_s))):
+            vals = sd["values"] if sd["type"] == "choice" else sd["levels"]
+            def_v = sd["default"]
+            non_defs = [k for k in vals if k != def_v]
+            u = (
+                f"Pinned part: `{pname}` ({pdef['description']}).\n"
+                f"Setting `{sk}` options: " + "; ".join(f"{k}={v}" for k, v in vals.items()) + ".\n"
+                f"Write 8 crisp revert or negation phrases (2–7 words) that explicitly negate {'/'.join(non_defs)} "
+                f"or restore default `{def_v}` ({vals[def_v]}) — e.g. 'not centered', 'no shadow', 'drop the border', 'back to normal width'.\n"
+                "Every line MUST explicitly name or clearly refer to `{sk}`."
+            )
+            specs.append(((sys_msg, u), {"part": pname, "place": place, "told": [sk], "settings": {sk: def_v}, "beyond": 0.0}))
+
+    # 3) Combined `setting + beyond=1` phrases (so beyond is NEVER silently dropped when a supported setting is also named!)
+    beyond_cues = [
+        "give it hand-drawn wobbly ink edges",
+        "put subtle drifting snowfall behind it",
+        "make the paper look aged with coffee stains",
+        "add a hover tilt animation when you mouse over it",
+        "pin a little brass thumbtack to the top corner",
+        "add a copy-to-clipboard button in the corner",
+        "make the text fade in word by word on scroll",
+        "give it torn notebook paper corners",
+    ]
+    for pname, pdef in rng.sample(all_parts, min(28, len(all_parts))):
+        place = pdef.get("place", "writing")
+        all_s = dict([(sk, sd) for sk, sd in asked_settings(pdef) if sd["type"] in ("choice", "level")])
+        if place == "writing":
+            all_s.update(look_defs)
+        if not all_s:
+            continue
+        sk = rng.choice(list(all_s.keys()))
+        sd = all_s[sk]
+        vals = sd["values"] if sd["type"] == "choice" else sd["levels"]
+        vk = rng.choice([v for v in vals if v != sd["default"]])
+        bcue = rng.choice(beyond_cues)
+        u = (
+            f"Pinned part: `{pname}` ({pdef['description']}).\n"
+            f"Supported setting change: `{sk}` = `{vk}` ({vals[vk]}).\n"
+            f"Extra bespoke/unsupported craft request (beyond settings): {bcue}.\n"
+            "Write 6 natural follow-up phrases (6–15 words) that ask for BOTH the supported setting change AND the bespoke craft effect."
+        )
+        specs.append(((sys_msg, u), {"part": pname, "place": place, "told": [sk], "settings": {sk: vk}, "beyond": 1.0}))
+
+    outputs = teacher.generate_batch([s[0] for s in specs], max_new_tokens=220)
+    rows: list[dict[str, Any]] = []
+    for (_, meta), text in zip(specs, outputs):
+        for w in parse_lines(text, min_len=4, max_len=120):
+            rows.append({
+                "task": "refine",
+                "stratum": "refine",
+                "catalog_id": "universal",
+                "place": meta["place"],
+                "page": "site" if meta["place"] == "site" else "post",
+                "part": meta["part"],
+                "words": w,
+                "told": list(meta["told"]),
+                "settings": dict(meta["settings"]),
+                "beyond": float(meta["beyond"]),
+                "weight": 1.5 if meta["beyond"] > 0.5 else 1.3,
+            })
+    print(f"  -> Clean refine v3 produced {len(rows)} raw examples (pre-verification)", flush=True)
+    return rows
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Generate Sitting 2 / Round 2 synthetic dataset on RTX 5090")
+    ap = argparse.ArgumentParser(description="Generate Sitting 2 / Round 2 / Round 3 synthetic dataset on RTX 5090")
     ap.add_argument("--teacher", default=str(DEFAULT_TEACHER))
     ap.add_argument("--out-dir", default=str(DEFAULT_OUT_DIR))
     ap.add_argument("--batch-size", type=int, default=32)
@@ -1928,6 +2524,7 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=20261202)
     ap.add_argument("--only", nargs="+", help="Run only named strata (for resuming)")
     ap.add_argument("--reuse-raw", help="Build Data v2 by reusing + verifying existing raw dir and adding v2 contrastive/terse-OOD/clean-refine strata")
+    ap.add_argument("--reuse-v2", help="Build Data v3 by copying verified Data v2 raw dir + rebuilding 82 human seeds + adding v3 minimal-pair/ambiguous/setting-rich/refine strata")
     args = ap.parse_args()
 
     rng = random.Random(args.seed)
@@ -1954,6 +2551,43 @@ def main() -> int:
     print(f"Wrote {len(seed_rows)} human seed records.", flush=True)
 
     teacher = LocalTeacher(Path(args.teacher), batch_size=args.batch_size)
+
+    if args.reuse_v2:
+        import shutil
+        src_dir = Path(args.reuse_v2)
+        catalogs_reg: dict[str, dict[str, Any]] = json.loads((src_dir / "catalogs.json").read_text(encoding="utf-8"))
+        # Copy all already-verified Data v2 raw files (except human_seed.jsonl, which was just rebuilt from 82 seeds!)
+        for src_f in sorted(src_dir.iterdir()):
+            if src_f.is_file() and src_f.name != "human_seed.jsonl":
+                shutil.copy2(src_f, out_dir / src_f.name)
+
+        # 1. Minimal-pair contrastive sibling examples (using expanded 82 human seeds)
+        mp_rows = gen_minimal_pair_contrastive(teacher, univ, seeds, rng, args.scale)
+        write_jsonl(out_dir / "in_catalog_minimal_pairs_v3.jsonl", mp_rows)
+
+        # 2. Genuine split / unsettled sibling boundary pairs
+        amb_rows = gen_sibling_ambiguous(teacher, univ, seeds, rng, args.scale)
+        write_jsonl(out_dir / "ambiguous_siblings_v3.jsonl", amb_rows)
+
+        # 3. High-recall setting-rich ask examples (keep ONLY rows where all targeted settings verified!)
+        sr_rows = gen_setting_rich_ask(teacher, univ, seeds, rng, args.scale)
+        sr_rows = verify_ask_settings(teacher, sr_rows, catalogs_reg, thresh=0.60)
+        kept_sr: list[dict[str, Any]] = []
+        for r in sr_rows:
+            exp_s = r.pop("_expected_settings", {})
+            exp_l = r.pop("_expected_look", {})
+            if r["settings"] == exp_s and r["look"] == exp_l:
+                kept_sr.append(r)
+        print(f"  -> Setting-rich ask kept {len(kept_sr)}/{len(sr_rows)} fully-verified setting rows.", flush=True)
+        write_jsonl(out_dir / "in_catalog_settings_v3.jsonl", kept_sr)
+
+        # 4. Clean high-precision refine v3 (multi-setting, reverts, negations, setting+beyond)
+        r3_rows = gen_clean_refine_v3(teacher, univ, seeds, rng, args.scale)
+        r3_rows = verify_refine_rows(teacher, r3_rows, catalogs_reg, setting_thresh=0.60, beyond_thresh=0.50)
+        write_jsonl(out_dir / "refine_v3.jsonl", r3_rows)
+
+        print(f"\nData v3 raw build complete in {(time.perf_counter() - t_start)/60.0:.2f} min.", flush=True)
+        return 0
 
     if args.reuse_raw:
         import shutil

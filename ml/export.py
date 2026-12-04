@@ -372,7 +372,7 @@ class TrainedCausalCPUProvider:
         need_runner = top2 is not None and fits1 >= 0.3 and (top2_p >= 0.3 or not placed)
         if need_runner and top2 is not None:
             pr2b = P.build_causal_step2_prompt(catalog, top2, directive, place, page, include_look=False)
-            ls2b, sp2b, ms2b = self._run_multi(pr2b, -1, 0)
+            ls2b, sp2b, ms2b = self._run_multi(pr2b, p_slot, p_len)
             total_ms += ms2b
             answers.update(self._decode_readouts(ls2b, sp2b))
         elif top2 is not None:

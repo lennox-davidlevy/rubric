@@ -12,17 +12,67 @@
 parts:
   - words: "tldr box at the top"
     part: callout
+  - words: "big warning box so they dont miss this"
+    part: callout
+    settings: { kind: warning }
+  - words: "quick tip box with a lightbulb"
+    part: callout
+    settings: { kind: tip, icon: lightbulb }
   - words: "big dramatic pull quote centered"
     part: quote
     settings: { size: large, align: center }
   - words: "put these two ideas side by side"
     part: columns
+  - words: "two columns with the left one wider"
+    part: columns
+    settings: { split: wide-first }
+  - words: "three little project cards lifted off the page"
+    part: cards
+    settings: { columns: three, edge: raised }
+  - words: "dark full width section to wrap this part"
+    part: section
+    settings: { tone: dark, width: full }
   - words: "break up this wall of text"
     part: divider
+  - words: "just some blank space between thoughts"
+    part: divider
+    settings: { style: space }
   - words: "hide the extra details until someone clicks"
     part: fold
   - words: "walk through the steps in order"
     part: steps
+  - words: "centered row of buttons"
+    part: buttons
+    settings: { align: center }
+  - words: "big signup pitch with an accent background"
+    part: call-to-action
+    settings: { tone: accent }
+  - words: "embed a pdf they can scroll right here"
+    part: pdf
+  - words: "slideshow of photos from the trip"
+    part: gallery
+    settings: { layout: slideshow }
+  - words: "wide photo with a caption"
+    part: figure
+    settings: { width: wide }
+  - words: "tall centered hero at the top"
+    part: hero
+    settings: { size: tall, align: center }
+  - words: "striped table of numbers"
+    part: table
+    settings: { lines: striped }
+  - words: "simple bar chart of these numbers"
+    part: chart
+    settings: { kind: bar }
+  - words: "sticky header that stays at the top"
+    part: header
+    settings: { sticky: stays }
+  - words: "sidebar on the left with links"
+    part: sidebar
+    settings: { side: left }
+  - words: "little ruler on the edge showing how far they read"
+    part: reading-progress
+    settings: { style: ruler }
 
 # Loose functional intent (no catalog part names at all).
 loose:
@@ -32,6 +82,76 @@ loose:
     part: contents
   - words: "show my recent essays with dates"
     part: posts
+  - words: "just want to let them know"
+    part: sidenote
+  - words: "little note off in the margin next to this line"
+    part: sidenote
+  - words: "lets grab their attention with a statement"
+    part: callout
+  - words: "something to mark a new thought"
+    part: divider
+  - words: "show people how i do this in order"
+    part: steps
+  - words: "a picture where I have a nice caption under it"
+    part: figure
+  - words: "a ton of pictures"
+    part: gallery
+  - words: "two things side by side"
+    part: columns
+  - words: "a bunch of boxes"
+    part: cards
+  - words: "a couple of buttons"
+    part: buttons
+  - words: "a list of times in order"
+    part: timeline
+  - words: "put this whole chunk inside its own shaded band"
+    part: section
+  - words: "nudge them to sign up or try it out"
+    part: call-to-action
+  - words: "let people drop their email for updates"
+    part: subscribe
+  - words: "a spot where someone can grab the file"
+    part: download
+  - words: "show the actual pdf right on the page"
+    part: pdf
+  - words: "let them switch between a few views in the same spot"
+    part: tabs
+  - words: "a chunk of code with the filename on top"
+    part: code
+  - words: "show the folders and files in this project"
+    part: file-tree
+  - words: "draw a quick flowchart of how this works"
+    part: diagram
+  - words: "a few big numbers to flex the results"
+    part: stats
+  - words: "little bars showing how far along each goal is"
+    part: progress
+  - words: "what a reader said about this with their photo"
+    part: testimonial
+  - words: "show everyone on the team with their pics"
+    part: people
+  - words: "compare the free and paid plans"
+    part: pricing
+  - words: "pin where this spot is on a map"
+    part: map
+  - words: "drop a youtube clip right here"
+    part: video
+  - words: "let them listen to the recording right here"
+    part: audio
+  - words: "list out all the weird terms and what they mean"
+    part: glossary
+  - words: "let people send me a message right here"
+    part: contact-form
+  - words: "bigger opening paragraph to kick off the piece"
+    part: lead
+  - words: "keep the page headings floating beside the writing as they scroll"
+    part: page-contents
+  - words: "a column on the side of every page for site links"
+    part: sidebar
+  - words: "thin announcement strip above the whole page"
+    part: banner
+  - words: "let people search through my posts"
+    part: search
 
 # Poetic / bespoke / surreal requests that MUST route to `nothing` (custom draft),
 # even when they mention a catalog noun (`nearest` helps `Similar parts`).
@@ -42,6 +162,20 @@ poetic_traps:
     nearest: divider
   - words: "a header that feels like an old ferry timetable"
     nearest: header
+  - words: "a callout box that feels like a sticky note slapped onto a fridge at midnight"
+    nearest: callout
+  - words: "a gallery that looks like snapshots pinned to a corkboard with string between them"
+    nearest: gallery
+  - words: "a timeline that feels like notches carved into a kitchen doorframe as kids grow up"
+    nearest: timeline
+  - words: "a card that looks like a stamped boarding pass from a tiny island airline"
+    nearest: cards
+  - words: "a button that feels like a heavy brass elevator switch you want to press"
+    nearest: buttons
+  - words: "a footer that feels like the last page of a well-worn field guide"
+    nearest: footer
+  - words: "a hero that gives the feeling of opening the blinds to fresh snow"
+    nearest: hero
 
 # Second-pass refinements (`::: part : words`), including reverts and `beyond`.
 refine:
@@ -55,5 +189,36 @@ refine:
     look: { shadow: none }
     beyond: false
   - part: callout
+    words: "make it a warning with a soft shadow"
+    settings: { kind: warning }
+    look: { shadow: soft }
+    beyond: false
+  - part: cards
+    words: "switch to three across and lift them up a bit"
+    settings: { columns: three, edge: raised }
+    beyond: false
+  - part: section
+    words: "make it full width and dark"
+    settings: { width: full, tone: dark }
+    beyond: false
+  - part: figure
+    words: "stretch it wide and round the corners"
+    settings: { width: wide }
+    look: { corners: round }
+    beyond: false
+  - part: gallery
+    words: "turn it into a slideshow, no motion"
+    settings: { layout: slideshow, motion: none }
+    beyond: false
+  - part: callout
     words: "give it hand-drawn ink edges that wobble slightly"
+    beyond: true
+  - part: quote
+    words: "make it look like it was typed on an old ribbon typewriter with uneven ink"
+    beyond: true
+  - part: hero
+    words: "put drifting fog behind the title"
+    beyond: true
+  - part: divider
+    words: "turn it into a little row of hand-drawn stars"
     beyond: true
