@@ -92,12 +92,13 @@ def merge_and_unwrap_lora(model: nn.Module) -> None:
 @dataclass
 class ReadoutTarget:
     pos: int               # token position inside full input_ids
-    head: str              # "part" | "fits" | "said" | "setting" | "flag" | "told" | "beyond" | "theme"
+    head: str              # "part" | "fits" | "said" | "setting" | "flag" | "told" | "beyond" | "theme" | "traits"
     kind: str              # "noul" | "choice"
     cand_ids: list[int]    # [yes_id, no_id] for noul, or valid option token IDs for choice
     target: Any            # float for noul; list[float] soft distribution for choice
     weight: float
     stratum: str
+    qid: str = ""
 
 
 @dataclass
@@ -144,10 +145,12 @@ class CausalDatasetBuilder:
         seed: int,
         *,
         shuffle_options: bool = True,
-        fits_neg_weight: float = 2.5,
+        fits_pos_weight: float = 1.5,
+        fits_neg_weight: float = 2.0,
+        hard_neg_weight: float = 1.5,
         beyond_pos_weight: float = 3.0,
         said_pos_weight: float = 2.5,
-        neg_part_prob: float = 0.50,
+        neg_part_prob: float = 0.35,
         lookless_prob: float = 0.20,
         lookless_subset_prob: float = 0.10,
         max_themes: int = 24,
@@ -212,7 +215,7 @@ class CausalDatasetBuilder:
                 for pos, spec in ros2:
                     abs_pos = len(pre2) + pos
                     if spec.head == "fits":
-                        wf = w_base * (fits_neg_weight if fits < 0.3 else 1.0)
+                        wf = w_base * (fits_neg_weight if fits < 0.3 else (fits_pos_weight if fits > 0.7 else 1.0))
                         t2.append(ReadoutTarget(abs_pos, "fits", "noul", [self.yes_id, self.no_id], fits, wf, stratum))
                     elif fits > 0.7:
                         if spec.qid.startswith("said:"):
@@ -266,7 +269,7 @@ class CausalDatasetBuilder:
                 ]
                 if negs:
                     if fits < 0.3:
-                        chosen_negs = negs[:2]
+                        chosen_negs = negs[:1]
                     else:
                         chosen_negs = negs[:3] if (shuffle_options and rng.random() < neg_part_prob) else negs[:2]
                     for np_name in chosen_negs:
@@ -276,7 +279,7 @@ class CausalDatasetBuilder:
                         samples.append(CausalSample(
                             row_idx=r_idx,
                             input_ids=pren + sufn,
-                            targets=[ReadoutTarget(len(pren) + posn, "fits", "noul", [self.yes_id, self.no_id], 0.0, w_base * 2.5, "hard_neg_part")],
+                            targets=[ReadoutTarget(len(pren) + posn, "fits", "noul", [self.yes_id, self.no_id], 0.0, w_base * hard_neg_weight, "hard_neg_part")],
                         ))
 
                 # 4. Small look-less catalog subsets during training (covers 3..12-part look-less catalogs like `slice` & small custom catalogs)
@@ -389,6 +392,20 @@ class CausalDatasetBuilder:
                     input_ids=pre + suf,
                     targets=[ReadoutTarget(len(pre) + pos, "theme", "choice", cids, dist, w_base, stratum)],
                 ))
+
+            elif task == "traits":
+                pr = P.build_causal_traits_prompt(r["words"], rng=opt_rng)
+                pre, suf, ros = P.tokenize_causal_prompt(pr, self._encode)
+                tr_map = r["traits"]
+                t_targets: list[ReadoutTarget] = []
+                for pos, spec in ros:
+                    y_val = 1.0 if float(tr_map[spec.qid]) > 0.5 else 0.0
+                    wt = w_base * (1.5 if y_val > 0.5 else 1.0)
+                    t_targets.append(
+                        ReadoutTarget(len(pre) + pos, "traits", "noul", [self.yes_id, self.no_id], y_val, wt, stratum, qid=spec.qid)
+                    )
+                if t_targets:
+                    samples.append(CausalSample(row_idx=r_idx, input_ids=pre + suf, targets=t_targets))
 
         return samples
 
@@ -527,6 +544,8 @@ def evaluate_val(
     said_tp = said_fp = said_fn = 0
     bey_tp = bey_fn = bey_fp = bey_tot = 0
     fits_brier: list[float] = []
+    traits_brier: list[float] = []
+    traits_stats: dict[str, list[int]] = {tid: [0, 0, 0] for tid in P.TRAITS}  # [tp, fp, fn]
 
     for batch in batches:
         max_len = max(len(s.input_ids) for s in batch)
@@ -582,6 +601,16 @@ def evaluate_val(
                             bey_fn += 1
                     elif prob > 0.7:
                         bey_fp += 1
+                elif t.head == "traits":
+                    traits_brier.append((prob - y) ** 2)
+                    pred = prob > 0.5
+                    st = traits_stats.setdefault(t.qid, [0, 0, 0])
+                    if y > 0.5 and pred:
+                        st[0] += 1
+                    elif y <= 0.5 and pred:
+                        st[1] += 1
+                    elif y > 0.5 and not pred:
+                        st[2] += 1
             else:
                 pred_i = int(rl.argmax().item())
                 if t.head == "part":
@@ -598,6 +627,12 @@ def evaluate_val(
                         opt_hits += 1
 
     said_f1 = (2 * said_tp) / max(1, 2 * said_tp + said_fp + said_fn)
+    trait_f1s = [
+        (2 * tp) / max(1, 2 * tp + fp + fn)
+        for tp, fp, fn in traits_stats.values()
+        if (tp + fp + fn) > 0
+    ]
+    traits_macro_f1 = float(np.mean(trait_f1s)) if trait_f1s else 0.0
     m = {
         "part_top1": part_hits / max(1, part_tot),
         "theme_top1": theme_hits / max(1, theme_tot),
@@ -609,6 +644,8 @@ def evaluate_val(
         "opt_acc": opt_hits / max(1, opt_tot),
         "beyond_recall_07": bey_tp / max(1, bey_tp + bey_fn),
         "beyond_fp_07": bey_fp / max(1, bey_tot),
+        "traits_macro_f1": traits_macro_f1,
+        "traits_brier": float(np.mean(traits_brier)) if traits_brier else 0.0,
     }
     m["score"] = (
         m["part_top1"]
@@ -616,6 +653,7 @@ def evaluate_val(
         + 0.5 * m["said_told_f1"]
         + 0.5 * m["opt_acc"]
         + 0.5 * m["beyond_recall_07"]
+        + 0.4 * m["traits_macro_f1"]
         - 3.0 * m["fits_neg_fp_07"]
         - 1.5 * m["trap_leak_03"]
         - 1.0 * m["fits_brier"]
@@ -660,7 +698,7 @@ def mine_hard_train_rows(
                     hard_rows.add(row_idx)
                 elif t.head == "beyond" and ((y > 0.5 and p < 0.75) or (y <= 0.5 and p > 0.45)):
                     hard_rows.add(row_idx)
-                elif t.head in ("said", "told") and abs(p - y) > 0.45:
+                elif t.head in ("said", "told", "traits") and abs(p - y) > 0.45:
                     hard_rows.add(row_idx)
             else:
                 pred_i = int(rl.argmax().item())
@@ -737,7 +775,7 @@ def run_training_stage(
             f"fits_rec={val_m['fits_pos_recall_07']:.3f} fits_fp07={val_m['fits_neg_fp_07']:.4f} "
             f"trap_leak03={val_m['trap_leak_03']:.4f} fits_brier={val_m['fits_brier']:.4f} "
             f"said_f1={val_m['said_told_f1']:.3f} opt={val_m['opt_acc']:.3f} "
-            f"bey_rec={val_m['beyond_recall_07']:.3f} score={val_m['score']:.3f}",
+            f"bey_rec={val_m['beyond_recall_07']:.3f} traits_f1={val_m['traits_macro_f1']:.3f} score={val_m['score']:.3f}",
             flush=True,
         )
         if val_m["score"] > best_score:

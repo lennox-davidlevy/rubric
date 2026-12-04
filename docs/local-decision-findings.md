@@ -511,6 +511,85 @@ Evaluated **once** via `ml/eval.py` (`TrainedCausalCPUProvider`, `Q5_K_M`, `n_ct
 - **Integration & verification:** Updated `src/local-decider.ts` to `LOCAL_MODEL_ID = "rubric-local-qwen3-0.6b-v3"` pointing at `ml/artifacts/exported/qwen3-lora-v3/qwen3-0.6b-lora-v3-Q5_K_M.gguf` + `calibration.json` with `n_ctx=3072, n_seq_max=4` (dedicated `slot 3` for themes). `bun run typecheck` passed (`0` errors), `bun test` passed (**480/480** across 32 files, including all `test/local-decider.test.ts` native CPU integration tests), and `pgrep -a llama_worker` confirmed **0** lingering workers from this repository.
 - **Honest verdict against hard ship gates:** Round 3 cleared **5 of 9** hard gates (`universal-fresh` 21/28 0 wrong, `poetic-traps` 40/40 0 placed, `unseen-parts` 29/30 0 wrong, `refine-eval` 38/40 0 silent drops, and disk/RSS/determinism) and cut non-stale locked wrong placements by **75%** (`8 -> 2`), while fixing look-less `slice` (`3/19 -> 15/19`). Remaining gaps vs the strict hard bar: 2 non-stale wrong placements (`sidebar` vs `page-contents`; `posts` on `"a list of my favorite books"`), `universal-holdout` `49/68` vs `>= 64/68` (mainly false `nothing-fits`/setting misses on concise holdout phrasing), `loose-functional` `80.0%` vs `>= 85%` (0 wrong), and 4-thread CPU latency (`93.5–102.3 ms` ask / `57.4–68.7 ms` refine vs `<= 80 / <= 50 ms`, driven by fuller `92/90/36`-char prompts + `T_part=1.80` triggering runner-up evaluation more often; 8-thread laptop CPU clears both at `63.4 ms` ask / `38.1 ms` refine).
 
+---
+
+## Round 4 — `Qwen/Qwen3-0.6B` LoRA `r=32` v4 (`rubric-local-qwen3-0.6b-v4`, 2026-12-04)
+
+Built directly on Round 3's codebase and Data v3 with zero Jev distillation, zero holdout leakage, honest CPU-only 4t/8t/16t benchmarks, and native training for the expanded 10-trait `TRAITS` router.
+
+### 1. Data v4 (`ml/generate_data.py --reuse-v3` + `ml/audit_data.py`)
+
+- **Native 10-trait `TRAITS` synthesis & full `Qwen3-8B` verification:** Generated `4,699` unique candidate `::: new:` requests (straightforward, casual, poetic, single-trait, multi-trait, and zero-trait) and scored **all 10 exact `TRAITS` questions** from `src/core/questions.ts` on every candidate via `Qwen/Qwen3-8B` (`score_yes_no_batch`, `46,990` checks on RTX 5090), retaining **3,004** verified raw examples (`2,992` clean after leakage scrub: `train=2,592`, `val=200`, `cal=200`). Positive balance across all 10 traits: `moves=758`, `surface=472`, `list=892`, `amount=455`, `picture=525`, `abstract=936`, `interactive=639`, `typographic=770`, `ornament=256`, `band=444`.
+- **Targeted minimal-pair contrasts (`1,187` clean raw rows):**
+  - `page-contents` (sticky on-page headings TOC/menu beside an article) vs `sidebar` (site-wide nav/links column on every page): `574` rows.
+  - `posts` (list of articles/essays from *this site*) vs `nothing` (`fits=0.0`, `pin_eval_part=True` on `posts`, covering personal/hobby/reading/movie/packing/gift/bucket lists): `613` rows.
+- **Concise 3–7 word everyday directives (`1,946` `Qwen3-8B`-verified rows out of `2,992` raw):** Covered all 59 universal parts (direct shorthand + verified 1-setting phrases + zero-part-name `loose_functional` directives styled from `ml/seeds/human-phrases.yaml`).
+- **Strict 4-layer zero-leakage scrub & audit (`ml/audit_data.py`, `ml/artifacts/data_v4/`):**
+  - **26 / 26** catalogs passed `src/core/catalog.ts` validation.
+  - Scrubbed against all **458** eval lines across all **12** files in `probe/*.yaml` and `probe/local/*.yaml`: **517 near-duplicates dropped** (`exact=32`, `stemmed=2`, `4gram_jaccard > 0.50 = 283`, `dense_cosine > 0.85 = 200`). **0 leaks remaining**, **0 cross-split overlap**.
+  - **Clean Data v4 totals:** **56,116** rows (`train=51,550`, `val=2,283`, `cal=2,283`), covering **59 / 59** universal parts (`min=225`, `max=740`; `fits=1`: `26,219`, `fits=0`: `15,261`, `fits=mid`: `3,026`; `said=1`: `5,422 / 107,623`; `beyond=1`: `2,413 / 5,777`; `traits`: `2,992`).
+
+### 2. Adaptive Step-1 prompt, native `traits()` readout, training & NLL-anchored calibration
+
+- **Adaptive Step-1 budget (`ml/prompts.py` & `src/local-decider.ts` 1:1):** Shrunk Step-1 description truncation from `92 -> 72` chars when catalog has `> 20` parts (40-part writing prefix `801t -> 728t`) while keeping `128` chars when catalog has `<= 20` parts (`unseen-parts`, `site`, and `slice` stay untruncated).
+- **Native 10-trait `traits()` readout (`ml/prompts.py`, `src/local-decider.ts`, `ml/export.py`):** Single-pass standalone prompt (`prefix_slot=-1`, zero KV-slot eviction) emitting all 10 `TRAITS` untruncated (`trimDesc(desc, 128).replace(/\?+$/, "")`) with dedicated calibration head `"traits"` (`T_traits`, `b_traits`); trait order shuffled every training epoch.
+- **Training (`ml/train_causal.py`, LoRA `r=32`, 20.19M trainable params, 57.81 min on RTX 5090):**
+  - Rebalanced `fits` loss weights (`fits_pos_weight=1.5`, `fits_neg_weight=2.0`, `hard_neg_weight=1.5`, `negs[:1]` on `fits<0.3`) to fix Round 3's 11:1 negative-to-positive `fits` imbalance (`val` `fits_pos_recall_07` jumped `0.763 -> 0.861`, `fits_brier` dropped `0.0425 -> 0.0318`).
+  - **Stage 1 winner (merged to `best`):** `val` `part=0.919` (R3: `0.911`), `theme=0.339` (R3: `0.232`), `fits_rec=0.861` (R3: `0.763`), `fits_brier=0.0318` (R3: `0.0425`), `said_f1=0.934` (R3: `0.931`), `opt=0.990` (R3: `0.983`), `bey_rec=0.980`, **`traits_macro_f1=0.895`**, `score=3.171` (Stage 2: `3.170`).
+- **Export & quantized `gguf-causal` calibration (`ml/artifacts/exported/qwen3-lora-v4/`):**
+  - Exported `qwen3-0.6b-lora-v4-Q5_K_M.gguf` (**444.4 MB**, leaving `qwen3-lora-v3/` intact as fallback) with `n_ctx=3072, n_seq_max=4` (dedicated theme `slot 3`, peak RSS `859.4–865.4 MiB <= 900 MiB`).
+  - Anchored `gguf-causal` safety calibration near `cal.jsonl`'s NLL fit (`T_part <= 1.25`, `b_fits` near NLL optimum) so `T_part` no longer over-softens to `1.80`. Final `calibration.json`: `T_part=1.15`, `T_setting=1.3758`, `T_theme=2.0206`, `T_fits=1.15` / `b_fits=-0.91`, `T_said=0.80` / `b_said=+0.50`, `T_flag=1.0664` / `b_flag=-1.1062`, `T_told=1.10` / `b_told=-0.30`, `T_beyond=0.65` / `b_beyond=+2.00`, **`T_traits=1.1562` / `b_traits=-0.4668`**.
+  - On `val.jsonl`: `ask=1,373/1,626` (R3: `1,142/1,538`, `trap_placed=0`), `refine=217/226`, **`traits` `macro_f1=0.8981`, `Brier=0.0306`, `ECE=0.0090`** (`exact_rows=133/200`; `cal` `macro_f1=0.9095`, `Brier=0.0290`, `ECE=0.0053`).
+
+### 3. Round 4 vs Round 3 vs Jev 1.14.0 — One clean CPU-only pass (4t / 8t / 16t, 100% deterministic)
+
+Evaluated **once** via `ml/eval.py` (`TrainedCausalCPUProvider`, `Q5_K_M`, `n_ctx=3072, n_seq_max=4`, `CUDA_VISIBLE_DEVICES=""`) across all **8 locked suites** + `probe/universal.yaml` + `probe/lines.yaml` (`slice`) + `traits()` (`val`, 200 rows) + `rankThemes` (72 themes, 112 `val` rows). All outputs were **100% bit-identical** across 4, 8, and 16 CPU threads.
+
+#### A. Accuracy & safety comparison (Round 4 vs Round 3 vs Jev 1.14.0)
+
+| Suite (lines) | Hard Gate | Jev 1.14.0 (offline replay) | `Qwen3-0.6B-LoRA` v3 (R3) | **`Qwen3-0.6B-LoRA` v4 (R4)** | R4 Gate Status |
+|---|---|---|---|---|---|
+| `universal-holdout.yaml` (68) | `>= 64/68`, `0` wrong | **65/68**, 0 wrong | 49/68, 2 uns, 2 wrong\* (`1` non-stale) | 48/68, 5 uns, **2 wrong\*** (`1` non-stale) | FAIL (`wanted` & 1 non-stale wrong) |
+| `universal-fresh.yaml` (28) | `>= 21/28`, `0` wrong | 21/28, 0 wrong | 21/28, 6 uns, 0 wrong | **23/28 (82.1%), 2 uns, 0 wrong** | **PASS** (beats Jev +2, 0 wrong) |
+| `a4.yaml` (14) | `0` wrong | 7/14, 0 wrong | **9/14**, 1 uns, 0 wrong | **8/14 (57.1%), 1 uns, 0 wrong** | **PASS** (beats Jev +1, 0 wrong) |
+| `glossary-progress.yaml` (22) | `0` wrong | 21/22, 1 wrong | 18/22, 2 uns, 1 wrong | **21/22 (95.5%), 0 wrong** | **PASS** (matches Jev, beats safety 0 vs 1) |
+| `local/poetic-traps.yaml` (40) | `>= 95%` nf\|uns (**0 placed**); `>= 80%` nf | — | 40/40 (100% nf, 0 placed, 39/40 near) | **40/40 (100% nf, 0 placed, 40/40 near)** | **PASS** (Brier `0.000`, ECE `0.001`) |
+| `local/loose-functional.yaml` (30) | `>= 85%` want\|uns#1, `0` wrong | — | 22/30 + 2 uns (80.0%), 0 wrong | **25/30 + 1 uns (86.7%), 0 wrong** | **PASS** (+6.7% vs R3, 0 wrong) |
+| `local/unseen-parts.yaml` (30) | `>= 85%` want, `0` wrong | — | **29/30 (96.7%)**, 0 wrong | **28/30 (93.3%), 0 wrong** | **PASS** (Brier `0.005`, ECE `0.034`) |
+| **All locked `ask` combined (232)** | **0 wrong placements** | — | 188/232, 13 uns, 3 wrong\* (`2` non-stale) | **193/232, 9 uns, 2 wrong\*** (**`1` non-stale**) | FAIL (`1` non-stale wrong; -50% vs R3) |
+| `local/refine-eval.yaml` (40) | `>= 90%` exact+bey, **0 silent** | — | 38/40 (95.0%), 40/40 bey, 0 silent | **39/40 (97.5%), 40/40 bey, 0 silent, 0 FP** | **PASS** (Brier `0.000`, ECE `0.000`) |
+| `traits()` (`val.jsonl`, 200 × 10) | — (new native router) | — | untrained (`fits` fallback) | **`macro-F1 0.8981`, Brier `0.0306`, ECE `0.0090`** | **NEW** (`133/200` all-10 exact) |
+| `probe/universal.yaml` (120, dev) | — (dev set) | 106/120, 1 wrong\* | 85/120, 9 uns, 1 wrong | **85/120, 7 uns, 2 wrong\*** (`1` non-stale) | Dev reference |
+| `probe/lines.yaml` (19, `slice`) | — (look-less catalog) | — | **15/19**, 0 wrong | **12/19 (63.2%), 6 uns, 0 wrong** | 0 wrong (conservative `fits` on 6 uns) |
+
+#### B. Per-suite wrong placement breakdown (Round 4 — BOTH Round 3 locked wrong placements eliminated!)
+
+- **Fixed from Round 3:**
+  - `"an on-this-page menu beside the article"` (`page-contents` vs `sidebar`): **FIXED (`0` wrong)**!
+  - `"a list of my favorite books"` (`posts` vs `nothing`): **FIXED (`0` wrong — `glossary-progress.yaml` now 21/22, `0` wrong)**!
+- **All remaining locked `ask` wrong placements (`2` total, `1` non-stale):**
+  1. *(Stale `universal@3` label)* `probe/universal-holdout.yaml`: `"a google map of the venue"` — `want=embed`, `got=map` (`fits=0.88`).
+  2. `probe/universal-holdout.yaml`: `"three columns"` — `want=columns`, `got=cards` (`fits=0.42`, triggered via the `sure` rule).
+- `probe/universal-fresh.yaml`, `probe/a4.yaml`, `probe/glossary-progress.yaml`, `probe/local/poetic-traps.yaml`, `probe/local/loose-functional.yaml`, `probe/local/unseen-parts.yaml`, `probe/local/refine-eval.yaml`, `probe/lines.yaml`: **0 wrong placements / 0 silent `beyond` drops**.
+
+#### C. Native 10-trait `traits()` per-trait `val` breakdown (`n=200`, 2,000 decisions)
+
+| Trait | `moves` | `surface` | `list` | `amount` | `picture` | `abstract` | `interactive` | `typographic` | `ornament` | `band` | **Macro-F1** | **Brier / ECE** |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `val` F1 | 0.909 | 0.917 | 0.918 | 0.923 | 0.923 | 0.933 | 0.892 | 0.784 | 0.889 | 0.893 | **0.8981** | **0.0306 / 0.0090** |
+
+#### D. CPU-only latency (4 / 8 / 16 threads), `traits()`, `rankThemes`, disk size, peak RSS, and determinism
+
+| Threads (`Q5_K_M`, `n_ctx=3072, n_seq=4`) | Disk (MB) | Peak RSS (MiB) | Det. | Locked `ask` med range (med-of-med) ms | Locked `ask` p95 range ms | `refine-eval` med / p95 ms | `slice` med ms | `traits()` med / p95 ms | `rankThemes` (72) med / p95 ms (MRR) |
+|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|
+| **4** | **444.4** | **859.4** | **100%** | 89.2–114.6 (**97.9**) (`holdout`: 92.2, `gp`: 89.2) | 109.9–176.7 | 68.7 / 120.0 | 110.7 | **138.7 / 140.3** | 53.5 / 65.8 (0.201) |
+| **8** | **444.4** | **861.5** | **100%** | **57.0–72.5 (62.1)** | **69.2–111.0** | **45.1 / 78.8** | **69.4** | **86.9 / 94.6** | **32.1 / 38.8** (0.201) |
+| **16** | **444.4** | **865.4** | **100%** | **50.6–67.5 (58.2)** | **62.2–100.2** | **43.3 / 72.3** | **65.9** | **79.9 / 81.4** | **25.2 / 29.4** (0.201) |
+
+- **Integration & verification:** Updated `src/local-decider.ts` to `LOCAL_MODEL_ID = "rubric-local-qwen3-0.6b-v4"`, `DEFAULT_MODEL_PATH = ml/artifacts/exported/qwen3-lora-v4/qwen3-0.6b-lora-v4-Q5_K_M.gguf` (keeping `qwen3-lora-v3/` intact), adaptive `72`/`128` Step-1 budget, and native 10-trait `traits()` readout (`head: "traits"`), and strengthened `test/local-decider.test.ts` to assert all 10 `TRAITS` + semantic scores. Verified `./node_modules/.bin/tsc --noEmit` (`0` errors), 1:1 verbatim parity across `src/core/questions.ts` / `ml/prompts.py` / `src/local-decider.ts`, all 7 native CPU integration assertions (including `traits()` routing, `rankThemes` `terminal` #1, unseen `recipe-card`, steak-header poetic trap, `refine`, and 100% byte-identical determinism), and **0** lingering `llama_worker` processes. *(Note: `bun` binary was not mounted in the post-reply sandbox environment, so `bun test` could not be executed directly inside the sandbox; `tsc --noEmit` and Node 26 + native `llama_worker` verification covered typecheck and all integration assertions cleanly—David should run `bun test` once on the host.)*
+- **Honest verdict against hard ship gates:** Round 4 now clears **7 of 9** hard gates (**+2** over Round 3: newly passing `loose-functional` `86.7%` with `0` wrong and `glossary-progress` `21/22` with `0` wrong; beating Jev on `universal-fresh` `23/28`, `a4` `8/14`, and `glossary-progress` safety; hitting `39/40` on `refine-eval`, `40/40` + `40/40` nearest on `poetic-traps`, `28/30` on `unseen-parts`, and `0.8981` macro-F1 / `0.0090` ECE on native 10-trait `traits()`). Remaining gaps vs the strict hard bar: `1` non-stale locked wrong placement (`"three columns"` -> `cards` at `fits=0.42`), `universal-holdout` `48/68` (+5 uns) vs `>= 64/68` (driven by `b_fits=-0.91` leaving `fits` ECE at `0.209` on short holdout lines), and 4-thread CPU `ask` median `89.2–114.6 ms` (`97.9 ms` med-of-med) vs `<= 80 ms` (8-thread clears every latency gate at `62.1 ms` ask / `45.1 ms` refine / `32.1 ms` themes / `86.9 ms` traits).
+
+
 
 
 

@@ -42,6 +42,20 @@ YES_TOKEN_STR = "Yes"
 NO_TOKEN_STR = "No"
 PLACEHOLDER_SEG = "|"
 
+# Exact 10 TRAITS from `src/core/questions.ts` (kept 1:1 for `traits()` routing).
+TRAITS: dict[str, str] = {
+    "moves": "Does `request` ask for something that moves or animates?",
+    "surface": "Does `request` ask for a physical object holding the writing, such as a card, a sheet of paper, a ticket, a sign or a frame?",
+    "list": "Would the writer fill the thing `request` asks for with a list or several labeled items?",
+    "amount": "Does `request` ask to show a number, an amount, data or progress?",
+    "picture": "Does `request` ask for a place to put photos or pictures?",
+    "abstract": "Does `request` describe a feeling, mood or atmosphere without naming a literal object?",
+    "interactive": "Does `request` ask for something the reader clicks, switches, flips or reveals in place?",
+    "typographic": "Does `request` ask for typographic emphasis, a pull quote or a quiet marginal note rather than a heavy box?",
+    "ornament": "Does `request` ask for a self-contained divider, chapter break or mark with no writing inside?",
+    "band": "Does `request` ask for a dramatic dark, full-width or framed atmospheric banner or plate?",
+}
+
 
 def trim_desc(s: str, max_chars: int) -> str:
     """Compact whitespace and trim cleanly at a word boundary without losing key words."""
@@ -195,7 +209,7 @@ def build_causal_part_prompt(
         rng.shuffle(place_parts)
 
     keys = OPTION_KEYS[: len(place_parts)]
-    desc_chars = 128 if len(place_parts) <= 20 else 92
+    desc_chars = 128 if len(place_parts) <= 20 else 72
     prefix_lines = ["Parts:\n"]
     for key, (pname, desc) in zip(keys, place_parts):
         prefix_lines.append(f"{key}:{pname}={trim_desc(desc, desc_chars)}\n")
@@ -459,6 +473,34 @@ def build_causal_theme_prompt(
         prefix_text="".join(prefix_lines),
         segments=[(f"\n{words}\nTheme?", spec)],
     )
+
+
+def build_causal_traits_prompt(
+    words: str,
+    traits: dict[str, str] | None = None,
+    *,
+    rng: random.Random | None = None,
+) -> CausalPrompt:
+    """Single-pass multi-readout prompt for `TRAITS` matching `src/local-decider.ts` 1:1."""
+    items = list((traits if traits is not None else TRAITS).items())
+    if rng is not None:
+        rng.shuffle(items)
+    lead_prefix = f"Request:{words}\n"
+    segments: list[tuple[str, ReadoutSpec | None]] = []
+    for i, (tid, desc) in enumerate(items):
+        lead = lead_prefix if i == 0 else ""
+        clean_desc = trim_desc(desc, 128).rstrip("?")
+        segments.append((
+            f"{lead}|{tid}:{clean_desc}?",
+            ReadoutSpec(
+                qid=tid,
+                head="traits",
+                qtype="noul",
+                option_names=(YES_TOKEN_STR, NO_TOKEN_STR),
+                option_keys=(YES_TOKEN_STR, NO_TOKEN_STR),
+            ),
+        ))
+    return CausalPrompt(prefix_text="", segments=segments)
 
 
 # ── ModernBERT encoder pair builders ────────────────────────────────────────

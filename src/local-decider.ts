@@ -13,7 +13,7 @@ import {
   type Answer, type Answers, type Catalog, type PageKind, type Part, type Place, type Setting,
 } from "./core/index.ts";
 
-export const LOCAL_MODEL_ID = "rubric-local-qwen3-0.6b-v3";
+export const LOCAL_MODEL_ID = "rubric-local-qwen3-0.6b-v4";
 
 // 85 ASCII symbols verified as single tokens in Qwen3's tokenizer (matches ml/prompts.py).
 const OPTION_KEYS: readonly string[] = [
@@ -28,7 +28,7 @@ const NO_TOKEN = "No";
 
 const REPO_ROOT = join(import.meta.dir, "..");
 const DEFAULT_MODEL_PATH = join(
-  REPO_ROOT, "ml", "artifacts", "exported", "qwen3-lora-v3", "qwen3-0.6b-lora-v3-Q5_K_M.gguf",
+  REPO_ROOT, "ml", "artifacts", "exported", "qwen3-lora-v4", "qwen3-0.6b-lora-v4-Q5_K_M.gguf",
 );
 const DEFAULT_WORKER_PATH = join(REPO_ROOT, "ml", "artifacts", "llama_worker");
 
@@ -81,7 +81,7 @@ interface CausalPrompt {
   segments: { text: string; spec?: ReadoutSpec }[];
 }
 
-// ── Exact Round 3 prompt serialization (1:1 with ml/prompts.py) ─────────────
+// ── Exact Round 4 prompt serialization (1:1 with ml/prompts.py) ─────────────
 
 function trimDesc(s: string, maxChars: number): string {
   const clean = s.replace(/\s+/g, " ").trim();
@@ -151,7 +151,7 @@ function buildPartPrefix(catalog: Catalog, place: Place): { prefixText: string; 
     throw new Error(`Catalog has ${placeParts.length} ${place} parts (> ${OPTION_KEYS.length} option keys)`);
   }
   const keys = OPTION_KEYS.slice(0, placeParts.length);
-  const descChars = placeParts.length <= 20 ? 128 : 92;
+  const descChars = placeParts.length <= 20 ? 128 : 72;
   const lines = ["Parts:\n"];
   const fpBits = [
     "part",
@@ -949,11 +949,12 @@ export class LocalDecider {
       for (let i = 0; i < entries.length; i++) {
         const [id, desc] = entries[i]!;
         const lead = i === 0 ? lines.join("") : "";
+        const cleanDesc = trimDesc(desc, 128).replace(/\?+$/, "");
         segments.push({
-          text: `${lead}|${id}:${trimDesc(desc, 48)}?`,
+          text: `${lead}|${id}:${cleanDesc}?`,
           spec: {
             qid: id,
-            head: "fits",
+            head: "traits",
             qtype: "noul",
             optionNames: [YES_TOKEN, NO_TOKEN],
             optionKeys: [YES_TOKEN, NO_TOKEN],

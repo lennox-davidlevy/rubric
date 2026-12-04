@@ -157,15 +157,17 @@ describe.skipIf(!localDeciderAvailable())("local-decider native CPU integration"
     });
   }, 30_000);
 
-  test("traits scores draft requests offline", async () => {
+  test("traits scores all 10 TRAITS for draft requests offline", async () => {
     await withLocalEnv({ RUBRIC_DECIDER: "local", RUBRIC_LOCAL_URL: undefined, TYPESAFE_API_KEY: undefined }, async () => {
       const res = await traits("an interactive mortgage calculator with live monthly payment", undefined);
       expect(res.model).toBe(LOCAL_MODEL_ID);
-      expect(Object.keys(res.traits).length).toBeGreaterThan(0);
+      expect(Object.keys(res.traits).length).toBe(10);
       for (const v of Object.values(res.traits)) {
         expect(v).toBeGreaterThanOrEqual(0);
         expect(v).toBeLessThanOrEqual(1);
       }
+      expect(res.traits.interactive).toBeGreaterThan(0.7);
+      expect(res.traits.amount).toBeGreaterThan(0.7);
     });
   }, 30_000);
 
