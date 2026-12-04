@@ -27,6 +27,10 @@ import torch
 import yaml
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import prompts as P
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_TEACHER = REPO_ROOT / "ml" / "artifacts" / "teacher" / "Qwen3-8B"
 DEFAULT_OUT_DIR = REPO_ROOT / "ml" / "artifacts" / "data" / "raw"
@@ -2515,6 +2519,592 @@ def gen_clean_refine_v3(
     return rows
 
 
+# ── Data v4 generators (10-trait router, last-2 wrong-placement contrasts, concise everyday recall) ─
+
+TRAIT_RUBRIC_HINTS: dict[str, str] = {
+    "moves": "Yes ONLY if the request asks for motion, animation, drifting, pulsing, sliding, flickering, spinning, scrolling effects, or live movement.",
+    "surface": "Yes ONLY if the request asks for a tangible physical object/material holding writing (card, sheet of paper, index card, ticket, boarding pass, Polaroid, receipt, sticky note, sign, plaque, envelope, notebook, frame).",
+    "list": "Yes ONLY if the writer would populate it with multiple items, entries, steps, cards, tabs, rows, or labeled sections (not a single block of prose or a lone mark).",
+    "amount": "Yes ONLY if the request displays numbers, metrics, stats, quantities, prices, scores, data charts, gauges, counters, timers, or progress bars.",
+    "picture": "Yes ONLY if the request is a container/display meant to hold photos, images, snapshots, film stills, or pictures supplied by the writer.",
+    "abstract": "Yes ONLY if the request describes a feeling, mood, emotion, memory, or intangible atmosphere rather than strictly naming a literal functional UI widget.",
+    "interactive": "Yes ONLY if the reader clicks, toggles, switches tabs, flips cards, filters, expands, slides, votes, calculates, or interacts in place.",
+    "typographic": "Yes ONLY if the request emphasizes pure typography, lettering, a pull quote, drop cap, marginal note, or hairline editorial styling rather than a heavy box or card.",
+    "ornament": "Yes ONLY if the request is a self-contained decorative divider, chapter break, fleuron, rule, or mark with NO writing/body text inside.",
+    "band": "Yes ONLY if the request asks for a dramatic dark, full-width, edge-to-edge, or framed atmospheric banner, header plate, or showcase band.",
+}
+
+TRAIT_GEN_SPECS: list[tuple[list[str], str, str, int]] = [
+    # Single-trait clear & diverse requests (all 10 traits)
+    (["moves"], "straightforward/casual", "subtle CSS motion or animation (gentle floating, slow breathing glow, drifting dust, subtle hover ripple, animated marquee) on a simple text block without naming a physical paper card or dark banner", 10),
+    (["moves"], "poetic", "gentle kinetic motion or atmospheric movement (drifting embers, swaying grass, soft rain ripples, breathing lantern light) without asking for a physical card or list", 8),
+    (["surface"], "straightforward/casual", "a tangible physical object holding a short block of writing (a lined index card, clipped memo sheet, stamped luggage tag, brass museum plaque, pinned corkboard note, parchment scroll, hotel keycard)", 10),
+    (["surface"], "poetic", "a bespoke physical paper/material artifact holding prose (a crumpled diner receipt with a coffee ring, a dog-eared paperback page, a wax-sealed letter, a folded field-guide slip)", 8),
+    (["list"], "straightforward/casual", "a multi-item structured block the writer fills with several labeled entries or items (glossary entries, multi-step guide, feature roster, changelog items, FAQ list, itinerary stops) with plain styling", 10),
+    (["list"], "casual", "a structured set of several labeled pieces or ordered sections in plain writing (recipe ingredients and steps, reading notes per chapter, pros and cons entries, project milestones)", 8),
+    (["amount"], "straightforward/casual", "showing numbers, metrics, progress, quantities, ratings, scores, or data visually (a reading-time gauge, nutrient bar breakdown, elevation gain readout, savings progress meter, temperature range display)", 10),
+    (["amount"], "poetic", "a bespoke visual meter or numeric readout with subtle craft (a tide-height watermark, a sundial progress arc, a vintage thermometer gauge, an odometer milestone counter)", 8),
+    (["picture"], "straightforward/casual", "a dedicated place to display one or more writer-supplied photos or images (a wide gallery strip, captioned photo spread, before-and-after photo showcase, clean contact sheet for photographs)", 10),
+    (["picture"], "casual", "a bespoke layout for displaying photographs or artwork from a trip, studio, or portfolio", 8),
+    (["abstract"], "poetic", "a purely atmospheric, emotional, or sensory mood without naming a literal physical object like a card or ticket (e.g., 'the quiet relief of an early Sunday morning', 'the hush after fresh snow', 'standing alone on a misty harbor dock', 'warm nostalgia of late August')", 12),
+    (["abstract"], "poetic", "a surreal emotional vibe or memory for a heading or passage without naming a physical card, animation, or dark full-width band", 8),
+    (["interactive"], "straightforward/casual", "something the reader clicks, switches, flips, reveals, or toggles in place (a spoiler reveal button, clickable before/after toggle, interactive decision tree, filterable glossary chips, flippable study card)", 10),
+    (["interactive"], "casual", "an interactive in-page control where visitors switch views, expand hidden answers, click to compare options, or step through choices", 8),
+    (["typographic"], "straightforward/casual", "pure typographic emphasis, pull quote, oversized initial, or quiet marginal note with fine hairline rules and NO heavy card or box chrome", 10),
+    (["typographic"], "poetic", "editorial literary typography, quiet marginalia gloss, or delicate pull quote with subtle hairlines and zero heavy container box", 8),
+    (["ornament"], "straightforward/casual", "a self-contained decorative divider, chapter break, printer's fleuron, asterism, botanical sprig, or geometric rule with NO writing or text inside", 12),
+    (["ornament"], "poetic", "a small poetic decorative break or divider mark between sections with NO text inside (chalk line, tiny row of stars, ink flourish, pressed leaf mark, stitched thread rule)", 10),
+    (["band"], "straightforward/casual", "a dramatic dark, full-width, or framed atmospheric banner, showcase plate, or wide hero strip across the page", 10),
+    (["band"], "poetic", "a dramatic dark full-width nocturnal band or framed cinema plate stretching edge-to-edge across the page", 8),
+    # Rich multi-trait combinations (matching real `::: new:` & EXAMPLE_LIBRARY patterns)
+    (["moves", "abstract"], "poetic", "an atmospheric mood block with subtle drifting motion behind a heading or passage (rain streaks on glass at dusk, drifting fog over a title, slow falling snow, soft flickering twilight)", 10),
+    (["surface", "picture"], "casual/poetic", "physical photo frames holding writer pictures (taped Polaroid snapshots, 35mm filmstrip frames, linen album mounts, pinned postcard photos with captions)", 10),
+    (["surface", "list"], "casual/poetic", "multiple labeled items styled as physical objects (stacked recipe index cards, vintage boarding passes for each stop, pinned field notes, library checkout slips for each item)", 10),
+    (["interactive", "list"], "straightforward/casual", "several labeled items the reader clicks to switch between or expand (clickable tab folio, interactive accordion steps, filterable checklist items, flippable vocabulary deck)", 10),
+    (["interactive", "amount"], "straightforward/casual", "an interactive widget displaying live numbers or calculations (tip calculator, mortgage slider, interactive budget breakdown, clickable quiz score tally, live unit converter)", 10),
+    (["amount", "list", "moves"], "casual/poetic", "an animated multi-item data or progress display (animated tide chart rising for each hour, growing bar milestones, pulsing multi-metric dashboard strip)", 8),
+    (["amount", "list"], "straightforward/casual", "a multi-item breakdown of numbers, metrics, or progress bars (skill proficiency bars, nutrition facts rows, quarterly metric cards, split cost breakdown)", 8),
+    (["typographic", "abstract"], "poetic", "a quiet, mood-driven typographic pull quote or marginal note with no box chrome (whispered library marginalia, melancholic editorial epigraph, serene hairline pull quote)", 10),
+    (["band", "abstract", "surface"], "poetic", "a dramatic dark full-width framed plate or collector's banner carrying a deep nocturnal mood and physical frame", 8),
+    (["band", "moves"], "poetic", "a dramatic full-width dark atmospheric banner with subtle slow-moving stars, aurora, or mist across it", 8),
+    (["band", "picture"], "casual", "a dramatic full-width dark showcase banner framing a featured photograph edge to edge", 6),
+    (["ornament", "moves"], "poetic", "a self-contained animated decorative chapter break with NO text inside (gently twinkling constellation divider, breathing hairline wave, tiny spinning compass rose mark)", 8),
+    (["interactive", "surface"], "casual/poetic", "a physical card or ticket the reader can click to flip over or peel back to reveal a note underneath", 8),
+    (["interactive", "picture"], "straightforward/casual", "an interactive photo comparison slider, clickable lightbox gallery, or image hotspot viewer where readers inspect photos", 8),
+    (["typographic", "list"], "straightforward/casual", "a clean typographic index, hairline-ruled marginal notes list, or literary cast-of-characters list with no heavy boxes", 6),
+    (["surface", "amount"], "casual/poetic", "a single physical ticket, ledger slip, or brass instrument plaque displaying key numbers or measurements", 6),
+    (["picture", "list"], "straightforward/casual", "a multi-item photo grid or visual roster where each entry pairs a photograph with a short label", 6),
+    (["band", "typographic"], "casual", "a dramatic full-width dark typographic statement banner with oversized display lettering and thin framing rules", 6),
+    # Zero-trait (`none`) clean requests so base rates stay calibrated and nothing over-triggers
+    ([], "straightforward", "a plain, static, non-interactive custom prose block or simple page element with NO animation, NO physical object/card metaphor, NO list of items, NO numbers/data, NO photos, NO abstract mood/emotion, NO clicking/interactivity, NO pull-quote/marginalia focus, NO empty ornament, and NO dark/full-width band (e.g., a plain author colophon paragraph, a simple legal disclaimer note, a clean dedication line, a minimal translation footnote block, a plain citation block)", 16),
+]
+
+
+def gen_traits_v4(
+    teacher: LocalTeacher,
+    seeds: dict[str, list[dict[str, Any]]],
+    rng: random.Random,
+    scale: float,
+) -> list[dict[str, Any]]:
+    """Synthesize and strictly 10-trait-verify ~3,000–3,500 balanced `traits` examples."""
+    print("\n[Data v4] Generating 10-trait `TRAITS` routing examples...", flush=True)
+    sys_msg = (
+        "You write natural custom-component requests that a writer types after `::: new:` in a Markdown editor when "
+        "asking an AI designer to draft a bespoke web component. "
+        "Output ONLY the plain-English request phrases (NEVER include `:::` or `new:`), one per line, no numbering, no bullets, no quotes, American English (5–22 words)."
+    )
+    specs: list[tuple[tuple[str, str], dict[str, Any]]] = []
+    for target_traits, style, desc, base_reps in TRAIT_GEN_SPECS:
+        n_rep = max(1, round(base_reps * scale))
+        for _ in range(n_rep):
+            voice = rng.choice(VOICES)
+            poetic_ref = sample_seed_style(seeds, "poetic_traps", rng, k=2) if "poetic" in style else ""
+            ref_block = f"Poetic voice reference (match mood quality, never copy):\n{poetic_ref}\n" if poetic_ref else ""
+            u = (
+                f"Style: {style} (voice: {voice}).\n"
+                f"Request pattern: {desc}.\n"
+                f"{ref_block}"
+                "Write 12 distinct, natural plain-English component requests (NEVER write `:::` or `new:`) matching this exact pattern. "
+                "Keep each request vivid, concrete to the pattern, and 5–22 words long."
+            )
+            specs.append(((sys_msg, u), {"intended": list(target_traits)}))
+
+    outputs = teacher.generate_batch([s[0] for s in specs], max_new_tokens=360)
+    raw_candidates: list[tuple[str, list[str]]] = []
+    seen_low: set[str] = set()
+    for (_, meta), text in zip(specs, outputs):
+        cleaned = "\n".join(re.sub(r"^(?::::\s*)?(?:new\s*:\s*)", "", ln.strip(), flags=re.IGNORECASE) for ln in text.splitlines())
+        for line in parse_lines(cleaned, min_len=8, max_len=180, allow_single_word=False):
+            low = line.lower()
+            if low in seen_low:
+                continue
+            seen_low.add(low)
+            raw_candidates.append((line, meta["intended"]))
+    print(f"  -> Generated {len(raw_candidates)} unique raw `traits` requests. Running full 10-trait Qwen3-8B verification...", flush=True)
+
+    # Verify ALL 10 traits on EVERY candidate using Qwen3-8B single-token Yes/No probabilities
+    trait_ids = list(P.TRAITS.keys())
+    sys_v = (
+        "You are a precise component-trait classifier for a web page drafter. "
+        "Read the writer's request and the trait question carefully, then answer strictly with one word: Yes or No."
+    )
+    checks: list[tuple[str, str]] = []
+    for req_txt, _ in raw_candidates:
+        for tid in trait_ids:
+            q = P.TRAITS[tid]
+            hint = TRAIT_RUBRIC_HINTS[tid]
+            u = (
+                f"Request: \"{req_txt}\"\n"
+                f"Trait `{tid}`: {q}\n"
+                f"Guidance: {hint}\n"
+                "Answer Yes or No."
+            )
+            checks.append((sys_v, u))
+
+    probs = teacher.score_yes_no_batch(checks)
+    n_traits = len(trait_ids)
+    kept_rows: list[dict[str, Any]] = []
+    dropped_intended = 0
+    dropped_ambig = 0
+
+    for idx, (req_txt, intended) in enumerate(raw_candidates):
+        p_map = {trait_ids[j]: float(probs[idx * n_traits + j]) for j in range(n_traits)}
+        # 1) Check intended traits actually verified
+        if intended:
+            if any(p_map[t] < 0.58 for t in intended):
+                dropped_intended += 1
+                continue
+        else:
+            # Zero-trait row: reject if any trait strongly fired
+            if max(p_map.values()) > 0.42:
+                dropped_intended += 1
+                continue
+        # 2) Drop overly ambiguous rows (more than 1 trait stuck in 0.35..0.65)
+        n_border = sum(1 for v in p_map.values() if 0.35 < v < 0.65)
+        if n_border > 1:
+            dropped_ambig += 1
+            continue
+        labels = {tid: (1 if p_map[tid] >= 0.5 else 0) for tid in trait_ids}
+        kept_rows.append({
+            "task": "traits",
+            "stratum": "traits",
+            "words": req_txt,
+            "traits": labels,
+            "weight": 1.25,
+        })
+
+    # Print verified per-trait balance
+    counts = {tid: sum(r["traits"][tid] for r in kept_rows) for tid in trait_ids}
+    zero_cnt = sum(1 for r in kept_rows if sum(r["traits"].values()) == 0)
+    print(
+        f"  -> Verified `traits`: kept {len(kept_rows)}/{len(raw_candidates)} "
+        f"(dropped {dropped_intended} intent-mismatch, {dropped_ambig} ambiguous; zero-trait={zero_cnt}).",
+        flush=True,
+    )
+    print("  -> Trait positive counts:", counts, flush=True)
+    return kept_rows
+
+
+def gen_targeted_contrasts_v4(
+    teacher: LocalTeacher,
+    univ: dict[str, Any],
+    seeds: dict[str, list[dict[str, Any]]],
+    rng: random.Random,
+    scale: float,
+) -> list[dict[str, Any]]:
+    """Targeted minimal pairs for the last 2 locked wrong-placement distinctions:
+    (a) `page-contents` (sticky on-page headings TOC beside an article) vs `sidebar` (site-wide nav/links column).
+    (b) `posts` (list of articles/essays from THIS site) vs `nothing` (personal/hobby/reading/bucket/todo lists).
+    """
+    print("\n[Data v4] Generating targeted minimal pairs (page-contents vs sidebar, posts vs personal lists)...", flush=True)
+    rows: list[dict[str, Any]] = []
+
+    # (a) page-contents vs sidebar (place: site)
+    sys_ab = (
+        "You write pairs of short, natural website directives a real writer types after `:::` in Markdown. "
+        "Each pair (A and B) shares similar everyday phrasing (e.g. 'beside the article', 'on the side', 'menu', 'column'), "
+        "differing cleanly by ONE functional cue so A clearly asks for Part A and B clearly asks for Part B. "
+        "Output strictly alternating `A: ...` and `B: ...` lines (3–12 words each, lowercase, no quotes, default settings only)."
+    )
+    pc_desc = univ["parts"]["page-contents"]["description"]
+    sb_desc = univ["parts"]["sidebar"]["description"]
+    pc_angles = [
+        "using words like 'menu', 'nav', 'jump links', or 'links' beside the article/post (A = headings/sections of THIS page; B = site-wide links/pages/tags across the whole site)",
+        "using words like 'beside the writing', 'on the side', 'rail', or 'column' (A = sticky outline/TOC for the current piece as you scroll; B = persistent site sidebar with sections, recent posts, or tags)",
+        "using terse 3–7 word shorthand phrases (A = floating page TOC / current-article headings; B = site navigation column / global side links)",
+        "describing scroll behavior and layout placement (A = headings of this post staying visible while scrolling; B = side panel of site links and categories on every page)",
+    ]
+    specs_pc: list[tuple[str, str]] = []
+    n_pc = max(2, round(10 * scale))
+    for angle in pc_angles:
+        for _ in range(n_pc):
+            voice = rng.choice(VOICES)
+            u = (
+                f"Part A (`page-contents`, site): {pc_desc}\n"
+                f"  Key rule for A: ALWAYS about THIS page's / current article's own headings or sections (even if called a menu, list, nav, or rail beside the article).\n"
+                f"Part B (`sidebar`, site): {sb_desc}\n"
+                f"  Key rule for B: ALWAYS a site-wide column on every page holding site navigation, site sections, recent posts, tags, or links to other pages.\n"
+                f"Angle: {angle}.\n"
+                f"Write 10 sharp minimal pairs (20 alternating `A: ...` / `B: ...` lines) in the voice of {voice}. Default settings only."
+            )
+            specs_pc.append((sys_ab, u))
+
+    out_pc = teacher.generate_batch(specs_pc, max_new_tokens=420)
+    pc_count = 0
+    for text in out_pc:
+        for da_txt, db_txt in parse_minimal_pairs(text):
+            rows.append({
+                "task": "ask",
+                "stratum": "in_catalog",
+                "catalog_id": "universal",
+                "place": "site",
+                "page": "site",
+                "directive": da_txt,
+                "part_targets": {"page-contents": 1.0},
+                "eval_part": "page-contents",
+                "fits": 1.0,
+                "settings": {},
+                "look": {},
+                "neg_parts": ["sidebar", "reading-progress", "header"],
+                "weight": 1.9,
+            })
+            rows.append({
+                "task": "ask",
+                "stratum": "in_catalog",
+                "catalog_id": "universal",
+                "place": "site",
+                "page": "site",
+                "directive": db_txt,
+                "part_targets": {"sidebar": 1.0},
+                "eval_part": "sidebar",
+                "fits": 1.0,
+                "settings": {},
+                "look": {},
+                "neg_parts": ["page-contents", "header", "footer"],
+                "weight": 1.9,
+            })
+            pc_count += 2
+
+    # (b) posts (articles/essays FROM THIS SITE) vs nothing (personal/hobby/reading/bucket/todo lists)
+    posts_desc = univ["parts"]["posts"]["description"]
+    personal_list_themes = [
+        "reading & books lists (books read this year, recommended novels, bookshelf picks, audiobooks to finish, textbooks, comic series)",
+        "movies, TV, music & media lists (films watched, favorite albums, comfort shows, podcasts I listen to, video games finished, concert setlists)",
+        "travel, packing & bucket lists (packing list for camping, cities to visit, weekend trip essentials, road trip stops, lifetime bucket list, hiking trails to do)",
+        "everyday personal, shopping & gift lists (gift ideas for family, grocery shopping list, holiday wishlist, birthday ideas, things to buy for the apartment, chores checklist)",
+        "food, restaurants & recipes lists (favorite coffee shops, restaurants to try in town, recipes to cook, pantry staples, favorite wines or teas)",
+        "gear, tools, apps & hobbies lists (everyday carry backpack gear, Mac apps I use, desk setup items, gardening supplies, woodworking tools, bookmarks and links to save)",
+    ]
+    specs_posts: list[tuple[str, str]] = []
+    n_po = max(2, round(8 * scale))
+    for theme in personal_list_themes:
+        for _ in range(n_po):
+            voice = rng.choice(VOICES)
+            u = (
+                f"Part A (`posts`, writing): {posts_desc}\n"
+                "  Key rule for A: A list of blog posts, essays, articles, dispatches, or entries published ON THIS SITE.\n"
+                f"Part B (`nothing` — NOT a site posts component): A personal, hobby, curation, or everyday list ({theme}) that is NOT a feed of articles from this website.\n"
+                f"Write 10 sharp minimal pairs (20 alternating `A: ...` / `B: ...` lines, 3–10 words each, lowercase) in the voice of {voice}.\n"
+                "Both A and B should naturally use everyday 'list' phrasing (e.g. 'a list of ...', 'my recent ...', 'favorite ...') so the contrast is crystal clear."
+            )
+            specs_posts.append((sys_ab, u))
+
+    out_posts = teacher.generate_batch(specs_posts, max_new_tokens=420)
+    po_pos = 0
+    po_neg = 0
+    for text in out_posts:
+        for da_txt, db_txt in parse_minimal_pairs(text):
+            rows.append({
+                "task": "ask",
+                "stratum": "in_catalog",
+                "catalog_id": "universal",
+                "place": "writing",
+                "page": pick_page("writing", rng),
+                "directive": da_txt,
+                "part_targets": {"posts": 1.0},
+                "eval_part": "posts",
+                "fits": 1.0,
+                "settings": {},
+                "look": {},
+                "neg_parts": ["cards", "contents", "timeline"],
+                "weight": 1.6,
+            })
+            rows.append({
+                "task": "ask",
+                "stratum": "functional_ood",
+                "catalog_id": "universal",
+                "place": "writing",
+                "page": pick_page("writing", rng),
+                "directive": db_txt,
+                "part_targets": {},
+                "eval_part": "posts",
+                "pin_eval_part": True,
+                "fits": 0.0,
+                "settings": {},
+                "look": {},
+                "neg_parts": ["cards", "glossary", "timeline"],
+                "weight": 2.0,
+            })
+            po_pos += 1
+            po_neg += 1
+
+    print(
+        f"  -> Targeted contrasts produced {len(rows)} raw examples "
+        f"(page-contents/sidebar={pc_count}, posts_pos={po_pos}, personal_list_ood={po_neg}).",
+        flush=True,
+    )
+    return rows
+
+
+def gen_concise_everyday_v4(
+    teacher: LocalTeacher,
+    univ: dict[str, Any],
+    seeds: dict[str, list[dict[str, Any]]],
+    rng: random.Random,
+    scale: float,
+) -> list[dict[str, Any]]:
+    """Generate ~2,200–2,800 concise, terse 3–7 word everyday directives across ALL 59 universal parts
+    (both direct `in_catalog` shorthand and zero-part-name `loose_functional` phrases), styled from
+    `ml/seeds/human-phrases.yaml`.
+    """
+    print("\n[Data v4] Generating concise 3–7 word everyday directives across all 59 parts...", flush=True)
+    sys_direct = (
+        "You write ultra-concise, natural everyday directives (STRICTLY 3 to 7 words) that a writer quickly "
+        "types after `:::` in Markdown. Plain lowercase English, no punctuation at the end, no key=value syntax. "
+        "Output ONLY the directives, one per line, no numbering, no quotes."
+    )
+    sys_loose = (
+        "You write ultra-concise, natural everyday directives (STRICTLY 3 to 7 words) describing what the writer "
+        "wants for the reader WITHOUT using the component's own name or technical UI jargon. "
+        "Plain lowercase English, no quotes, no numbering. Output ONLY the directives, one per line."
+    )
+
+    specs_direct: list[tuple[tuple[str, str], dict[str, Any]]] = []
+    specs_loose: list[tuple[tuple[str, str], dict[str, Any]]] = []
+
+    for pname, pdef in univ["parts"].items():
+        place = pdef.get("place", "writing")
+        desc = pdef["description"]
+        sibs = [s for s in CONFUSABLE_MAP.get(pname, []) if s in univ["parts"] and univ["parts"][s].get("place", "writing") == place][:3]
+
+        # 1) Concise default-setting direct phrases (all 59 parts)
+        n_rep = max(1, round(3 * scale))
+        for _ in range(n_rep):
+            voice = rng.choice(VOICES)
+            style_ex = sample_seed_style(seeds, "parts", rng, k=4)
+            u = (
+                f"Part: `{pname}` ({place}) — {desc}\n"
+                f"Style examples from real writers (match this crisp, casual brevity; never copy):\n{style_ex}\n"
+                f"Write 10 distinct terse directives (STRICTLY 3–7 words each, voice: {voice}) for `{pname}` "
+                "using default settings only (no extra shadows, borders, colors, or special sizes unless intrinsic to the part)."
+            )
+            specs_direct.append(((sys_direct, u), {"part": pname, "place": place, "settings": {}, "look": {}, "sibs": sibs}))
+
+        # 2) Concise 1-setting phrases (for parts with choice/level settings, to be verified by Qwen3-8B)
+        pset = [(sk, sd) for sk, sd in asked_settings(pdef) if sd["type"] in ("choice", "level")]
+        if pset:
+            sk, sd = rng.choice(pset)
+            vals = sd["values"] if sd["type"] == "choice" else sd["levels"]
+            non_defs = [(k, v) for k, v in vals.items() if k != sd["default"]]
+            if non_defs:
+                vk, vdesc = rng.choice(non_defs)
+                style_ex = sample_seed_style(seeds, "parts", rng, k=3)
+                u = (
+                    f"Part: `{pname}` ({place}) — {desc}\n"
+                    f"REQUIRED setting: `{sk}` = `{vk}` ({vdesc}).\n"
+                    f"Style examples:\n{style_ex}\n"
+                    f"Write 8 terse directives (STRICTLY 3–7 words each) clearly asking for `{pname}` with `{sk}`=`{vk}` in plain words."
+                )
+                specs_direct.append(((sys_direct, u), {"part": pname, "place": place, "settings": {sk: vk}, "look": {}, "sibs": sibs, "check_set": True}))
+
+        # 3) Concise 3–7 word loose-functional phrases (zero part-name words, all 59 parts)
+        banned_words = [w for w in pname.split("-") if len(w) >= 3]
+        n_lrep = max(1, round(2 * scale))
+        for _ in range(n_lrep):
+            voice = rng.choice(VOICES)
+            style_ex = sample_seed_style(seeds, "loose", rng, k=4)
+            u = (
+                f"Target component: `{pname}` ({place}) — {desc}\n"
+                f"FORBIDDEN words (do NOT use any of these): {', '.join(banned_words) or pname}.\n"
+                f"Style examples of terse human loose phrasing (never copy):\n{style_ex}\n"
+                f"Write 10 short, natural everyday directives (STRICTLY 3–7 words each, voice: {voice}) "
+                f"that clearly mean `{pname}` using everyday reader-goal language and ZERO forbidden words. Default settings only."
+            )
+            specs_loose.append(((sys_loose, u), {"part": pname, "place": place, "sibs": sibs, "banned": banned_words}))
+
+    out_direct = teacher.generate_batch([s[0] for s in specs_direct], max_new_tokens=200)
+    out_loose = teacher.generate_batch([s[0] for s in specs_loose], max_new_tokens=200)
+
+    rows_no_set: list[dict[str, Any]] = []
+    rows_with_set: list[dict[str, Any]] = []
+    for (_, meta), text in zip(specs_direct, out_direct):
+        pname = meta["part"]
+        for d in parse_lines(text, min_len=6, max_len=65, allow_single_word=False):
+            wc = len(d.split())
+            if not (2 <= wc <= 8):
+                continue
+            rec = {
+                "task": "ask",
+                "stratum": "in_catalog",
+                "catalog_id": "universal",
+                "place": meta["place"],
+                "page": pick_page(meta["place"], rng),
+                "directive": d,
+                "part_targets": {pname: 1.0},
+                "eval_part": pname,
+                "fits": 1.0,
+                "settings": dict(meta["settings"]),
+                "look": dict(meta["look"]),
+                "neg_parts": list(meta["sibs"]),
+                "weight": 1.5,
+            }
+            if meta.get("check_set"):
+                rec["_expected_settings"] = dict(meta["settings"])
+                rows_with_set.append(rec)
+            else:
+                rows_no_set.append(rec)
+
+    loose_rows: list[dict[str, Any]] = []
+    for (_, meta), text in zip(specs_loose, out_loose):
+        pname = meta["part"]
+        banned = [b.lower() for b in meta["banned"]]
+        for d in parse_lines(text, min_len=6, max_len=65, allow_single_word=False):
+            wc = len(d.split())
+            if not (2 <= wc <= 8):
+                continue
+            low = d.lower()
+            if any(re.search(rf"\b{re.escape(b)}s?\b", low) for b in banned):
+                continue
+            loose_rows.append({
+                "task": "ask",
+                "stratum": "loose_functional",
+                "catalog_id": "universal",
+                "place": meta["place"],
+                "page": pick_page(meta["place"], rng),
+                "directive": d,
+                "part_targets": {pname: 1.0},
+                "eval_part": pname,
+                "fits": 1.0,
+                "settings": {},
+                "look": {},
+                "neg_parts": list(meta["sibs"]),
+                "weight": 1.6,
+            })
+
+    # Verify setting-bearing concise rows so only genuinely mentioned settings survive
+    if rows_with_set:
+        rows_with_set = verify_ask_settings(teacher, rows_with_set, {"universal": univ}, thresh=0.60)
+        kept_set: list[dict[str, Any]] = []
+        for r in rows_with_set:
+            exp_s = r.pop("_expected_settings", {})
+            if r["settings"] == exp_s:
+                kept_set.append(r)
+        rows_with_set = kept_set
+
+    all_rows = rows_no_set + rows_with_set + loose_rows
+    print(
+        f"  -> Concise everyday v4 produced {len(all_rows)} rows "
+        f"(direct_default={len(rows_no_set)}, direct_verified_1set={len(rows_with_set)}, loose_short={len(loose_rows)}).",
+        flush=True,
+    )
+    return all_rows
+
+
+def verify_and_polish_v4(
+    teacher: LocalTeacher,
+    univ: dict[str, Any],
+    out_dir: Path,
+    rng: random.Random,
+) -> None:
+    """Verify concise_everyday_v4 part-alignment, clean targeted_contrasts_v4, and top up ornament traits."""
+    sys_v = "You are a strict label auditor. Answer with a single word: Yes or No."
+
+    # 1. Clean & verify concise_everyday_v4.jsonl so zero off-topic / wrong-part rows slip into Data v4
+    ce_path = out_dir / "concise_everyday_v4.jsonl"
+    if ce_path.exists():
+        ce_rows = [json.loads(l) for l in ce_path.read_text(encoding="utf-8").splitlines() if l.strip()]
+        checks: list[tuple[str, str]] = []
+        for r in ce_rows:
+            pn = r["eval_part"]
+            pdef = univ["parts"][pn]
+            u = (
+                f"Component: `{pn}` ({r['place']}) — {pdef['description']}\n"
+                f"Directive: \"{r['directive']}\"\n"
+                f"Does this short directive clearly ask for `{pn}` (rather than a different component or generic styling)?\n"
+                "Answer Yes or No."
+            )
+            checks.append((sys_v, u))
+        print(f"\n[Data v4] Verifying {len(checks)} concise_everyday_v4 part labels...", flush=True)
+        probs = teacher.score_yes_no_batch(checks)
+        kept_ce = [r for r, p in zip(ce_rows, probs) if p >= 0.65]
+        write_jsonl(ce_path, kept_ce)
+        print(f"  -> concise_everyday_v4 kept {len(kept_ce)}/{len(ce_rows)} verified rows.", flush=True)
+
+    # 2. Clean targeted_contrasts_v4.jsonl (drop personal_list_ood rows that accidentally mention blog/post/essay/article)
+    tc_path = out_dir / "targeted_contrasts_v4.jsonl"
+    if tc_path.exists():
+        tc_rows = [json.loads(l) for l in tc_path.read_text(encoding="utf-8").splitlines() if l.strip()]
+        kept_tc: list[dict[str, Any]] = []
+        for r in tc_rows:
+            if r.get("stratum") == "functional_ood" and r.get("eval_part") == "posts":
+                if re.search(r"\b(?:posts?|blogs?|essays?|articles?|entries)\b", r["directive"].lower()):
+                    continue
+            kept_tc.append(r)
+        write_jsonl(tc_path, kept_tc)
+        print(f"  -> targeted_contrasts_v4 kept {len(kept_tc)}/{len(tc_rows)} clean contrast rows.", flush=True)
+
+    # 3. Top up `ornament` (and `ornament + moves`) in traits_v4.jsonl so all 10 traits are well-balanced
+    tr_path = out_dir / "traits_v4.jsonl"
+    if tr_path.exists():
+        tr_rows = [json.loads(l) for l in tr_path.read_text(encoding="utf-8").splitlines() if l.strip()]
+        seen_low = {r["words"].strip().lower() for r in tr_rows}
+        sys_gen = (
+            "You write short natural custom-component requests typed after `::: new:` in a Markdown editor. "
+            "Output ONLY plain-English phrases (NEVER write `:::` or `new:`), one per line, no numbering, no bullets, no quotes (4–18 words)."
+        )
+        orn_prompts = [
+            "a self-contained decorative horizontal divider or section break with NO text or words inside (e.g., tapered hairline with a small fleuron, three printer stars, tiny botanical sprig, stitched thread line, small diamond rule)",
+            "a purely ornamental chapter break or empty mark between paragraphs with NO writing inside (e.g., vintage woodcut ornament, chalk line, pressed leaf glyph, dotted brass rule, compass star divider)",
+            "a poetic empty decorative break between thoughts with NO text inside (e.g., tiny trail of ink birds, faint watercolor brushstroke line, small constellation dots, delicate moon phase divider)",
+            "a gently animated empty decorative divider or chapter mark with NO text inside (e.g., softly twinkling star break, slowly rippling water line, subtle breathing hairline ornament)",
+        ]
+        specs: list[tuple[tuple[str, str], list[str]]] = []
+        for idx_p, desc in enumerate(orn_prompts):
+            intended = ["ornament", "moves"] if idx_p == 3 else ["ornament"]
+            for _ in range(12):
+                voice = rng.choice(VOICES)
+                u = (
+                    f"Pattern: {desc}.\n"
+                    f"Voice: {voice}. Write 12 distinct, crisp requests (4–16 words) that explicitly describe a divider, break, rule, or ornament with NO writing inside."
+                )
+                specs.append(((sys_gen, u), intended))
+        outputs = teacher.generate_batch([s[0] for s in specs], max_new_tokens=300)
+        cands: list[tuple[str, list[str]]] = []
+        for (_, intended), text in zip(specs, outputs):
+            cleaned = "\n".join(re.sub(r"^(?::::\s*)?(?:new\s*:\s*)", "", ln.strip(), flags=re.IGNORECASE) for ln in text.splitlines())
+            for ln in parse_lines(cleaned, min_len=8, max_len=160, allow_single_word=False):
+                low = ln.lower()
+                if low not in seen_low:
+                    seen_low.add(low)
+                    cands.append((ln, intended))
+        trait_ids = list(P.TRAITS.keys())
+        sys_tv = (
+            "You are a precise component-trait classifier for a web page drafter. "
+            "Read the writer's request and the trait question carefully, then answer strictly with one word: Yes or No."
+        )
+        t_checks: list[tuple[str, str]] = []
+        for req_txt, _ in cands:
+            for tid in trait_ids:
+                u = (
+                    f"Request: \"{req_txt}\"\n"
+                    f"Trait `{tid}`: {P.TRAITS[tid]}\n"
+                    f"Guidance: {TRAIT_RUBRIC_HINTS[tid]}\n"
+                    "Answer Yes or No."
+                )
+                t_checks.append((sys_tv, u))
+        print(f"  -> Verifying {len(cands)} ornament top-up candidates ({len(t_checks)} checks)...", flush=True)
+        t_probs = teacher.score_yes_no_batch(t_checks)
+        added = 0
+        n_tr = len(trait_ids)
+        for i, (req_txt, intended) in enumerate(cands):
+            pm = {trait_ids[j]: float(t_probs[i * n_tr + j]) for j in range(n_tr)}
+            if any(pm[t] < 0.58 for t in intended):
+                continue
+            if sum(1 for v in pm.values() if 0.35 < v < 0.65) > 1:
+                continue
+            tr_rows.append({
+                "task": "traits",
+                "stratum": "traits",
+                "words": req_txt,
+                "traits": {tid: (1 if pm[tid] >= 0.5 else 0) for tid in trait_ids},
+                "weight": 1.25,
+            })
+            added += 1
+        write_jsonl(tr_path, tr_rows)
+        counts = {tid: sum(r["traits"][tid] for r in tr_rows) for tid in trait_ids}
+        print(f"  -> Added {added} verified ornament rows (traits_v4 total={len(tr_rows)}). Counts: {counts}", flush=True)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Generate Sitting 2 / Round 2 / Round 3 synthetic dataset on RTX 5090")
     ap.add_argument("--teacher", default=str(DEFAULT_TEACHER))
@@ -2525,6 +3115,7 @@ def main() -> int:
     ap.add_argument("--only", nargs="+", help="Run only named strata (for resuming)")
     ap.add_argument("--reuse-raw", help="Build Data v2 by reusing + verifying existing raw dir and adding v2 contrastive/terse-OOD/clean-refine strata")
     ap.add_argument("--reuse-v2", help="Build Data v3 by copying verified Data v2 raw dir + rebuilding 82 human seeds + adding v3 minimal-pair/ambiguous/setting-rich/refine strata")
+    ap.add_argument("--reuse-v3", help="Build Data v4 by copying verified Data v3 raw dir + adding verified 10-trait `traits`, targeted `page-contents`/`sidebar` & `posts`/personal-list contrasts, and concise 3–7 word everyday directives")
     args = ap.parse_args()
 
     rng = random.Random(args.seed)
@@ -2551,6 +3142,35 @@ def main() -> int:
     print(f"Wrote {len(seed_rows)} human seed records.", flush=True)
 
     teacher = LocalTeacher(Path(args.teacher), batch_size=args.batch_size)
+
+    if args.reuse_v3:
+        import shutil
+        src_dir = Path(args.reuse_v3)
+        for src_f in sorted(src_dir.iterdir()):
+            if src_f.is_file() and src_f.name != "human_seed.jsonl":
+                shutil.copy2(src_f, out_dir / src_f.name)
+
+        # 1. Verified 10-trait `TRAITS` routing examples (~3,000–3,500)
+        if want("traits_v4"):
+            tr_rows = gen_traits_v4(teacher, seeds, rng, args.scale)
+            write_jsonl(out_dir / "traits_v4.jsonl", tr_rows)
+
+        # 2. Targeted contrasts: page-contents vs sidebar, posts vs personal/hobby lists
+        if want("targeted_contrasts_v4"):
+            tc_rows = gen_targeted_contrasts_v4(teacher, univ, seeds, rng, args.scale)
+            write_jsonl(out_dir / "targeted_contrasts_v4.jsonl", tc_rows)
+
+        # 3. Concise 3–7 word everyday directives across all 59 parts (in_catalog + loose_functional)
+        if want("concise_everyday_v4"):
+            ce_rows = gen_concise_everyday_v4(teacher, univ, seeds, rng, args.scale)
+            write_jsonl(out_dir / "concise_everyday_v4.jsonl", ce_rows)
+
+        # 4. Strict part-alignment verification of concise_everyday_v4, contrast cleanup & ornament balance top-up
+        if want("polish_v4"):
+            verify_and_polish_v4(teacher, univ, out_dir, rng)
+
+        print(f"\nData v4 raw build complete in {(time.perf_counter() - t_start)/60.0:.2f} min.", flush=True)
+        return 0
 
     if args.reuse_v2:
         import shutil

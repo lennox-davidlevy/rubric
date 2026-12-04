@@ -119,7 +119,7 @@ def collect_encoder_logits(
         "setting": ([], []),
     }
     bin_data: dict[str, tuple[list[float], list[float]]] = {
-        h: ([], []) for h in ("fits", "said", "flag", "told", "beyond")
+        h: ([], []) for h in ("fits", "said", "flag", "told", "beyond", "traits")
     }
 
     # 1. Bi-encoder logits (part & theme)
@@ -206,7 +206,7 @@ def collect_causal_logits(
         "setting": ([], []),
     }
     bin_data: dict[str, tuple[list[float], list[float]]] = {
-        h: ([], []) for h in ("fits", "said", "flag", "told", "beyond")
+        h: ([], []) for h in ("fits", "said", "flag", "told", "beyond", "traits")
     }
 
     from train_causal import extract_readout_logits
@@ -329,17 +329,17 @@ def collect_gguf_causal_raw(
     *,
     threads: int = 16,
     collect_train_heads: bool = True,
-) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
+) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """Collect exact quantized GGUF raw logits via native `llama_worker` (CPU-only).
 
-    Returns (head_data_for_nll, ask_records, refine_records) where ask/refine records
+    Returns (head_data_for_nll, ask_records, refine_records, traits_records) where ask/refine/traits records
     contain raw Step-1 & Step-2 logits for exact `resolve.ts` threshold simulation.
     """
     import subprocess
     from export import LLAMA_WORKER, cpu_only_env
 
     proc = subprocess.Popen(
-        [str(LLAMA_WORKER), str(gguf_path), str(threads), "2048", "3"],
+        [str(LLAMA_WORKER), str(gguf_path), str(threads), "3072", "4"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -471,10 +471,11 @@ def collect_gguf_causal_raw(
         "part": ([], []), "theme": ([], []), "setting": ([], []),
     }
     bin_data: dict[str, tuple[list[float], list[float]]] = {
-        h: ([], []) for h in ("fits", "said", "flag", "told", "beyond")
+        h: ([], []) for h in ("fits", "said", "flag", "told", "beyond", "traits")
     }
     ask_recs: list[dict[str, Any]] = []
     ref_recs: list[dict[str, Any]] = []
+    traits_recs: list[dict[str, Any]] = []
 
     # Group rows by (task, catalog_id, place) to minimize prefix re-pinning!
     sorted_rows = sorted(
@@ -706,6 +707,26 @@ def collect_gguf_causal_raw(
                 tgt = np.asarray([float(ttargets.get(n, 0.0)) / max(s_sum, 1e-6) for n in pin["option_names"]], dtype=np.float64)
                 choice_data["theme"][0].append(t_logits)
                 choice_data["theme"][1].append(tgt)
+
+            elif task == "traits":
+                pr = P.build_causal_traits_prompt(r["words"])
+                ros = run_multi(pr, -1, 0)
+                tr_map = r["traits"]
+                logits_by_trait: dict[str, float] = {}
+                labels_by_trait: dict[str, float] = {}
+                for sp, ls in ros:
+                    diff = ls[0] - ls[1]
+                    y_val = 1.0 if float(tr_map[sp.qid]) > 0.5 else 0.0
+                    logits_by_trait[sp.qid] = diff
+                    labels_by_trait[sp.qid] = y_val
+                    if collect_train_heads:
+                        bin_data["traits"][0].append(diff)
+                        bin_data["traits"][1].append(y_val)
+                traits_recs.append({
+                    "words": r["words"],
+                    "logits": logits_by_trait,
+                    "labels": labels_by_trait,
+                })
     finally:
         try:
             send({"cmd": "quit"})
@@ -716,7 +737,7 @@ def collect_gguf_causal_raw(
         except Exception:
             proc.terminate()
 
-    return {"choice": choice_data, "bin": bin_data}, ask_recs, ref_recs
+    return {"choice": choice_data, "bin": bin_data}, ask_recs, ref_recs, traits_recs
 
 
 def _sim_sigmoid(z: float, t: float, b: float) -> float:
@@ -917,6 +938,52 @@ def simulate_refine(
     }
 
 
+def simulate_traits(
+    recs: list[dict[str, Any]],
+    t_traits: float,
+    b_traits: float,
+) -> dict[str, Any]:
+    if not recs:
+        return {"total": 0, "macro_f1": 0.0, "brier": 0.0, "ece": 0.0, "per_trait_f1": {}}
+    probs_all: list[float] = []
+    labels_all: list[float] = []
+    stats: dict[str, list[int]] = {tid: [0, 0, 0] for tid in P.TRAITS}
+    exact_rows = 0
+    for rec in recs:
+        row_ok = True
+        for tid in P.TRAITS:
+            z = rec["logits"][tid]
+            y = rec["labels"][tid]
+            p = _sim_sigmoid(z, t_traits, b_traits)
+            probs_all.append(p)
+            labels_all.append(y)
+            pred = p >= 0.5
+            if pred != (y > 0.5):
+                row_ok = False
+            st = stats[tid]
+            if y > 0.5 and pred:
+                st[0] += 1
+            elif y <= 0.5 and pred:
+                st[1] += 1
+            elif y > 0.5 and not pred:
+                st[2] += 1
+        if row_ok:
+            exact_rows += 1
+    per_f1 = {
+        tid: round((2 * tp) / max(1, 2 * tp + fp + fn), 4)
+        for tid, (tp, fp, fn) in stats.items()
+    }
+    brier, ece = calibration_metrics(probs_all, labels_all)
+    return {
+        "total": len(recs),
+        "exact_rows": exact_rows,
+        "macro_f1": round(float(np.mean(list(per_f1.values()))), 4),
+        "brier": round(brier or 0.0, 4),
+        "ece": round(ece or 0.0, 4),
+        "per_trait_f1": per_f1,
+    }
+
+
 def optimize_gguf_safety_calibration(
     base_cal: dict[str, Any],
     cal_ask: list[dict[str, Any]],
@@ -924,9 +991,12 @@ def optimize_gguf_safety_calibration(
     val_ask: list[dict[str, Any]],
     val_ref: list[dict[str, Any]],
     *,
+    cal_traits: list[dict[str, Any]] | None = None,
+    val_traits: list[dict[str, Any]] | None = None,
     max_val_wrong_budget: int = 0,
+    max_t_part: float = 1.35,
 ) -> dict[str, Any]:
-    """Optimize scalar (T, b) around the cal.jsonl NLL fit for 0-wrong-first on val, then max wanted."""
+    """Optimize scalar (T, b) around the cal.jsonl NLL fit without over-softening T_part."""
     temps = dict(base_cal["temperatures"])
     biases = dict(base_cal["biases"])
     t_set = temps["setting"]
@@ -934,23 +1004,26 @@ def optimize_gguf_safety_calibration(
     b_flag = biases["flag"]
 
     # 1. Optimize (T_said, b_said) first on fixed part/fits so wanted reflects sharp setting recall
+    init_tp = min(max_t_part, temps["part"])
     best_said = (temps["said"], biases["said"])
     best_said_score = -1e9
     for ts in (0.70, 0.85, 1.0, 1.15, 1.30):
         for bs in np.linspace(-0.4, 1.0, 15):
-            r_v = simulate_ask(val_ask, temps["part"], temps["fits"], biases["fits"], ts, float(bs), t_set, t_flag, b_flag)
-            r_c = simulate_ask(cal_ask, temps["part"], temps["fits"], biases["fits"], ts, float(bs), t_set, t_flag, b_flag)
+            r_v = simulate_ask(val_ask, init_tp, temps["fits"], biases["fits"], ts, float(bs), t_set, t_flag, b_flag)
+            r_c = simulate_ask(cal_ask, init_tp, temps["fits"], biases["fits"], ts, float(bs), t_set, t_flag, b_flag)
             sc = (r_v["wanted"] + 0.5 * r_c["wanted"]) - 0.1 * ((ts - temps["said"]) ** 2 + (bs - biases["said"]) ** 2)
             if sc > best_said_score:
                 best_said_score = sc
                 best_said = (round(float(ts), 4), round(float(bs), 4))
     t_said, b_said = best_said
 
-    # 2. Jointly sweep (T_part, T_fits, b_fits) to chart the exact wrong-vs-wanted Pareto frontier on val (+ cal check)
+    # 2. Jointly sweep (T_part <= max_t_part, T_fits, b_fits) anchored near cal.jsonl's NLL fit
     pareto_by_wrong: dict[int, tuple[float, tuple[float, float, float], dict[str, Any], dict[str, Any]]] = {}
-    t_part_grid = sorted(set([round(x, 2) for x in np.linspace(1.0, 2.2, 13)] + [round(temps["part"], 4)]))
-    t_fits_grid = sorted(set([round(x, 2) for x in np.linspace(0.80, 1.60, 9)] + [round(temps["fits"], 4)]))
-    b_fits_grid = sorted(set([round(x, 2) for x in np.linspace(-1.5, 1.5, 31)] + [round(biases["fits"], 4)]))
+    t_part_grid = sorted(set([round(x, 2) for x in np.linspace(0.95, max_t_part, 7)] + [round(init_tp, 4)]))
+    t_fits_grid = sorted(set([round(x, 2) for x in np.linspace(0.85, 1.15, 7)]))
+    bf_lo = max(-1.0, round(biases["fits"] - 0.10, 2))
+    bf_hi = min(0.5, round(biases["fits"] + 0.30, 2))
+    b_fits_grid = sorted(set([round(x, 2) for x in np.linspace(bf_lo, bf_hi, 9)] + [round(biases["fits"], 4)]))
 
     for tp in t_part_grid:
         for tf in t_fits_grid:
@@ -962,12 +1035,12 @@ def optimize_gguf_safety_calibration(
                     continue
                 w = rv["wrong"]
                 # Score within same `wrong` bucket: maximize wanted, reward safe_unsettled, gently regularize drift
-                sc = rv["wanted"] + 0.20 * rv["safe_uns"] - 0.05 * rv["false_nf"] - 0.15 * ((tp - temps["part"]) ** 2 + (tf - temps["fits"]) ** 2 + 0.5 * (bf - biases["fits"]) ** 2)
+                sc = rv["wanted"] + 0.20 * rv["safe_uns"] - 0.05 * rv["false_nf"] - 0.15 * ((tp - init_tp) ** 2 + (tf - temps["fits"]) ** 2 + 0.5 * (bf - biases["fits"]) ** 2)
                 if w not in pareto_by_wrong or sc > pareto_by_wrong[w][0]:
                     rc = simulate_ask(cal_ask, tp, tf, bf, t_said, b_said, t_set, t_flag, b_flag)
                     pareto_by_wrong[w] = (sc, (tp, tf, bf), rv, rc)
 
-    print("\n=== Ask Safety Pareto Frontier on full val.jsonl (trap_placed=0, trap_nf>=95%) ===", flush=True)
+    print(f"\n=== Ask Safety Pareto Frontier on full val.jsonl (T_part<={max_t_part:.2f}, trap_placed=0, trap_nf>=95%) ===", flush=True)
     for w in sorted(pareto_by_wrong.keys())[:20]:
         _, (tp, tf, bf), rv, rc = pareto_by_wrong[w]
         print(
@@ -976,20 +1049,19 @@ def optimize_gguf_safety_calibration(
             flush=True,
         )
 
-    # Pick minimum wrong <= max_val_wrong_budget that preserves strong recall (within 90% of unconstrained wanted),
-    # otherwise pick the best safety-weighted knee (strongly penalizing every wrong placement).
-    base_rv = simulate_ask(val_ask, temps["part"], temps["fits"], biases["fits"], t_said, b_said, t_set, t_flag, b_flag)
+    # Pick minimum wrong <= max_val_wrong_budget that preserves strong recall (within 92% of unconstrained wanted),
+    # otherwise pick the best safety-weighted knee (penalizing wrong placements while preserving concise recall).
+    base_rv = simulate_ask(val_ask, init_tp, temps["fits"], biases["fits"], t_said, b_said, t_set, t_flag, b_flag)
     max_wanted = max((v[2]["wanted"] for v in pareto_by_wrong.values()), default=base_rv["wanted"])
     chosen_w = None
     for w in sorted(pareto_by_wrong.keys()):
-        if w <= max_val_wrong_budget and pareto_by_wrong[w][2]["wanted"] >= 0.90 * max_wanted:
+        if w <= max_val_wrong_budget and pareto_by_wrong[w][2]["wanted"] >= 0.92 * max_wanted:
             chosen_w = w
             break
     if chosen_w is None:
-        # Strongly prioritize minimizing wrong placements first (-12 per val wrong, -4 per cal wrong), then maximizing wanted!
         chosen_w = max(
             pareto_by_wrong.keys(),
-            key=lambda w: pareto_by_wrong[w][2]["wanted"] + 0.25 * pareto_by_wrong[w][2]["safe_uns"] - 12.0 * w - 4.0 * pareto_by_wrong[w][3]["wrong"],
+            key=lambda w: pareto_by_wrong[w][2]["wanted"] + 0.25 * pareto_by_wrong[w][2]["safe_uns"] - 10.0 * w - 3.5 * pareto_by_wrong[w][3]["wrong"],
         )
 
     _, (best_tp, best_tf, best_bf), best_rv, best_rc = pareto_by_wrong[chosen_w]
@@ -1018,8 +1090,8 @@ def optimize_gguf_safety_calibration(
     best_ref_c: dict[str, Any] = {}
     for tt in (0.65, 0.80, 0.95, 1.10, 1.25):
         for bt in np.linspace(-0.3, 0.9, 13):
-            for tb in (0.75, 0.95, 1.15):
-                for bb in np.linspace(-0.8, 1.2, 11):
+            for tb in (0.65, 0.75, 0.95, 1.15):
+                for bb in np.linspace(-0.4, 2.2, 14):
                     rv = simulate_refine(val_ref, tt, float(bt), t_set, t_flag, b_flag, tb, float(bb))
                     rc = simulate_refine(cal_ref, tt, float(bt), t_set, t_flag, b_flag, tb, float(bb))
                     sc = (
@@ -1034,6 +1106,10 @@ def optimize_gguf_safety_calibration(
                         best_ref_c = rc
 
     tt, bt, tb, bb = best_ref_params
+    t_tr = temps.get("traits", 1.0)
+    b_tr = biases.get("traits", 0.0)
+    tr_val = simulate_traits(val_traits or [], t_tr, b_tr)
+    tr_cal = simulate_traits(cal_traits or [], t_tr, b_tr)
     print(
         f"=== Chosen Safety Calibration ===\n"
         f"  ask:    T_part={best_tp:.4f}, T_fits={best_tf:.4f}, b_fits={best_bf:+.4f}, T_said={t_said:.4f}, b_said={b_said:+.4f}\n"
@@ -1041,7 +1117,10 @@ def optimize_gguf_safety_calibration(
         f"          cal: wanted={best_rc['wanted']}/{best_rc['total']} (wrong={best_rc['wrong']}, uns={best_rc['safe_uns']})\n"
         f"  refine: T_told={tt:.4f}, b_told={bt:+.4f}, T_beyond={tb:.4f}, b_beyond={bb:+.4f}\n"
         f"          val: exact={best_ref_v['exact']}/{best_ref_v['total']} (set={best_ref_v['set_ok']}, bey={best_ref_v['bey_ok']}, silent_bey={best_ref_v['silent_bey']})\n"
-        f"          cal: exact={best_ref_c['exact']}/{best_ref_c['total']} (silent_bey={best_ref_c['silent_bey']})",
+        f"          cal: exact={best_ref_c['exact']}/{best_ref_c['total']} (silent_bey={best_ref_c['silent_bey']})\n"
+        f"  traits: T_traits={t_tr:.4f}, b_traits={b_tr:+.4f}\n"
+        f"          val: macro_f1={tr_val['macro_f1']:.4f}, brier={tr_val['brier']:.4f}, ece={tr_val['ece']:.4f} (n={tr_val['total']})\n"
+        f"          cal: macro_f1={tr_cal['macro_f1']:.4f}, brier={tr_cal['brier']:.4f}, ece={tr_cal['ece']:.4f} (n={tr_cal['total']})",
         flush=True,
     )
 
@@ -1062,6 +1141,8 @@ def optimize_gguf_safety_calibration(
         "ask_cal": {k: v for k, v in best_rc.items() if k != "wrong_rows"},
         "refine_val": best_ref_v,
         "refine_cal": best_ref_c,
+        "traits_val": tr_val,
+        "traits_cal": tr_cal,
     }
     return out
 
@@ -1074,6 +1155,7 @@ def main() -> int:
     ap.add_argument("--bi-scale", type=float, default=14.0, help="Bi-encoder scale for onnx-encoder")
     ap.add_argument("--threads", type=int, default=16, help="CPU threads for gguf-causal / onnx-encoder")
     ap.add_argument("--max-val-wrong", type=int, default=0, help="Target max wrong placements on val.jsonl for gguf-causal")
+    ap.add_argument("--max-t-part", type=float, default=1.35, help="Upper cap on T_part during safety calibration")
     ap.add_argument("--data-dir", default=str(DATA_DIR))
     args = ap.parse_args()
 
@@ -1087,18 +1169,20 @@ def main() -> int:
     bi_scale = None
     cal_ask: list[dict[str, Any]] = []
     cal_ref: list[dict[str, Any]] = []
+    cal_traits: list[dict[str, Any]] = []
     val_ask: list[dict[str, Any]] = []
     val_ref: list[dict[str, Any]] = []
+    val_traits: list[dict[str, Any]] = []
     if args.kind == "encoder":
         collected, bi_scale = collect_encoder_logits(ckpt_dir, cal_rows, catalogs, themes_reg)
     elif args.kind == "onnx-encoder":
         bi_scale = args.bi_scale
         collected = collect_onnx_encoder_logits(ckpt_dir, ckpt_dir.parent / "tokenizer.json", bi_scale, cal_rows, catalogs, themes_reg, threads=args.threads)
     elif args.kind == "gguf-causal":
-        collected, cal_ask, cal_ref = collect_gguf_causal_raw(ckpt_dir, cal_rows, catalogs, themes_reg, threads=args.threads, collect_train_heads=True)
+        collected, cal_ask, cal_ref, cal_traits = collect_gguf_causal_raw(ckpt_dir, cal_rows, catalogs, themes_reg, threads=args.threads, collect_train_heads=True)
         val_rows = load_jsonl(data_dir / "val.jsonl")
         print(f"Collecting validation logits on {len(val_rows)} val.jsonl examples ({ckpt_dir.name})...", flush=True)
-        _, val_ask, val_ref = collect_gguf_causal_raw(ckpt_dir, val_rows, catalogs, themes_reg, threads=args.threads, collect_train_heads=False)
+        _, val_ask, val_ref, val_traits = collect_gguf_causal_raw(ckpt_dir, val_rows, catalogs, themes_reg, threads=args.threads, collect_train_heads=False)
     else:
         collected = collect_causal_logits(ckpt_dir, cal_rows, catalogs, themes_reg)
 
@@ -1115,12 +1199,15 @@ def main() -> int:
 
     # Asymmetric safety weighting on fits (penalize fits=0 FP) and beyond (penalize beyond=1 FN)
     for head, fp_p, fn_p in [
-        ("fits", 3.0, 1.0),
+        ("fits", 2.5, 1.0),
         ("said", 1.0, 1.3),
         ("flag", 1.0, 1.0),
         ("told", 1.0, 1.3),
         ("beyond", 1.0, 3.0),
+        ("traits", 1.0, 1.0),
     ]:
+        if head not in collected["bin"] or not collected["bin"][head][0]:
+            continue
         zs = np.asarray(collected["bin"][head][0], dtype=np.float64)
         ys = np.asarray(collected["bin"][head][1], dtype=np.float64)
         t_val, b_val, rep = fit_binary_temp_bias(zs, ys, allow_bias=True, fp_penalty=fp_p, fn_penalty=fn_p)
@@ -1130,7 +1217,12 @@ def main() -> int:
         print(f"  head={head:8s} T={t_val:.4f} b={b_val:+.4f} | {rep}", flush=True)
 
     if args.kind == "gguf-causal":
-        cal = optimize_gguf_safety_calibration(cal, cal_ask, cal_ref, val_ask, val_ref, max_val_wrong_budget=args.max_val_wrong)
+        cal = optimize_gguf_safety_calibration(
+            cal, cal_ask, cal_ref, val_ask, val_ref,
+            cal_traits=cal_traits, val_traits=val_traits,
+            max_val_wrong_budget=args.max_val_wrong,
+            max_t_part=args.max_t_part,
+        )
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)

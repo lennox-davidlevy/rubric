@@ -36,6 +36,7 @@ from transformers import AutoModel, AutoTokenizer
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import prompts as P
 from eval import ResolveBridge
 
 DEFAULT_RAW_DIR = REPO_ROOT / "ml" / "artifacts" / "data" / "raw"
@@ -197,6 +198,14 @@ def validate_record(rec: dict[str, Any], catalogs: dict[str, dict[str, Any]], th
         tmap = themes_reg[tid]
         targets = rec.get("theme_targets") or {}
         if not targets or any(k not in tmap for k in targets):
+            return False
+        return bool(str(rec.get("words", "")).strip())
+
+    if task == "traits":
+        tr = rec.get("traits")
+        if not isinstance(tr, dict) or set(tr.keys()) != set(P.TRAITS.keys()):
+            return False
+        if any(v not in (0, 1, 0.0, 1.0) for v in tr.values()):
             return False
         return bool(str(rec.get("words", "")).strip())
 
@@ -403,11 +412,13 @@ def main() -> int:
                 sims[j] += 0.25
         order = np.argsort(-sims)
         if rec.get("stratum") == "functional_ood" and float(rec.get("fits", 0.0)) < 0.3:
-            # Keep top tempting parts (lexical/semantic nearest) as eval_part + neg_parts
+            # Keep top tempting parts (lexical/semantic nearest) as eval_part + neg_parts;
+            # preserve explicitly pinned eval_part (e.g. posts vs personal lists) as #1!
             top_tempt = [pnames[int(j)] for j in order[:3]]
             existing = [p for p in [rec.get("eval_part")] + list(rec.get("neg_parts") or []) if p in pnames]
+            ordered = (existing + top_tempt) if rec.get("pin_eval_part") else (top_tempt + existing)
             merged: list[str] = []
-            for p in top_tempt + existing:
+            for p in ordered:
                 if p not in merged:
                     merged.append(p)
             if merged:
@@ -459,8 +470,9 @@ def main() -> int:
     for stratum, clusters in sorted(clusters_by_stratum.items()):
         rng.shuffle(clusters)
         s_count = sum(len(c) for c in clusters)
-        target_val = max(1, round(args.val_size * s_count / total_pool))
-        target_cal = max(1, round(args.cal_size * s_count / total_pool))
+        min_hold = min(200, s_count // 6) if stratum == "traits" else 1
+        target_val = max(min_hold, round(args.val_size * s_count / total_pool))
+        target_cal = max(min_hold, round(args.cal_size * s_count / total_pool))
         v_got = 0
         c_got = 0
         for cl in clusters:
@@ -516,6 +528,8 @@ def main() -> int:
 
     ask_rows = [r for r in clean_rows if r["task"] == "ask"]
     ref_rows = [r for r in clean_rows if r["task"] == "refine"]
+    trait_rows = [r for r in clean_rows if r["task"] == "traits"]
+    trait_pos_counts = {tid: sum(int(r["traits"][tid]) for r in trait_rows) for tid in P.TRAITS} if trait_rows else {}
     fits_1 = sum(1 for r in ask_rows if r["fits"] > 0.7)
     fits_0 = sum(1 for r in ask_rows if r["fits"] < 0.3)
     fits_mid = len(ask_rows) - fits_1 - fits_0
@@ -563,6 +577,8 @@ def main() -> int:
         "fits_balance": {"fits_1": fits_1, "fits_0": fits_0, "fits_mid": fits_mid},
         "said_balance": {"said_1": said_1, "said_0": said_0},
         "beyond_balance": {"beyond_1": bey_1, "beyond_0": bey_0},
+        "traits_total": len(trait_rows),
+        "traits_pos_counts": trait_pos_counts,
         "word_len_pcts": {
             "min": int(np.min(lengths)),
             "p50": float(np.percentile(lengths, 50)),
@@ -586,6 +602,8 @@ def main() -> int:
     print(f"\nfits balance: fits=1: {fits_1}, fits=0: {fits_0}, fits=mid: {fits_mid}")
     print(f"said balance: said=1: {said_1}, said=0: {said_0} ({100*said_1/max(1,said_1+said_0):.1f}% positive)")
     print(f"beyond balance: beyond=1: {bey_1}, beyond=0: {bey_0} ({100*bey_1/max(1,len(ref_rows)):.1f}% positive)")
+    if trait_rows:
+        print(f"traits balance ({len(trait_rows)} rows): " + ", ".join(f"{k}={v}" for k, v in trait_pos_counts.items()))
     print(f"word length (words): min={audit['word_len_pcts']['min']}, p50={audit['word_len_pcts']['p50']:.1f}, p90={audit['word_len_pcts']['p90']:.1f}, max={audit['word_len_pcts']['max']}")
     print(f"universal catalog parts covered (fits=1): {audit['universal_parts_covered']}/59 (min={audit['universal_part_min_count']}, max={audit['universal_part_max_count']})")
 
@@ -612,6 +630,9 @@ def main() -> int:
                 print(
                     f"  {i:2d}. [refine|{r['place']}] part={r['part']} set={r['settings']} beyond={r['beyond']} :: {txt}"
                 )
+            elif r["task"] == "traits":
+                active = [k for k, v in r["traits"].items() if v]
+                print(f"  {i:2d}. [traits] active={active} :: {txt}")
             else:
                 print(f"  {i:2d}. [theme] target={r['theme_targets']} :: {txt}")
 

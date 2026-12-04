@@ -150,7 +150,7 @@ def export_causal_gguf(ckpt_dir: Path, cal_path: Path, out_dir: Path, name: str)
 class TrainedCausalCPUProvider:
     """CPU-only provider running exported GGUF via `llama_worker` with exact `ml/prompts.py` + `calibration.json`."""
 
-    def __init__(self, name: str, gguf_path: Path, cal_path: Path, threads: int, n_ctx: int = 2048, n_seq_max: int = 3) -> None:
+    def __init__(self, name: str, gguf_path: Path, cal_path: Path, threads: int, n_ctx: int = 3072, n_seq_max: int = 4) -> None:
         self.name = name
         self.gguf_path = gguf_path
         self.threads = threads
@@ -413,6 +413,13 @@ class TrainedCausalCPUProvider:
         pr = P.build_causal_refine_prompt(catalog, part, words, place, page)
         ls, sp, ms = self._run_multi(pr, p_slot, p_len)
         return self._decode_readouts(ls, sp), ms
+
+    def traits(self, words: str, traits: dict[str, str] | None = None) -> tuple[dict[str, float], dict[str, Any], float]:
+        pr = P.build_causal_traits_prompt(words, traits=traits)
+        ls, sp, ms = self._run_multi(pr, -1, 0)
+        answers = self._decode_readouts(ls, sp)
+        scores = {qid: float(ans["noul"]) for qid, ans in answers.items()}
+        return scores, answers, ms
 
 
 # ── Isolated ONNX Runtime CPU worker for trained ModernBERT-base ────────────

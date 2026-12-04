@@ -64,7 +64,10 @@ def find_bun() -> str:
     mise_bun = Path.home() / ".local/share/mise/installs/bun/latest/bin/bun"
     if mise_bun.exists():
         return str(mise_bun)
-    raise RuntimeError("Could not locate `bun` binary on PATH or under ~/.local/share/mise")
+    node_bin = shutil.which("node")
+    if node_bin:
+        return node_bin
+    raise RuntimeError("Could not locate `bun` or `node` binary on PATH or under ~/.local/share/mise")
 
 
 class ResolveBridge:
