@@ -1,0 +1,29 @@
+name: route-map
+description: A subway route map, with a bold line running down the page, each heading a station stop on it with a note beside it, ending at a softly pulsing last stop.
+children: true
+body: |
+  ### First stop
+
+  A note about this stop.
+
+  ### Next stop
+
+  A note about this stop.
+
+  ### Last stop
+
+  A note about where the line ends.
+settings:
+  layout:
+    type: choice
+    default: split
+    values:
+      split: station names on one side of the line, notes on the other
+      aside: the line runs down the left with names and notes beside it
+  size:
+    type: choice
+    default: medium
+    values:
+      small: a finer line and smaller stops and words
+      medium: the line and stops at reading size
+      large: a heavier line with bigger stops and words

@@ -1,0 +1,17 @@
+{{- $x := partial "rubric/sections.html" (dict "html" .inner "level" 3) -}}
+<div class="part part-route-map layout-{{ .s.layout }} size-{{ .s.size }}">
+{{- with trim (string $x.before) " \n" }}<div class="route-map-intro">{{ . | safeHTML }}</div>{{ end }}
+{{- if $x.items }}
+<ol class="route-map-line">
+{{- range $x.items }}
+<li class="route-map-stop">
+<span class="route-map-track" aria-hidden="true"><span class="route-map-ring"></span></span>
+{{ with .title }}<h3 class="route-map-name">{{ . }}</h3>{{ end }}
+{{ with .body }}<div class="route-map-note">{{ . }}</div>{{ end }}
+</li>
+{{- end }}
+</ol>
+{{- else }}
+<div class="route-map-intro">{{ .inner }}</div>
+{{- end }}
+</div>

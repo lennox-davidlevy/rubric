@@ -1,0 +1,491 @@
+/* ticket: a printed pass with a perforated tear line, notched edges and an ink stamp, aged from new to tattered. */
+.part-ticket {
+  --k: 1;
+  --u: calc(var(--step-0) * var(--k));
+  --tilt: -11deg;
+  container: ticket / inline-size;
+  margin-block: var(--space-4);
+  min-inline-size: 0;
+}
+.part-ticket.size-small { --k: 0.85; }
+.part-ticket.size-large { --k: 1.2; }
+.part-ticket.stub-left { --tilt: 9deg; }
+
+/* The ticket itself. */
+.part-ticket .ticket {
+  --notch: calc(var(--u) * 1.5);
+  --hole: calc(var(--u) * 0.62);
+  --bar: calc(var(--u) * 0.3);
+  --face: var(--tint);
+  --stub-face: color-mix(in srgb, var(--tint) 78%, var(--rule));
+  --bar-ink: var(--accent);
+  --label-ink: var(--muted);
+  --text-ink: var(--ink);
+  --head-ink: var(--heading);
+  --stamp-opacity: 0.88;
+  --stamp-gap: color-mix(in srgb, var(--ink) 55%, transparent);
+  --tear-dir: 90deg;
+  --wear-radius: calc(var(--radius) * 1.5);
+  --lean: 0deg;
+  --ear: calc(var(--u) * 1.5);
+  --scuff: none;
+  --crease-w: 2px;
+  --crease-dark: color-mix(in srgb, var(--ink) 9%, transparent);
+  --crease-light: color-mix(in srgb, var(--paper) 45%, transparent);
+  --crease: linear-gradient(transparent, transparent);
+  --crease-b: linear-gradient(transparent, transparent);
+  --crease-c: linear-gradient(transparent, transparent);
+  --grime: linear-gradient(transparent, transparent);
+  --stain: linear-gradient(transparent, transparent);
+  --stain-b: linear-gradient(transparent, transparent);
+  --foxing: linear-gradient(transparent, transparent);
+  --grain: linear-gradient(transparent, transparent);
+  --wear-blend: multiply;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--hole) minmax(calc(var(--u) * 7), calc(var(--u) * 10));
+  grid-template-areas: "main tear stub";
+  box-sizing: border-box;
+  max-inline-size: calc(var(--u) * 36);
+  margin-inline: auto;
+  overflow: hidden;
+  background: var(--face);
+  color: var(--text-ink);
+  border: var(--border) solid var(--rule);
+  border-radius: var(--wear-radius);
+  box-shadow: var(--shadow-soft);
+  font-family: var(--font-body);
+  font-size: var(--u);
+  line-height: var(--leading-body);
+  transform: rotate(var(--lean));
+  transition: transform 0.35s ease, box-shadow 0.35s ease;
+}
+.part-ticket.stub-left .ticket {
+  --tear-dir: 270deg;
+  grid-template-columns: minmax(calc(var(--u) * 7), calc(var(--u) * 10)) var(--hole) minmax(0, 1fr);
+  grid-template-areas: "stub tear main";
+}
+.part-ticket .ticket:hover {
+  transform: translateY(calc(var(--u) * -0.15)) rotate(var(--lean));
+  box-shadow: var(--shadow-deep);
+}
+
+/* Wear: how much handling the ticket has seen. */
+.part-ticket.wear-new .ticket {
+  --wear-radius: var(--radius);
+  --stamp-opacity: 0.95;
+  --stamp-gap: color-mix(in srgb, var(--ink) 80%, transparent);
+  --wear-blend: normal;
+  --grime: linear-gradient(115deg, transparent 0 32%, color-mix(in srgb, var(--paper) 38%, transparent) 40%, transparent 52%);
+}
+.part-ticket.wear-used .ticket {
+  --wear-radius: calc(var(--radius) * 2.25);
+  --face: color-mix(in srgb, var(--tint) 92%, var(--rule));
+  --stub-face: color-mix(in srgb, var(--tint) 72%, var(--rule));
+  --bar-ink: color-mix(in srgb, var(--accent) 85%, var(--face));
+  --stamp-opacity: 0.76;
+  --stamp-gap: color-mix(in srgb, var(--ink) 42%, transparent);
+  --scuff: inset 0 0 calc(var(--u) * 1.2) color-mix(in srgb, var(--muted) 12%, transparent);
+  --grime: radial-gradient(ellipse at 50% 50%, transparent 58%, color-mix(in srgb, var(--muted) 14%, transparent) 100%);
+  --stain: radial-gradient(circle at 18% 82%, color-mix(in srgb, var(--muted) 9%, transparent) 0 calc(var(--u) * 1.2), transparent calc(var(--u) * 2.4));
+}
+.part-ticket.wear-very-old .ticket {
+  --wear-radius: calc(var(--radius) * 2.5) calc(var(--radius) * 3.5) calc(var(--radius) * 3) calc(var(--radius) * 4);
+  --face: color-mix(in srgb, var(--tint) 88%, var(--warning));
+  --stub-face: color-mix(in srgb, color-mix(in srgb, var(--tint) 80%, var(--rule)) 88%, var(--warning));
+  --bar-ink: color-mix(in srgb, var(--accent) 60%, var(--face));
+  --label-ink: color-mix(in srgb, var(--muted) 70%, var(--ink));
+  --text-ink: color-mix(in srgb, var(--ink) 90%, var(--muted));
+  --head-ink: color-mix(in srgb, var(--heading) 92%, var(--muted));
+  --stamp-opacity: 0.74;
+  --stamp-gap: color-mix(in srgb, var(--ink) 24%, transparent);
+  --lean: -0.25deg;
+  --scuff:
+    inset 0 0 calc(var(--u) * 1.6) color-mix(in srgb, var(--warning) 16%, transparent),
+    inset 0 0 0 calc(var(--u) * 0.07) color-mix(in srgb, var(--paper) 50%, transparent);
+  --grime: radial-gradient(ellipse at 50% 50%, transparent 45%, color-mix(in srgb, var(--warning) 22%, transparent) 100%);
+  --stain:
+    radial-gradient(circle at 74% 28%, transparent 0 calc(var(--u) * 1.5), color-mix(in srgb, var(--warning) 16%, transparent) calc(var(--u) * 1.55) calc(var(--u) * 1.75), color-mix(in srgb, var(--warning) 6%, transparent) calc(var(--u) * 1.8) calc(var(--u) * 1.95), transparent calc(var(--u) * 2.05));
+  --stain-b: radial-gradient(ellipse 30% 22% at 14% 88%, color-mix(in srgb, var(--muted) 14%, transparent), transparent);
+  --foxing:
+    radial-gradient(circle at 9% 22%, color-mix(in srgb, var(--warning) 20%, transparent) 0 calc(var(--u) * 0.16), transparent calc(var(--u) * 0.38)),
+    radial-gradient(circle at 41% 91%, color-mix(in srgb, var(--warning) 16%, transparent) 0 calc(var(--u) * 0.12), transparent calc(var(--u) * 0.3)),
+    radial-gradient(circle at 92% 70%, color-mix(in srgb, var(--warning) 18%, transparent) 0 calc(var(--u) * 0.2), transparent calc(var(--u) * 0.45));
+  --grain:
+    repeating-linear-gradient(63deg, color-mix(in srgb, var(--muted) 5%, transparent) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(-28deg, color-mix(in srgb, var(--muted) 4%, transparent) 0 1px, transparent 1px 5px);
+}
+.part-ticket.wear-tattered .ticket {
+  --wear-radius: calc(var(--radius) * 3) calc(var(--radius) * 5) calc(var(--radius) * 3.5) calc(var(--radius) * 6);
+  --face: color-mix(in srgb, var(--tint) 82%, var(--warning));
+  --stub-face: color-mix(in srgb, color-mix(in srgb, var(--tint) 78%, var(--rule)) 84%, var(--warning));
+  --bar-ink: color-mix(in srgb, var(--accent) 46%, var(--face));
+  --label-ink: color-mix(in srgb, var(--muted) 55%, var(--ink));
+  --text-ink: color-mix(in srgb, var(--ink) 86%, var(--muted));
+  --head-ink: color-mix(in srgb, var(--heading) 86%, var(--muted));
+  --stamp-opacity: 0.68;
+  --stamp-gap: color-mix(in srgb, var(--ink) 18%, transparent);
+  --lean: -0.5deg;
+  --ear: calc(var(--u) * 2.3);
+  --crease-w: 3px;
+  --crease-dark: color-mix(in srgb, var(--ink) 13%, transparent);
+  --crease-light: color-mix(in srgb, var(--paper) 72%, transparent);
+  --crease-c: linear-gradient(28deg, transparent 0 calc(30% - 2px), var(--crease-dark) calc(30% - 2px) 30%, var(--crease-light) 30% calc(30% + 1.5px), transparent calc(30% + 1.5px));
+  --scuff:
+    inset 0 0 calc(var(--u) * 2) calc(var(--u) * 0.15) color-mix(in srgb, var(--warning) 22%, transparent),
+    inset 0 0 0 calc(var(--u) * 0.1) color-mix(in srgb, var(--paper) 60%, transparent);
+  --grime: radial-gradient(ellipse at 50% 45%, transparent 36%, color-mix(in srgb, var(--warning) 28%, transparent) 100%);
+  --stain:
+    radial-gradient(ellipse 30% 46% at 62% 72%, color-mix(in srgb, var(--warning) 7%, transparent) 0 80%, color-mix(in srgb, var(--warning) 22%, transparent) 88% 91%, transparent 96%);
+  --stain-b:
+    radial-gradient(circle at 80% 24%, transparent 0 calc(var(--u) * 1.5), color-mix(in srgb, var(--warning) 18%, transparent) calc(var(--u) * 1.55) calc(var(--u) * 1.8), color-mix(in srgb, var(--warning) 7%, transparent) calc(var(--u) * 1.85) calc(var(--u) * 2), transparent calc(var(--u) * 2.1));
+  --foxing:
+    radial-gradient(circle at 7% 18%, color-mix(in srgb, var(--warning) 24%, transparent) 0 calc(var(--u) * 0.2), transparent calc(var(--u) * 0.45)),
+    radial-gradient(circle at 13% 27%, color-mix(in srgb, var(--warning) 18%, transparent) 0 calc(var(--u) * 0.12), transparent calc(var(--u) * 0.3)),
+    radial-gradient(circle at 36% 93%, color-mix(in srgb, var(--warning) 22%, transparent) 0 calc(var(--u) * 0.18), transparent calc(var(--u) * 0.4)),
+    radial-gradient(circle at 54% 8%, color-mix(in srgb, var(--warning) 16%, transparent) 0 calc(var(--u) * 0.14), transparent calc(var(--u) * 0.32)),
+    radial-gradient(circle at 93% 66%, color-mix(in srgb, var(--warning) 22%, transparent) 0 calc(var(--u) * 0.24), transparent calc(var(--u) * 0.5)),
+    radial-gradient(circle at 88% 90%, color-mix(in srgb, var(--warning) 16%, transparent) 0 calc(var(--u) * 0.12), transparent calc(var(--u) * 0.3)),
+    radial-gradient(ellipse 22% 18% at 4% 96%, color-mix(in srgb, var(--muted) 18%, transparent), transparent);
+  --grain:
+    repeating-linear-gradient(63deg, color-mix(in srgb, var(--muted) 7%, transparent) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(-28deg, color-mix(in srgb, var(--muted) 6%, transparent) 0 1px, transparent 1px 5px);
+}
+
+/* Folds: creases pressed into the card. */
+.part-ticket.fold-once .ticket,
+.part-ticket.fold-quartered .ticket {
+  --crease: linear-gradient(90deg, transparent calc(50% - var(--crease-w)), var(--crease-dark) calc(50% - var(--crease-w)) 50%, var(--crease-light) 50% calc(50% + var(--crease-w) * 0.75), transparent calc(50% + var(--crease-w) * 0.75));
+}
+.part-ticket.fold-quartered .ticket {
+  --crease-b: linear-gradient(180deg, transparent calc(50% - var(--crease-w)), var(--crease-dark) calc(50% - var(--crease-w)) 50%, var(--crease-light) 50% calc(50% + var(--crease-w) * 0.75), transparent calc(50% + var(--crease-w) * 0.75));
+}
+
+/* Edges browned and rubbed pale by fingers. */
+.part-ticket .ticket::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: var(--scuff);
+  pointer-events: none;
+}
+
+/* The wear laid over the whole card: grime, stains, foxing, grain and creases. */
+.part-ticket .ticket-wear {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  mix-blend-mode: var(--wear-blend);
+  background-image: var(--crease), var(--crease-b), var(--crease-c), var(--stain), var(--stain-b), var(--foxing), var(--grime), var(--grain);
+  background-repeat: no-repeat;
+}
+
+/* An old ticket has a dog-eared corner. */
+.part-ticket.wear-very-old .ticket::after,
+.part-ticket.wear-tattered .ticket::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  inline-size: var(--ear);
+  block-size: var(--ear);
+  background: linear-gradient(to bottom left, var(--paper) 50%, color-mix(in srgb, var(--stub-face) 80%, var(--muted)) 50%);
+  box-shadow: calc(var(--u) * -0.08) calc(var(--u) * 0.08) calc(var(--u) * 0.2) color-mix(in srgb, var(--ink) 16%, transparent);
+  pointer-events: none;
+}
+
+/* The ink rubbed thin where thumbs have held it. */
+.part-ticket.wear-very-old :is(.ticket-head, .ticket-fields, .ticket-stub-copy) {
+  -webkit-mask-image: linear-gradient(101deg, var(--ink) 0 30%, color-mix(in srgb, var(--ink) 86%, transparent) 42%, var(--ink) 56%);
+  mask-image: linear-gradient(101deg, var(--ink) 0 30%, color-mix(in srgb, var(--ink) 86%, transparent) 42%, var(--ink) 56%);
+}
+.part-ticket.wear-tattered :is(.ticket-head, .ticket-fields, .ticket-stub-copy) {
+  -webkit-mask-image: linear-gradient(101deg, var(--ink) 0 18%, color-mix(in srgb, var(--ink) 76%, transparent) 30%, var(--ink) 44% 62%, color-mix(in srgb, var(--ink) 82%, transparent) 74%, var(--ink) 86%);
+  mask-image: linear-gradient(101deg, var(--ink) 0 18%, color-mix(in srgb, var(--ink) 76%, transparent) 30%, var(--ink) 44% 62%, color-mix(in srgb, var(--ink) 82%, transparent) 74%, var(--ink) 86%);
+}
+
+/* The main face: an accent bar along the top over a faint printed hatch. */
+.part-ticket .ticket-main {
+  grid-area: main;
+  min-inline-size: 0;
+  padding: calc(var(--u) * 1.6) calc(var(--u) * 1.4) calc(var(--u) * 1.3);
+  background-color: var(--face);
+  background-image:
+    linear-gradient(var(--bar-ink), var(--bar-ink)),
+    repeating-linear-gradient(-45deg, transparent 0 calc(var(--u) * 0.5), color-mix(in srgb, var(--rule) 40%, transparent) calc(var(--u) * 0.5) calc(var(--u) * 0.56));
+  background-size: 100% var(--bar), auto;
+  background-repeat: no-repeat, repeat;
+  overflow-wrap: anywhere;
+}
+
+.part-ticket .ticket-head > * { margin: 0; }
+.part-ticket .ticket-head > * + * { margin-block-start: calc(var(--u) * 0.5); }
+.part-ticket .ticket-head :is(h1, h2, h3, h4, h5, h6) {
+  color: var(--head-ink);
+  font-family: var(--font-display);
+  font-size: calc(var(--u) * 1.75);
+  font-weight: var(--weight-heading);
+  line-height: var(--leading-display);
+  letter-spacing: var(--tracking-display);
+  text-transform: var(--heading-case);
+}
+.part-ticket .ticket-head p { font-size: var(--u); color: inherit; }
+.part-ticket .ticket-head strong { color: var(--head-ink); font-weight: var(--weight-strong); }
+.part-ticket .ticket-head a,
+.part-ticket .ticket-fields a,
+.part-ticket .ticket-stub-copy a { color: var(--link); }
+.part-ticket .ticket-main img,
+.part-ticket .ticket-stub img { max-inline-size: 100%; block-size: auto; }
+
+/* The printed fields: small label over a bold value. */
+.part-ticket .ticket-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--u) * 6.5)), 1fr));
+  gap: calc(var(--u) * 0.9) calc(var(--u) * 1.2);
+  margin: 0;
+}
+.part-ticket .ticket-head + .ticket-fields {
+  margin-block-start: calc(var(--u) * 1.2);
+  padding-block-start: calc(var(--u) * 1);
+  border-block-start: var(--border) dashed var(--rule);
+}
+.part-ticket .ticket-field { min-inline-size: 0; }
+.part-ticket .ticket-field dt {
+  margin: 0 0 calc(var(--u) * 0.2);
+  color: var(--label-ink);
+  font-family: var(--font-ui);
+  font-size: calc(var(--u) * 0.72);
+  font-weight: var(--weight-strong);
+  letter-spacing: var(--tracking-label);
+  text-transform: var(--label-case);
+  line-height: var(--leading-heading);
+}
+.part-ticket .ticket-field dd {
+  margin: 0;
+  color: var(--head-ink);
+  font-family: var(--font-display);
+  font-size: calc(var(--u) * 1.15);
+  font-weight: var(--weight-strong);
+  line-height: var(--leading-heading);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+.part-ticket .ticket-field dd > * { margin: 0; }
+.part-ticket .ticket-field dd > * + * { margin-block-start: calc(var(--u) * 0.4); }
+
+/* The perforated tear line, with a half-moon notch bitten from each edge. */
+.part-ticket .ticket-tear {
+  grid-area: tear;
+  position: relative;
+  min-block-size: calc(var(--notch) * 2);
+  background:
+    linear-gradient(var(--bar-ink), var(--bar-ink)) 0 0 / 100% var(--bar) no-repeat,
+    radial-gradient(circle, color-mix(in srgb, var(--muted) 55%, var(--rule)) 0 calc(var(--u) * 0.12), transparent calc(var(--u) * 0.12 + 0.6px)) 50% calc(var(--notch) * 0.5) / 100% var(--hole) repeat-y,
+    linear-gradient(var(--tear-dir), var(--face) 50%, var(--stub-face) 50%);
+}
+.part-ticket .ticket-notch {
+  position: absolute;
+  inline-size: var(--notch);
+  block-size: var(--notch);
+  border-radius: 50%;
+  background: var(--paper);
+  box-shadow:
+    inset 0 0 0 var(--border) var(--rule),
+    inset 0 calc(var(--u) * 0.1) calc(var(--u) * 0.25) color-mix(in srgb, var(--ink) 12%, transparent);
+  pointer-events: none;
+}
+.part-ticket .ticket-notch.notch-a {
+  inset-block-start: 0;
+  inset-inline-start: 50%;
+  transform: translate(-50%, -50%);
+}
+.part-ticket .ticket-notch.notch-b {
+  inset-block-end: 0;
+  inset-inline-start: 50%;
+  transform: translate(-50%, 50%);
+}
+
+/* A tattered ticket: the stub half torn off along the perforation, taped back on. */
+.part-ticket.wear-tattered .ticket-tear::before {
+  content: "";
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-start: 50%;
+  inline-size: calc(var(--u) * 0.55);
+  block-size: 46%;
+  transform: translateX(-50%);
+  background: var(--paper);
+  clip-path: polygon(50% 0, 64% 12%, 44% 24%, 70% 38%, 48% 52%, 76% 66%, 52% 80%, 82% 100%, 18% 100%, 40% 82%, 22% 66%, 46% 52%, 26% 38%, 52% 24%, 34% 12%);
+  pointer-events: none;
+}
+.part-ticket.wear-tattered .ticket-tear::after {
+  --tape-turn: -7deg;
+  content: "";
+  position: absolute;
+  inset-block-start: 72%;
+  inset-inline-start: 50%;
+  inline-size: calc(var(--u) * 5);
+  block-size: calc(var(--u) * 1.6);
+  transform: translate(-50%, -50%) rotate(var(--tape-turn));
+  background-color: color-mix(in srgb, color-mix(in srgb, var(--tint) 68%, var(--warning)) 40%, transparent);
+  background-image: linear-gradient(180deg, color-mix(in srgb, var(--paper) 30%, transparent), transparent 45%, color-mix(in srgb, var(--warning) 10%, transparent));
+  clip-path: polygon(2% 0, 98% 0, 100% 18%, 97% 36%, 100% 55%, 96% 74%, 100% 100%, 3% 100%, 0 82%, 3% 63%, 0 44%, 4% 25%);
+  pointer-events: none;
+}
+
+/* The stub, a touch darker, with the stamp pressed across it. */
+.part-ticket .ticket-stub {
+  grid-area: stub;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: calc(var(--u) * 1);
+  min-inline-size: 0;
+  padding: calc(var(--u) * 1.6) calc(var(--u) * 1.1) calc(var(--u) * 1.3);
+  background-color: var(--stub-face);
+  background-image: linear-gradient(var(--bar-ink), var(--bar-ink));
+  background-size: 100% var(--bar);
+  background-repeat: no-repeat;
+  overflow-wrap: anywhere;
+}
+.part-ticket .ticket-stub-copy {
+  color: inherit;
+  font-size: calc(var(--u) * 0.9);
+  line-height: var(--leading-heading);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+.part-ticket .ticket-stub-copy > * { margin: 0; }
+.part-ticket .ticket-stub-copy > * + * { margin-block-start: calc(var(--u) * 0.4); }
+.part-ticket .ticket-stub-copy :is(h1, h2, h3, h4, h5, h6) {
+  color: var(--head-ink);
+  font-family: var(--font-display);
+  font-size: calc(var(--u) * 1.05);
+  font-weight: var(--weight-heading);
+  text-transform: var(--heading-case);
+}
+.part-ticket .ticket-stub-copy strong { color: var(--head-ink); font-weight: var(--weight-strong); }
+
+.part-ticket .ticket-stamp {
+  align-self: center;
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  margin: auto 0 0;
+  padding: calc(var(--u) * 0.3) calc(var(--u) * 0.7);
+  border: calc(var(--u) * 0.22) double var(--accent);
+  border-radius: calc(var(--u) * 0.4);
+  color: var(--accent);
+  font-family: var(--font-ui);
+  font-size: calc(var(--u) * 0.85);
+  font-weight: var(--weight-strong);
+  letter-spacing: var(--tracking-label);
+  text-transform: var(--label-case);
+  line-height: var(--leading-heading);
+  text-align: center;
+  overflow-wrap: anywhere;
+  opacity: var(--stamp-opacity);
+  transform: rotate(var(--tilt));
+  transition: transform 0.35s ease, opacity 0.35s ease;
+  -webkit-mask-image: repeating-linear-gradient(103deg, var(--ink) 0 calc(var(--u) * 0.45), var(--stamp-gap) calc(var(--u) * 0.45) calc(var(--u) * 0.53));
+  mask-image: repeating-linear-gradient(103deg, var(--ink) 0 calc(var(--u) * 0.45), var(--stamp-gap) calc(var(--u) * 0.45) calc(var(--u) * 0.53));
+}
+.part-ticket.wear-very-old .ticket-stamp {
+  -webkit-mask-image:
+    radial-gradient(circle at 70% 35%, var(--stamp-gap) 0 calc(var(--u) * 0.5), var(--ink) calc(var(--u) * 0.6)),
+    repeating-linear-gradient(103deg, var(--ink) 0 calc(var(--u) * 0.4), var(--stamp-gap) calc(var(--u) * 0.4) calc(var(--u) * 0.55));
+  mask-image:
+    radial-gradient(circle at 70% 35%, var(--stamp-gap) 0 calc(var(--u) * 0.5), var(--ink) calc(var(--u) * 0.6)),
+    repeating-linear-gradient(103deg, var(--ink) 0 calc(var(--u) * 0.4), var(--stamp-gap) calc(var(--u) * 0.4) calc(var(--u) * 0.55));
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+.part-ticket.wear-tattered .ticket-stamp {
+  -webkit-mask-image:
+    radial-gradient(circle at 72% 30%, var(--stamp-gap) 0 calc(var(--u) * 0.55), var(--ink) calc(var(--u) * 0.68)),
+    radial-gradient(ellipse at 18% 78%, var(--stamp-gap) 0 calc(var(--u) * 0.4), var(--ink) calc(var(--u) * 0.52)),
+    repeating-linear-gradient(103deg, var(--ink) 0 calc(var(--u) * 0.36), var(--stamp-gap) calc(var(--u) * 0.36) calc(var(--u) * 0.55));
+  mask-image:
+    radial-gradient(circle at 72% 30%, var(--stamp-gap) 0 calc(var(--u) * 0.55), var(--ink) calc(var(--u) * 0.68)),
+    radial-gradient(ellipse at 18% 78%, var(--stamp-gap) 0 calc(var(--u) * 0.4), var(--ink) calc(var(--u) * 0.52)),
+    repeating-linear-gradient(103deg, var(--ink) 0 calc(var(--u) * 0.36), var(--stamp-gap) calc(var(--u) * 0.36) calc(var(--u) * 0.55));
+  -webkit-mask-composite: source-in, source-in;
+  mask-composite: intersect, intersect;
+}
+.part-ticket .ticket:hover .ticket-stamp {
+  opacity: 1;
+  transform: rotate(var(--tilt)) scale(1.04);
+}
+
+/* With no stamp words: a round, wordless cancellation mark. */
+.part-ticket .ticket-stamp.is-blank {
+  position: relative;
+  display: block;
+  inline-size: calc(var(--u) * 3.2);
+  block-size: calc(var(--u) * 3.2);
+  padding: 0;
+  border-radius: 50%;
+}
+.part-ticket .ticket-stamp.is-blank::after {
+  content: "";
+  position: absolute;
+  inset: calc(var(--u) * 0.35);
+  border: calc(var(--u) * 0.1) dashed var(--accent);
+  border-radius: 50%;
+}
+
+/* A narrow column: the stub tears off along the bottom instead. */
+@container ticket (max-width: 30rem) {
+  .part-ticket.stub-right .ticket,
+  .part-ticket.stub-left .ticket {
+    --tear-dir: 180deg;
+    --lean: 0deg;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto var(--hole) auto;
+    grid-template-areas: "main" "tear" "stub";
+  }
+  .part-ticket .ticket-tear {
+    min-block-size: 0;
+    background:
+      radial-gradient(circle, color-mix(in srgb, var(--muted) 55%, var(--rule)) 0 calc(var(--u) * 0.12), transparent calc(var(--u) * 0.12 + 0.6px)) calc(var(--notch) * 0.5) 50% / var(--hole) 100% repeat-x,
+      linear-gradient(var(--tear-dir), var(--face) 50%, var(--stub-face) 50%);
+  }
+  .part-ticket .ticket-notch.notch-a {
+    inset-block: 50% auto;
+    inset-inline: 0 auto;
+    transform: translate(-50%, -50%);
+  }
+  .part-ticket .ticket-notch.notch-b {
+    inset-block: 50% auto;
+    inset-inline: auto 0;
+    transform: translate(50%, -50%);
+  }
+  .part-ticket.wear-tattered .ticket-tear::before {
+    inset-block: 50% auto;
+    inset-inline-start: 0;
+    inline-size: 46%;
+    block-size: calc(var(--u) * 0.55);
+    transform: translateY(-50%);
+    clip-path: polygon(100% 50%, 88% 64%, 76% 44%, 62% 70%, 48% 48%, 34% 76%, 20% 52%, 0 82%, 0 18%, 20% 40%, 34% 22%, 48% 46%, 62% 26%, 76% 52%, 88% 34%);
+  }
+  .part-ticket.wear-tattered .ticket-tear::after {
+    --tape-turn: 83deg;
+    inset-block-start: 50%;
+    inset-inline-start: 24%;
+  }
+  .part-ticket .ticket-stub {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    padding-block-start: calc(var(--u) * 1.1);
+    background-image: none;
+  }
+  .part-ticket .ticket-stub-copy { flex: 1 1 calc(var(--u) * 8); min-inline-size: 0; }
+  .part-ticket .ticket-stamp { margin: 0 0 0 auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .part-ticket .ticket,
+  .part-ticket .ticket-stamp { transition: none; }
+  .part-ticket .ticket:hover { transform: rotate(var(--lean)); }
+  .part-ticket .ticket:hover .ticket-stamp { transform: rotate(var(--tilt)); }
+}

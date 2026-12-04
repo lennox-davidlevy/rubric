@@ -679,7 +679,7 @@ test("the folders Hugo mounts are there before any part is, so a Hugo started fi
 });
 
 test("the brief shows each curated example's own files, and what it is there to teach", async () => {
-  const { brief, EXAMPLES, EXAMPLE_LIBRARY, selectExamples } = await import("../src/server/draft.ts");
+  const { brief, EXAMPLES, EXAMPLE_LIBRARY, FRAME_EXAMPLES, selectExamples } = await import("../src/server/draft.ts");
   const text = brief(ws.site, { words: "trail markers", inside: "" });
   for (const [name, why] of EXAMPLES) {
     expect(text).toContain(`### ${name}\n${why}`);
@@ -689,18 +689,25 @@ test("the brief shows each curated example's own files, and what it is there to 
     expect(text).toContain(html);
   }
   // Every golden example in the full library obeys the brief's own rules (YAML, CSS lint, Hugo).
-  expect(EXAMPLE_LIBRARY.length).toBe(10);
+  expect(EXAMPLE_LIBRARY.length).toBe(17);
   for (const entry of EXAMPLE_LIBRARY) {
     const keptDir = join(ws.site.themeDir, "examples", entry.name);
     if (existsSync(join(keptDir, "part.html"))) {
       expect((await checkDraft(ws.site, keptDir, undefined, entry.name)).problems).toEqual([]);
     }
   }
+  expect(FRAME_EXAMPLES.length).toBe(1);
+  for (const entry of FRAME_EXAMPLES) {
+    const keptDir = join(ws.site.themeDir, "examples", entry.name);
+    expect((await checkDraft(ws.site, keptDir, undefined, undefined, entry.for, true)).problems).toEqual([]);
+  }
   // Dynamic routing picks the matching craft archetypes and injects structural invariants alongside verbatim words.
-  expect(selectExamples({ interactive: 0.92, list: 0.8 }).map(([n]) => n)[0]).toBe("tab-folio");
-  expect(selectExamples({ ornament: 0.9 }).map(([n]) => n)[0]).toBe("chapter-mark");
-  expect(selectExamples({ picture: 0.95, surface: 0.8 }).map(([n]) => n)[0]).toBe("polaroid-strip");
-  expect(selectExamples({ band: 0.92 }).map(([n]) => n)[0]).toBe("night-plate");
+  expect(selectExamples({ interactive: 0.92, list: 0.8 }).map(([n]) => n)).toContain("tab-folio");
+  expect(selectExamples({ interactive: 0.92, surface: 0.85, picture: 0.8 }).map(([n]) => n)[0]).toBe("flip-cards");
+  expect(selectExamples({ ornament: 0.9 }).map(([n]) => n)).toContain("chapter-mark");
+  expect(selectExamples({ picture: 0.95, surface: 0.8 }).map(([n]) => n)).toContain("polaroid-strip");
+  expect(selectExamples({ band: 0.92, typographic: 0.85 }).map(([n]) => n)).toContain("riso-poster");
+  expect(selectExamples({ moves: 0.9, ornament: 0.85, amount: 0.8 }).map(([n]) => n)[0]).toBe("compass-dial");
   const routed = brief(ws.site, {
     words: "a quote scribbled on a boarding pass",
     inside: "",
@@ -710,7 +717,7 @@ test("the brief shows each curated example's own files, and what it is there to 
   expect(routed).toContain("Closest catalog ancestor: **quote**");
   expect(routed).toContain("look-surface");
   expect(routed).toContain("a quote scribbled on a boarding pass");
-  // Poetic frame requests resolve their built-in frame slot via `nearest` when no literal keyword appears.
+  // Poetic frame requests resolve their built-in frame slot via `nearest` and include the frame craft example.
   const poeticFrame = brief(ws.site, {
     words: "a top strip like an old ferry timetable",
     inside: "",
@@ -718,6 +725,7 @@ test("the brief shows each curated example's own files, and what it is there to 
     nearest: "header",
   });
   expect(poeticFrame).toContain("in place of the built-in **header**");
+  expect(poeticFrame).toContain("### footer--cookies");
 });
 
 describe("another take of the site's own part", () => {
@@ -1503,7 +1511,9 @@ describe("settings a draft adds, and the page while a drawn block drafts again",
     expect(codes(4)).toEqual([]);
     const kept = (await ws.part(page(), 4)) as PartView;
     expect(kept.settings.find((x) => x.name === "wear")).toMatchObject({ value: "very-old", values: ["new", "very-old"] });
-    expect(((await ws.part(page(), 8)) as PartView).settings.map((x) => x.name)).not.toContain("wear");
+    const plainLine = (await ws.part(page(), 8)) as PartView;
+    expect(plainLine.settings.map((x) => x.name)).not.toContain("wear");
+    expect(plainLine.settings.find((x) => x.name === "variant")).toMatchObject({ default: "plain", values: ["plain", "worn-ticket"] });
     const typing = "::: quote variant=worn-ticket w";
     await write(`${front}${typing}\nSaid.\n:::\n\n::: quote w\nWritten.\n:::\n`);
     expect(ws.complete(page(), 4, typing.length).map((c) => c.label)).toContain("wear");

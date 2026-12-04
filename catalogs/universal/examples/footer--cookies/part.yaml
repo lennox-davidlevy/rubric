@@ -1,0 +1,15 @@
+name: footer--cookies
+description: The strip at the bottom of every page, with links, the copyright
+  and small print, where every letter o is drawn as a little chocolate chip cookie.
+place: site
+children: true
+body: |
+  - [About](/about/)
+  - [RSS](/index.xml)
+settings:
+  layout:
+    type: choice
+    default: simple
+    values:
+      simple: one line of links and the copyright
+      columns: links in several columns under headings

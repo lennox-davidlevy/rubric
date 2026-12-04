@@ -1,0 +1,56 @@
+{{- $x := partial "rubric/sections.html" (dict "html" .inner "level" 3) -}}
+{{- $n := len $x.items -}}
+<div class="part part-compass-dial size-{{ .s.size }} motion-{{ .s.motion }}">
+{{- with trim (string $x.before) " \n" }}<div class="stack compass-dial-intro">{{ . | safeHTML }}</div>{{ end }}
+<div class="compass-dial-stage">
+<div class="compass-dial-face">
+<svg class="compass-dial-rings" viewBox="0 0 200 200" aria-hidden="true" focusable="false">
+<circle class="cd-bezel" cx="100" cy="100" r="98"/>
+{{- range $t := seq 0 71 }}
+<line class="cd-tick{{ if eq (mod $t 6) 0 }} cd-tick-major{{ end }}" x1="100" y1="4" x2="100" y2="{{ if eq (mod $t 6) 0 }}12{{ else }}8.5{{ end }}" transform="rotate({{ mul $t 5 }} 100 100)"/>
+{{- end }}
+<circle class="cd-ring" cx="100" cy="100" r="88"/>
+{{- if $n }}
+{{- $L := div 502.6548 $n }}
+{{- $g := math.Min 16 (mul $L 0.4) }}
+<circle class="cd-arcs" cx="100" cy="100" r="80" transform="rotate(-90 100 100)" stroke-dasharray="{{ sub $L $g }} {{ $g }}" stroke-dashoffset="{{ sub $L (div $g 2) }}"/>
+{{- else }}
+<circle class="cd-arcs" cx="100" cy="100" r="80"/>
+{{- end }}
+<circle class="cd-dashed" cx="100" cy="100" r="64"/>
+<line class="cd-cross" x1="100" y1="44" x2="100" y2="156"/>
+<line class="cd-cross" x1="44" y1="100" x2="156" y2="100"/>
+<circle class="cd-disc" cx="100" cy="100" r="38"/>
+<path class="cd-phase" d="M100 62 A38 38 0 0 1 100 138 A20 38 0 0 0 100 62 Z"/>
+{{- range $i, $it := $x.items }}
+{{- $f := div (float $i) $n }}
+<g transform="rotate({{ mul $f 360 }} 100 100)"><circle class="cd-point" cx="100" cy="20" r="4.5" style="--f: {{ $f }}"/></g>
+{{- end }}
+</svg>
+<svg class="compass-dial-needle" viewBox="0 0 200 200" aria-hidden="true" focusable="false">
+<path class="cd-needle-north" d="M100 24 L107 100 L93 100 Z"/>
+<path class="cd-needle-south" d="M93 100 L107 100 L100 152 Z"/>
+<circle class="cd-hub" cx="100" cy="100" r="6"/>
+<circle class="cd-hub-pin" cx="100" cy="100" r="2"/>
+</svg>
+<div class="compass-dial-labels" aria-hidden="true">
+{{- range $i, $it := $x.items }}
+{{- with $it.title }}<span class="compass-dial-label" style="--f: {{ div (float $i) $n }}">{{ . }}</span>{{ end }}
+{{- end }}
+</div>
+</div>
+</div>
+{{- if $n }}
+<ol class="compass-dial-legend">
+{{- range $i, $it := $x.items }}
+<li style="--f: {{ div (float $i) $n }}">
+<span class="compass-dial-bearing" aria-hidden="true"></span>
+<div class="compass-dial-entry">
+{{ with $it.title }}<h3>{{ . }}</h3>{{ end }}
+<div class="stack">{{ $it.body }}</div>
+</div>
+</li>
+{{- end }}
+</ol>
+{{- end }}
+</div>

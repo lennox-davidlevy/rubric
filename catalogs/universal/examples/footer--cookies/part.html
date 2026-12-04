@@ -1,0 +1,58 @@
+{{- /* Cookies: the footer as it is, but every o in its words is drawn as a
+     small chocolate chip cookie. Only the words change: tags, links and
+     entities stay as they are, and the letter stays inside each cookie, so
+     it still reads, copies and is spoken as an o. Simple: the block's links
+     on one line, then the copyright. Columns: each ### heading in the block
+     heads a column of links. */ -}}
+{{- define "partials/inline/footer--cookies-o.html" -}}
+{{- $out := "" -}}
+{{- $skip := false -}}
+{{- range $i, $p := split (string .) "<" -}}
+{{- $tag := "" -}}
+{{- $text := $p -}}
+{{- if gt $i 0 -}}
+{{- if strings.Contains $p ">" -}}
+{{- $tag = printf "<%s" (replaceRE `(?s)^([^>]*>).*$` "$1" $p) -}}
+{{- $text = replaceRE `(?s)^[^>]*>` "" $p -}}
+{{- $name := lower (replaceRE `(?s)^/?([a-zA-Z0-9-]*).*$` "$1" $p) -}}
+{{- if in (slice "script" "style" "textarea" "title") $name -}}
+{{- $skip = not (hasPrefix $p "/") -}}
+{{- end -}}
+{{- else -}}
+{{- $tag = printf "<%s" $p -}}
+{{- $text = "" -}}
+{{- end -}}
+{{- end -}}
+{{- if and $text (not $skip) -}}
+{{- $text = $text | htmlUnescape | htmlEscape | replaceRE "([oO])" `<span class="part-footer--cookies-o">$1</span>` -}}
+{{- end -}}
+{{- $out = printf "%s%s%s" $out $tag $text -}}
+{{- end -}}
+{{- return ($out | safeHTML) -}}
+{{- end -}}
+<footer class="part part-footer--cookies layout-{{ .s.layout }}">
+<div class="part-footer--cookies-inner">
+{{- if eq .s.layout "columns" }}
+{{- $x := partial "rubric/sections.html" (dict "html" .inner "level" 3) }}
+<div class="part-footer--cookies-columns">
+{{- range $x.items }}
+<section>{{ with .title }}<h2>{{ partial "inline/footer--cookies-o.html" . }}</h2>{{ end }}{{ partial "inline/footer--cookies-o.html" .body }}</section>
+{{- end }}
+</div>
+{{- else }}
+{{- with .inner }}
+{{- /* A line written straight after the last link joins its list item;
+     draw it as a line of its own under the links. */ -}}
+{{- $links := replaceRE `(?s)(</a>)\s*\n\s*([^<\s][^<]*?)\s*</li>\s*</ul>\s*$` `$1</li></ul><p class="part-footer--cookies-note">$2</p>` (string .) }}
+<nav class="part-footer--cookies-links" aria-label="Footer">{{ partial "inline/footer--cookies-o.html" $links }}</nav>
+{{- end }}
+{{- end }}
+{{- $rss := site.Home.OutputFormats.Get "rss" -}}
+{{- $small := printf "© %d %s" now.Year (htmlEscape (site.Params.author | default site.Title)) -}}
+{{- if and $rss (not (strings.Contains (string .inner) "index.xml")) -}}
+{{- $small = printf `%s · <a href="%s">RSS</a>` $small $rss.RelPermalink -}}
+{{- end }}
+<p class="part-footer--cookies-small">{{ partial "inline/footer--cookies-o.html" $small }}</p>
+{{ partial "inline/footer--cookies-o.html" (partial "rubric/frame.html" (dict "page" .page "slot" "footer-extra")) }}
+</div>
+</footer>

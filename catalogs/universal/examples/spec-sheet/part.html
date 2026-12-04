@@ -1,0 +1,22 @@
+{{- $x := partial "rubric/sections.html" (dict "html" .inner "level" 3) -}}
+{{- $n := len $x.items -}}
+<div class="part part-spec-sheet layout-{{ .s.layout }} size-{{ .s.size }}">
+<div class="spec-sheet-frame look-surface">
+<span class="spec-sheet-crop" aria-hidden="true"></span>
+{{- with trim (string $x.before) " \n" }}
+<div class="spec-sheet-intro stack">{{ . | safeHTML }}</div>
+{{- end }}
+{{- if $x.items }}
+<ol class="spec-sheet-grid">
+{{- range $i, $it := $x.items }}
+<li class="spec-sheet-cell" style="--i: {{ $i }}; --level: {{ div (mul (add $i 1) 100) $n }}%">
+<span class="spec-sheet-index" aria-hidden="true">{{ printf "%02d" (add $i 1) }}</span>
+{{ with $it.title }}<h3>{{ . }}</h3>{{ end }}
+<div class="spec-sheet-body stack">{{ $it.body }}</div>
+<span class="spec-sheet-level" aria-hidden="true"><span class="spec-sheet-fill"></span></span>
+</li>
+{{- end }}
+</ol>
+{{- end }}
+</div>
+</div>

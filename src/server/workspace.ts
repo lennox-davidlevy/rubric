@@ -1021,7 +1021,7 @@ export class Workspace {
     // With the settings the variant it draws adds, or the take on screen.
     const take = d.plain ? this.#drawAs(d, d.plain)?.part : undefined;
     const variant = variantOf(catalog, form.part, form.settings, take);
-    const own = Object.entries({ ...def.settings, ...variant?.settings }).filter(([k]) => k !== VARIANT);
+    const own = Object.entries({ ...def.settings, ...variant?.settings });
     const look = def.place === "writing" ? Object.entries(catalog.look) : [];
     const given = new Map(form.settings.map((s) => [s.key, s.value]));
     // Where a frame part shows: a list of kinds of page, its default leaving none.

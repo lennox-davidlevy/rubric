@@ -1,0 +1,25 @@
+{{- $sec := partial "rubric/sections.html" (dict "html" .inner "level" 3) -}}
+{{- $badge := "" -}}
+{{- with $sec.items }}{{ $badge = (index . 0).title }}{{ end -}}
+<div class="part part-riso-poster inks-{{ .s.inks }} size-{{ .s.size }}{{ if $badge }} has-badge{{ end }}">
+  <div class="riso-poster-stage">
+    {{- with $badge }}
+    <div class="riso-poster-badge"><span class="riso-poster-badge-text">{{ . }}</span></div>
+    {{- end }}
+    <div class="riso-poster-plate" aria-hidden="true"></div>
+    <div class="riso-poster-sheet look-surface">
+      <span class="riso-poster-dots" aria-hidden="true"></span>
+      <div class="riso-poster-copy">
+        {{- if $sec.items }}
+        {{- with $sec.before }}{{ . }}{{ end }}
+        {{- range $i, $item := $sec.items }}
+        {{- if ne $i 0 }}{{ with $item.title }}<h3 class="riso-poster-sub">{{ . }}</h3>{{ end }}{{ end }}
+        {{ $item.body }}
+        {{- end }}
+        {{- else }}
+        {{ .inner }}
+        {{- end }}
+      </div>
+    </div>
+  </div>
+</div>

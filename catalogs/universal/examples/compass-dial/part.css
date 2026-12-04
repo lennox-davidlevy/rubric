@@ -1,0 +1,247 @@
+/* compass-dial: a round dial of rings and ticks, a turning needle, and a point on the ring for each heading. */
+.part-compass-dial {
+  --k: 1;
+  --u: calc(var(--step-0) * var(--k));
+  --period: 48s;
+  color: var(--ink);
+  min-inline-size: 0;
+}
+.part-compass-dial.size-small { --k: 0.85; }
+.part-compass-dial.size-large { --k: 1.2; }
+.part-compass-dial.motion-sway { --period: 7s; }
+
+.part-compass-dial .compass-dial-intro {
+  margin-block-end: calc(var(--u) * 1);
+  font-size: var(--u);
+}
+
+/* The stage leaves room around the dial for the labels on every side. */
+.part-compass-dial .compass-dial-stage {
+  container-type: inline-size;
+  display: grid;
+  justify-items: center;
+  padding-block: calc(var(--u) * 3.4);
+}
+.part-compass-dial .compass-dial-face {
+  --gutter: min(calc(var(--u) * 6.5), 23cqi);
+  position: relative;
+  inline-size: min(calc(var(--u) * 16), 100cqi - 2 * var(--gutter));
+  aspect-ratio: 1;
+}
+
+.part-compass-dial .compass-dial-rings,
+.part-compass-dial .compass-dial-needle {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  overflow: visible;
+}
+
+/* Rings, ticks and the phase disc. */
+.part-compass-dial .cd-bezel {
+  fill: var(--paper);
+  stroke: var(--rule);
+  stroke-width: 1.2;
+}
+.part-compass-dial .cd-tick {
+  stroke: var(--muted);
+  stroke-width: 0.7;
+  stroke-linecap: round;
+}
+.part-compass-dial .cd-tick-major {
+  stroke: var(--ink);
+  stroke-width: 1.4;
+}
+.part-compass-dial .cd-ring {
+  fill: none;
+  stroke: var(--rule);
+  stroke-width: 1;
+}
+.part-compass-dial .cd-arcs {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  opacity: 0.55;
+}
+.part-compass-dial .cd-dashed {
+  fill: none;
+  stroke: var(--rule);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+.part-compass-dial .cd-cross {
+  stroke: var(--rule);
+  stroke-width: 0.8;
+  stroke-dasharray: 1.5 2.5;
+}
+.part-compass-dial .cd-disc {
+  fill: var(--tint);
+  stroke: var(--rule);
+  stroke-width: 1;
+}
+.part-compass-dial .cd-phase {
+  fill: var(--rule);
+  opacity: 0.7;
+}
+
+/* A point for each heading on the ring. */
+.part-compass-dial .cd-point {
+  fill: var(--paper);
+  stroke: var(--accent);
+  stroke-width: 2;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* The needle. */
+.part-compass-dial .compass-dial-needle {
+  transform-origin: 50% 50%;
+  animation: compass-dial-sweep var(--period) linear infinite;
+}
+.part-compass-dial .cd-needle-north { fill: var(--accent); }
+.part-compass-dial .cd-needle-south { fill: var(--muted); opacity: 0.55; }
+.part-compass-dial .cd-hub {
+  fill: var(--paper);
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+.part-compass-dial .cd-hub-pin { fill: var(--ink); }
+
+.part-compass-dial.motion-sway .compass-dial-needle {
+  animation: compass-dial-sway var(--period) ease-in-out infinite alternate;
+}
+.part-compass-dial.motion-still .compass-dial-needle { animation: none; }
+
+/* In a sweep, each point and its label light as the needle passes. */
+.part-compass-dial.motion-sweep .cd-point {
+  animation: compass-dial-ping var(--period) linear infinite;
+  animation-delay: calc(var(--f) * var(--period));
+}
+.part-compass-dial.motion-sweep .compass-dial-label {
+  animation: compass-dial-glow var(--period) linear infinite;
+  animation-delay: calc(var(--f) * var(--period));
+}
+
+/* The labels sit just outside the ring, pushed away from it by their own size. */
+.part-compass-dial .compass-dial-labels {
+  position: absolute;
+  inset: 0;
+}
+.part-compass-dial .compass-dial-label {
+  --a: calc(var(--f) * 1turn);
+  position: absolute;
+  left: calc(50% + sin(var(--a)) * 53%);
+  top: calc(50% - cos(var(--a)) * 53%);
+  translate: calc(-50% + sin(var(--a)) * 50%) calc(-50% - cos(var(--a)) * 50%);
+  box-sizing: border-box;
+  inline-size: max-content;
+  max-inline-size: calc(var(--gutter) - var(--u) * 0.25);
+  font-family: var(--font-ui);
+  font-size: min(calc(var(--u) * 0.8), 3.8cqi);
+  font-weight: var(--weight-strong);
+  line-height: var(--leading-heading);
+  letter-spacing: var(--tracking-label);
+  color: var(--heading);
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+/* The key below the dial: each heading with a small bearing showing where it sits. */
+.part-compass-dial .compass-dial-legend {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--u) * 13)), 1fr));
+  gap: calc(var(--u) * 1.25) calc(var(--u) * 1.5);
+  margin: 0;
+  padding: calc(var(--u) * 1.25) 0 0;
+  list-style: none;
+  border-block-start: var(--border) var(--rule-style) var(--rule);
+}
+.part-compass-dial .compass-dial-legend > li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: calc(var(--u) * 0.75);
+  align-items: start;
+  margin: 0;
+  min-inline-size: 0;
+}
+.part-compass-dial .compass-dial-bearing {
+  --a: calc(var(--f) * 1turn);
+  position: relative;
+  display: block;
+  inline-size: calc(var(--u) * 1.5);
+  aspect-ratio: 1;
+  margin-block-start: calc(var(--u) * 0.15);
+  border: var(--border) solid var(--rule);
+  border-radius: 50%;
+  background: var(--paper);
+}
+.part-compass-dial .compass-dial-bearing::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 12%;
+  inline-size: calc(var(--border) * 2);
+  block-size: 38%;
+  border-radius: calc(var(--border) * 2);
+  background: var(--accent);
+  translate: -50% 0;
+  transform-origin: 50% 100%;
+  rotate: var(--a);
+}
+.part-compass-dial .compass-dial-bearing::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  inline-size: calc(var(--u) * 0.25);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--ink);
+  translate: -50% -50%;
+}
+.part-compass-dial .compass-dial-entry {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.part-compass-dial .compass-dial-entry h3 {
+  margin: 0;
+  font-size: calc(var(--u) * 1.05);
+  font-weight: var(--weight-heading);
+  line-height: var(--leading-heading);
+  color: var(--heading);
+}
+.part-compass-dial .compass-dial-entry .stack {
+  font-size: calc(var(--u) * 0.95);
+  line-height: var(--leading-body);
+}
+.part-compass-dial .compass-dial-entry h3 + .stack { margin-block-start: calc(var(--u) * 0.35); }
+.part-compass-dial .compass-dial-entry .stack > * { margin: 0; }
+.part-compass-dial .compass-dial-entry .stack > * + * { margin-block-start: calc(var(--u) * 0.6); }
+.part-compass-dial .compass-dial-entry a { color: var(--link); }
+
+@keyframes compass-dial-sweep {
+  to { rotate: 1turn; }
+}
+@keyframes compass-dial-sway {
+  from { rotate: -14deg; }
+  to { rotate: 16deg; }
+}
+@keyframes compass-dial-ping {
+  0% { fill: var(--accent); transform: scale(1.45); }
+  9%, 100% { fill: var(--paper); transform: scale(1); }
+}
+@keyframes compass-dial-glow {
+  0% { color: var(--accent); }
+  9%, 100% { color: var(--heading); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .part-compass-dial .compass-dial-needle,
+  .part-compass-dial.motion-sweep .cd-point,
+  .part-compass-dial.motion-sweep .compass-dial-label {
+    animation: none;
+  }
+}

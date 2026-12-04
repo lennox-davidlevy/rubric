@@ -514,3 +514,63 @@ fn typing_a_bare_opener_does_not_flash_stray_closer_until_the_caret_leaves_the_l
     assert_eq!(top(&rt).as_deref(), Some(rubric_app::inline::PROBLEM));
     assert_eq!(rows(&rt, 0), vec!["fix"]);
 }
+
+#[test]
+fn rubric_scope_label_hides_while_its_line_shows_draft_status() {
+    let dir = std::env::temp_dir().join(format!("rubric-inline-scope-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let rubric_path = dir.join("rubric.md");
+    let body = "::: header\n\n::: footer : make o's look like cookies\n:::\n";
+    std::fs::write(&rubric_path, body).unwrap();
+    let (mut rt, _sent) = runtime(body, 0, (1100.0, 700.0));
+    rt.update(|s, _| {
+        s.current_site = Some(dir.clone());
+        s.path = rubric_path.clone();
+        s.post = rubric_app::post::Post::Rubric;
+        s.rubric.view = rubric_app::rubric::View::Text;
+        s.rubric.frame = rubric_app::rubric::Frame::parse(&json!({
+            "page": [
+                { "name": "header", "label": "Header", "on": true, "line": 0 },
+                { "name": "footer", "label": "Footer", "on": true, "line": 2 },
+            ],
+            "post": [],
+        }));
+        s.version += 1;
+    });
+    rt.frame(1.0 / 60.0);
+    rt.update(|s, tx| {
+        s.version += 1;
+        rubric_app::rubric::sync_boxes(s, tx);
+    });
+    for _ in 0..3 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.find("rubric-scope-line-0").is_some());
+    assert!(rt.find("rubric-scope-line-2").is_some());
+
+    let uri = rt.state.uri.clone();
+    let version = rt.state.version;
+    rt.update(move |s, tx| {
+        rubric_app::state::incoming(s, Incoming::Notification {
+            method: "textDocument/publishDiagnostics".into(),
+            params: json!({
+                "uri": uri,
+                "version": version,
+                "diagnostics": [{
+                    "source": "rubric",
+                    "code": "drafting",
+                    "range": { "start": { "line": 2, "character": 0 } },
+                    "data": { "status": "drafting", "started": 0 },
+                }],
+            }),
+        });
+        rubric_app::state::sync_draft_boxes(s, tx);
+    });
+    for _ in 0..3 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.find("rubric-scope-line-0").is_some(), "non-drafting header keeps its scope label");
+    assert!(rt.find("rubric-scope-line-2").is_none(), "drafting footer hides its scope label so it never overlaps Drafting");
+    assert!(rt.find("draft-line-2-stop").is_some(), "drafting footer shows Stop");
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -1,0 +1,45 @@
+{{- $sec := partial "rubric/sections.html" (dict "html" .inner "level" 3) -}}
+{{- $before := $sec.before -}}
+{{- $fields := slice -}}
+{{- $stub := dict -}}
+{{- if $sec.items -}}
+  {{- $n := len $sec.items -}}
+  {{- $fields = first (sub $n 1) $sec.items -}}
+  {{- $stub = index $sec.items (sub $n 1) -}}
+{{- else -}}
+  {{- $before = .inner -}}
+{{- end -}}
+<div class="part part-ticket part-ticket stub-{{ .s.stub }} size-{{ .s.size }} wear-{{ .s.wear }} fold-{{ .s.fold }}">
+  <article class="ticket look-surface">
+    <span class="ticket-wear" aria-hidden="true"></span>
+    <div class="ticket-main">
+      {{- with $before }}
+      <div class="ticket-head">{{ . }}</div>
+      {{- end }}
+      {{- with $fields }}
+      <dl class="ticket-fields">
+        {{- range . }}
+        <div class="ticket-field">
+          {{- with .title }}<dt>{{ . }}</dt>{{ end -}}
+          <dd>{{ .body }}</dd>
+        </div>
+        {{- end }}
+      </dl>
+      {{- end }}
+    </div>
+    <div class="ticket-tear" aria-hidden="true">
+      <span class="ticket-notch notch-a"></span>
+      <span class="ticket-notch notch-b"></span>
+    </div>
+    <div class="ticket-stub">
+      {{- with $stub.body }}
+      <div class="ticket-stub-copy">{{ . }}</div>
+      {{- end }}
+      {{- with $stub.title }}
+      <p class="ticket-stamp">{{ . }}</p>
+      {{- else }}
+      <span class="ticket-stamp is-blank" aria-hidden="true"></span>
+      {{- end }}
+    </div>
+  </article>
+</div>

@@ -1,0 +1,170 @@
+/* route-map: a bold subway line, hollow station rings, a gently pulsing last stop. */
+.part-route-map {
+  --k: 1;
+  --u: calc(var(--step-0) * var(--k));
+  --track: calc(var(--u) * 2.75);
+  --line: calc(var(--u) * 0.375);
+  --ring: calc(var(--u) * 1.25);
+  --ring-edge: calc(var(--u) * 0.25);
+  --end: calc(var(--u) * 1.625);
+  --c: calc(var(--u) * 0.75);
+  --stop-gap: calc(var(--u) * 2);
+  container: route-map / inline-size;
+  min-inline-size: 0;
+  color: var(--ink);
+}
+.part-route-map.size-small { --k: 0.85; }
+.part-route-map.size-large { --k: 1.25; }
+
+.part-route-map .route-map-intro {
+  margin-block-end: calc(var(--u) * 1.5);
+  font-size: var(--u);
+  line-height: var(--leading-body);
+  min-inline-size: 0;
+}
+.part-route-map .route-map-intro > * { margin-block: 0; }
+.part-route-map .route-map-intro > * + * { margin-block-start: calc(var(--u) * 0.75); }
+
+.part-route-map .route-map-line {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: var(--u);
+}
+
+/* One stop: the line's track, the station name, and its note. Narrow first. */
+.part-route-map .route-map-stop {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--track) minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: calc(var(--u) * 0.5);
+  margin: 0;
+  padding: 0 0 var(--stop-gap);
+  min-inline-size: 0;
+}
+.part-route-map .route-map-stop:last-child { padding-block-end: 0; }
+
+.part-route-map .route-map-track {
+  position: relative;
+  grid-column: 1;
+  grid-row: 1 / 3;
+  min-block-size: var(--end);
+}
+
+/* The bold line, drawn stop to stop so it begins and ends on a ring. */
+.part-route-map .route-map-track::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 50%;
+  inset-block-start: 0;
+  inset-block-end: calc(var(--stop-gap) * -1);
+  inline-size: var(--line);
+  transform: translateX(-50%);
+  background: var(--accent);
+}
+.part-route-map .route-map-stop:first-child .route-map-track::before {
+  inset-block-start: var(--c);
+}
+.part-route-map .route-map-stop:last-child .route-map-track::before {
+  inset-block-end: auto;
+  block-size: var(--c);
+}
+.part-route-map .route-map-stop:only-child .route-map-track::before { display: none; }
+
+/* Hollow station rings. */
+.part-route-map .route-map-ring {
+  position: absolute;
+  z-index: 1;
+  inset-inline-start: 50%;
+  inset-block-start: calc(var(--c) - var(--ring) / 2);
+  box-sizing: border-box;
+  inline-size: var(--ring);
+  block-size: var(--ring);
+  transform: translateX(-50%);
+  border: var(--ring-edge) solid var(--accent);
+  border-radius: 50%;
+  background: var(--paper);
+}
+
+/* The last stop: a larger ring with a heart, breathing softly. */
+.part-route-map .route-map-stop:last-child .route-map-ring {
+  inset-block-start: calc(var(--c) - var(--end) / 2);
+  inline-size: var(--end);
+  block-size: var(--end);
+  background: radial-gradient(circle, var(--accent) 0 30%, var(--paper) 33%);
+}
+.part-route-map .route-map-stop:last-child .route-map-ring::after {
+  content: "";
+  position: absolute;
+  inset: calc(var(--ring-edge) * -1);
+  border: var(--ring-edge) solid var(--accent);
+  border-radius: 50%;
+  opacity: 0;
+  animation: route-map-pulse 2.8s ease-out infinite;
+}
+
+@keyframes route-map-pulse {
+  0% { transform: scale(1); opacity: 0.5; }
+  70%, 100% { transform: scale(1.9); opacity: 0; }
+}
+
+.part-route-map .route-map-name {
+  grid-column: 2;
+  margin: 0;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--font-display);
+  font-weight: var(--weight-heading);
+  font-size: calc(var(--u) * 1.15);
+  line-height: calc(var(--u) * 1.5);
+  letter-spacing: var(--tracking-display);
+  color: var(--heading);
+}
+
+.part-route-map .route-map-note {
+  grid-column: 2;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--font-body);
+  font-size: calc(var(--u) * 0.95);
+  line-height: var(--leading-body);
+  color: var(--ink);
+}
+.part-route-map .route-map-name + .route-map-note {
+  margin-block-start: calc(var(--u) * 0.375);
+}
+.part-route-map .route-map-note > * { margin-block: 0; }
+.part-route-map .route-map-note > * + * { margin-block-start: calc(var(--u) * 0.625); }
+.part-route-map a { color: var(--link); }
+
+/* Split: names on the left of the line, notes on the right, when there is room. */
+@container route-map (min-width: 34rem) {
+  .part-route-map.layout-split .route-map-stop {
+    grid-template-columns: minmax(0, 1fr) var(--track) minmax(0, 1.5fr);
+    grid-template-rows: auto;
+    column-gap: calc(var(--u) * 0.75);
+  }
+  .part-route-map.layout-split .route-map-track {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .part-route-map.layout-split .route-map-name {
+    grid-column: 1;
+    grid-row: 1;
+    text-align: end;
+  }
+  .part-route-map.layout-split .route-map-note {
+    grid-column: 3;
+    grid-row: 1;
+    margin-block-start: calc(var(--u) * 0.05);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .part-route-map .route-map-stop:last-child .route-map-ring::after {
+    animation: none;
+    transform: scale(1.45);
+    opacity: 0.25;
+  }
+}

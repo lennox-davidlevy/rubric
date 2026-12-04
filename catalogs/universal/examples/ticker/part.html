@@ -1,0 +1,37 @@
+{{- $html := string .inner -}}
+{{- $items := slice -}}
+{{- range findRE `(?s)<li>.*?</li>` $html -}}
+  {{- $t := . | replaceRE `(?s)^<li>\s*|\s*</li>$` "" | replaceRE `</?p>` "" | strings.TrimSpace -}}
+  {{- with $t }}{{ $items = $items | append . }}{{ end -}}
+{{- end -}}
+{{- if not $items -}}
+  {{- range findRE `(?s)<p>.*?</p>` $html -}}
+    {{- $t := . | replaceRE `(?s)^<p>\s*|\s*</p>$` "" | strings.TrimSpace -}}
+    {{- with $t }}{{ $items = $items | append . }}{{ end -}}
+  {{- end -}}
+{{- end -}}
+{{- if and (not $items) (strings.TrimSpace $html) -}}
+  {{- $items = slice (strings.TrimSpace $html) -}}
+{{- end -}}
+{{- $chars := len (plainify $html) -}}
+{{- if lt $chars 1 }}{{ $chars = 1 }}{{ end -}}
+{{- $reps := 1 -}}
+{{- if lt $chars 30 }}{{ $reps = 4 }}{{ else if lt $chars 60 }}{{ $reps = 3 }}{{ else if lt $chars 110 }}{{ $reps = 2 }}{{ end -}}
+<div class="part part-ticker pace-{{ .s.pace }} style-{{ .s.style }} sep-{{ .s.separator }}">
+  <div class="ticker-ribbon look-surface">
+    <div class="ticker-window">
+      <div class="ticker-track" style="--chars: {{ mul $chars $reps }}">
+        {{- range $h := seq 2 -}}
+        {{- range $r := seq $reps -}}
+        {{- $hidden := or (gt $h 1) (gt $r 1) }}
+        <ul class="ticker-run"{{ if $hidden }} aria-hidden="true" inert{{ end }}>
+          {{- range $items }}
+          <li class="ticker-item"><span class="ticker-phrase">{{ . | safeHTML }}</span><span class="ticker-gem" aria-hidden="true"></span></li>
+          {{- end }}
+        </ul>
+        {{- end -}}
+        {{- end }}
+      </div>
+    </div>
+  </div>
+</div>

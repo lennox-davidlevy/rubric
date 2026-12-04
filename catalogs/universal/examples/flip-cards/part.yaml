@@ -1,0 +1,47 @@
+name: flip-cards
+description: Thick exhibition cards in a grid that lean in 3D and turn over when clicked, with a title on the front and field notes on the back.
+children: true
+body: |
+  ### Title of the piece
+
+  A line about it on the front, with a picture first if there is one.
+
+  ---
+
+  Field notes on the back, read once the card is turned over.
+
+  ### Title of another piece
+
+  A line about it on the front.
+
+  ---
+
+  Its field notes on the back.
+settings:
+  flip:
+    type: choice
+    default: horizontal
+    values:
+      horizontal: turns over side to side, like a page
+      vertical: tips over top to bottom, like a lid
+  layout:
+    type: choice
+    default: fit
+    values:
+      fit: as many cards across as the column holds
+      pairs: two cards to a row
+      triptych: three smaller cards to a row on wide screens
+  depth:
+    type: choice
+    default: board
+    values:
+      card: thin as a playing card
+      board: thick as mounting board, its layered edge showing in the turn
+      block: a solid slab with deep sides
+  tilt:
+    type: choice
+    default: lean
+    values:
+      level: faces the reader squarely until turned
+      lean: rests a little turned, so its edge shows
+      follow: leans toward the pointer as it moves over the card

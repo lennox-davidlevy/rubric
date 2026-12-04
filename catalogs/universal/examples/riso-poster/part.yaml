@@ -1,0 +1,24 @@
+name: riso-poster
+description: A bold zine-style poster with big printed headline type, a hard offset shadow, halftone dots in the corner and a tilted badge stuck over its edge.
+children: true
+body: |
+  ### Badge
+
+  ## The poster's headline
+
+  A line or two of writing beneath it.
+settings:
+  inks:
+    type: choice
+    default: red
+    values:
+      red: a red second ink for the shadow and dots
+      gold: a mustard second ink for the shadow and dots
+      green: a green second ink for the shadow and dots
+  size:
+    type: choice
+    default: medium
+    values:
+      small: a compact flyer
+      medium: a poster of ordinary size
+      large: a big, loud poster

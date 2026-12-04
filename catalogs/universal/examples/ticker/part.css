@@ -1,0 +1,237 @@
+/* ticker: a seamless ribbon of phrases between fine rules, with a chosen mark between them, edges fading out. */
+.part-ticker {
+  --k: 0.95;
+  --u: calc(var(--step-0) * var(--k));
+  --per: 0.2s;
+  --fade: min(var(--space-5), 14%);
+  margin-block: var(--space-4);
+  min-inline-size: 0;
+}
+.part-ticker.pace-slow { --per: 0.3s; }
+.part-ticker.pace-brisk { --per: 0.12s; }
+
+/* The ribbon: fine rules top and bottom, from the theme's own rule style. */
+.part-ticker .ticker-ribbon {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  padding-block: calc(var(--u) * 0.8);
+  border-block: var(--border) var(--rule-style) var(--rule);
+  color: var(--ink);
+}
+.part-ticker.style-double .ticker-ribbon {
+  border-block: calc(var(--border) * 3) double var(--rule);
+  padding-block: calc(var(--u) * 0.9);
+}
+.part-ticker.style-tinted .ticker-ribbon {
+  background: var(--tint);
+}
+
+/* The window the phrases pass through, its edges fading softly to nothing. */
+.part-ticker .ticker-window {
+  overflow: hidden;
+  min-inline-size: 0;
+  -webkit-mask-image: linear-gradient(to right, transparent, var(--ink) var(--fade), var(--ink) calc(100% - var(--fade)), transparent);
+  mask-image: linear-gradient(to right, transparent, var(--ink) var(--fade), var(--ink) calc(100% - var(--fade)), transparent);
+}
+
+.part-ticker .ticker-track {
+  display: flex;
+  width: max-content;
+  animation: ticker-separators-glide max(14s, calc(var(--chars) * var(--per))) linear infinite;
+  will-change: transform;
+}
+.part-ticker:hover .ticker-track,
+.part-ticker:focus-within .ticker-track {
+  animation-play-state: paused;
+}
+
+.part-ticker .ticker-run {
+  display: flex;
+  flex: none;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.part-ticker .ticker-item {
+  display: flex;
+  flex: none;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+}
+.part-ticker .ticker-item::before,
+.part-ticker .ticker-item::marker {
+  content: none;
+}
+
+.part-ticker .ticker-phrase {
+  white-space: nowrap;
+  font-family: var(--font-ui);
+  font-size: var(--u);
+  font-weight: var(--weight-body);
+  line-height: var(--leading-heading);
+  letter-spacing: var(--tracking-label);
+  text-transform: var(--label-case);
+  font-variant-numeric: var(--numerals);
+  color: var(--ink);
+}
+.part-ticker .ticker-phrase strong,
+.part-ticker .ticker-phrase b {
+  font-weight: var(--weight-strong);
+  color: var(--heading);
+}
+.part-ticker .ticker-phrase a {
+  color: var(--link);
+}
+.part-ticker .ticker-phrase a:focus-visible {
+  outline: calc(var(--border) * 2) solid var(--accent);
+  outline-offset: calc(var(--border) * 2);
+}
+.part-ticker .ticker-phrase code {
+  font-family: var(--font-mono);
+  font-size: var(--code-size);
+}
+
+/* The mark between phrases. */
+.part-ticker .ticker-gem {
+  flex: none;
+  box-sizing: border-box;
+  margin-inline: calc(var(--u) * 1.6);
+}
+
+/* Diamond: the small tilted square. */
+.part-ticker.sep-diamond .ticker-gem {
+  inline-size: calc(var(--u) * 0.38);
+  block-size: calc(var(--u) * 0.38);
+  background: var(--accent);
+  transform: rotate(45deg);
+  opacity: 0.85;
+}
+
+/* Circle: a round dot. */
+.part-ticker.sep-circle .ticker-gem {
+  inline-size: calc(var(--u) * 0.4);
+  block-size: calc(var(--u) * 0.4);
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0.85;
+}
+
+/* Under paired hairlines, the diamond and the dot are drawn in outline. */
+.part-ticker.style-double.sep-diamond .ticker-gem,
+.part-ticker.style-double.sep-circle .ticker-gem {
+  background: transparent;
+  border: var(--border) solid var(--accent);
+  opacity: 1;
+}
+
+/* Star: five points. */
+.part-ticker.sep-star .ticker-gem {
+  inline-size: calc(var(--u) * 0.66);
+  block-size: calc(var(--u) * 0.64);
+  background: var(--accent);
+  clip-path: polygon(50% 0%, 61.5% 35%, 98% 35.5%, 68.5% 57.5%, 79.5% 92%, 50% 71%, 20.5% 92%, 31.5% 57.5%, 2% 35.5%, 38.5% 35%);
+  opacity: 0.9;
+}
+
+/* Cookie: golden dough, chocolate chips, a bite from the top corner. */
+.part-ticker.sep-cookie .ticker-gem {
+  --dough: color-mix(in srgb, var(--warning) 38%, var(--paper));
+  --edge: color-mix(in srgb, var(--warning) 62%, var(--paper));
+  --chip: color-mix(in srgb, var(--warning) 55%, var(--ink));
+  --c: calc(var(--u) * 0.075);
+  inline-size: calc(var(--u) * 0.82);
+  block-size: calc(var(--u) * 0.82);
+  margin-inline: calc(var(--u) * 1.4);
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 30% 38%, var(--chip) var(--c), transparent calc(var(--c) + 0.5px)),
+    radial-gradient(circle at 58% 26%, var(--chip) calc(var(--c) * 0.8), transparent calc(var(--c) * 0.8 + 0.5px)),
+    radial-gradient(circle at 56% 60%, var(--chip) var(--c), transparent calc(var(--c) + 0.5px)),
+    radial-gradient(circle at 28% 70%, var(--chip) calc(var(--c) * 0.8), transparent calc(var(--c) * 0.8 + 0.5px)),
+    radial-gradient(circle at 78% 52%, var(--chip) calc(var(--c) * 0.7), transparent calc(var(--c) * 0.7 + 0.5px)),
+    radial-gradient(circle at 48% 84%, var(--chip) calc(var(--c) * 0.6), transparent calc(var(--c) * 0.6 + 0.5px)),
+    var(--dough);
+  box-shadow: inset 0 0 0 calc(var(--u) * 0.06) var(--edge);
+  transform: rotate(-12deg);
+  -webkit-mask-image: radial-gradient(circle at 90% 12%, transparent calc(var(--u) * 0.15), var(--ink) calc(var(--u) * 0.15 + 0.5px));
+  mask-image: radial-gradient(circle at 90% 12%, transparent calc(var(--u) * 0.15), var(--ink) calc(var(--u) * 0.15 + 0.5px));
+}
+
+/* Chicken wing: a crisp golden drumette on its bone, tilted up. */
+.part-ticker.sep-chicken-wing .ticker-gem {
+  --crust: color-mix(in srgb, var(--warning) 72%, var(--paper));
+  --crisp: color-mix(in srgb, var(--warning) 85%, var(--ink));
+  --bone: color-mix(in srgb, var(--ink) 28%, var(--paper));
+  --r: calc(var(--u) * 0.1);
+  position: relative;
+  inline-size: calc(var(--u) * 1.2);
+  block-size: calc(var(--u) * 0.64);
+  margin-inline: calc(var(--u) * 1.3);
+  transform: rotate(-28deg);
+}
+.part-ticker.sep-chicken-wing .ticker-gem::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: 66%;
+  border-radius: 50% 42% 42% 50% / 50% 34% 34% 50%;
+  background:
+    radial-gradient(circle at 26% 34%, var(--crisp) calc(var(--u) * 0.035), transparent calc(var(--u) * 0.035 + 0.5px)),
+    radial-gradient(circle at 48% 62%, var(--crisp) calc(var(--u) * 0.03), transparent calc(var(--u) * 0.03 + 0.5px)),
+    radial-gradient(circle at 66% 38%, var(--crisp) calc(var(--u) * 0.028), transparent calc(var(--u) * 0.028 + 0.5px)),
+    radial-gradient(circle at 34% 76%, var(--crisp) calc(var(--u) * 0.028), transparent calc(var(--u) * 0.028 + 0.5px)),
+    var(--crust);
+  box-shadow: inset 0 calc(var(--u) * -0.06) 0 var(--crisp);
+}
+.part-ticker.sep-chicken-wing .ticker-gem::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-start: 50%;
+  inline-size: 46%;
+  block-size: calc(var(--r) * 4);
+  transform: translateY(-50%);
+  background:
+    radial-gradient(circle at calc(100% - var(--r)) var(--r), var(--bone) var(--r), transparent calc(var(--r) + 0.5px)),
+    radial-gradient(circle at calc(100% - var(--r)) calc(100% - var(--r)), var(--bone) var(--r), transparent calc(var(--r) + 0.5px)),
+    linear-gradient(var(--bone), var(--bone)) left center / calc(100% - var(--r)) 40% no-repeat;
+}
+
+@keyframes ticker-separators-glide {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
+/* Without motion, the phrases sit still and wrap, centered between the rules. */
+@media (prefers-reduced-motion: reduce) {
+  .part-ticker .ticker-window {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  .part-ticker .ticker-track {
+    width: auto;
+    animation: none;
+    will-change: auto;
+  }
+  .part-ticker .ticker-run[aria-hidden] {
+    display: none;
+  }
+  .part-ticker .ticker-run {
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: calc(var(--u) * 0.6);
+  }
+  .part-ticker .ticker-phrase {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: center;
+  }
+  .part-ticker .ticker-item:last-child .ticker-gem {
+    display: none;
+  }
+}

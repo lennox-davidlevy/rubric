@@ -1,0 +1,48 @@
+name: ticket
+description: A printed boarding pass or theater ticket with a perforated tear-off stub, notched edges, angled ink stamp, wear levels, and fold creases.
+children: true
+body: |
+  ## Where it takes you
+
+  A line about the trip or the show.
+
+  ### Date
+
+  Day and time
+
+  ### Seat
+
+  Row and number
+
+  ### Stamp
+
+  What the stub keeps
+settings:
+  stub:
+    type: choice
+    default: right
+    values:
+      right: tear-off stub at the right end
+      left: tear-off stub at the left end
+  size:
+    type: choice
+    default: medium
+    values:
+      small: a compact pocket ticket
+      medium: a ticket as wide as the writing
+      large: a big printed pass
+  wear:
+    type: choice
+    default: very-old
+    values:
+      new: crisp and fresh from the printer, with a faint sheen
+      used: handled and pocketed, softly grimed edges and a fading stamp
+      very-old: yellowed and stained, a dog-eared corner and a worn-out stamp
+      tattered: falling apart, with foxing, a water stain, rubbed-thin ink and a torn stub taped back on
+  fold:
+    type: choice
+    default: none
+    values:
+      none: lies flat, no folds
+      once: one crease down the middle
+      quartered: folded in four, creased both ways

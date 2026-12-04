@@ -1,0 +1,47 @@
+/* footer--cookies: links and small print at the bottom of every page, with
+   every o drawn as a chocolate chip cookie. */
+.part-footer--cookies { --cookie-dough: color-mix(in srgb, var(--warning) 40%, var(--paper)); --cookie-edge: color-mix(in srgb, var(--warning) 75%, var(--ink)); --cookie-chip: color-mix(in srgb, var(--ink) 85%, var(--warning)); margin-top: var(--space-5); border-top: var(--border) var(--rule-style, solid) var(--rule); font-family: var(--font-ui); font-size: var(--step--1); color: var(--muted); }
+.part-footer--cookies .part-footer--cookies-inner { max-width: calc(var(--wide) + 2 * var(--space-3)); margin-inline: auto; padding: var(--space-4) var(--space-3) var(--space-5); }
+.part-footer--cookies a { color: inherit; }
+.part-footer--cookies a:hover { color: var(--ink); }
+.part-footer--cookies .part-footer--cookies-links ul { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: 0 0 var(--space-2); padding: 0; list-style: none; }
+.part-footer--cookies .part-footer--cookies-links li { margin: 0; }
+.part-footer--cookies .part-footer--cookies-note { margin: 0 0 var(--space-2); color: var(--ink); }
+.part-footer--cookies .part-footer--cookies-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr)); gap: var(--space-3); margin-bottom: var(--space-4); }
+.part-footer--cookies .part-footer--cookies-columns h2 { margin: 0 0 var(--space-1); font-family: var(--font-ui); font-size: var(--step--1); color: var(--ink); text-transform: var(--label-case); letter-spacing: var(--tracking-label); }
+.part-footer--cookies .part-footer--cookies-columns ul { margin: 0; padding: 0; list-style: none; }
+.part-footer--cookies .part-footer--cookies-columns li + li { margin-top: 0.3em; }
+.part-footer--cookies .part-footer--cookies-small { margin: 0; }
+
+/* The cookie: a round of dough the size of an o, sitting on the line where
+   the o sat, with a baked rim and a few chips. The letter stays inside,
+   unseen, so the words still read and copy as they were written. */
+.part-footer--cookies .part-footer--cookies-o {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 0.6em;
+  height: 0.6em;
+  margin-inline: 0.02em;
+  overflow: hidden;
+  vertical-align: -0.03em;
+  border-radius: 50%;
+  color: transparent;
+  font-size: inherit;
+  line-height: 0.6em;
+  text-align: center;
+  text-decoration: none;
+  background-color: var(--muted);
+  background:
+    radial-gradient(circle 0.075em at 32% 30%, var(--cookie-chip) 95%, transparent),
+    radial-gradient(circle 0.065em at 70% 38%, var(--cookie-chip) 95%, transparent),
+    radial-gradient(circle 0.07em at 42% 70%, var(--cookie-chip) 95%, transparent),
+    radial-gradient(circle 0.055em at 74% 72%, var(--cookie-chip) 95%, transparent),
+    radial-gradient(circle at 40% 35%, var(--cookie-dough) 55%, color-mix(in srgb, var(--cookie-dough) 70%, var(--cookie-edge)));
+  box-shadow: inset 0 0 0 0.045em var(--cookie-edge);
+}
+.part-footer--cookies .part-footer--cookies-o:nth-of-type(2n) { transform: rotate(130deg); }
+.part-footer--cookies .part-footer--cookies-o:nth-of-type(3n) { transform: rotate(250deg); }
+.part-footer--cookies .part-footer--cookies-o::selection { color: var(--ink); }
+@media (forced-colors: active) {
+  .part-footer--cookies .part-footer--cookies-o { width: auto; height: auto; overflow: visible; vertical-align: baseline; color: inherit; line-height: inherit; background: none; box-shadow: none; transform: none; }
+}

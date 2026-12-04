@@ -1,0 +1,32 @@
+name: ticker
+description: A ribbon of short phrases scrolling seamlessly across the page between fine rules with selectable SVG separators, pausing on hover.
+children: true
+body: |
+  - A short phrase
+  - Another short phrase
+  - A third short phrase
+  - One more short phrase
+settings:
+  pace:
+    type: choice
+    default: steady
+    values:
+      slow: the phrases drift by unhurried
+      steady: the phrases pass at an easy reading pace
+      brisk: the phrases move along quickly
+  style:
+    type: choice
+    default: single
+    values:
+      single: one fine rule above and below
+      double: paired hairlines above and below, like a newspaper masthead
+      tinted: fine rules around a softly tinted strip
+  separator:
+    type: choice
+    default: diamond
+    values:
+      diamond: a small tilted diamond between phrases
+      circle: a small round dot between phrases
+      star: a small five-pointed star between phrases
+      cookie: a chocolate chip cookie with a bite out of it
+      chicken-wing: a golden fried chicken wing on the bone

@@ -294,8 +294,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // line's text does not reach it; nothing on a wrapped line or one scrolled out of view.
     if ed[2] > 0.0 && s.pane[2] > 0.0 && !s.rubric.boxes.is_empty() && !s.rubric.open && !s.site_theme.open && !s.parts.open && crate::rubric::is_doc(s) {
         let pane_top = s.pane[1];
-        let pane_bottom = s.pane[1] + s.pane[3];
+        let pane_bottom = s.pane[1] + s.pane[3] - if draft::line(s).is_some() { STATUS } else { 0.0 };
         for (line, label) in crate::rubric::scope_marks(s) {
+            // A line's draft status owns the right end while drafting, ready, or failed.
+            if s.draft_marks.iter().any(|m| m.line == line) {
+                continue;
+            }
             let Some(b) = s.rubric.boxes.get(&line) else { continue };
             let y = ed[1] + b.dy;
             let label_w = draft::caption_width(&label);

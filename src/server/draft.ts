@@ -59,7 +59,7 @@ export function takePrompt(change: string): string {
 // examples or the prompt do, or the catalog and theme it shows, so runs can
 // be compared brief against brief.
 export function briefVersion(site: Pick<Site, "theme"> & { catalog: { version: number } }): string {
-  return createHash("sha1").update(brief.toString()).update(JSON.stringify(EXAMPLE_LIBRARY)).update(PROMPT).update(takePrompt.toString())
+  return createHash("sha1").update(brief.toString()).update(JSON.stringify(EXAMPLE_LIBRARY)).update(JSON.stringify(FRAME_EXAMPLES)).update(PROMPT).update(takePrompt.toString())
     .update(`${site.catalog.version} ${site.theme}`).digest("hex").slice(0, 8);
 }
 
@@ -70,88 +70,166 @@ export interface ExampleEntry {
   name: string;
   why: string;
   traits: string[];
+  gene: string;
   sections?: boolean;
 }
 
 // Curated craft examples (catalog's `examples/` plus catalog `steps`).
-// Each models 1–2 genuine domain props and one distinct HTML/CSS/SVG craft pattern.
+// Each models 1–4 genuine domain props and one distinct HTML/CSS/SVG craft gene.
 export const EXAMPLE_LIBRARY: ExampleEntry[] = [
   {
     name: "steps",
     why: "Children drawn as a structure: each `###` in the block becomes a numbered item, through the catalog's `rubric/sections.html` helper, and the `body` starter has the `###`s, so the writer sees what to write.",
     traits: ["list"],
+    gene: "sequence",
     sections: true,
   },
   {
     name: "clipped-note",
     why: "An object that holds the writing: a sheet of paper drawn with the slots so it stands off the page in any theme, marked `look-surface` so the look settings land on the sheet, with a small inline SVG paperclip and `side`/`tilt` settings.",
     traits: ["surface"],
+    gene: "paper",
   },
   {
     name: "rain-window",
     why: "A scene that moves behind a heading, in CSS alone: streaks placed by the template's arithmetic, every measure a multiple of one unit so `size` scales the whole drawing, the writing kept readable, and the motion stopped for `prefers-reduced-motion`.",
     traits: ["moves", "abstract"],
+    gene: "atmosphere",
   },
   {
     name: "tide-chart",
     why: "A list where the drawing carries meaning: each `###` becomes an item through `rubric/sections.html`, and its place in the list sets how high its water stands, through a custom property on the item, with `rise` and `pace` settings.",
     traits: ["amount", "list", "moves"],
+    gene: "data",
     sections: true,
   },
   {
     name: "editorial-pull",
     why: "Pure typographic craft with no box chrome: fine hairline rules, an oversized inline SVG mark, `--u` proportional display scaling, and `align`/`scale` settings.",
     traits: ["typographic", "abstract"],
+    gene: "typography",
   },
   {
     name: "margin-gloss",
     why: "A quiet marginalia aside tucked to one side with a small hanging SVG glyph and fine leader line, keeping secondary notes light and readable down to 360px, with `side`/`mark` settings.",
     traits: ["typographic"],
+    gene: "marginalia",
   },
   {
     name: "polaroid-strip",
     why: "Physical photo frames over `.inner` images and `###` captions: each frame carries `look-surface`, paper tape, gentle alternating tilt, and `layout`/`tilt` settings.",
     traits: ["picture", "surface"],
+    gene: "photo",
     sections: true,
   },
   {
     name: "tab-folio",
     why: "Zero-script CSS interactivity: each `###` becomes a clickable tab using `<input type=\"radio\">`, `:checked`, `md5` per-block unique names, keyboard `:focus-visible`, and `style`/`density` settings.",
     traits: ["interactive", "list"],
+    gene: "tabs",
     sections: true,
   },
   {
     name: "chapter-mark",
     why: "A self-contained `empty: true` ornamental break with no body expected: inline SVG fleuron flanked by tapered hairline rules, scaled from one `--u` unit, with `motif`/`size` settings.",
     traits: ["ornament"],
+    gene: "ornament",
   },
   {
     name: "night-plate",
     why: "A dramatic dark collector's band built strictly on `dark-*` slots and `color-mix()` radial glow, keeping display contrast crisp in every theme, with `frame`/`mood` settings.",
     traits: ["band", "abstract", "surface"],
+    gene: "dark-band",
+  },
+  {
+    name: "ticket",
+    why: "Perforated cut-out ephemera: semicircular edge notches, tear-off stub seam, angled ink stamp, physical wear and fold creases (`stub`, `size`, `wear`, `fold`), with `look-surface` on the ticket body.",
+    traits: ["surface", "abstract"],
+    gene: "ephemera",
+    sections: true,
+  },
+  {
+    name: "flip-cards",
+    why: "True CSS 3D depth and click-to-flip reveal: thick layered slab edges, `preserve-3d`, `<input type=\"checkbox\">` toggle with `md5` unique IDs, and pointer-following tilt (`flip`, `layout`, `depth`, `tilt`).",
+    traits: ["interactive", "surface", "picture"],
+    gene: "3d-flip",
+    sections: true,
+  },
+  {
+    name: "route-map",
+    why: "Connected spatial topology: `###` stops linked along a bold Vignelli route spine with hollow station rings, side notes, and a softly pulsing terminus (`layout`, `size`).",
+    traits: ["list", "moves"],
+    gene: "topology",
+    sections: true,
+  },
+  {
+    name: "spec-sheet",
+    why: "Swiss/industrial drafting precision: fine hairline grid cells, corner registration crop marks, auto-numbered indices, and proportional level bars (`layout`, `size`).",
+    traits: ["amount", "list"],
+    gene: "blueprint",
+    sections: true,
+  },
+  {
+    name: "ticker",
+    why: "Horizontal kinetic CSS marquee: seamless duplicated track, edge fade, pause on hover, and selectable inline SVG separators (`pace`, `style`, `separator`).",
+    traits: ["moves", "band", "ornament"],
+    gene: "marquee",
+  },
+  {
+    name: "compass-dial",
+    why: "Non-rectangular circular/radial SVG geometry: concentric dial rings, radial tick marks, sweeping needle, and `###` points positioned around the circle (`size`, `motion`).",
+    traits: ["moves", "ornament", "amount"],
+    gene: "radial",
+    sections: true,
+  },
+  {
+    name: "riso-poster",
+    why: "Bold graphic zine/risograph craft: hard offset shadow, CSS halftone dot texture, overlapping tilted badge, and loud display scale (`inks`, `size`).",
+    traits: ["band", "typographic", "surface"],
+    gene: "graphic",
+    sections: true,
+  },
+];
+
+// Frame craft examples (`place: site`), shown when drafting a new frame part or variant.
+export const FRAME_EXAMPLES: { name: string; for: string; why: string }[] = [
+  {
+    name: "footer--cookies",
+    for: "footer",
+    why: "A playful frame variant that preserves every required slot (`footer-extra`, `layout-simple`/`columns`) while using a pure Hugo inline partial to split HTML tags from text nodes safely and turn every letter `o` into an accessible CSS chocolate chip cookie.",
   },
 ];
 
 // Default fallback examples when no traits have been classified yet.
 export const EXAMPLES: [string, string][] = EXAMPLE_LIBRARY.slice(0, 4).map((e) => [e.name, e.why]);
 
-// Picks the 3 best-matching craft examples for a draft from trait scores and
-// what the writer already put inside the block; falls back to `EXAMPLES` when
-// no traits are available or none clear the threshold.
+// Picks the 3 best-matching, genetically diverse craft examples for a draft
+// from trait scores and what the writer already put inside the block; falls
+// back to `EXAMPLES` when no traits are available or none clear the threshold.
 export function selectExamples(traits?: Record<string, number>, inside = ""): [string, string][] {
   if (!traits || Object.keys(traits).length === 0) return EXAMPLES;
   const maxTrait = Math.max(0, ...Object.values(traits));
   if (maxTrait < 0.45) return EXAMPLES;
   const hasSections = /^###\s/m.test(inside);
-  const scored = EXAMPLE_LIBRARY.map((entry, idx) => {
-    const score = entry.traits.reduce((best, t) => Math.max(best, traits[t] ?? 0), 0)
-      + entry.traits.reduce((sum, t) => sum + Math.max(0, (traits[t] ?? 0) - 0.5) * 0.2, 0)
-      + (hasSections && entry.sections ? 0.25 : 0);
-    return { entry, score, idx };
-  }).sort((a, b) => b.score - a.score || a.idx - b.idx);
-  const picked = scored.slice(0, 3).map((s) => s.entry);
+  const baseScore = (entry: ExampleEntry) =>
+    entry.traits.reduce((best, t) => Math.max(best, traits[t] ?? 0), 0)
+    + entry.traits.reduce((sum, t) => sum + Math.max(0, (traits[t] ?? 0) - 0.5) * 0.2, 0)
+    + (hasSections && entry.sections ? 0.25 : 0);
+  const pool = EXAMPLE_LIBRARY.map((entry, idx) => ({ entry, score: baseScore(entry), idx }));
+  const picked: ExampleEntry[] = [];
+  const usedGenes = new Set<string>();
+  while (picked.length < 3 && pool.length > 0) {
+    pool.sort((a, b) => {
+      const sa = a.score - (usedGenes.has(a.entry.gene) ? 0.15 : 0);
+      const sb = b.score - (usedGenes.has(b.entry.gene) ? 0.15 : 0);
+      return sb - sa || a.idx - b.idx;
+    });
+    const next = pool.shift()!;
+    picked.push(next.entry);
+    usedGenes.add(next.entry.gene);
+  }
   if (hasSections && !picked.some((e) => e.sections)) {
-    const sec = scored.find((s) => s.entry.sections)?.entry;
+    const sec = pool.find((s) => s.entry.sections)?.entry;
     if (sec) picked[picked.length - 1] = sec;
   }
   return picked.map((e) => [e.name, e.why]);
@@ -451,8 +529,21 @@ ${examples.join("\n\n")}
 `}`;
 
   const theSite = writingRest.slice(writingRest.indexOf("## The site it is for"));
+  const frameExamples = prev ? [] : FRAME_EXAMPLES.flatMap((e) => {
+    const files = example(site, e.name);
+    return files ? [[
+      `### ${e.name}`,
+      e.why,
+      "part.yaml:", fence("yaml", files.yaml),
+      "part.html:", fence("html", files.html),
+      "part.css:", fence("css", files.css),
+    ].join("\n")] : [];
+  });
+  const frameExampleSection = frameExamples.length
+    ? `\n\n## Craft example for frame parts\n\nShows how to keep a frame part's required slots intact while transforming typography and visual craft in pure HTML and CSS:\n\n${frameExamples.join("\n\n")}`
+    : "";
   const rest = framed === undefined ? writingRest
-    : `${frameSection}\n${frameRules}${theSite.slice(0, theSite.indexOf("## Examples from the catalog") >= 0 ? theSite.indexOf("## Examples from the catalog") : undefined).trimEnd()}\n\n`;
+    : `${frameSection}\n${frameRules}${theSite.slice(0, theSite.indexOf("## Examples from the catalog") >= 0 ? theSite.indexOf("## Examples from the catalog") : undefined).trimEnd()}${frameExampleSection}\n\n`;
   const partFiles = framed === undefined ? files : frameFiles;
 
   // A fast draft: everything that is the same from one draft to the next

@@ -1,0 +1,170 @@
+/* riso-poster: a two-ink zine poster with a hard offset plate, halftone corners and a tilted badge. */
+.part-riso-poster {
+  --k: 1;
+  --u: calc(var(--step-0) * var(--k));
+  --ink-b: var(--danger);
+  --off: calc(var(--u) * 0.6);
+  --lift: calc(var(--u) * 0.5);
+  --tilt: 5deg;
+  margin-block: var(--space-4);
+  min-inline-size: 0;
+  color: var(--ink);
+  font-family: var(--font-body);
+}
+.part-riso-poster.size-small { --k: 0.85; }
+.part-riso-poster.size-large { --k: 1.25; }
+.part-riso-poster.inks-red { --ink-b: var(--danger); }
+.part-riso-poster.inks-gold { --ink-b: var(--warning); }
+.part-riso-poster.inks-green { --ink-b: var(--positive); }
+.part-riso-poster.has-badge { --lift: calc(var(--u) * 1.4); }
+
+/* The stage leaves room for the plate below and the badge above. */
+.part-riso-poster .riso-poster-stage {
+  position: relative;
+  container-type: inline-size;
+  min-inline-size: 0;
+  padding-block: var(--lift) var(--off);
+  padding-inline: 0 var(--off);
+}
+
+/* The second-ink plate: a crisp, hard offset shadow. */
+.part-riso-poster .riso-poster-plate {
+  position: absolute;
+  inset-block: calc(var(--lift) + var(--off)) 0;
+  inset-inline: var(--off) 0;
+  z-index: 0;
+  background: var(--ink-b);
+  border-radius: var(--radius);
+  transition: transform 0.25s cubic-bezier(0.3, 0.7, 0.4, 1.4);
+}
+.part-riso-poster .riso-poster-stage:hover .riso-poster-plate {
+  transform: translate(calc(var(--off) * -0.3), calc(var(--off) * -0.3));
+}
+
+/* The printed sheet. */
+.part-riso-poster .riso-poster-sheet {
+  position: relative;
+  z-index: 1;
+  isolation: isolate;
+  overflow: hidden;
+  box-sizing: border-box;
+  min-inline-size: 0;
+  min-block-size: calc(var(--u) * 11);
+  padding: calc(var(--u) * 2) calc(var(--u) * 1.75) calc(var(--u) * 1.75);
+  background: var(--paper);
+  border: calc(var(--u) * 0.14) solid var(--heading);
+  border-radius: var(--radius);
+}
+
+/* Halftone texture fading out of two corners. */
+.part-riso-poster .riso-poster-dots::before,
+.part-riso-poster .riso-poster-dots::after {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  pointer-events: none;
+  background-image: radial-gradient(circle, var(--ink-b) 0 34%, transparent 38%);
+  background-size: calc(var(--u) * 0.55) calc(var(--u) * 0.55);
+}
+.part-riso-poster .riso-poster-dots::before {
+  inset-block-end: 0;
+  inset-inline-end: 0;
+  inline-size: 60%;
+  block-size: 70%;
+  opacity: 0.5;
+  -webkit-mask-image: radial-gradient(circle at 100% 100%, var(--ink) 0, transparent 70%);
+  mask-image: radial-gradient(circle at 100% 100%, var(--ink) 0, transparent 70%);
+}
+.part-riso-poster .riso-poster-dots::after {
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  inline-size: 35%;
+  block-size: 45%;
+  opacity: 0.3;
+  background-size: calc(var(--u) * 0.4) calc(var(--u) * 0.4);
+  -webkit-mask-image: radial-gradient(circle at 0 0, var(--ink) 0, transparent 70%);
+  mask-image: radial-gradient(circle at 0 0, var(--ink) 0, transparent 70%);
+}
+
+/* The words, above the dots. */
+.part-riso-poster .riso-poster-copy {
+  position: relative;
+  z-index: 1;
+  min-inline-size: 0;
+  max-inline-size: var(--measure);
+  overflow-wrap: anywhere;
+  font-size: var(--u);
+  line-height: var(--leading-body);
+}
+.part-riso-poster .riso-poster-copy > * { margin: 0; }
+.part-riso-poster .riso-poster-copy > * + * { margin-block-start: calc(var(--u) * 0.9); }
+
+.part-riso-poster .riso-poster-copy > :is(h1, h2) {
+  color: var(--accent);
+  font-family: var(--font-display);
+  font-size: min(calc(var(--u) * 2.6), 11cqi);
+  font-weight: var(--weight-display);
+  line-height: var(--leading-display);
+  letter-spacing: var(--tracking-display);
+  text-transform: var(--heading-case);
+  text-wrap: balance;
+  text-shadow: calc(var(--u) * 0.09) calc(var(--u) * 0.09) 0 var(--ink-b);
+}
+.part-riso-poster .riso-poster-copy > :is(h1, h2) + * { margin-block-start: calc(var(--u) * 1.1); }
+
+.part-riso-poster .riso-poster-copy > :is(h3, h4, .riso-poster-sub) {
+  margin-block-start: calc(var(--u) * 1.4);
+  color: var(--heading);
+  font-family: var(--font-display);
+  font-size: calc(var(--u) * 1.2);
+  font-weight: var(--weight-heading);
+  line-height: var(--leading-heading);
+  text-transform: var(--heading-case);
+}
+.part-riso-poster .riso-poster-copy > p {
+  color: var(--ink);
+  font-size: var(--u);
+}
+.part-riso-poster .riso-poster-copy strong { color: var(--heading); font-weight: var(--weight-strong); }
+.part-riso-poster .riso-poster-copy a { color: var(--link); }
+.part-riso-poster .riso-poster-copy img { max-inline-size: 100%; block-size: auto; }
+
+/* The badge, stuck tilted over the top edge. */
+.part-riso-poster .riso-poster-badge {
+  position: absolute;
+  z-index: 2;
+  inset-block-start: 0;
+  inset-inline-end: calc(var(--off) + var(--u) * 0.9);
+  box-sizing: border-box;
+  max-inline-size: 60%;
+  padding: calc(var(--u) * 0.45) calc(var(--u) * 0.9);
+  background: var(--heading);
+  color: var(--paper);
+  border-radius: var(--control-radius);
+  box-shadow: calc(var(--u) * 0.22) calc(var(--u) * 0.22) 0 var(--ink-b);
+  transform: rotate(var(--tilt));
+  transform-origin: 50% 50%;
+  animation: riso-poster-stamp 0.45s cubic-bezier(0.2, 0.8, 0.3, 1.3) both;
+}
+.part-riso-poster .riso-poster-badge-text {
+  display: block;
+  overflow-wrap: anywhere;
+  font-family: var(--font-ui);
+  font-size: calc(var(--u) * 0.85);
+  font-weight: var(--weight-strong);
+  line-height: var(--leading-heading);
+  letter-spacing: var(--tracking-label);
+  text-transform: var(--label-case);
+  text-align: center;
+}
+
+@keyframes riso-poster-stamp {
+  from { opacity: 0; transform: rotate(calc(var(--tilt) * 3)) scale(1.35); }
+  to { opacity: 1; transform: rotate(var(--tilt)) scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .part-riso-poster .riso-poster-badge { animation: none; }
+  .part-riso-poster .riso-poster-plate { transition: none; }
+  .part-riso-poster .riso-poster-stage:hover .riso-poster-plate { transform: none; }
+}

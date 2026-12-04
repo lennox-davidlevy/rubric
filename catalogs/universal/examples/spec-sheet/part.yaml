@@ -1,0 +1,33 @@
+name: spec-sheet
+description: A spec sheet of numbered items set in a fine ruled grid with crop marks at its corners, each with a short title, a few lines and a thin level bar that fills a little more with each item.
+children: true
+body: |
+  ### Name of the first item
+
+  A line or two about it.
+
+  ### Name of the second item
+
+  A line or two about it.
+
+  ### Name of the third item
+
+  A line or two about it.
+
+  ### Name of the fourth item
+
+  A line or two about it.
+settings:
+  layout:
+    type: choice
+    default: grid
+    values:
+      grid: cells side by side, wrapping like a drawing sheet
+      ledger: one item per row, its number large in the margin
+  size:
+    type: choice
+    default: medium
+    values:
+      small: a tighter sheet with smaller type
+      medium: the sheet at reading size
+      large: a roomier sheet with larger type

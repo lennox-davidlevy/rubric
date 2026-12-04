@@ -1,0 +1,347 @@
+/* flip-cards: solid exhibition cards with real thickness, turned in
+   true 3D, zero script, one unit. */
+.part-flip-cards {
+  --k: 1;
+  --u: calc(var(--step-0) * var(--k));
+  --dur: 0.75s;
+  --ease: cubic-bezier(0.35, 0, 0.25, 1.1);
+  --ease-out: cubic-bezier(0.2, 0.6, 0.3, 1);
+  --pad: calc(var(--u) * 1.25);
+  --line: max(1px, var(--border));
+  --depth: calc(var(--u) * 0.35);
+  --ply: calc(var(--u) * 0.16);
+  --lean: 8deg;
+  container-type: inline-size;
+  margin-block: var(--space-4);
+  min-inline-size: 0;
+}
+.part-flip-cards.layout-triptych { --k: 0.9; }
+
+.part-flip-cards.depth-card { --depth: max(var(--line), calc(var(--u) * 0.08)); }
+.part-flip-cards.depth-board { --depth: calc(var(--u) * 0.35); }
+.part-flip-cards.depth-block { --depth: calc(var(--u) * 1.1); --dur: 0.9s; }
+
+.part-flip-cards .flip-cards-before { margin-block-end: var(--space-3); }
+.part-flip-cards .flip-cards-before > * { margin: 0; }
+.part-flip-cards .flip-cards-before > * + * { margin-block-start: var(--space-2); }
+
+/* The grid */
+.part-flip-cards .flip-cards-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: calc(var(--u) * 1.5);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--u) * 11.5)), 1fr));
+}
+.part-flip-cards.layout-pairs .flip-cards-grid,
+.part-flip-cards.layout-triptych .flip-cards-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+@container (min-width: 24rem) {
+  .part-flip-cards.layout-triptych .flip-cards-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (min-width: 26rem) {
+  .part-flip-cards.layout-pairs .flip-cards-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (min-width: 36rem) {
+  .part-flip-cards.layout-triptych .flip-cards-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+/* One card: the item is the stage, the card is the solid that turns. */
+.part-flip-cards .flip-cards-item {
+  position: relative;
+  display: grid;
+  min-inline-size: 0;
+  border-radius: var(--radius);
+  perspective: calc(var(--u) * 70);
+}
+
+.part-flip-cards .flip-cards-toggle {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.part-flip-cards .flip-cards-hit {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.part-flip-cards .flip-cards-hit-grid {
+  display: grid;
+  grid-template: repeat(3, 1fr) / repeat(3, 1fr);
+}
+.part-flip-cards .flip-cards-cell {
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.part-flip-cards .flip-cards-item:has(.flip-cards-toggle:focus-visible) {
+  outline: calc(var(--line) * 2) solid var(--accent);
+  outline-offset: calc(var(--u) * 0.4);
+}
+
+/* The solid. Its turn is `rotate`, applied last; its tilt is `transform`,
+   applied first, and mirrored while turned so it keeps the same lean. */
+.part-flip-cards .flip-cards-card {
+  --tx: 0deg;
+  --ty: 0deg;
+  --sx: 1;
+  --sy: 1;
+  --hd: calc(var(--depth) / 2);
+  position: relative;
+  z-index: 1;
+  display: grid;
+  min-block-size: calc(var(--u) * 13);
+  transform-style: preserve-3d;
+  pointer-events: none;
+  transform: rotateX(calc(var(--tx) * var(--sx))) rotateY(calc(var(--ty) * var(--sy)));
+  transition:
+    rotate var(--dur) var(--ease),
+    transform 0.45s var(--ease-out),
+    translate 0.25s ease;
+}
+.part-flip-cards.flip-horizontal .flip-cards-card { rotate: y 0deg; }
+.part-flip-cards.flip-vertical .flip-cards-card { rotate: x 0deg; }
+.part-flip-cards .flip-cards-card :is(a, button, summary, input, select, textarea, label, audio, video, iframe) {
+  pointer-events: auto;
+}
+.part-flip-cards .is-static .flip-cards-card { pointer-events: auto; }
+
+.part-flip-cards .flip-cards-item:not(.is-static):hover .flip-cards-card {
+  translate: 0 calc(var(--u) * -0.2);
+}
+
+/* Tilt */
+.part-flip-cards.tilt-lean .flip-cards-card {
+  --tx: calc(var(--lean) * -0.6);
+  --ty: calc(var(--lean) * -1.1);
+}
+.part-flip-cards.tilt-follow .flip-cards-item:has(.flip-cards-cell:nth-child(-n+3):hover) .flip-cards-card { --tx: var(--lean); }
+.part-flip-cards.tilt-follow .flip-cards-item:has(.flip-cards-cell:nth-child(n+7):hover) .flip-cards-card { --tx: calc(var(--lean) * -1); }
+.part-flip-cards.tilt-follow .flip-cards-item:has(.flip-cards-cell:nth-child(3n+1):hover) .flip-cards-card { --ty: calc(var(--lean) * -1); }
+.part-flip-cards.tilt-follow .flip-cards-item:has(.flip-cards-cell:nth-child(3n):hover) .flip-cards-card { --ty: var(--lean); }
+
+/* The edges: four sides standing between the faces, lit from the upper left,
+   layered like pressed board. */
+.part-flip-cards .flip-cards-edge {
+  --edge: color-mix(in srgb, var(--rule) 60%, var(--raised));
+  --ply-line: color-mix(in srgb, var(--rule) 55%, var(--muted));
+  --ply-dir: to right;
+  position: absolute;
+  pointer-events: none;
+  background-color: var(--edge);
+  background-image: repeating-linear-gradient(
+    var(--ply-dir),
+    transparent 0 calc(var(--ply) - var(--line)),
+    var(--ply-line) calc(var(--ply) - var(--line)) var(--ply)
+  );
+}
+.part-flip-cards .edge-right,
+.part-flip-cards .edge-bottom {
+  --edge: color-mix(in srgb, var(--rule) 55%, var(--muted));
+  --ply-line: color-mix(in srgb, var(--muted) 70%, var(--rule));
+}
+.part-flip-cards :is(.edge-left, .edge-right) {
+  inset-block: calc(var(--radius) * 0.5);
+  inline-size: var(--depth);
+}
+.part-flip-cards :is(.edge-top, .edge-bottom) {
+  --ply-dir: to bottom;
+  left: calc(var(--radius) * 0.5);
+  right: calc(var(--radius) * 0.5);
+  block-size: var(--depth);
+}
+.part-flip-cards .edge-left { left: calc(var(--depth) / -2); transform: rotateY(-90deg); }
+.part-flip-cards .edge-right { right: calc(var(--depth) / -2); transform: rotateY(90deg); }
+.part-flip-cards .edge-top { top: calc(var(--depth) / -2); transform: rotateX(90deg); }
+.part-flip-cards .edge-bottom { bottom: calc(var(--depth) / -2); transform: rotateX(-90deg); }
+
+/* Both faces */
+.part-flip-cards .flip-cards-face {
+  --fold: calc(var(--u) * 1.1);
+  --half: calc(var(--dur) / 2);
+  grid-area: 1 / 1;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  row-gap: calc(var(--u) * 0.5);
+  box-sizing: border-box;
+  min-inline-size: 0;
+  padding: var(--pad);
+  overflow: hidden;
+  border: var(--border) solid var(--rule);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-soft);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: var(--u);
+  line-height: var(--leading-body);
+  overflow-wrap: break-word;
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+}
+.part-flip-cards .flip-cards-item:not(.is-static) .flip-cards-face {
+  padding-block-end: calc(var(--u) * 1.7);
+}
+.part-flip-cards .flip-cards-item:not(.is-static):hover .flip-cards-face {
+  --fold: calc(var(--u) * 1.6);
+}
+
+/* The turned-down corner: the flap shows the color of the other side. */
+.part-flip-cards .flip-cards-item:not(.is-static) .flip-cards-face::after {
+  content: "";
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-end: 0;
+  inline-size: var(--fold);
+  block-size: var(--fold);
+  background: linear-gradient(
+    to top left,
+    var(--paper) 50%,
+    color-mix(in srgb, var(--ink) 14%, var(--fold-ink)) 50%,
+    var(--fold-ink) 85%
+  );
+  border-start-start-radius: calc(var(--u) * 0.2);
+  pointer-events: none;
+  transition: inline-size 0.3s ease, block-size 0.3s ease;
+}
+.part-flip-cards .flip-cards-front { --fold-ink: color-mix(in srgb, var(--tint) 75%, var(--rule)); }
+.part-flip-cards .flip-cards-back { --fold-ink: var(--raised); }
+
+/* Front: a placard */
+.part-flip-cards .flip-cards-front {
+  background: linear-gradient(
+    to bottom,
+    var(--raised),
+    color-mix(in srgb, var(--tint) 35%, var(--raised))
+  );
+}
+.part-flip-cards .flip-cards-front::before {
+  content: "";
+  display: block;
+  flex: none;
+  inline-size: calc(var(--u) * 2.25);
+  block-size: calc(var(--u) * 0.18);
+  border-radius: calc(var(--u) * 0.09);
+  background: var(--accent);
+}
+.part-flip-cards .flip-cards-front:has(.flip-cards-body > :first-child img)::before { display: none; }
+
+.part-flip-cards .flip-cards-front .flip-cards-body { display: contents; }
+.part-flip-cards .flip-cards-front .flip-cards-body > * { margin: 0; }
+.part-flip-cards .flip-cards-front .flip-cards-body > p {
+  color: var(--muted);
+  font-size: calc(var(--u) * 0.92);
+}
+.part-flip-cards .flip-cards-front .flip-cards-title {
+  margin: auto 0 0;
+  padding-block-start: var(--pad);
+  font-family: var(--font-display);
+  font-weight: var(--weight-heading);
+  font-size: calc(var(--u) * 1.3);
+  line-height: var(--leading-heading);
+  letter-spacing: calc(var(--tracking-display) * 0.5);
+  text-transform: var(--heading-case);
+  color: var(--heading);
+  text-wrap: balance;
+}
+.part-flip-cards .flip-cards-front .flip-cards-body > :first-child:has(img) {
+  order: -1;
+  margin: calc(var(--pad) * -1) calc(var(--pad) * -1) calc(var(--u) * 0.25);
+}
+.part-flip-cards .flip-cards-front .flip-cards-body > :first-child:has(img) img {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+}
+.part-flip-cards .flip-cards-face a { color: var(--link); }
+
+/* Back: field notes on a ruled sheet */
+.part-flip-cards .flip-cards-back {
+  background: var(--tint);
+  visibility: hidden;
+}
+
+.part-flip-cards .flip-cards-kicker {
+  margin: 0;
+  padding-block-end: calc(var(--u) * 0.5);
+  border-block-end: var(--line) solid color-mix(in srgb, var(--accent) 45%, var(--rule));
+  font-family: var(--font-ui);
+  font-size: calc(var(--u) * 0.72);
+  font-weight: var(--weight-strong);
+  line-height: var(--leading-heading);
+  letter-spacing: var(--tracking-label);
+  text-transform: var(--label-case);
+  color: var(--accent);
+}
+
+.part-flip-cards .flip-cards-notes {
+  --lh: calc(var(--u) * 0.92 * var(--leading-body));
+  flex: 1 0 auto;
+  font-size: calc(var(--u) * 0.92);
+  line-height: var(--lh);
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0 calc(var(--lh) - var(--line)),
+    color-mix(in srgb, var(--rule) 85%, var(--tint)) calc(var(--lh) - var(--line)) var(--lh)
+  );
+}
+.part-flip-cards .flip-cards-notes > * { margin: 0; line-height: var(--lh); }
+.part-flip-cards .flip-cards-notes > * + * { margin-block-start: var(--lh); }
+.part-flip-cards .flip-cards-notes :is(h3, h4, h5, h6) {
+  font-size: inherit;
+  font-weight: var(--weight-strong);
+  color: var(--heading);
+}
+.part-flip-cards .flip-cards-notes :is(ul, ol) {
+  padding-inline-start: calc(var(--u) * 1.1);
+}
+.part-flip-cards .flip-cards-notes li + li { margin: 0; }
+
+/* The faces sit on either side of the solid, half its depth out. */
+.part-flip-cards .flip-cards-front {
+  transform: translateZ(var(--hd));
+  transition: visibility 0s linear var(--half);
+}
+.part-flip-cards .flip-cards-back {
+  transition: visibility 0s linear var(--half);
+}
+.part-flip-cards.flip-horizontal .flip-cards-back { transform: rotateY(180deg) translateZ(var(--hd)); }
+.part-flip-cards.flip-vertical .flip-cards-back { transform: rotateX(180deg) translateZ(var(--hd)); }
+
+/* Turned over: the whole solid turns, and each face is shown from the half. */
+.part-flip-cards.flip-horizontal .flip-cards-toggle:checked ~ .flip-cards-card {
+  --sx: -1;
+  rotate: y -180deg;
+}
+.part-flip-cards.flip-vertical .flip-cards-toggle:checked ~ .flip-cards-card {
+  --sy: -1;
+  rotate: x -180deg;
+}
+.part-flip-cards .flip-cards-toggle:checked ~ .flip-cards-card .flip-cards-front { visibility: hidden; }
+.part-flip-cards .flip-cards-toggle:checked ~ .flip-cards-card .flip-cards-back { visibility: visible; }
+
+@media (prefers-reduced-motion: reduce) {
+  .part-flip-cards .flip-cards-card,
+  .part-flip-cards .flip-cards-face,
+  .part-flip-cards .flip-cards-face::after,
+  .part-flip-cards .flip-cards-toggle:checked ~ .flip-cards-card .flip-cards-face {
+    transition: none;
+  }
+  .part-flip-cards .flip-cards-item:not(.is-static):hover .flip-cards-card { translate: none; }
+  .part-flip-cards.tilt-follow .flip-cards-item:has(.flip-cards-cell:nth-child(n):hover) .flip-cards-card {
+    --tx: 0deg;
+    --ty: 0deg;
+  }
+}

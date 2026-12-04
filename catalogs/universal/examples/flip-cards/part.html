@@ -1,0 +1,40 @@
+{{- $sec := partial "rubric/sections.html" (dict "html" .inner "level" 3) -}}
+{{- $uid := printf "fcd-%s" (substr (md5 (printf "%s|%s" .page.RelPermalink .raw)) 0 8) -}}
+{{- $follow := eq .s.tilt "follow" -}}
+<div class="part part-flip-cards flip-{{ .s.flip }} layout-{{ .s.layout }} depth-{{ .s.depth }} tilt-{{ .s.tilt }}">
+  {{- with $sec.before }}<div class="flip-cards-before">{{ . }}</div>{{ end }}
+  <ul class="flip-cards-grid" role="list">
+    {{- range $i, $item := $sec.items }}
+    {{- $id := printf "%s-%d" $uid $i -}}
+    {{- $parts := split (replaceRE `<hr\s*/?>` "<hr>" (string $item.body)) "<hr>" -}}
+    {{- $front := trim (index $parts 0) " \n\r\t" -}}
+    {{- $back := trim (delimit (after 1 $parts) "") " \n\r\t" -}}
+    <li class="flip-cards-item{{ if not $back }} is-static{{ end }}">
+      {{- if $back }}
+      <input class="flip-cards-toggle" type="checkbox" id="{{ $id }}" {{ with $item.title }}aria-label="{{ . | plainify }}"{{ else }}aria-labelledby="{{ $id }}-front"{{ end }}>
+      {{- if $follow }}
+      <div class="flip-cards-hit flip-cards-hit-grid">{{ range seq 9 }}<label class="flip-cards-cell" for="{{ $id }}"></label>{{ end }}</div>
+      {{- else }}
+      <label class="flip-cards-hit" for="{{ $id }}"></label>
+      {{- end }}
+      {{- end }}
+      <div class="flip-cards-card">
+        <span class="flip-cards-edge edge-left" aria-hidden="true"></span>
+        <span class="flip-cards-edge edge-right" aria-hidden="true"></span>
+        <span class="flip-cards-edge edge-top" aria-hidden="true"></span>
+        <span class="flip-cards-edge edge-bottom" aria-hidden="true"></span>
+        <div class="flip-cards-face flip-cards-front look-surface" id="{{ $id }}-front">
+          {{ with $item.title }}<h3 class="flip-cards-title">{{ . }}</h3>{{ end }}
+          {{ with $front }}<div class="flip-cards-body">{{ . | safeHTML }}</div>{{ end }}
+        </div>
+        {{- if $back }}
+        <div class="flip-cards-face flip-cards-back look-surface">
+          {{ with $item.title }}<p class="flip-cards-kicker">{{ . }}</p>{{ end }}
+          <div class="flip-cards-notes">{{ $back | safeHTML }}</div>
+        </div>
+        {{- end }}
+      </div>
+    </li>
+    {{- end }}
+  </ul>
+</div>

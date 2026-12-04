@@ -1,0 +1,34 @@
+name: compass-dial
+description: A round compass dial with rings, tick marks and a slowly turning needle, with each heading marked as a point around the ring and explained below it.
+children: true
+body: |
+  ### A point on the dial
+
+  A line about it.
+
+  ### The next point
+
+  A line about it.
+
+  ### Another point
+
+  A line about it.
+
+  ### The last point
+
+  A line about it.
+settings:
+  size:
+    type: choice
+    default: medium
+    values:
+      small: a compact dial with smaller writing
+      medium: a dial sized for the column
+      large: a big dial with larger writing
+  motion:
+    type: choice
+    default: sweep
+    values:
+      sweep: the needle turns slowly all the way around, lighting each point it passes
+      sway: the needle swings gently back and forth like a compass settling
+      still: the needle holds still, pointing at the first point
