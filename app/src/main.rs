@@ -16,9 +16,11 @@ static OPENED: OnceLock<Target> = OnceLock::new();
 const SIZE: (f32, f32) = (1400.0, 900.0);
 
 /// On Linux the page attaches to an X11 window only, so under Wayland the app runs through
-/// XWayland: no `WAYLAND_DISPLAY` for the window, X11 for GTK. WebKit's DMABUF renderer draws
-/// a black page on NVIDIA's driver, so it is off unless the environment says otherwise. The
-/// X11 input method is off too (below).
+/// XWayland: no `WAYLAND_DISPLAY` for the window, X11 for GTK. On NVIDIA, WebKit's GBM/DMABUF
+/// transfer fails with `Invalid argument` and draws a blank page, while `WEBKIT_DISABLE_DMABUF_RENDERER=1`
+/// disables hardware acceleration and layer caching altogether. `WEBKIT_DMABUF_RENDERER_FORCE_SHM=1`
+/// keeps GPU rendering and cached layers and transfers the finished frame over shared memory,
+/// unless the environment already chose another mode. The X11 input method is off too (below).
 /// Called before any thread starts, which is what makes changing the environment sound.
 fn x11_session() {
     // RUBRIC_WAYLAND=1 keeps the window on Wayland, with no page: to compare typing there.
@@ -29,8 +31,10 @@ fn x11_session() {
     unsafe {
         std::env::remove_var("WAYLAND_DISPLAY");
         std::env::set_var("GDK_BACKEND", "x11");
-        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
-            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
+            && std::env::var_os("WEBKIT_DMABUF_RENDERER_FORCE_SHM").is_none()
+        {
+            std::env::set_var("WEBKIT_DMABUF_RENDERER_FORCE_SHM", "1");
         }
         // No X11 input method: Rune turns the window's input method off and on at every focus
         // move between text inputs, and under fcitx5 through XWayland that now and then leaves
