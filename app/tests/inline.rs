@@ -550,6 +550,7 @@ fn rubric_scope_label_hides_while_its_line_shows_draft_status() {
 
     let uri = rt.state.uri.clone();
     let version = rt.state.version;
+    let started = rt.state.now_ms;
     rt.update(move |s, tx| {
         rubric_app::state::incoming(s, Incoming::Notification {
             method: "textDocument/publishDiagnostics".into(),
@@ -560,7 +561,7 @@ fn rubric_scope_label_hides_while_its_line_shows_draft_status() {
                     "source": "rubric",
                     "code": "drafting",
                     "range": { "start": { "line": 2, "character": 0 } },
-                    "data": { "status": "drafting", "started": 0 },
+                    "data": { "status": "drafting", "started": started },
                 }],
             }),
         });

@@ -95,8 +95,13 @@ body::-webkit-scrollbar{display:none}
     w.style.width = sw + "px";
     w.style.boxShadow = sw < innerWidth ? `-1px 0 0 ${line}, 1px 0 0 ${line}` : "none";
     f.style.width = width + "px";
-    f.style.height = `calc(100vh / ${scale})`;
-    f.style.transform = `scale(${scale})`;
+    if (Math.abs(scale - 1) < 1e-4) {
+      f.style.height = "100%";
+      f.style.transform = "none";
+    } else {
+      f.style.height = `calc(100vh / ${scale})`;
+      f.style.transform = `scale(${scale})`;
+    }
   };
   window.rubricColors = (ground, l) => {
     document.documentElement.style.background = ground;
@@ -777,5 +782,13 @@ mod frame_tests {
         // Never 0 or less, which GDK would refuse.
         assert_eq!(gdk_window_scale(0.0), 1);
         assert_eq!(gdk_window_scale(f64::NAN), 1);
+    }
+
+    #[test]
+    fn unit_scale_framed_sheet_skips_css_transform() {
+        let html = frame_html("http://127.0.0.1:1415/", 1200.0, 1.0, "#e8e6e1ff", "#d9d6cfff");
+        assert!(html.contains("if (Math.abs(scale - 1) < 1e-4)"));
+        assert!(html.contains(r#"f.style.transform = "none";"#));
+        assert!(html.contains("f.style.transform = `scale(${scale})`;"));
     }
 }

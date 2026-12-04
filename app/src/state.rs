@@ -431,6 +431,8 @@ pub struct State {
     pub page_width: crate::toolbar::PageWidth,
     /// Last laid-out rectangle `[x, y, w, h]` of the `"page"` pane in window points.
     pub page_pane: [f32; 4],
+    /// Window scale (physical pixels per Rune point) last seen for the page pane.
+    pub page_scale: f32,
     /// Last zoom factor sent to the web view.
     pub page_zoom_sent: std::cell::Cell<f64>,
     /// Last frame (width, scale) sent to the web view.
@@ -623,7 +625,7 @@ impl State {
             bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_url: None, page_problem: None, hugo_retrying: false, page_path: None, ghost: None, starters: Vec::new(), links: crate::links::Sync::default(), asked: None, height: 0.0,
             view: None, choice: None, drafts: Vec::new(), jev_errors: Vec::new(), problems: Vec::new(), problems_len, problems_typing_line: None, jev_refused: false, flash: None, now_ms: draft::now_ms(),
             pending: HashMap::new(), looked: std::cell::Cell::new(None), looked_sent: None, looked_server_ms: 0.0, sent_at: HashMap::new(), ticker: None, look, title, pane: [0.0; 4],
-            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, inline: crate::inline::Inline::default(), setting: false, insert: None, drafter: None, drafter_tool: None, drafter_note: None, chooser_filter: TextEdit::new(""), chooser_filter_live: false, chooser_reveal: false, focus_field: false, focus_editor: false, reveal_caret: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, band_synced: false, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_zoom_sent: std::cell::Cell::new(1.0), page_frame_sent: std::cell::Cell::new((0.0, 1.0)), page_free: None, page_colors_sent: std::cell::RefCell::new(None), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, vim_on: false, vim: crate::vim::Vim::default(), system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_models_loading: false, tool_models: HashMap::new(), tool_models_reqs: HashMap::new(), tool_errors: HashMap::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_close_settings: None, settings_open: false, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
+            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, inline: crate::inline::Inline::default(), setting: false, insert: None, drafter: None, drafter_tool: None, drafter_note: None, chooser_filter: TextEdit::new(""), chooser_filter_live: false, chooser_reveal: false, focus_field: false, focus_editor: false, reveal_caret: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, band_synced: false, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_scale: 1.0, page_zoom_sent: std::cell::Cell::new(1.0), page_frame_sent: std::cell::Cell::new((0.0, 1.0)), page_free: None, page_colors_sent: std::cell::RefCell::new(None), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, vim_on: false, vim: crate::vim::Vim::default(), system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_models_loading: false, tool_models: HashMap::new(), tool_models_reqs: HashMap::new(), tool_errors: HashMap::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_close_settings: None, settings_open: false, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
             view_btn_rect: [0.0; 4], toolbar_hover: None, tips: crate::tip::Tips::default(),
             current_site, site_gen: 0, sites: crate::sites::Sites::default(), cover_fallback: false, on_switch_site: None, site_failed: false, date_typed: None, date_picker: None, jev_key_source: None, jev_key_req: None, jev_key_later: false, jev_key_sheet: None, jev_key_sheet_pending: false, jev_key_sheet_seen: false, focus_key_sheet: false, check_key_req: None, on_settings_key_check: None, harnesses_loaded: false,
         };
@@ -3080,9 +3082,21 @@ pub fn sheet_width(s: &State) -> f32 {
     }
 }
 
+/// The pane's width in the web view's CSS pixels: on Linux GTK draws at the whole scale
+/// `page::gdk_window_scale`, so at a fractional window scale (e.g. `13/12` or `1.5`) one WebKit
+/// CSS pixel is one physical pixel while `pw` is in Rune points. At whole scales (`1.0`, `2.0`)
+/// or off Linux this equals `pw`.
+pub fn page_css_width(pw: f32, window_scale: f32) -> f32 {
+    if !cfg!(target_os = "linux") || !window_scale.is_finite() || window_scale <= 0.0 {
+        return pw;
+    }
+    let gdk = crate::page::gdk_window_scale(window_scale as f64) as f32;
+    pw * (window_scale / gdk)
+}
+
 /// `Fit`'s scale in a pane `pw` points wide: the page's width within the pad, never over 100%.
 pub fn fit_scale(s: &State, pw: f32) -> f32 {
-    let avail_w = (pw - 2.0 * SHEET_PAD).max(1.0);
+    let avail_w = (page_css_width(pw, s.page_scale) - 2.0 * SHEET_PAD).max(1.0);
     (avail_w / sheet_width(s)).clamp(FIT_FLOOR, 1.0)
 }
 
@@ -3115,6 +3129,7 @@ pub fn band_changed(s: &mut State, shown: bool, scale: f32) -> Vec<crate::page::
 pub fn apply_page_view(s: &mut State, scale: f32) -> Vec<crate::page::PageCmd> {
     use crate::page::PageCmd;
     let scale = if scale > 0.0 { scale } else { 1.0 };
+    s.page_scale = scale;
     let pane = if s.page_pane[2] > 0.0 && s.page_pane[3] > 0.0 { s.page_pane } else { page_target_rect(s) };
     let mut cmds = Vec::new();
     if s.sites.open || s.split >= 1.0 || pane[2] < 1.0 || pane[3] < 1.0 {
@@ -3280,6 +3295,7 @@ pub fn page_loaded(s: &mut State) -> Vec<crate::page::PageCmd> {
 pub fn begin_view_slide(s: &mut State, old_split: f32, scale: f32) -> Option<crate::page::PageCmd> {
     use crate::page::PageCmd;
     let scale = if scale > 0.0 { scale } else { 1.0 };
+    s.page_scale = scale;
     let room = (s.width - crate::DIVIDER).max(0.0);
     let old_left = (room * old_split).round();
     let new_left = (room * s.split).round();
@@ -3380,6 +3396,7 @@ pub fn begin_view_slide(s: &mut State, old_split: f32, scale: f32) -> Option<cra
 pub fn begin_cover_slide(s: &mut State, scale: f32, had_drawer: bool, prev_cover: f32) -> Option<crate::page::PageCmd> {
     use crate::page::PageCmd;
     let scale = if scale > 0.0 { scale } else { 1.0 };
+    s.page_scale = scale;
     let pane = page_target_rect(s);
     if s.split >= 1.0 || pane[2] < 1.0 || pane[3] < 1.0 {
         return None;
@@ -3464,6 +3481,9 @@ pub fn park_page_now(s: &State, scale: f32) {
 pub fn page_laid_out(s: &mut State, rect: [f32; 4], scale: f32) -> Option<crate::page::PageCmd> {
     use crate::page::PageCmd;
     s.page_pane = rect;
+    if scale > 0.0 {
+        s.page_scale = scale;
+    }
     if s.view_slide.get().is_some() {
         return None;
     }
@@ -3569,6 +3589,9 @@ pub fn page_presented(s: &State, rect: [f32; 4], scale: f32) -> Option<crate::pa
 /// when the Sites screen is open or writing-only is active), applies any saved page zoom, and
 /// loads the page's address if the server gave it first.
 pub fn page_attached(s: &mut State, page: crate::page::Page, scale: f32) {
+    if scale > 0.0 {
+        s.page_scale = scale;
+    }
     if let Some(b) = attached_bounds(s, scale) {
         page.send(crate::page::PageCmd::Bounds { x: b.0, y: b.1, w: b.2, h: b.3 });
     }
@@ -3895,6 +3918,28 @@ mod tests {
         assert_eq!(fallback.file_name().and_then(|n| n.to_str()), Some("alone.md"));
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn fit_scale_uses_webkit_css_width_under_fractional_linux_scale() {
+        let mut s = State::open(PathBuf::from("/tmp/fit.md"), String::new());
+        s.page_zoom = crate::toolbar::PageZoom::Fit;
+        // Whole scales: CSS pixels match Rune points.
+        s.page_scale = 1.0;
+        assert!((fit_scale(&s, 1168.77) - (1168.77 - 2.0 * SHEET_PAD) / 1200.0).abs() < 1e-5);
+        s.page_scale = 2.0;
+        assert!((fit_scale(&s, 1168.77) - (1168.77 - 2.0 * SHEET_PAD) / 1200.0).abs() < 1e-5);
+        // Fractional Linux scale (e.g. 13/12 on 1440p where GDK rounds to 1): 1168.77pt is
+        // 1266px wide in WebKit, so the 1200px desktop sheet fits at 100% without scaling.
+        if cfg!(target_os = "linux") {
+            let scale = 13.0 / 12.0;
+            page_laid_out(&mut s, [1174.0, 40.0, 1168.77, 1241.0], scale);
+            assert_eq!(s.page_scale, scale);
+            assert_eq!(fit_scale(&s, 1168.77), 1.0);
+            let narrow = fit_scale(&s, 600.0);
+            let expected = (600.0 * scale - 2.0 * SHEET_PAD) / 1200.0;
+            assert!((narrow - expected).abs() < 1e-5, "{narrow} vs {expected}");
+        }
     }
 }
 
