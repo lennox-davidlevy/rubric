@@ -1,4 +1,4 @@
-{{- /* Simple: the block's links on one line, then the copyright. Columns:
+{{- /* Simple: the block's links and small print as written. Columns:
      each ### heading in the block heads a column of links. */ -}}
 <footer class="part part-footer layout-{{ .s.layout }}">
 <div class="part-footer-inner">
@@ -9,11 +9,10 @@
 <section>{{ with .title }}<h2>{{ . }}</h2>{{ end }}{{ .body }}</section>
 {{- end }}
 </div>
+{{- with $x.before }}<div class="part-footer-small">{{ . }}</div>{{ end }}
 {{- else }}
-{{- with .inner }}<nav class="part-footer-links" aria-label="Footer">{{ . }}</nav>{{ end }}
+{{- with .inner }}<div class="part-footer-links">{{ . }}</div>{{ end }}
 {{- end }}
-{{- $rss := site.Home.OutputFormats.Get "rss" -}}
-<p class="part-footer-small">© {{ now.Year }} {{ site.Params.author | default site.Title }}{{ if and $rss (not (strings.Contains (string .inner) "index.xml")) }} · <a href="{{ $rss.RelPermalink }}">RSS</a>{{ end }}</p>
 {{ partial "rubric/frame.html" (dict "page" .page "slot" "footer-extra") }}
 </div>
 </footer>

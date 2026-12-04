@@ -729,6 +729,8 @@ parts:
     body: |
       - [About](/about/)
       - [RSS](/index.xml)
+
+      © 2026 Site Name
     settings:
       layout:
         type: choice

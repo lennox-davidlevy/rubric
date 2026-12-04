@@ -32,6 +32,8 @@ export function newSite(folder: string, today = new Date()): { root: string } | 
       "",
       "::: footer",
       "- [RSS](/index.xml)",
+      "",
+      `© ${today.getFullYear()} ${title}`,
       ":::",
       "",
     ].join("\n"),

@@ -265,6 +265,25 @@ describe("Change… on a kept frame part of the site's own", () => {
     ws.dispose();
   });
 
+  test("a reroll with changes drafts it again under its own name, and keeping the take writes over it", async () => {
+    const rubric = "::: masthead\n- [Posts](/posts/)\n:::\n";
+    const dir = makeSite("reroll-own", rubric, { masthead: { ...masthead, yaml: `${masthead.yaml}body: "- [About](/about/)"\n` } });
+    const ws = await workspace(dir);
+    const file = join(dir, "rubric.md");
+    await ws.open(file, rubric);
+    await ws.settle();
+    await ws.build(file, 0, { change: "a thinner rule" });
+    await ws.drafted();
+    expect(ws.draft(file, 0)).toMatchObject({ status: "ready", name: "masthead", of: "masthead", takes: 2 });
+    const r = await ws.keep(file, 0, false);
+    expect(r.error).toBeUndefined();
+    expect(r.replace).toBeUndefined();
+    expect(readdirSync(join(dir, "parts"))).toEqual(["masthead"]);
+    expect(readFileSync(join(dir, "parts/masthead/part.html"), "utf8")).toContain(`data-change="a thinner rule"`);
+    expect(readFileSync(join(dir, "parts/masthead/part.yaml"), "utf8")).toMatch(/^for: header$/m);
+    ws.dispose();
+  });
+
   test("another take of a kept frame variant is not asked for for:, and a new variant is told to leave it out", async () => {
     const tall = { yaml: `name: header--tall\ndescription: Taller.\nplace: site\nchildren: true\n${HEADER_SETTINGS}`, html: `<header class="part part-header--tall">{{ .inner }}</header>\n` };
     const dir = makeSite("brief-own", "", { masthead, "header--tall": tall });

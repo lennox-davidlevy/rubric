@@ -430,6 +430,7 @@ pub fn rows(part: &Part, view: &View, chip: Option<&draft::Note>) -> (Vec<Row>, 
             rows.push(Row::Item(Item::new("takes", format!("Takes ({})", view.takes)).more()));
         }
         rows.push(reroll());
+        rows.push(notes());
     }
     match &part.variant {
         Some(v) => {
@@ -689,9 +690,9 @@ mod tests {
     }
 
     #[test]
-    fn an_own_part_has_takes_reroll_every_site_and_remove_with_a_second_step() {
+    fn an_own_part_has_takes_reroll_with_changes_every_site_and_remove_with_a_second_step() {
         let view = View { takes: 2, ..changeable() };
-        assert_eq!(ids(&part("own", None), &view), ["set:size", "set:cite", "set:shadow", "words", "change", "takes", "reroll", "global", "remove-ask"]);
+        assert_eq!(ids(&part("own", None), &view), ["set:size", "set:cite", "set:shadow", "words", "change", "takes", "reroll", "notes", "global", "remove-ask"]);
         let one = changeable();
         assert!(!ids(&part("own", None), &one).contains(&"takes".to_string()), "Takes from two");
     }
@@ -700,7 +701,7 @@ mod tests {
     fn a_variant_turns_every_line_on_or_off_and_goes_back() {
         let v = |everywhere| Some(Variant { of: "quote".into(), name: "torn-edge".into(), everywhere });
         let off = part("variant", v(false));
-        assert_eq!(ids(&off, &changeable()), ["set:size", "set:cite", "set:shadow", "words", "change", "reroll", "everywhere", "plain", "remove-ask"]);
+        assert_eq!(ids(&off, &changeable()), ["set:size", "set:cite", "set:shadow", "words", "change", "reroll", "notes", "everywhere", "plain", "remove-ask"]);
         let label = |p: &Part| rows(p, &changeable(), None).0.iter().find_map(|r| match r {
             Row::Item(i) if i.id == "everywhere" => Some(i.label.clone()),
             _ => None,

@@ -1506,6 +1506,27 @@ fn remove_on_an_own_part_sends_nothing_until_the_second_panels_choice() {
 }
 
 #[test]
+fn reroll_with_changes_on_a_kept_part_rerolls_it_in_place_with_the_notes() {
+    let tide = "::: tide-table\n:::";
+    let own = json!({ "name": "tide-table", "kind": "own", "uses": { "blocks": 1, "pages": 1 }, "close": 1, "settings": [], "look": [] });
+    let (mut rt, sent) = part_menu(tide, 0, own, json!({ "words": "Tides", "of": "tide-table" }));
+    rt.update(|s, _| { s.panels[0].focus("notes"); });
+    press(&mut rt, Key::Enter);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(top(&rt).as_deref(), Some("notes"));
+    rt.ime(Ime::Commit("rounder corners".into()));
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, Key::Enter);
+    let reroll = drafts(&sent);
+    assert_eq!(reroll.len(), 1);
+    let p = &reroll[0]["params"];
+    assert_eq!((p["action"].as_str(), p["change"].as_str(), p["line"].as_u64()), (Some("reroll"), Some("rounder corners"), Some(0)));
+    assert!(p.get("variant").is_none(), "in place, not a new variant");
+    assert_eq!(rt.state.edit.text, tide, "the line stays as it was");
+    assert!(rt.state.panels.is_empty());
+}
+
+#[test]
 fn kept_and_removed_are_said_once_the_server_has_done_it() {
     let tide = "::: tide-table\n:::";
     let own = || json!({ "name": "tide-table", "kind": "own", "uses": { "blocks": 1, "pages": 1 }, "close": 1, "settings": [], "look": [] });
@@ -10140,9 +10161,9 @@ fn the_drawers_rubric_row_under_home_opens_it_and_its_foot_has_no_layout() {
     cmd_key(&mut rt, 'o', false);
     settle(&mut rt);
     let kinds: Vec<String> = rubric_app::drawer::rows(&rt.state).iter().map(|e| e.kind.clone()).collect();
-    assert_eq!(&kinds[..2], ["home", "rubric"]);
+    assert_eq!(&kinds[..2], ["rubric", "home"]);
     assert!(rt.find("drawer-layout").is_none());
-    rt.update(|s, tx| rubric_app::drawer::open_row(s, 1, tx));
+    rt.update(|s, tx| rubric_app::drawer::open_row(s, 0, tx));
     settle(&mut rt);
     assert!(!rt.state.drawer.open);
     assert!(rubric_app::rubric::is_doc(&rt.state));

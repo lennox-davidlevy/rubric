@@ -1518,7 +1518,7 @@ fn top_bar(s: &State) -> El {
     }
 
     let center = row().key("sites-bar-center").absolute(0.0, 0.0).w_full().h_full().justify_center().center_y()
-        .child(text("Sites").key("sites-title").font(fonts::ui(400.0)).color(p.ink));
+        .child(text("Rubric").key("sites-title").font(fonts::ui(400.0)).color(p.ink));
 
     let mut right_group = row().key("sites-bar-right").gap(14.0).center_y().no_window_drag();
     if linux {

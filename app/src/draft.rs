@@ -179,8 +179,18 @@ pub fn says(status: &Status, now_ms: u64) -> (Said, &'static [&'static str]) {
     said(status, now_ms)
 }
 
-/// "Drafting · 0:42": a draft running, and for how long.
+/// Whether the elapsed clock (`· 0:42`) is shown beside `Drafting`: on by default, off when
+/// `RUBRIC_DRAFT_TIMER` is `0`, `false`, `off`, or `no`.
+pub fn timer_hidden(val: Option<&str>) -> bool {
+    val.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"))
+}
+
+/// "Drafting · 0:42": a draft running, and for how long (or just "Drafting" when
+/// `RUBRIC_DRAFT_TIMER=0`).
 pub fn drafting(started_ms: u64, now_ms: u64) -> String {
+    if timer_hidden(std::env::var("RUBRIC_DRAFT_TIMER").ok().as_deref()) {
+        return "Drafting".into();
+    }
     format!("Drafting · {}", clock(now_ms.saturating_sub(started_ms)))
 }
 

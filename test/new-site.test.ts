@@ -76,7 +76,7 @@ test("a new site writes rubric.md with theme, header and footer, and home with p
   const rubric = readFileSync(join(root, "rubric.md"), "utf8");
   expect(rubric).toContain("::: theme paper");
   expect(rubric).toContain("::: header\n- [Posts](/posts/)\n:::");
-  expect(rubric).toContain("::: footer\n- [RSS](/index.xml)\n:::");
+  expect(rubric).toContain(`::: footer\n- [RSS](/index.xml)\n\n© ${new Date().getFullYear()} Starter Ground\n:::`);
   const home = readFileSync(join(root, "pages/_index.md"), "utf8");
   expect(home).toContain("::: posts");
 });

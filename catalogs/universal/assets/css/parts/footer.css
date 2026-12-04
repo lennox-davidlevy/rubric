@@ -5,6 +5,8 @@
 .part-footer a:hover { color: var(--ink); }
 .part-footer-links ul { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: 0 0 var(--space-2); padding: 0; list-style: none; }
 .part-footer-links li { margin: 0; }
+.part-footer-links p { margin: 0; }
+.part-footer-links p + p { margin-top: var(--space-1); }
 .part-footer-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: var(--space-3); margin-bottom: var(--space-4); }
 .part-footer-columns h2 { margin: 0 0 var(--space-1); font-family: var(--font-ui); font-size: var(--step--1); color: var(--ink); text-transform: var(--label-case); letter-spacing: var(--tracking-label); }
 .part-footer-columns ul { margin: 0; padding: 0; list-style: none; }
