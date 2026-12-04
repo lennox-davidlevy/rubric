@@ -17,11 +17,12 @@ import { TextDocument } from "vscode-languageserver-textdocument";
 import { atPlace, Cache, type Catalog, type PageKind, type ThemeChoice } from "../core/index.ts";
 import { ask, checkKey, jevKeySource, rankThemes, refine, traits, warm } from "../jev.ts";
 import { closeLocalDecider } from "../local-decider.ts";
-import { buildSite, lastPublished, publishOutline } from "../build.ts";
-import { readConfig, siteAddress } from "../hugo-config.ts";
+import { buildSite, hasUnpublishedChanges, lastPublished, publishOutline, recordVercelPublish } from "../build.ts";
+import { PUBLISH_DIR, readConfig, siteAddress } from "../hugo-config.ts";
+import { vercelDeployer, vercelProjectName, type VercelDeployer } from "../vercel.ts";
 import { openSite, type Site } from "../site.ts";
 import { brief as shortName, DEFAULT_DRAFTER, defaultDrafter, describe, efforts, fastDrafter, HARNESSES, installed, modelProblem, modeFor, models, MODES, note, steps, STUB_NAME, suggested, TOOL_NAMES, toolHarness, tools, type Drafter, type HarnessName, type Mode } from "./harness.ts";
-import { stubCheckKey, stubHarness, stubRefiner, stubResolver, stubThemeRanker } from "./stub.ts";
+import { stubCheckKey, stubVercel, stubHarness, stubRefiner, stubResolver, stubThemeRanker } from "./stub.ts";
 import type { FrameEditRequest } from "./frame.ts";
 import type { ThemeRanker } from "./themes.ts";
 import { Workspace, type Refiner, type Resolver, type Severity } from "./workspace.ts";
@@ -44,6 +45,8 @@ export interface SiteServerOptions {
   serving?: () => { url?: string; problem?: string };
   // Retries fetching/starting Hugo after an earlier failure.
   retryHugo?: () => void;
+  // Deploys to Vercel; the stand-in with --stub, the real one otherwise.
+  vercel?: VercelDeployer;
 }
 
 export interface SiteServer {
@@ -71,6 +74,7 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
   let ranker: ThemeRanker | undefined;
   // The build running, which a second Publish waits on instead of starting another.
   let publishing: Promise<object> | undefined;
+  const vercel = opts.vercel ?? (opts.stub ? stubVercel : vercelDeployer);
   // Which tool drafts new parts, with which model and effort: from the
   // editor's setup, and changed for the session from the editor's lists.
   // A draft may be made by another, chosen for it alone. One for the site:
@@ -210,9 +214,15 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
         : { full: describe(running(chosen)), short: `${shortName(chosen)}${withTools(chosen)}`, tool: TOOL_NAMES[chosen.harness], note: noteOf(chosen), drafter: chosen };
     },
     onDraft: (state) => toAll((c) => void c.sendNotification("rubric/drafted", state)),
-    ...(opts.wrote ? { onWrote: opts.wrote } : {}),
+    onWrote: (rel, lines, changed) => {
+      opts.wrote?.(rel, lines, changed);
+      schedulePublishStatus();
+    },
     onStarters: (f, starters, own) => toOpen(f, (c) => void c.sendNotification("rubric/starters", { uri: pathToFileURL(f).href, starters, own })),
-    onReload: (site) => toAll((c) => void c.sendNotification("rubric/alone", { parts: alone(site.catalog) })),
+    onReload: (site) => {
+      toAll((c) => void c.sendNotification("rubric/alone", { parts: alone(site.catalog) }));
+      schedulePublishStatus();
+    },
     onEdit: (edit) => {
       // A words line being typed will be asked soon: have the
       // connection open by then.
@@ -222,6 +232,62 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       const keys = join(root, ".rubric/keys.jsonl");
       if (existsSync(keys)) void appendFile(keys, JSON.stringify(edit) + "\n").catch(() => {});
     },
+  });
+
+  // Whether each destination is behind the files on disk, told to the
+  // editors when it changes. One at a time, in order, so a status worked out
+  // before a publish never arrives after the one worked out once it is done.
+  let publishStatusTimer: ReturnType<typeof setTimeout> | undefined;
+  let publishStatusForced = false;
+  let publishStatusChain: Promise<void> = Promise.resolve();
+  let lastPublishStatus = "";
+  const computePublishStatus = async () => {
+    const site = await openSite(workspace.site.root, workspace.site.theme, false);
+    const outline = await publishOutline(site, cache);
+    const published = await lastPublished(site.root);
+    return {
+      at: published?.at ?? null,
+      changed: hasUnpublishedChanges(published, outline),
+      vercel: {
+        at: published?.vercel?.at ?? null,
+        changed: hasUnpublishedChanges(published?.vercel, outline),
+      },
+    };
+  };
+  // `to`: that editor only. `force`: sent even when it is what was last sent,
+  // as the answer an editor waits for after it saves.
+  const tellPublishStatus = (to?: Connection, force = false): Promise<void> => {
+    publishStatusChain = publishStatusChain.then(async () => {
+      try {
+        const status = await computePublishStatus();
+        const body = JSON.stringify(status);
+        if (!to && !force && body === lastPublishStatus) return;
+        lastPublishStatus = body;
+        if (to) void to.sendNotification("rubric/publishStatus", status);
+        else toAll((c) => void c.sendNotification("rubric/publishStatus", status));
+      } catch {
+        // Site gone or unreadable.
+      }
+    });
+    return publishStatusChain;
+  };
+  const schedulePublishStatus = (force = false) => {
+    publishStatusForced ||= force;
+    clearTimeout(publishStatusTimer);
+    publishStatusTimer = setTimeout(() => {
+      publishStatusTimer = undefined;
+      const forced = publishStatusForced;
+      publishStatusForced = false;
+      void tellPublishStatus(undefined, forced);
+    }, 250);
+  };
+  // Any file that goes into a publish, from any program: saved pages,
+  // rubric.md, hugo.toml, the site's own parts and static files, pages made
+  // or deleted.
+  const publishedFiles = watch(workspace.site.root, { recursive: true }, (_, name) => {
+    if (!name) return;
+    const rel = name.replaceAll("\\", "/");
+    if (rel === "hugo.toml" || rel === "rubric.md" || /^(pages|parts|static)\//.test(rel)) schedulePublishStatus();
   });
 
   void workspace.buildAll();
@@ -291,6 +357,7 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       connection.console.info(`rubric: site ${workspace.site.root}, catalog ${workspace.site.catalog.name}@${workspace.site.catalog.version}${opts.stub ? ", stub resolver" : ""}`);
       const serving = opts.serving?.();
       if (serving) void connection.sendNotification("rubric/serving", serving);
+      void tellPublishStatus(connection);
     });
 
     const sentPage = new Map<string, string>();
@@ -322,6 +389,10 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       }
       // RUBRIC_TRACE=<file> appends every text the server holds, to compare with the editor.
       if (process.env.RUBRIC_TRACE) appendFileSync(process.env.RUBRIC_TRACE, JSON.stringify({ t: Date.now(), v: document.version, text: document.getText() }) + "\n");
+    });
+    // The app waits for this answer after it saves.
+    documents.onDidSave(() => {
+      schedulePublishStatus(true);
     });
     documents.onDidClose(({ document }) => {
       sentPage.delete(document.uri);
@@ -357,18 +428,37 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       // As published: without the drafts the site's process shows.
       const site = await openSite(workspace.site.root, workspace.site.theme, false);
       const include = typeof params?.include === "string" ? file(params.include) : undefined;
-      const { problems, posts, pages, drafts } = await publishOutline(site, cache, include ? resolve(include) : undefined);
-      return { address: siteAddress(readConfig(site.root)), at: (await lastPublished(site.root))?.at ?? null, problems, posts, pages, drafts };
+      const outline = await publishOutline(site, cache, include ? resolve(include) : undefined);
+      const { problems, posts, pages, drafts } = outline;
+      const published = await lastPublished(site.root);
+      const config = readConfig(site.root);
+      return {
+        address: siteAddress(config),
+        at: published?.at ?? null,
+        changed: hasUnpublishedChanges(published, outline),
+        problems, posts, pages, drafts,
+        vercel: {
+          ready: vercel.ready(),
+          project: published?.vercel?.project ?? vercelProjectName(site.root, config),
+          url: published?.vercel?.url ?? null,
+          at: published?.vercel?.at ?? null,
+          changed: hasUnpublishedChanges(published?.vercel, outline),
+        },
+      };
     });
 
     // Builds the site into `out` (<site>/public unless named) from this
-    // process's cache, never asking Jev. One build at a time: a request while
-    // one runs gets its answer.
-    connection.onRequest("rubric/publish", (params?: { out?: string }): Promise<object> => {
+    // process's cache, never asking Jev. With `target: "vercel"`, builds it
+    // under .rubric/publish/ instead and deploys that to the site's Vercel
+    // project. One publish at a time: a request while one runs gets its answer.
+    connection.onRequest("rubric/publish", (params?: { out?: string; target?: string }): Promise<object> => {
       publishing ??= (async () => {
         try {
+          if (params?.target === "vercel") return await toVercel();
           const built = await buildSite(workspace.site, { cache, say: () => {}, ...(typeof params?.out === "string" && params.out ? { out: params.out } : {}) });
-          return "error" in built ? built : { out: built.out, at: built.at, problems: built.problems };
+          if ("error" in built) return built;
+          void tellPublishStatus();
+          return { out: built.out, at: built.at, problems: built.problems };
         } catch (err) {
           return { error: (err as Error).message };
         } finally {
@@ -377,6 +467,22 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       })();
       return publishing;
     });
+
+    // The site built apart from its folder publish, and deployed: the
+    // project it went to before, else one named for the site.
+    const toVercel = async (): Promise<object> => {
+      const root = workspace.site.root;
+      if (!vercel.ready()) return { error: "VERCEL_TOKEN not set" };
+      const built = await buildSite(workspace.site, { out: join(root, PUBLISH_DIR, "vercel"), cache, say: () => {}, record: false });
+      if ("error" in built) return built;
+      const project = (await lastPublished(root))?.vercel?.project ?? vercelProjectName(root, readConfig(root));
+      const deployed = await vercel.deploy(built.out, project);
+      if ("error" in deployed) return deployed;
+      const at = new Date().toISOString();
+      await recordVercelPublish(root, { at, url: deployed.url, project: deployed.project, hash: built.hash });
+      void tellPublishStatus();
+      return { at, url: deployed.url, project: deployed.project, problems: built.problems };
+    };
 
     // The editor is done with this site (the app switching to another): when it is the last
     // to go, the site's process need not wait for another.
@@ -705,6 +811,8 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       return true;
     },
     dispose: () => {
+      clearTimeout(publishStatusTimer);
+      publishedFiles.close();
       config.close();
       workspace.dispose();
       void closeLocalDecider();

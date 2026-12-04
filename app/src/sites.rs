@@ -863,6 +863,21 @@ pub fn show_folder(path: &Path) {
     let _ = spawn_reaped(Command::new(cmd).arg(path));
 }
 
+/// Opens an `http` or `https` address in the browser; anything else is not opened.
+pub fn open_url(url: &str) -> bool {
+    if !opens_as_url(url) {
+        return false;
+    }
+    let cmd = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    spawn_reaped(Command::new(cmd).arg(url)).is_ok()
+}
+
+/// An address `open_url` hands to the browser: `http://` or `https://` and a host.
+pub fn opens_as_url(url: &str) -> bool {
+    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"));
+    rest.is_some_and(|r| !r.is_empty() && !r.starts_with('/') && !r.chars().any(char::is_whitespace))
+}
+
 /// Starts `cmd` and waits for it on a thread of its own, so it never lingers as a zombie and the
 /// app never waits on it.
 /// Returns the child's pid and the waiting thread.
@@ -1954,6 +1969,16 @@ fn sheet_view(s: &State, sheet: &Sheet, p: &Palette) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_http_and_https_addresses_go_to_the_browser() {
+        assert!(opens_as_url("https://first-kitchen.vercel.app"));
+        assert!(opens_as_url("http://localhost:1415/"));
+        for bad in ["file:///etc/passwd", "javascript:alert(1)", "https://", "https:///x", "first-kitchen.vercel.app", "-https://x", "https://a b", ""] {
+            assert!(!opens_as_url(bad), "{bad}");
+            assert!(!open_url(bad), "{bad}");
+        }
+    }
 
     fn temp_dir(label: &str) -> PathBuf {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();

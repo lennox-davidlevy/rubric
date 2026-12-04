@@ -2542,6 +2542,9 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
             }
             true
         }
+        Incoming::Notification { method, params } if method == "rubric/publishStatus" => {
+            crate::publish::status_notified(s, &params)
+        }
         Incoming::Notification { method, params } if method == "rubric/page" => {
             let for_me = params.get("uri").and_then(|u| u.as_str()).is_none_or(|u| unescaped(u) == unescaped(&s.uri));
             if for_me && let Some(url) = params.get("url").and_then(|u| u.as_str()) {
@@ -2881,6 +2884,7 @@ fn check_disk_change(path: &std::path::Path, expected: &mut Option<DiskStamp>, s
 
 fn write_to_disk(s: &mut State) -> bool {
     let full = full_text(s);
+    let had_edits = !clean(s) && crate::publish::open_draft(s).is_none() && !s.post.is_vimrc();
     // The config folder may not be there yet.
     if s.post.is_vimrc()
         && let Some(dir) = s.path.parent()
@@ -2900,6 +2904,9 @@ fn write_to_disk(s: &mut State) -> bool {
             if let Some(kept) = s.unsaved_remove_on_save.take() {
                 let _ = std::fs::remove_file(&kept);
             }
+            // The server works out from disk whether the site is behind its last publish.
+            notify(s, "textDocument/didSave", json!({ "textDocument": { "uri": s.uri } }));
+            crate::publish::saved(s, had_edits);
             true
         }
         Err(e) => {
