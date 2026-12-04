@@ -124,7 +124,9 @@ export function stubHarness(catalog: Catalog, delayMs = 50): Harness {
     const previous = /^part\.yaml:\n```yaml\n([\s\S]*?)\n```/m.exec(brief)?.[1];
     const keeps = (of || variant) && previous && !renamed && !change?.includes("no settings");
     // A variant takes its part's place, so stands for nothing itself.
-    const entry = variant && previous ? previous.replace(/^name: .*$/m, `name: ${name}`).replace(/^description: .*$/m, `description: ${words.join(" ")}`).replace(/^for:.*\n?/m, "") : previous;
+    const entry = variant && previous ? previous.replace(/^name: .*$/m, `name: ${name}`).replace(/^description: .*$/m, `description: ${words.join(" ")}`).replace(/^for:.*\n?/m, "")
+      // "worn" in a variant's words adds a setting of its own, as a real one may.
+      .replace(/^settings:\n/m, words.includes("worn") ? "settings:\n  wear:\n    type: choice\n    default: new\n    values:\n      new: barely used\n      very-old: worn through\n" : "settings:\n") : previous;
     const frame = /wants a frame part of their own/.test(brief) && !keeps ? /It stands for the frame's \*\*([a-z0-9-]+)\*\*/.exec(brief)?.[1] ?? "header" : undefined;
     const built = frame !== undefined ? catalog.parts[frame] : undefined;
     const frameYaml = built ? `name: ${name}\ndescription: A frame part made for "${words.join(" ")}" by the stub harness.\nplace: site\nfor: ${frame}\n${built.empty ? "empty: true\n" : "children: true\n"}${Object.keys(built.settings).length ? stringify({ settings: built.settings }) : ""}${built.body ? stringify({ body: built.body }) : ""}` : undefined;

@@ -438,3 +438,6 @@ link[data-rubric-starter] + * { opacity: 0.45; }
 @keyframes rubric-new-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .rubric-new-spin { animation: none; } }
 .rubric-new > :last-child { margin-bottom: 0; }
+.rubric-busy { position: relative; }
+.rubric-busy > :not(.rubric-busy-state) { opacity: 0.45; }
+.rubric-busy-state { position: absolute; top: 0.5rem; right: 0.5rem; z-index: 1; display: inline-flex; color: var(--muted); }

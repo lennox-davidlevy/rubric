@@ -77,7 +77,7 @@ export function fixesFor(text: string, catalog: Catalog, place: Place, d: Diagno
       if (plain) {
         const setting = plain.settings.find((s) => s.valueSpan.start === d.start && s.valueSpan.end === d.end);
         if (!setting) return [];
-        const def = settingsOf(catalog, plain.part)[setting.key];
+        const def = settingsOf(catalog, plain.part, plain.settings)[setting.key];
         if (!def) return [];
         const allowed =
           def.type === "choice" ? Object.keys(def.values)
@@ -131,7 +131,7 @@ export function fixesFor(text: string, catalog: Catalog, place: Place, d: Diagno
         const setting = plain.settings.find((s) => s.keySpan.start === d.start && s.keySpan.end === d.end);
         if (!setting) return [];
         const used = new Set(plain.settings.map((s) => s.key));
-        const defs = Object.keys(settingsOf(catalog, plain.part)).filter((k) => !used.has(k));
+        const defs = Object.keys(settingsOf(catalog, plain.part, plain.settings)).filter((k) => !used.has(k));
         const near = closest(setting.key, defs);
         const remove: Fix = {
           title: `Remove ${setting.key}`,

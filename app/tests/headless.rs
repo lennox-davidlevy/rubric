@@ -922,12 +922,15 @@ fn the_status_follows_a_variant_drafting_on_a_parts_line_with_its_one_action() {
     let stop = drafts(&sent);
     assert_eq!((stop[0]["params"]["action"].as_str(), stop[0]["params"]["line"].as_u64()), (Some("stop"), Some(1)));
     diagnostics(&mut rt, note("draft-ready"));
-    assert_eq!(rubric_app::draft::line(&rt.state).unwrap().label, "Ready");
+    let ready = rubric_app::draft::line(&rt.state).unwrap();
+    assert_eq!(ready.label, "Ready");
+    assert!(ready.fact.is_empty(), "the bar does not repeat the part or its change: {ready:?}");
     cmd(&mut rt, Key::Enter);
     assert_eq!(drafts(&sent)[0]["params"]["action"], "keep");
     diagnostics(&mut rt, note("draft-failed"));
     let failed = rubric_app::draft::line(&rt.state).unwrap();
     assert_eq!(failed.tone, rubric_app::draft::Tone::Warn);
+    assert!(!failed.label.contains("Quote") && !failed.fact.contains("torn"), "only the reason: {failed:?}");
     cmd(&mut rt, Key::Command('r'));
     assert_eq!(drafts(&sent)[0]["params"]["action"], "reroll");
 }

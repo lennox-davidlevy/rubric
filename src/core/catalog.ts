@@ -94,6 +94,10 @@ export interface Catalog {
   // A fingerprint of the site's own parts, which Jev reads too, so it is part
   // of every cached answer's key.
   own?: string;
+  // The site's variants and the variant takes being looked at, by their
+  // drawn name (`ticket--worn`): never parts, so Jev never hears of them,
+  // but the settings they add are the line's when it draws one.
+  variants?: Record<string, Part>;
 }
 
 export interface ThemeNames {
@@ -130,10 +134,38 @@ export function atPlace(catalog: Catalog, place: Place): Catalog {
 // Every setting a part takes: its own, the skin's additions merged in, and
 // the look settings if it is in the writing, or where it shows (`on`,
 // scope.ts) if it is around it.
-export function settingsOf(catalog: Catalog, part: string): Record<string, Setting> {
+// With `given`, the line's settings, those of the variant the line draws
+// too (variantOf): what Jev is asked about never includes them.
+export function settingsOf(catalog: Catalog, part: string, given?: readonly { key: string; value: string }[], drawn?: string): Record<string, Setting> {
   const p = Object.hasOwn(catalog.parts, part) ? catalog.parts[part]! : undefined;
   if (!p) return {};
-  return p.place === "writing" ? { ...p.settings, ...catalog.look } : { ...p.settings, [SCOPE]: SCOPE_SETTING };
+  const v = given || drawn ? variantOf(catalog, part, given ?? [], drawn) : undefined;
+  const own = v ? { ...p.settings, ...withoutVariant(v.settings) } : p.settings;
+  return p.place === "writing" ? { ...own, ...catalog.look } : { ...own, [SCOPE]: SCOPE_SETTING };
+}
+
+// The variant a line of `part` with `given` settings draws: the one it
+// sets, else the one every line of the part draws; none for `plain`.
+// `drawn` names a variant take drawn on the line in its place.
+export function variantOf(catalog: Catalog, part: string, given: readonly { key: string; value: string }[], drawn?: string): Part | undefined {
+  const variants = catalog.variants ?? {};
+  if (drawn !== undefined) return Object.hasOwn(variants, drawn) ? variants[drawn] : undefined;
+  const def = Object.hasOwn(catalog.parts, part) ? catalog.parts[part]!.settings[VARIANT] : undefined;
+  if (def?.type !== "choice") return undefined;
+  const value = given.find((s) => s.key === VARIANT)?.value ?? def.default;
+  const name = `${part}--${value}`;
+  return value !== PLAIN && Object.hasOwn(variants, name) ? variants[name] : undefined;
+}
+
+// A part's or a variant's own entry, by its drawn name.
+export function partOrVariant(catalog: Catalog, name: string): Part | undefined {
+  if (Object.hasOwn(catalog.parts, name)) return catalog.parts[name];
+  return catalog.variants && Object.hasOwn(catalog.variants, name) ? catalog.variants[name] : undefined;
+}
+
+function withoutVariant(settings: Record<string, Setting>): Record<string, Setting> {
+  const { [VARIANT]: _, ...rest } = settings;
+  return rest;
 }
 
 // The catalog as a site with `active` as its skin sees it: that skin's
@@ -199,7 +231,8 @@ export function withOwn(catalog: Catalog, own: Record<string, Part>): Catalog {
   const added = Object.entries(own).filter(([name, p]) => p.variant === undefined && !Object.hasOwn(catalog.parts, name));
   // A draft's variant is drawn only on its line, and Jev never hears of it.
   const variants = Object.entries(own).filter(([, p]) => p.variant !== undefined && p.origin === "site").sort(([a], [b]) => a.localeCompare(b));
-  if (added.length === 0 && variants.length === 0) return catalog;
+  const drawings = Object.fromEntries(Object.entries(own).filter(([, p]) => p.variant !== undefined));
+  if (added.length === 0 && Object.keys(drawings).length === 0) return catalog;
   const parts = { ...catalog.parts, ...Object.fromEntries(added) };
   for (const [name, p] of variants) {
     const of = p.variant!;
@@ -216,6 +249,7 @@ export function withOwn(catalog: Catalog, own: Record<string, Part>): Catalog {
     ...catalog,
     parts,
     ...(kept.length ? { own: fingerprint(JSON.stringify(kept)) } : {}),
+    ...(Object.keys(drawings).length ? { variants: drawings } : {}),
   };
 }
 

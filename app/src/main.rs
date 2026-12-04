@@ -216,6 +216,41 @@ fn parts_scene(s: &mut State) {
 }
 
 /// For `--snap`: three problems in a post, the caret on the first one's word.
+/// For `--snap`: a draft ready on its line, Tab's menu open with the settings it drafted, and
+/// the bottom bar saying where it is: a `new:` line's, or a variant take of a placed part
+/// (`part`).
+fn ready_scene(s: &mut State, part: bool) {
+    use rubric_app::draft::{self, Asked, Open, Status, View, What};
+    s.site_failed = false;
+    // Not the opened file: the server's notes on it never reach the scene.
+    s.uri = "file:///scene/ticket.md".into();
+    let line = if part { "::: ticket : worn and torn" } else { "::: new: a train ticket" };
+    let text = format!("The path climbs behind the church.\n\n{line}\nPlatform 4.\n:::\n");
+    s.edit = rune::TextEdit::new(&text);
+    s.edit.set_caret("The path climbs behind the church.\n\n".len() + line.len());
+    s.edit.focused = true;
+    s.spans = state::spans(s);
+    let wear = serde_json::json!({ "name": "wear", "type": "choice", "values": ["new", "used", "very-old"], "default": "new" });
+    let fare = serde_json::json!({ "name": "fare", "type": "choice", "values": ["single", "return"], "default": "single" });
+    let shift = 2;
+    s.drafts = vec![(shift, Status::Ready { name: "ticket".into(), settings: vec!["fare".into(), "wear".into()] })];
+    let mut view = View { words: if part { "worn and torn".into() } else { "a train ticket".into() }, status: Some("ready".into()), name: Some("ticket".into()), takes: 2, take: Some(2), ..View::default() };
+    let part_view = part.then(|| rubric_app::part::Part::parse(&serde_json::json!({ "name": "ticket", "kind": "own", "settings": [fare, wear] })).unwrap());
+    if part {
+        view.of = Some("ticket".into());
+        view.new_variant = Some("ticket".into());
+    } else {
+        view.settings = [fare, wear].iter().filter_map(rubric_app::part::Setting::parse).collect();
+    }
+    let open = Open { view: view.clone(), asked: Asked { line: shift, text: line.into(), what: What::Look }, take_before: None, tools: None, offer: None, offer_for: None, part: part_view.clone() };
+    let panel = match &part_view {
+        Some(_) => rubric_app::part::panel(s, &open),
+        None => Some(rubric_app::panel::Panel::new(draft::MENU, "A train ticket", 250.0, draft::menu_rows(&view, None).0)),
+    };
+    s.view = Some(open);
+    s.panels = panel.into_iter().collect();
+}
+
 fn problems_scene(s: &mut State) {
     s.site_failed = false;
     let body = "::: quote color=red size=huge\nWords on the page.\n:::\n\n::: callout kind=note\nThis block is never closed.\n";
@@ -604,6 +639,8 @@ fn main() {
                 s.page_problem = Some("Hugo 0.169.0 not downloaded: offline".into());
             }),
             ("problems", problems_scene),
+            ("draft-ready", |s: &mut State| ready_scene(s, false)),
+            ("part-ready", |s: &mut State| ready_scene(s, true)),
             // Sitting 4: Vim keys (the board `Inline-Problem`'s block caret and `Normal`).
             ("vim-normal", |s: &mut State| vim_scene(s, "The path climbs behind the church.\n\nWords on the page.\n", "The path climbs b".len(), "")),
             ("vim-normal-end", |s: &mut State| vim_scene(s, "The path climbs behind the church.\n\nWords on the page.\n", "The path climbs behind the church.\n".len(), "")),

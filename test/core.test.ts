@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { CatalogError, formatPlain, loadCatalog, parseCatalog, parsePlain, preprocess, scan, withOwn } from "../src/core/index.ts";
+import { buildQuestions, CatalogError, formatPlain, liveContent, loadCatalog, parseCatalog, parsePlain, preprocess, refineQuestions, scan, settingsOf, validatePlain, withOwn } from "../src/core/index.ts";
 
 const sliceYaml = readFileSync(join(import.meta.dir, "../catalogs/slice/catalog.yaml"), "utf8");
 const slice = parseCatalog(sliceYaml);
@@ -141,5 +141,73 @@ describe("a variant the site no longer has", () => {
     const out = preprocess("::: quote variant=ivy variant=torn\nSaid.\n:::\n", withIvy);
     expect(out.diagnostics.map((d) => d.code)).toEqual(["duplicate-setting"]);
     expect(out.content).not.toContain("{{<");
+  });
+});
+
+describe("settings a variant adds", () => {
+  const base = parseCatalog(readFileSync(join(import.meta.dir, "../catalogs/universal/catalog.yaml"), "utf8"));
+  const quote = base.parts.quote!;
+  const wear = { type: "choice" as const, default: "new", values: { new: "barely used", "very-old": "worn through" } };
+  const worn = { ...quote, settings: { ...quote.settings, wear }, variant: "quote", origin: "site" as const, description: "worn" };
+  const codes = (line: string, catalog = withOwn(base, { "quote--worn": worn })) =>
+    validatePlain(parsePlain(line)!, catalog, 0).map((d) => d.code);
+
+  test("are the line's when it asks for the variant, and only then", () => {
+    expect(codes("quote variant=worn wear=very-old")).toEqual([]);
+    expect(codes("quote variant=worn wear=gone")).toEqual(["value-not-allowed"]);
+    expect(codes("quote wear=very-old")).toEqual(["unknown-setting"]);
+  });
+
+  test("are every line's when the variant is everywhere, but not a plain line's", () => {
+    const everywhere = withOwn(base, { "quote--worn": { ...worn, everywhere: true } });
+    expect(codes("quote wear=very-old", everywhere)).toEqual([]);
+    expect(codes("quote variant=plain wear=very-old", everywhere)).toEqual(["unknown-setting"]);
+  });
+
+  test("are never the part's, so Jev is not asked about them", () => {
+    const catalog = withOwn(base, { "quote--worn": { ...worn, everywhere: true } });
+    expect(Object.keys(catalog.parts)).not.toContain("quote--worn");
+    expect(settingsOf(catalog, "quote")).not.toHaveProperty("wear");
+    expect(JSON.stringify([buildQuestions(catalog), refineQuestions(catalog, "quote")])).not.toContain("wear");
+  });
+
+  test("a variant take drawn on its line in the part's place lends its settings", () => {
+    const take = { ...worn, origin: "draft" as const };
+    const catalog = withOwn(base, { "quote--worn": take });
+    expect(Object.keys(catalog.parts)).not.toContain("quote--worn");
+    const text = "::: quote wear=very-old : worn\nSaid.\n:::\n";
+    const drawAs = (_: unknown, form: ReturnType<typeof parsePlain> & {}) => ({ ...form, part: "quote--worn" });
+    const out = preprocess(text, catalog, undefined, "writing", drawAs);
+    expect(out.diagnostics.map((d) => d.code)).toEqual([]);
+    expect(out.content).toContain(`{{< quote--worn wear="very-old" >}}`);
+    expect(preprocess(text, catalog).diagnostics.map((d) => d.code)).toEqual(["unknown-setting"]);
+  });
+});
+
+describe("the live preview while a drawn block drafts again", () => {
+  const base = parseCatalog(readFileSync(join(import.meta.dir, "../catalogs/universal/catalog.yaml"), "utf8"));
+  const text = "Before.\n\n::: quote\nSaid.\n:::\n\n::: divider\n\nAfter.\n";
+  const live = (busy?: (line: number) => boolean) => liveContent(text, preprocess(text, base), base, undefined, busy && ((d) => busy(d.line)));
+
+  test("dims the block between two markers, and only that block", () => {
+    const lines = live((l) => l === 2).split("\n");
+    const open = lines.indexOf("{{< rubric-busy >}}");
+    const end = lines.indexOf(`{{< rubric-busy "end" >}}`);
+    expect(open).toBeGreaterThan(-1);
+    expect(lines.slice(open, end).join("\n")).toContain("{{< quote >}}");
+    expect(lines.slice(open, end).join("\n")).toContain("{{< /quote >}}");
+    expect(lines.slice(end).join("\n")).toContain("divider");
+    expect(lines.filter((l) => l.startsWith("{{< rubric-busy"))).toHaveLength(2);
+  });
+
+  test("closes around a part with nothing inside", () => {
+    const lines = live((l) => l === 6).split("\n");
+    const open = lines.indexOf("{{< rubric-busy >}}");
+    expect(lines.slice(open).join("\n")).toMatch(/rubric-busy >\}\}\n\n\{\{< divider \/>\}\}\n\n\{\{< rubric-busy "end" >\}\}/);
+  });
+
+  test("leaves the page as it was once nothing drafts", () => {
+    expect(live(() => false)).toBe(live());
+    expect(live()).not.toContain("rubric-busy");
   });
 });

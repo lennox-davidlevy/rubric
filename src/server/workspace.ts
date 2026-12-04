@@ -10,7 +10,7 @@ import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   applyRefine, atPlace, Cache, isPlain, resolveAlias, splitRefine, SCOPE, scopeAllowed, scopeDefault, scopeOf, scopeValue, scopeWords, fixesFor, frontMatterProblem, liveContent, settingsOf, formatPlain, frame, FRAME_PAGE, framePage, parsePlain, preprocess, refineWords, scan, lines as splitLines,
-  formatThemeLine, PIECES, THEME, THRESHOLDS, writeWhole, type Fix, type Piece, drawnForm, PLAIN, VARIANT, type DrawAs,
+  formatThemeLine, PIECES, THEME, THRESHOLDS, writeWhole, type Fix, type Piece, drawnForm, partOrVariant, PLAIN, VARIANT, variantOf, type DrawAs,
   type Catalog, type Code, type Diagnostic, type Directive, type PlainForm, type Refine, type Entry, type JevErrorKind, type PageKind, type Part, type Place, type Refined, type Resolution, type Resolve, type Setting, type ThemeChoice,
 } from "../core/index.ts";
 import { catalogFiles, changeable, DRAFT_INDEX, frameChangeable, DRAFT_LOGS, draftKey, DRAFTS, keepLocal, keepTake, makeGlobal, ownKey, putAway, readDrafts, setEverywhere, shownTake, takesFor, variantKey, variantsOf, writeHugoTree, type DraftState } from "../parts.ts";
@@ -112,6 +112,9 @@ export interface DraftView {
   // Words after ":" on that line, the change a reroll asks for, and the
   // column of the ":", where the line is cut once the reroll starts.
   change?: { words: string; colon: number };
+  // A `new:` line's take on screen: its settings, to judge it by before
+  // keeping it.
+  settings?: PartSetting[];
   // The writer's default drafter, in a few words, for the menu, and the
   // tool that runs it as the writer reads it.
   drafter?: string;
@@ -817,7 +820,7 @@ export class Workspace {
   // What the drafts on a placed line are for: a new variant of its part,
   // while takes of one are drafting or on screen for the words after its
   // ":"; else other takes of the part the line draws. `of` is that part.
-  #lineDrafts(doc: Doc, d: Directive): { key: string; words: string; of: string; variant?: string } | undefined {
+  #lineDrafts(doc: Pick<Doc, "page">, d: Directive): { key: string; words: string; of: string; variant?: string } | undefined {
     const of = this.#ownPart(doc, d);
     if (of === undefined) return undefined;
     const words = d.refine ? refineWords(d.refine.words) : "";
@@ -830,7 +833,7 @@ export class Workspace {
   // the site's own parts and their variants, and the catalog's parts in the
   // writing. By its name alone: a take on screen may lack a setting the line
   // sets, and the line must stay the part's, to keep, cycle or go back.
-  #ownPart(doc: Doc, d: Directive): string | undefined {
+  #ownPart(doc: Pick<Doc, "page">, d: Directive): string | undefined {
     const form = d.plain;
     // A part in the other place is left as text: nothing to change.
     if (!form || this.site.catalog.parts[form.part]?.place !== this.#place(doc.page)) return undefined;
@@ -934,6 +937,10 @@ export class Workspace {
       // A ready line names the take on screen, which is the one Keep keeps.
       ...(latest ? { status: latest.status, ...((latest.status === "ready" ? shown?.name : latest.name) ? { name: latest.status === "ready" ? shown!.name : latest.name } : {}), ...(latest.message ? { message: latest.message } : {}) } : {}),
       ...(shown?.name && shown !== latest && latest?.status !== "ready" ? { shown: shown.name } : {}),
+      ...(at.of === undefined && latest?.status === "ready" && shown?.name ? (() => {
+        const settings = Object.entries(partOrVariant(this.site.catalog, shown.name)?.settings ?? {}).map(([k, x]) => settingView(k, x));
+        return settings.length ? { settings } : {};
+      })() : {}),
       ...(latest ? { log: join(this.site.root, DRAFTS, latest.id, LOG) } : {}),
       ...this.#takes(key),
       ...this.#takeList(key),
@@ -1010,8 +1017,11 @@ export class Workspace {
     const catalog = this.site.catalog;
     if (!doc || !d || !form || !Object.hasOwn(catalog.parts, form.part) || catalog.parts[form.part]!.origin === "draft") return undefined;
     const drawn = drawnForm(form, catalog).part;
-    const def = Object.hasOwn(catalog.parts, drawn) ? catalog.parts[drawn]! : catalog.parts[form.part]!;
-    const own = Object.entries(def.settings).filter(([k]) => k !== VARIANT);
+    const def = catalog.parts[form.part]!;
+    // With the settings the variant it draws adds, or the take on screen.
+    const take = d.plain ? this.#drawAs(d, d.plain)?.part : undefined;
+    const variant = variantOf(catalog, form.part, form.settings, take);
+    const own = Object.entries({ ...def.settings, ...variant?.settings }).filter(([k]) => k !== VARIANT);
     const look = def.place === "writing" ? Object.entries(catalog.look) : [];
     const given = new Map(form.settings.map((s) => [s.key, s.value]));
     // Where a frame part shows: a list of kinds of page, its default leaving none.
@@ -1041,12 +1051,7 @@ export class Workspace {
       const words = refine ? ` ${text.slice(refine.colon)}` : "";
       return { replace: `${opener(text)} ${formatPlain({ part: form.part, settings })}${words}` };
     }
-    const view = (name: string, x: Setting): PartSetting => {
-      const values = valuesOf(x);
-      const dflt = defaultOf(x);
-      const value = given.get(name);
-      return { name, type: x.type, ...(values ? { values } : {}), ...(dflt !== undefined ? { default: dflt } : {}), ...(value !== undefined ? { value } : {}) };
-    };
+    const view = (name: string, x: Setting): PartSetting => settingView(name, x, given.get(name));
     const kind = this.#kind(drawn);
     const uses = await this.#uses(drawn, file, -1);
     return {
@@ -1430,7 +1435,7 @@ export class Workspace {
 
   // A kept part's name and settings, for the editor to say what it can do.
   #kept(name: string): NonNullable<DraftDone["part"]> {
-    const settings = Object.entries(this.site.catalog.parts[name]?.settings ?? {}).map(([name, def]) => ({
+    const settings = Object.entries(partOrVariant(this.site.catalog, name)?.settings ?? {}).map(([name, def]) => ({
       name,
       values: def.type === "choice" ? Object.keys(def.values) : def.type === "level" ? Object.keys(def.levels) : def.type === "flag" ? ["true", "false"] : [],
     }));
@@ -1789,9 +1794,13 @@ export class Workspace {
     const token = /\S*$/.exec(body)![0];
     const tokenStart = character - token.length;
     const eq = token.indexOf("=");
+    // The settings on the line besides the one typed, which say the variant it draws.
+    const given = [...body.slice(0, body.length - token.length).matchAll(/([a-z][a-z0-9-]*)=("[^"]*"|\S+)/g)].map((m) => ({ key: m[1]!, value: m[2]!.replace(/^"|"$/g, "") }));
+    const d = this.#directiveAt(doc, line);
+    const take = d?.plain ? this.#drawAs(d, d.plain)?.part : undefined;
     if (eq === -1) {
       const used = new Set([...body.matchAll(/([a-z][a-z0-9-]*)=/g)].map((m) => m[1]));
-      return Object.entries(settingsOf(this.site.catalog, first!))
+      return Object.entries(settingsOf(this.site.catalog, first!, given, take))
         .filter(([name]) => !used.has(name) && name.startsWith(token))
         .map(([name, s]) => ({
           label: name,
@@ -1805,7 +1814,7 @@ export class Workspace {
 
     const key = token.slice(0, eq);
     const typed = token.slice(eq + 1);
-    const defs = settingsOf(this.site.catalog, first!);
+    const defs = settingsOf(this.site.catalog, first!, given, take);
     const def = Object.hasOwn(defs, key) ? defs[key] : undefined;
     // Where a frame part shows: the kinds it may show on not yet named, after the last comma.
     if (key === SCOPE && def && part.place === "site") {
@@ -1851,7 +1860,7 @@ export class Workspace {
     if (d.plain && Object.hasOwn(parts, d.plain.part)) {
       const part = parts[d.plain.part]!;
       const out = [`**${d.plain.part}**: ${part.description}`];
-      const defs = settingsOf(this.site.catalog, d.plain.part);
+      const defs = settingsOf(this.site.catalog, d.plain.part, d.plain.settings, this.#drawAs(d, d.plain)?.part);
       for (const s of d.plain.settings) {
         const def = defs[s.key];
         const meaning =
@@ -1942,7 +1951,7 @@ export class Workspace {
   #typingSetting(text: string): boolean {
     const typed = this.#typedForm(text);
     if (!typed) return false;
-    const names = Object.keys(settingsOf(this.site.catalog, typed.form.part));
+    const names = Object.keys(settingsOf(this.site.catalog, typed.form.part, typed.form.settings));
     return typed.token.endsWith("=") ? names.includes(typed.token.slice(0, -1)) : names.some((n) => n.startsWith(typed.token));
   }
 
@@ -2219,7 +2228,12 @@ export class Workspace {
     const writes = [writeWhole(sidecar, JSON.stringify(out.entries, null, 2) + "\n", tmp)];
     // The live preview's markers and starters: the editor's content/ is a
     // preview; `rubric build` writes the page without them.
-    const content = liveContent(text, out, this.site.catalog, (words) => this.#draftsFor(words)[0]?.status === "drafting");
+    const running = (key: string) => this.#draftsFor(key)[0]?.status === "drafting";
+    const content = liveContent(text, out, this.site.catalog, running, (d) => {
+      if (d.kind === "new") return running(d.words ?? "");
+      const own = this.#lineDrafts({ page }, d);
+      return own !== undefined && running(own.key);
+    });
     const changed = !broken && this.#written.get(target) !== content;
     if (changed) {
       this.#written.set(target, content);
@@ -2562,6 +2576,12 @@ export interface PartEntry {
 // The values a choice, level or flag takes; none for the rest.
 function valuesOf(x: Setting): string[] | undefined {
   return x.type === "choice" ? Object.keys(x.values) : x.type === "level" ? Object.keys(x.levels) : x.type === "flag" ? ["true", "false"] : undefined;
+}
+
+function settingView(name: string, x: Setting, value?: string): PartSetting {
+  const values = valuesOf(x);
+  const dflt = defaultOf(x);
+  return { name, type: x.type, ...(values ? { values } : {}), ...(dflt !== undefined ? { default: dflt } : {}), ...(value !== undefined ? { value } : {}) };
 }
 
 function defaultOf(x: Setting): string | undefined {

@@ -83,7 +83,9 @@ export function isPlain(form: PlainForm | undefined, catalog: Catalog): form is 
 // Problems with a plain form. A part or a setting another skin adds is an
 // "other-skin" note, not a mistake: switching skins never breaks a page.
 // A draft is drawn only on its own `new:` line (`draft`), until it is kept.
-export function validatePlain(form: PlainForm, catalog: Catalog, line: number, draft = false): Diagnostic[] {
+// The settings a variant adds are the line's when it draws that variant, or
+// `drawn`, a variant take drawn on the line in its place.
+export function validatePlain(form: PlainForm, catalog: Catalog, line: number, draft = false, drawn?: string): Diagnostic[] {
   form = resolveAlias(form, catalog);
   const part = Object.hasOwn(catalog.parts, form.part) ? catalog.parts[form.part] : undefined;
   if (part?.origin === "draft" && !draft) {
@@ -95,7 +97,7 @@ export function validatePlain(form: PlainForm, catalog: Catalog, line: number, d
     return [{ line, ...form.partSpan, code: "unknown-part", message: `Unknown part "${form.part}"` }];
   }
 
-  const defs = settingsOf(catalog, form.part);
+  const defs = settingsOf(catalog, form.part, form.settings, drawn);
   const out: Diagnostic[] = [];
   const seen = new Set<string>();
   for (const s of form.settings) {
