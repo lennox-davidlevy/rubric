@@ -13,7 +13,7 @@ import {
   type Answer, type Answers, type Catalog, type PageKind, type Part, type Place, type Setting,
 } from "./core/index.ts";
 
-export const LOCAL_MODEL_ID = "rubric-local-qwen3-0.6b-v2";
+export const LOCAL_MODEL_ID = "rubric-local-qwen3-0.6b-v3";
 
 // 85 ASCII symbols verified as single tokens in Qwen3's tokenizer (matches ml/prompts.py).
 const OPTION_KEYS: readonly string[] = [
@@ -28,7 +28,7 @@ const NO_TOKEN = "No";
 
 const REPO_ROOT = join(import.meta.dir, "..");
 const DEFAULT_MODEL_PATH = join(
-  REPO_ROOT, "ml", "artifacts", "exported", "qwen3-lora-v2", "qwen3-0.6b-lora-v2-Q5_K_M.gguf",
+  REPO_ROOT, "ml", "artifacts", "exported", "qwen3-lora-v3", "qwen3-0.6b-lora-v3-Q5_K_M.gguf",
 );
 const DEFAULT_WORKER_PATH = join(REPO_ROOT, "ml", "artifacts", "llama_worker");
 
@@ -81,7 +81,7 @@ interface CausalPrompt {
   segments: { text: string; spec?: ReadoutSpec }[];
 }
 
-// ── Exact Round 2 prompt serialization (1:1 with ml/prompts.py) ─────────────
+// ── Exact Round 3 prompt serialization (1:1 with ml/prompts.py) ─────────────
 
 function trimDesc(s: string, maxChars: number): string {
   const clean = s.replace(/\s+/g, " ").trim();
@@ -115,7 +115,7 @@ function inferPlace(catalog: Catalog, page: PageKind): Place {
 function compactSettingLine(
   sname: string,
   sdef: Setting,
-  descChars = 18,
+  descChars = 36,
 ): { line: string; optionNames: string[]; optionKeys: string[] } {
   if (sdef.type === "flag") {
     const tDesc = trimDesc(sdef.true ?? `is ${sname}`, descChars);
@@ -151,6 +151,7 @@ function buildPartPrefix(catalog: Catalog, place: Place): { prefixText: string; 
     throw new Error(`Catalog has ${placeParts.length} ${place} parts (> ${OPTION_KEYS.length} option keys)`);
   }
   const keys = OPTION_KEYS.slice(0, placeParts.length);
+  const descChars = placeParts.length <= 20 ? 128 : 92;
   const lines = ["Parts:\n"];
   const fpBits = [
     "part",
@@ -161,7 +162,7 @@ function buildPartPrefix(catalog: Catalog, place: Place): { prefixText: string; 
   ];
   for (let i = 0; i < placeParts.length; i++) {
     const [pname, pdef] = placeParts[i]!;
-    lines.push(`${keys[i]}:${pname}=${trimDesc(pdef.description, 64)}\n`);
+    lines.push(`${keys[i]}:${pname}=${trimDesc(pdef.description, descChars)}\n`);
     fpBits.push(`${pname}:${pdef.description}`);
   }
   return {
@@ -182,7 +183,7 @@ function buildLookPrefix(catalog: Catalog): {
   const lookMeta: [string, { optionNames: string[]; optionKeys: string[] }][] = [];
   const fpBits = ["look", `${catalog.name}@${catalog.version}`];
   for (const [lname, ldef] of items) {
-    const fmt = compactSettingLine(lname, ldef, 22);
+    const fmt = compactSettingLine(lname, ldef, 36);
     lines.push(fmt.line);
     lookMeta.push([lname, { optionNames: fmt.optionNames, optionKeys: fmt.optionKeys }]);
     fpBits.push(fmt.line);
@@ -209,10 +210,10 @@ function buildStep2Prompt(
     lookMeta = lp.lookMeta;
   }
 
-  const headerLines = [`\n${partName}:${trimDesc(partDef.description, 52)}\n`];
+  const headerLines = [`\n${partName}:${trimDesc(partDef.description, 90)}\n`];
   const settingMeta: { sname: string; sdef: Setting; optionNames: string[]; optionKeys: string[] }[] = [];
   for (const [sname, sdef] of askedSettings(partDef)) {
-    const fmt = compactSettingLine(sname, sdef, 18);
+    const fmt = compactSettingLine(sname, sdef, 36);
     headerLines.push(fmt.line);
     settingMeta.push({ sname, sdef, optionNames: fmt.optionNames, optionKeys: fmt.optionKeys });
   }
@@ -313,10 +314,10 @@ function buildRefinePrompt(
     lookMeta = lp.lookMeta;
   }
 
-  const lines = [`\nRef|${partName}:${trimDesc(partDef.description, 52)}\n`];
+  const lines = [`\nRef|${partName}:${trimDesc(partDef.description, 90)}\n`];
   const meta: { sname: string; sdef: Setting; optionNames: string[]; optionKeys: string[] }[] = [];
   for (const [sname, sdef] of askedSettings(partDef)) {
-    const fmt = compactSettingLine(sname, sdef, 18);
+    const fmt = compactSettingLine(sname, sdef, 36);
     lines.push(fmt.line);
     meta.push({ sname, sdef, optionNames: fmt.optionNames, optionKeys: fmt.optionKeys });
   }
@@ -471,11 +472,13 @@ export class LocalDecider {
   private yesId = -1;
   private noId = -1;
 
-  // Pinned KV-cache prefix slots: slot 0 = active (part or theme), slot 1 = active look, slot 2 = work
+  // Pinned KV-cache prefix slots: slot 0 = active (catalog, place), slot 1 = active look, slot 2 = work, slot 3 = active themes
   private slot0Fp: string | undefined;
   private slot0Meta: { nTokens: number; optionNames: string[]; candIds: number[] } | undefined;
   private slot1Fp: string | undefined;
   private slot1Len = 0;
+  private slot3Fp: string | undefined;
+  private slot3Meta: { nTokens: number; optionNames: string[]; candIds: number[] } | undefined;
 
   constructor(config: LocalDeciderConfig = localDeciderConfig()) {
     this.config = config;
@@ -518,6 +521,8 @@ export class LocalDecider {
     this.slot0Meta = undefined;
     this.slot1Fp = undefined;
     this.slot1Len = 0;
+    this.slot3Fp = undefined;
+    this.slot3Meta = undefined;
   }
 
   private async readLine(): Promise<string> {
@@ -610,9 +615,9 @@ export class LocalDecider {
       env.MKL_NUM_THREADS = String(this.config.threads);
       env.NUMEXPR_NUM_THREADS = String(this.config.threads);
 
-      // n_ctx=2048, n_seq_max=3 keeps peak RSS ~748 MiB while fitting writing (676t), look (106t), and themes (1472t).
+      // n_ctx=3072, n_seq_max=4 keeps peak RSS ~858 MiB (<= 900 MiB) while pinning writing (~800t), look (~132t), and themes (~1472t) simultaneously without eviction.
       const proc = Bun.spawn(
-        [this.config.workerPath, this.config.modelPath, String(this.config.threads), "2048", "3"],
+        [this.config.workerPath, this.config.modelPath, String(this.config.threads), "3072", "4"],
         { stdin: "pipe", stdout: "pipe", stderr: "ignore", env },
       );
       this.proc = proc;
@@ -661,13 +666,13 @@ export class LocalDecider {
 
   private async ensureThemePrefix(themes: { name: string; description: string }[]): Promise<{ nTokens: number; optionNames: string[]; candIds: number[] }> {
     const info = buildThemePrefix(themes);
-    if (this.slot0Fp === info.fingerprint && this.slot0Meta) return this.slot0Meta;
+    if (this.slot3Fp === info.fingerprint && this.slot3Meta) return this.slot3Meta;
     const toks = await this.encode(info.prefixText, true);
-    await this.send({ cmd: "pin_prefix", slot: 0, tokens: toks });
+    await this.send({ cmd: "pin_prefix", slot: 3, tokens: toks });
     const candIds = info.optionKeys.map((k) => this.keyToId.get(k)!);
-    this.slot0Fp = info.fingerprint;
-    this.slot0Meta = { nTokens: toks.length, optionNames: info.optionNames, candIds };
-    return this.slot0Meta;
+    this.slot3Fp = info.fingerprint;
+    this.slot3Meta = { nTokens: toks.length, optionNames: info.optionNames, candIds };
+    return this.slot3Meta;
   }
 
   private async runMulti(
@@ -909,7 +914,7 @@ export class LocalDecider {
       const sufToks = await this.encode(`\n${words}\nTheme?`, false);
       const r = await this.send({
         cmd: "score_suffix",
-        prefix_slot: 0,
+        prefix_slot: 3,
         prefix_len: pin.nTokens,
         work_slot: 2,
         tokens: sufToks,
