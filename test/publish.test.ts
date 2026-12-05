@@ -482,3 +482,27 @@ test("a destination is behind when its digest differs, or, recorded without one,
   expect(hasUnpublishedChanges({ at }, { hash: "a", newest: before })).toBe(false);
   expect(hasUnpublishedChanges({ at }, { hash: "a", newest: after })).toBe(true);
 });
+
+test.skipIf(!hugo)("a build keeps 0deg in part CSS, <style> blocks and style attributes", async () => {
+  const root = join(tmp, "css-fidelity");
+  newSite(root);
+  mkdirSync(join(root, "parts/spinner"), { recursive: true });
+  writeFileSync(join(root, "parts/spinner/part.yaml"), "name: spinner\ndescription: spinning badge\nchildren: true\n");
+  writeFileSync(
+    join(root, "parts/spinner/part.html"),
+    '<div class="part part-spinner"><style>@keyframes spinner-in { from { rotate: 0deg; } }</style><svg class="badge" style="rotate: 0deg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg></div>\n',
+  );
+  writeFileSync(join(root, "parts/spinner/part.css"), "@keyframes spinner-turn { from { rotate: 0deg; } to { rotate: 90deg; } }\n");
+  writeFileSync(join(root, "pages/posts/spin.md"), "---\ntitle: Spin\n---\n\n::: spinner\nhi\n:::\n");
+  const built = await buildSite(await openSite(root), { say: () => {} });
+  if ("error" in built) throw new Error(built.error);
+  const html = readFileSync(join(built.out, "posts/spin/index.html"), "utf8");
+  const href = /<link rel=stylesheet href=([^\s>]+)/.exec(html)?.[1]?.replace(/^["']|["']$/g, "");
+  expect(href).toBeDefined();
+  const css = readFileSync(join(built.out, "posts/spin", href!), "utf8");
+  const bareZero = /rotate:\s*0(?![\w.%])/;
+  expect(css).toMatch(/spinner-turn/);
+  expect(css).not.toMatch(bareZero);
+  expect(html).toMatch(/spinner-in/);
+  expect(html).not.toMatch(bareZero);
+});
