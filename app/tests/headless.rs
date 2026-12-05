@@ -1144,7 +1144,7 @@ fn a_typed_letter_closes_the_theme_list_restores_the_theme_and_lands_in_the_text
 
 fn controls() -> Panel {
     Panel::new("test", "Test", 260.0, vec![
-        Row::Field { id: "words".into(), label: None, placeholder: "words".into(), value: String::new() },
+        Row::Field { id: "words".into(), label: None, placeholder: "words".into(), value: String::new(), prompt: false },
         Row::Seg { id: "size".into(), label: "Size".into(), choices: vec!["Normal".into(), "Large".into(), "Huge".into()], on: 0 },
         Row::Item(Item::new("keep", "Keep")),
     ])
@@ -1568,6 +1568,144 @@ fn change_writes_the_words_after_the_colon_and_drafts_a_variant() {
     assert!(rt.state.panels.is_empty());
 }
 
+// The prompt: what a drafter is asked, in a box that grows with it.
+
+const KITTEN: &str = "a kitten that walks in from outside of the picture, running stopping, yawning, different cat colors, speeds, actions, and the ability to make the picture different sizes";
+
+/// Change… open on the quote, its words typed: the field has the keys.
+fn change_typed(words: &str) -> (Runtime<State>, std::sync::mpsc::Receiver<Value>) {
+    let (mut rt, sent) = part_menu(QUOTE, 1, quote("catalog"), json!({ "words": "A quote", "of": "quote", "catalog": true, "drafter": "opus, low" }));
+    rt.update(|s, _| { s.panels[0].focus("change"); });
+    press(&mut rt, Key::Enter);
+    assert_eq!(top(&rt).as_deref(), Some("change"));
+    rt.ime(Ime::Commit(words.into()));
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    (rt, sent)
+}
+
+#[test]
+fn long_words_in_change_grow_its_box_above_draft_variant_and_go_on_one_line() {
+    let (rt, _) = change_typed("torn");
+    let short = rect_of(&rt, "panel-prompt-1");
+    let (mut rt2, _) = change_typed(KITTEN);
+    let grown = rect_of(&rt2, "panel-prompt-1");
+    assert!(grown[3] > short[3] + 10.0, "the box grows with the words: {short:?} then {grown:?}");
+    assert!(inside(rect_of(&rt2, "panel-field"), grown), "the words stay in their box");
+    assert!(inside(grown, rect_of(&rt2, "panel-1")), "the box stays in its panel");
+    let variant = rect_of(&rt2, "row-change-variant");
+    assert!(grown[1] + grown[3] <= variant[1], "the box ends above Draft variant: {grown:?} {variant:?}");
+    // Return drafts, with the words on the line's one line.
+    press(&mut rt2, Key::Enter);
+    let line = rt2.state.edit.text.lines().nth(1).unwrap().to_string();
+    assert!(line.starts_with("::: quote : a kitten") && line.ends_with("different sizes"), "{line}");
+    assert_eq!(rt2.state.edit.text.lines().count(), QUOTE.lines().count());
+}
+
+#[test]
+fn a_prompt_stops_growing_at_its_cap_and_scrolls() {
+    let long = std::iter::repeat_n(KITTEN, 4).collect::<Vec<_>>().join(" ");
+    let (rt, _) = change_typed(&long);
+    let boxed = rect_of(&rt, "panel-prompt-1");
+    let cap = rubric_app::panel::prompt_box(&long, rubric_app::panel::PROMPT_WIDTH);
+    assert!((boxed[3] - cap).abs() < 0.5, "at the cap: {} != {cap}", boxed[3]);
+    let view = rect_of(&rt, "panel-prompt-scroll");
+    assert!(rect_of(&rt, "panel-field")[3] > view[3] + 1.0, "the words run past the view, which scrolls");
+    assert!(boxed[1] + boxed[3] <= rect_of(&rt, "row-change-variant")[1]);
+}
+
+#[test]
+fn a_prompt_keeps_its_height_without_the_keys_and_its_keys_stay_in_it() {
+    let (mut rt, _) = change_typed(KITTEN);
+    let live = rect_of(&rt, "panel-prompt-1");
+    // Shift+Return breaks no line and closes nothing; Up and Down stay in the words.
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods { shift: true, ..Mods::default() } });
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, Key::Up);
+    press(&mut rt, Key::Down);
+    assert_eq!(top(&rt).as_deref(), Some("change"));
+    assert_eq!(rt.state.panels[1].active_id(), Some("words"));
+    assert_eq!(rt.state.field.text, KITTEN);
+    assert!(field_focused(&rt));
+    // Tab to Draft variant: the words are drawn as they were, at the same height.
+    press(&mut rt, Key::Tab);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.panels[1].active_id(), Some("variant"));
+    assert!(!field_focused(&rt));
+    let resting = rect_of(&rt, "panel-prompt-1");
+    assert!((resting[3] - live[3]).abs() < 0.5, "{live:?} then {resting:?}");
+}
+
+#[test]
+fn the_drafters_chooser_goes_back_to_the_prompt_with_its_words() {
+    let (mut rt, sent) = change_typed("torn edge");
+    while sent.try_recv().is_ok() {}
+    rt.update(|s, _| { s.panels[1].focus("variant"); });
+    // Esc: back to the words.
+    press(&mut rt, Key::Right);
+    offer(&mut rt, &sent, "claude", &["opus", "sonnet"], &["low", "medium"]);
+    assert_eq!(top(&rt).as_deref(), Some("drafter"));
+    press(&mut rt, Key::Escape);
+    assert_eq!(top(&rt).as_deref(), Some("change"));
+    assert!(matches!(&rt.state.panels[1].rows[0], Row::Field { value, .. } if value == "torn edge"));
+    // A model taken: back to the words, and the draft goes with that model.
+    rt.update(|s, _| { s.panels[1].focus("variant"); });
+    press(&mut rt, Key::Right);
+    offer(&mut rt, &sent, "claude", &["opus", "sonnet"], &["low", "medium"]);
+    press(&mut rt, Key::Down);
+    press(&mut rt, Key::Enter);
+    assert_eq!(top(&rt).as_deref(), Some("change"));
+    assert!(matches!(&rt.state.panels[1].rows[0], Row::Field { value, .. } if value == "torn edge"));
+    while sent.try_recv().is_ok() {}
+    rt.update(|s, _| { s.panels[1].focus("variant"); });
+    press(&mut rt, Key::Enter);
+    let built = drafts(&sent);
+    assert_eq!(built.len(), 1);
+    assert_eq!(built[0]["params"]["drafter"]["model"].as_str(), Some("sonnet"));
+    assert_eq!(rt.state.edit.text.lines().nth(1), Some("::: quote : torn edge"));
+}
+
+#[test]
+fn reroll_words_grow_their_box_above_reroll_and_the_chooser_goes_back_to_them() {
+    let (mut rt, sent) = with_menu(NEW, 1, READY());
+    rt.update(|s, _| { s.panels[0].focus("notes"); });
+    press(&mut rt, Key::Enter);
+    rt.ime(Ime::Commit(KITTEN.into()));
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    let boxed = rect_of(&rt, "panel-prompt-1");
+    assert!(inside(rect_of(&rt, "panel-field"), boxed));
+    assert!(boxed[1] + boxed[3] <= rect_of(&rt, "row-notes-reroll")[1]);
+    while sent.try_recv().is_ok() {}
+    rt.update(|s, _| { s.panels[1].focus("reroll"); });
+    press(&mut rt, Key::Right);
+    offer(&mut rt, &sent, "claude", &["opus", "sonnet"], &["low", "medium"]);
+    assert_eq!(top(&rt).as_deref(), Some("drafter"));
+    press(&mut rt, Key::Escape);
+    assert_eq!(top(&rt).as_deref(), Some("notes"));
+    rt.update(|s, _| { s.panels[1].focus("reroll"); });
+    press(&mut rt, Key::Enter);
+    let reroll = drafts(&sent);
+    assert_eq!(reroll[0]["params"]["change"].as_str(), Some(KITTEN));
+}
+
+#[test]
+fn a_field_that_is_no_prompt_stays_one_line_with_long_words() {
+    let mut rt = runtime("text", 4);
+    rt.update(|s, tx| {
+        s.panels = vec![controls()];
+        tx.focus("panel-field", false);
+    });
+    rt.frame(1.0 / 60.0);
+    rt.ime(Ime::Commit(KITTEN.into()));
+    rt.frame(1.0 / 60.0);
+    let line = rubric_app::fonts::ui(400.0).line_px();
+    assert!(rect_of(&rt, "panel-field")[3] < 1.5 * line, "one line: {:?}", rect_of(&rt, "panel-field"));
+    assert_eq!(rubric_app::panel::row_height(&rt.state.panels[0].rows[0], 260.0), rubric_app::panel::FIELD);
+}
+
 // Insert part… and a line of words (task 6).
 
 fn poll(rt: &mut Runtime<State>) {
@@ -1976,6 +2114,10 @@ fn tab_on_a_change_pick_opens_the_panel_at_the_line_from_the_first_frame() {
         rubric_app::state::follow_up(s, tx);
     });
 
+    // The panel at the line: the menu, or Change in its place where the pane has no room for both.
+    let first_panel = |rt: &Runtime<State>| {
+        rt.elements().into_iter().find(|e| matches!(e.key.as_deref(), Some("panel-0" | "panel-1")) && !e.exiting).expect("a panel").rect
+    };
     // Check the very first frame the panel is drawn and every frame after while settling.
     // The insertion transition scales from 0.98 around the panel's center (~2.8 pt inset on frame 0).
     let expected_x = box_[0];
@@ -1985,12 +2127,12 @@ fn tab_on_a_change_pick_opens_the_panel_at_the_line_from_the_first_frame() {
         let anchor = rect_of(&rt, "panel-anchor");
         assert!((anchor[0] - box_[0]).abs() < 0.5, "frame {f}: anchor x {} != line x {}", anchor[0], box_[0]);
         assert!((anchor[1] - box_[1]).abs() < 0.5, "frame {f}: anchor y {} != line y {}", anchor[1], box_[1]);
-        let panel = rect_of(&rt, "panel-0");
+        let panel = first_panel(&rt);
         assert!((panel[0] - expected_x).abs() < 4.0, "frame {f}: panel x {} != line x {expected_x}", panel[0]);
         assert!((panel[1] - expected_y).abs() < 4.0, "frame {f}: panel y {} != under line {expected_y}", panel[1]);
     }
     settle(&mut rt);
-    let panel = rect_of(&rt, "panel-0");
+    let panel = first_panel(&rt);
     assert!((panel[0] - expected_x).abs() < 0.5, "settled panel x {} != line x {expected_x}", panel[0]);
     assert!((panel[1] - expected_y).abs() < 0.5, "settled panel y {} != under line {expected_y}", panel[1]);
     assert!(field_focused(&rt), "Change… field has the keys");

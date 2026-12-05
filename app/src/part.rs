@@ -99,7 +99,7 @@ impl Setting {
         let id = format!("set:{}", self.name);
         let label = readable(&self.name);
         if self.values.is_empty() {
-            return Row::Field { id, label: Some(label), placeholder: "None".into(), value: self.value.clone().unwrap_or_default() };
+            return Row::Field { id, label: Some(label), placeholder: "None".into(), value: self.value.clone().unwrap_or_default(), prompt: false };
         }
         let on = self.shown().and_then(|v| self.values.iter().position(|x| x == v)).unwrap_or(0);
         if self.values.len() <= SEGMENTS {
@@ -343,7 +343,7 @@ fn open_part_menu(s: &mut State, w: Pending, asked: Asked) {
     s.panels = vec![p];
     s.view = Some(open);
     if w.change && changes {
-        open_change(s);
+        open_change(s, None);
         s.focus_field = true;
     }
 }
@@ -416,7 +416,7 @@ pub fn rows(part: &Part, view: &View, chip: Option<&draft::Note>) -> (Vec<Row>, 
         rows.extend(part.look.iter().map(Setting::row));
     }
     sep(&mut rows);
-    rows.extend([Row::Field { id: "words".into(), label: None, placeholder: "In words: bigger, centered".into(), value: String::new() }]);
+    rows.extend([Row::Field { id: "words".into(), label: None, placeholder: "In words: bigger, centered".into(), value: String::new(), prompt: false }]);
     let changes = view.of.is_some();
     let own = part.kind != "catalog";
     if changes || own {
@@ -480,7 +480,7 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
             }
         }
         (PART, Taken::Chose(row)) => match row.as_str() {
-            "change" => open_change(s),
+            "change" => open_change(s, None),
             "on" => {
                 let Some(sc) = &part.scope else { return };
                 draft::second(s, Panel::new(ON, "On", crate::rubric::SCOPE_WIDTH, crate::rubric::scope_rows(&sc.value, &sc.allowed)), "on");
@@ -558,7 +558,7 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
             tx.focus("editor", false);
         }
         (CHANGE, Taken::Submitted(..) | Taken::Chose(_)) => {
-            let words = s.field.text.trim().to_string();
+            let words = crate::post::sanitize_single_line(&s.field.text).trim().to_string();
             if words.is_empty() {
                 return;
             }
@@ -611,24 +611,24 @@ fn close(s: &mut State) {
     draft::closed(s, false);
 }
 
-/// Change…: what to change, then "Draft variant" with the drafter.
-fn open_change(s: &mut State) {
+/// Change…: what to change (`words`, else the line's), then "Draft variant" with the drafter.
+pub fn open_change(s: &mut State, words: Option<String>) {
     let Some(open) = &s.view else { return };
     if open.part.is_none() {
         return;
     }
-    let words = open.view.change.clone().unwrap_or_default();
+    let words = words.or_else(|| open.view.change.clone()).unwrap_or_default();
     let draft = Item::new("variant", "Draft variant").key(Key::Enter);
     let draft = match draft::chip(s, open) {
         Some(c) => draft.drafter(&c),
         None => draft,
     };
     let rows = vec![
-        Row::Field { id: "words".into(), label: None, placeholder: "What to change".into(), value: words },
+        Row::Field { id: "words".into(), label: None, placeholder: "What to change".into(), value: words, prompt: true },
         Row::Sep,
         Row::Item(draft),
     ];
-    draft::second(s, Panel::new(CHANGE, "Change", 250.0, rows), "change");
+    draft::second(s, Panel::new(CHANGE, "Change", crate::panel::PROMPT_WIDTH, rows), "change");
 }
 
 /// Sends a setting's change, or holds it until the one on its way is answered; the menu shows
