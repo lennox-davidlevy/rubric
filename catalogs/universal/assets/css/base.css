@@ -158,7 +158,9 @@ pre code { font-size: inherit; background: none; padding: 0; }
 
 figure { margin: 0; }
 
-img, svg, video { display: block; max-width: 100%; height: auto; }
+img, video { display: block; max-width: 100%; height: auto; }
+svg { display: block; }
+.flow > svg, p > svg { max-width: 100%; height: auto; }
 p > img { border-radius: var(--radius); }
 
 /* A table wider than the screen scrolls in its own box (render-table.html),

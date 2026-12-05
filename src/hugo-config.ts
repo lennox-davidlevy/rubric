@@ -88,6 +88,11 @@ unsafe = true
 [markup.highlight]
 noClasses = false
 
+# Hugo's CSS minifier writes \`rotate: 0deg\` as the invalid \`rotate:0\`, in
+# bundles, <style> blocks and style attributes alike.
+[minify]
+disableCSS = true
+
 # For \`hugo server\` only. Its Last-Modified is to the second, so two rebuilds
 # in one second answer the browser's reload with 304 Not Modified and the
 # browser keeps the older page. Rubric rebuilds as the writer types.
