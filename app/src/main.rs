@@ -300,6 +300,41 @@ fn problems_scene(s: &mut State) {
     s.spans = state::spans(s);
 }
 
+/// For `--snap`: a placed figure's menu with a variant too long for segments, and with its
+/// values open when `open`.
+fn cramped_scene(s: &mut State, open: bool) {
+    use rubric_app::draft::{Asked, Open, View, What};
+    s.site_failed = false;
+    s.uri = "file:///scene/figure.md".into();
+    let line = "::: figure variant=cat-patrol";
+    let text = format!("The path climbs behind the church.\n\n{line}\n![A cat](cat.jpg)\n:::\n");
+    s.edit = rune::TextEdit::new(&text);
+    s.edit.set_caret("The path climbs behind the church.\n\n".len() + line.len());
+    s.edit.focused = true;
+    s.spans = state::spans(s);
+    let choice = |name: &str, values: &[&str], value: Option<&str>| serde_json::json!({ "name": name, "type": "choice", "values": values, "default": values[0], "value": value });
+    let part = rubric_app::part::Part::parse(&serde_json::json!({ "name": "figure", "kind": "variant", "variant": { "of": "figure", "name": "cat-patrol" },
+        "settings": [
+            choice("width", &["prose", "wide", "full"], None),
+            choice("variant", &["plain", "cat-patrol", "kittens", "spotlight"], Some("cat-patrol")),
+            choice("size", &["small", "medium", "large"], Some("medium")),
+            choice("cats", &["few", "lots"], Some("lots")),
+            choice("background", &["none", "soft"], None) ],
+        "look": [
+            choice("shadow", &["none", "soft", "deep"], None),
+            choice("border", &["none", "outlined"], None),
+            choice("corners", &["theme", "square", "round"], None),
+            choice("text", &["normal", "smaller", "bigger"], None) ] })).unwrap();
+    let view = View { words: "a figure".into(), of: Some("figure".into()), ..View::default() };
+    let open_part = Open { view, asked: Asked { line: 2, text: line.into(), what: What::Look }, take_before: None, tools: None, offer: None, offer_for: None, part: Some(part.clone()) };
+    s.panels = rubric_app::part::panel(s, &open_part).into_iter().collect();
+    s.view = Some(open_part);
+    if open {
+        let p = rubric_app::part::choices(&part, "variant").unwrap();
+        rubric_app::draft::second(s, p, "set:variant");
+    }
+}
+
 /// For `--snap`: Change… open on a placed part's line, `words` typed in it.
 fn prompt_scene(s: &mut State, words: &str) {
     ready_scene(s, true);
@@ -663,6 +698,8 @@ fn main() {
             ("problems", problems_scene),
             ("draft-ready", |s: &mut State| ready_scene(s, false)),
             ("part-ready", |s: &mut State| ready_scene(s, true)),
+            ("part-cramped", |s: &mut State| cramped_scene(s, false)),
+            ("part-cramped-choices", |s: &mut State| cramped_scene(s, true)),
             ("prompt-empty", |s: &mut State| prompt_scene(s, "")),
             ("prompt-grown", |s: &mut State| prompt_scene(s, KITTEN)),
             ("prompt-capped", |s: &mut State| prompt_scene(s, &[KITTEN; 3].join(" "))),
