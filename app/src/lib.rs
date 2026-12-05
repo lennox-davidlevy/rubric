@@ -70,6 +70,8 @@ pub const TITLE: f32 = 40.0;
 
 /// The status line's height, under the writing.
 pub const STATUS: f32 = 40.0;
+/// The Vim shelf's height, the page band's.
+pub const SHELF: f32 = band::HEIGHT;
 
 /// Every word button's height, on a fill or in a hairline (Create, Save, Cancel, Use <today>):
 /// the Settings window's rows and the toolbar's buttons are this tall, so a word beside an icon
@@ -167,7 +169,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if instant_under {
         divider = divider.instant_changes();
     }
-    let wide_status = s.split <= 0.0 && draft::wide_status(s);
+    let wide_status = wide_status(s);
     let page_h = (s.height - TITLE - if wide_status { STATUS } else { 0.0 }).max(0.0);
     let sheet = state::page_sheet(s, [page_x, TITLE, page_w, page_h]);
     let page_bg = if sheet.on_ground || s.page_life.stopped || s.page_problem.is_some() {
@@ -271,7 +273,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let ed = s.editor_rect;
     if ed[2] > 0.0 && s.pane[2] > 0.0 && !s.draft_marks.is_empty() && !s.site_theme.open && !s.rubric.open && !s.parts.open {
         let pane_top = s.pane[1];
-        let pane_bottom = s.pane[1] + s.pane[3] - if draft::line(s).is_some() { STATUS } else { 0.0 };
+        let pane_bottom = writing_bottom(s);
         let bar_x = (ed[0] - 18.0).max(s.pane[0] + 2.0);
         for m in &s.draft_marks {
             let Some(b) = s.draft_boxes.get(&m.line) else { continue };
@@ -294,7 +296,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // line's text does not reach it; nothing on a wrapped line or one scrolled out of view.
     if ed[2] > 0.0 && s.pane[2] > 0.0 && !s.rubric.boxes.is_empty() && !s.rubric.open && !s.site_theme.open && !s.parts.open && crate::rubric::is_doc(s) {
         let pane_top = s.pane[1];
-        let pane_bottom = s.pane[1] + s.pane[3] - if draft::line(s).is_some() { STATUS } else { 0.0 };
+        let pane_bottom = writing_bottom(s);
         for (line, label) in crate::rubric::scope_marks(s) {
             // A line's draft status owns the right end while drafting, ready, or failed.
             if s.draft_marks.iter().any(|m| m.line == line) {
@@ -346,8 +348,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         && let Some(ed) = cx.layout("editor")
     {
         let top = y + h;
-        let pane_bottom = if s.pane[3] > 0.0 { s.pane[1] + s.pane[3] } else { s.height };
-        let bottom = pane_bottom - if draft::line(s).is_some() { STATUS } else { 0.0 };
+        let bottom = writing_bottom(s);
         let room = ((bottom - top) / h.max(1.0)).floor().max(0.0) as usize;
         let mut over = col().key("starter").absolute(ed[0], top).w(ed[2]).fill(p.pane);
         for (i, l) in starters::lines(&s.edit.text, st).into_iter().take(room).enumerate() {
@@ -370,8 +371,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         // As tall and as high as the block a character's span draws in the line; none once the
         // line scrolls out of the writing's view (as the draft lines' edges).
         let (top, height) = (y + h * 0.05, h * 0.8);
-        let pane_bottom = s.pane[1] + s.pane[3] - if draft::line(s).is_some() { STATUS } else { 0.0 };
-        if top >= s.pane[1] && top + height <= pane_bottom {
+        if top >= s.pane[1] && top + height <= writing_bottom(s) {
             window = window.child(el().key("vim-block").absolute(x, top).w(fonts::BODY * wz * 0.5).h(height).radius(2.0).fill(p.accent));
         }
     }
@@ -1278,6 +1278,42 @@ fn status(s: &State) -> Option<El> {
     Some(line)
 }
 
+/// The status line spans the window under both panes (page-only view with a warning).
+fn wide_status(s: &State) -> bool {
+    s.split <= 0.0 && draft::wide_status(s)
+}
+
+/// The Vim shelf shows under the writing: Vim on and the writing field in the column.
+fn shelf_shows(s: &State) -> bool {
+    s.vim_on && !s.rubric.open && s.rubric.links_from.is_none()
+}
+
+/// The bottom of the writing's view, in window points: the pane's bottom above the status line
+/// and the Vim shelf when they show in it. Nothing drawn over the writing goes below it.
+fn writing_bottom(s: &State) -> f32 {
+    let pane_bottom = if s.pane[3] > 0.0 { s.pane[1] + s.pane[3] } else { s.height };
+    let status = if !wide_status(s) && draft::line(s).is_some() { STATUS } else { 0.0 };
+    let shelf = if shelf_shows(s) { SHELF } else { 0.0 };
+    pane_bottom - status - shelf
+}
+
+/// The Vim shelf: the mode's word at its left, the command typed so far at its right.
+fn vim_shelf(s: &State) -> El {
+    let p = s.look.palette;
+    let mut shelf = row().key("vim-shelf").w_full().h(SHELF).px(band::PAD).center_y()
+        .fill(p.ground)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.line)
+        .pt(1.0)
+        .transition(Transition::none())
+        .instant_changes()
+        .child(text(s.vim.mode.word()).key("vim-mode").font(fonts::ui(400.0)).color(p.ink2));
+    let pending = s.vim.pending();
+    if !pending.is_empty() {
+        shelf = shelf.child(el().grow(1.0)).child(text(pending).key("vim-pending").font(fonts::ui(400.0)).color(p.ink3));
+    }
+    shelf
+}
+
 /// Vim outside Insert with the writing focused: the caret is a block.
 fn vim_block(s: &State) -> bool {
     state::vim_command(s) && s.edit.focused
@@ -1427,7 +1463,11 @@ fn writing(s: &State, show_status: bool) -> El {
     } else {
         column = column.child(col().w_full().px(PAD).child(field));
     }
-    let inner_h = s.pane[3].max((s.height - TITLE).max(0.0));
+    // The scroll's own height: the pane less the shelf and status line under it, so a short
+    // post does not scroll.
+    let status_line = if show_status { status(s) } else { None };
+    let below = if status_line.is_some() { STATUS } else { 0.0 } + if shelf_shows(s) { SHELF } else { 0.0 };
+    let inner_h = (s.pane[3].max((s.height - TITLE).max(0.0)) - below).max(0.0);
     let inner = col().key("writing-body").grow(1.0).min_w(0.0).min_h(inner_h).items_center().pt(TOP).pb(48.0)
         // A click in the margins places the caret where a click on that line's text would; only
         // below the last line does it go to the end. A background press: the column is no button.
@@ -1460,16 +1500,12 @@ fn writing(s: &State, show_status: bool) -> El {
     let mut pane = col().key("writing-pane").h_full().fill(p.pane)
         .on_layout(|s: &mut State, rect| s.pane = rect)
         .child(scroll);
-    let mut status_h = 0.0;
-    if show_status && let Some(line) = status(s) {
-        pane = pane.child(line.on_mount(|s: &mut State, tx| state::status_shown(tx, s.edit.range().1)));
-        status_h = STATUS;
+    // Under the writing, top to bottom: the Vim shelf, then the status line.
+    if shelf_shows(s) {
+        pane = pane.child(vim_shelf(s));
     }
-    // Vim outside Insert: the mode's word at the pane's bottom left, above the bottom line.
-    if state::vim_command(s) && !s.rubric.open
-        && let Some(word) = s.vim.mode.word()
-    {
-        pane = pane.child(text(word).key("vim-mode").font(fonts::caption(400.0)).color(p.ink3).pin(Some(20.0), None, None, Some(12.0 + status_h)));
+    if let Some(line) = status_line {
+        pane = pane.child(line.on_mount(|s: &mut State, tx| state::status_shown(tx, s.edit.range().1)));
     }
     // The theme picker takes the pane's place over the writing, which stays as it was under it.
     // In page-only view it is a column of the window's instead.

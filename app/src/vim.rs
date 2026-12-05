@@ -23,12 +23,13 @@ pub enum Mode {
 }
 
 impl Mode {
-    /// The word shown at the writing's bottom left; none in Insert.
-    pub fn word(self) -> Option<&'static str> {
+    /// The word on the Vim shelf.
+    pub fn word(self) -> &'static str {
         match self {
-            Mode::Normal => Some("Normal"),
-            Mode::Visual | Mode::VisualLine => Some("Visual"),
-            Mode::Insert => None,
+            Mode::Normal => "Normal",
+            Mode::Insert => "Insert",
+            Mode::Visual => "Visual",
+            Mode::VisualLine => "Visual line",
         }
     }
 }
@@ -211,6 +212,8 @@ enum Op {
     Delete,
     Change,
     Yank,
+    /// `ys`: the range is wrapped in the next key's pair.
+    Surround,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -221,6 +224,27 @@ enum Find {
     BackT,
 }
 
+impl Find {
+    /// The other way, for `,`.
+    fn reversed(self) -> Find {
+        match self {
+            Find::F => Find::BackF,
+            Find::T => Find::BackT,
+            Find::BackF => Find::F,
+            Find::BackT => Find::T,
+        }
+    }
+
+    fn key(self) -> char {
+        match self {
+            Find::F => 'f',
+            Find::T => 't',
+            Find::BackF => 'F',
+            Find::BackT => 'T',
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Wait {
     #[default]
@@ -228,6 +252,16 @@ enum Wait {
     G,
     Find(Find),
     Replace,
+    /// After `i` or `a` with an operator pending or in Visual: the object's character.
+    Object { around: bool },
+    /// After `ys` and its motion or object: the pair to wrap `lo..hi` in.
+    SurroundWith { lo: usize, hi: usize, linewise: bool },
+    /// After `ds` or `cs`: the pair to take away or change, at this level.
+    SurroundOld(Op, usize),
+    /// After `cs` and the old pair: the new pair.
+    SurroundNew(char, usize),
+    /// After Visual `S`: the pair to wrap the selection in.
+    SurroundVisual,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -362,20 +396,29 @@ fn class(c: char) -> u8 {
     }
 }
 
+/// A WORD (`big`) is any run of non-blanks; a word is `class`'s.
+fn kind(c: char, big: bool) -> u8 {
+    if big { u8::from(!c.is_whitespace()) } else { class(c) }
+}
+
+fn is_blank(c: char) -> bool {
+    c == ' ' || c == '\t'
+}
+
 fn is_empty_line(t: &str, i: usize) -> bool {
     i < t.len() && t.as_bytes()[i] == b'\n' && (i == 0 || t.as_bytes()[i - 1] == b'\n')
         || i == t.len() && (i == 0 || t.as_bytes()[i - 1] == b'\n')
 }
 
-/// The next word's start after `i`; an empty line is a word.
-fn word_forward(t: &str, i: usize) -> usize {
+/// The next word's (or WORD's) start after `i`; an empty line is a word.
+fn word_forward(t: &str, i: usize, big: bool) -> usize {
     let len = t.len();
     let mut j = i;
     if let Some(c) = ch(t, j) {
-        let k = class(c);
+        let k = kind(c, big);
         if k != 0 {
             while let Some(c) = ch(t, j) {
-                if class(c) != k {
+                if kind(c, big) != k {
                     break;
                 }
                 j = next(t, j);
@@ -397,8 +440,8 @@ fn word_forward(t: &str, i: usize) -> usize {
     j
 }
 
-/// The end of the word at or after `i`, moving at least one character.
-fn word_end(t: &str, i: usize) -> usize {
+/// The end of the word (or WORD) at or after `i`, moving at least one character.
+fn word_end(t: &str, i: usize, big: bool) -> usize {
     let mut j = next(t, i);
     while let Some(c) = ch(t, j) {
         if !c.is_whitespace() {
@@ -407,18 +450,18 @@ fn word_end(t: &str, i: usize) -> usize {
         j = next(t, j);
     }
     let Some(c) = ch(t, j) else { return prev(t, t.len()).max(i) };
-    let k = class(c);
+    let k = kind(c, big);
     loop {
         let n = next(t, j);
         match ch(t, n) {
-            Some(c) if class(c) == k => j = n,
+            Some(c) if kind(c, big) == k => j = n,
             _ => return j,
         }
     }
 }
 
-/// The start of the word before `i`; an empty line is a word.
-fn word_back(t: &str, i: usize) -> usize {
+/// The start of the word (or WORD) before `i`; an empty line is a word.
+fn word_back(t: &str, i: usize, big: bool) -> usize {
     if i == 0 {
         return 0;
     }
@@ -433,11 +476,11 @@ fn word_back(t: &str, i: usize) -> usize {
         }
     }
     let Some(c) = ch(t, j) else { return j };
-    let k = class(c);
+    let k = kind(c, big);
     while j > 0 {
         let p = prev(t, j);
         match ch(t, p) {
-            Some(c) if class(c) == k && k != 0 => j = p,
+            Some(c) if kind(c, big) == k && k != 0 => j = p,
             _ => break,
         }
     }
@@ -447,40 +490,284 @@ fn word_back(t: &str, i: usize) -> usize {
 /// The bracket matching the first bracket at or after `i` on its line.
 fn matching(t: &str, i: usize) -> Option<usize> {
     let e = eol(t, i);
-    let (at, open) = t[i..e].char_indices().find(|(_, c)| "()[]{}".contains(*c)).map(|(n, c)| (i + n, c))?;
-    let (want, forward) = match open {
-        '(' => (')', true),
-        '[' => (']', true),
-        '{' => ('}', true),
-        ')' => ('(', false),
-        ']' => ('[', false),
-        _ => ('{', false),
-    };
+    let (at, c) = t[i..e].char_indices().find(|(_, c)| "()[]{}".contains(*c)).map(|(n, c)| (i + n, c))?;
+    match c {
+        '(' => close_of(t, at, '(', ')'),
+        '[' => close_of(t, at, '[', ']'),
+        '{' => close_of(t, at, '{', '}'),
+        ')' => open_before(t, at, '(', ')'),
+        ']' => open_before(t, at, '[', ']'),
+        _ => open_before(t, at, '{', '}'),
+    }
+}
+
+/// The `close` that pairs with the `open` at `at`, nested pairs skipped, across lines.
+fn close_of(t: &str, at: usize, open: char, close: char) -> Option<usize> {
     let mut depth = 0usize;
-    if forward {
-        for (n, c) in t[at..].char_indices() {
-            if c == open {
-                depth += 1;
-            } else if c == want {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(at + n);
-                }
-            }
-        }
-    } else {
-        for (n, c) in t[..=at].char_indices().rev() {
-            if c == open {
-                depth += 1;
-            } else if c == want {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(n);
-                }
+    for (n, c) in t[at..].char_indices() {
+        if c == open {
+            depth += 1;
+        } else if c == close {
+            depth = depth.checked_sub(1)?;
+            if depth == 0 {
+                return Some(at + n);
             }
         }
     }
     None
+}
+
+/// The nearest unpaired `open` before `at`, nested pairs skipped, across lines.
+fn open_before(t: &str, at: usize, open: char, close: char) -> Option<usize> {
+    let mut depth = 0usize;
+    for (n, c) in t[..at].char_indices().rev() {
+        if c == close {
+            depth += 1;
+        } else if c == open {
+            if depth == 0 {
+                return Some(n);
+            }
+            depth -= 1;
+        }
+    }
+    None
+}
+
+/// The `level`th `open`/`close` pair around `at` (1 the innermost), as the offsets of its two
+/// brackets. The caret on either bracket is inside that pair.
+fn enclosing(t: &str, at: usize, open: char, close: char, level: usize) -> Option<(usize, usize)> {
+    let mut o = match ch(t, at) {
+        Some(c) if c == open => at,
+        _ => open_before(t, at, open, close)?,
+    };
+    for _ in 1..level.max(1) {
+        o = open_before(t, o, open, close)?;
+    }
+    let c = close_of(t, o, open, close)?;
+    (c >= at).then_some((o, c))
+}
+
+/// The quotes `q` around `at` on its line, as their offsets. On a quote: paired by count from
+/// the line's start. Elsewhere: the nearest before and after; with none before, the first pair
+/// after (Vim's rule).
+fn quoted(t: &str, at: usize, q: char) -> Option<(usize, usize)> {
+    let (b, e) = (bol(t, at), eol(t, at));
+    let qs: Vec<usize> = t[b..e].char_indices().filter(|(_, c)| *c == q).map(|(n, _)| b + n).collect();
+    if ch(t, at) == Some(q) {
+        let i = qs.iter().position(|&x| x == at)?;
+        return if i % 2 == 0 { qs.get(i + 1).map(|&c| (at, c)) } else { Some((qs[i - 1], at)) };
+    }
+    let mut after = qs.iter().copied().filter(|&x| x > at);
+    match qs.iter().rev().find(|&&x| x < at) {
+        Some(&o) => after.next().map(|c| (o, c)),
+        None => Some((after.next()?, after.next()?)),
+    }
+}
+
+/// A surround pair: what `ys`, `ds`, `cs` and Visual `S` read a key as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Pair {
+    open: char,
+    close: char,
+    /// The opening form of a bracket: one blank inside each side.
+    spaced: bool,
+}
+
+fn pair_of(c: char) -> Option<Pair> {
+    let (open, close, spaced) = match c {
+        '(' => ('(', ')', true),
+        ')' | 'b' => ('(', ')', false),
+        '[' => ('[', ']', true),
+        ']' | 'r' => ('[', ']', false),
+        '{' => ('{', '}', true),
+        '}' | 'B' => ('{', '}', false),
+        '<' | '>' => ('<', '>', false),
+        '"' | '\'' | '`' | '*' | '_' | '~' => (c, c, false),
+        _ => return None,
+    };
+    Some(Pair { open, close, spaced })
+}
+
+/// `inner` wrapped in `p`.
+fn wrapped(inner: &str, p: Pair) -> String {
+    let sp = if p.spaced { " " } else { "" };
+    format!("{}{sp}{inner}{sp}{}", p.open, p.close)
+}
+
+/// `lo..hi` less the blanks and line breaks at both ends; `None` when nothing else is in it.
+fn trimmed(t: &str, lo: usize, hi: usize) -> Option<(usize, usize)> {
+    let s = &t[lo..hi];
+    let a = s.find(|c: char| !c.is_whitespace())?;
+    let (z, c) = s.char_indices().rev().find(|(_, c)| !c.is_whitespace())?;
+    Some((lo + a, lo + z + c.len_utf8()))
+}
+
+/// `lo..hi` with the blanks after it on its line, else those before it.
+fn with_blanks(t: &str, lo: usize, hi: usize) -> (usize, usize) {
+    let e = eol(t, hi);
+    let after = t[hi..e].find(|c: char| !is_blank(c)).map_or(e, |n| hi + n);
+    if after > hi {
+        return (lo, after);
+    }
+    let b = bol(t, lo);
+    let before = t[b..lo].char_indices().rev().find(|(_, c)| !is_blank(*c)).map_or(b, |(n, c)| b + n + c.len_utf8());
+    (before, hi)
+}
+
+/// The run of one kind (blanks, or a word's or WORD's characters) at `i` on its line.
+fn run_at(t: &str, i: usize, big: bool) -> Option<(usize, usize)> {
+    let c = ch(t, i).filter(|&c| c != '\n')?;
+    let k = if is_blank(c) { 0 } else { kind(c, big) };
+    let same = |c: char| c != '\n' && if k == 0 { is_blank(c) } else { !is_blank(c) && kind(c, big) == k };
+    let mut lo = i;
+    while lo > 0 && ch(t, prev(t, lo)).is_some_and(same) {
+        lo = prev(t, lo);
+    }
+    let mut hi = next(t, i);
+    while ch(t, hi).is_some_and(same) {
+        hi = next(t, hi);
+    }
+    Some((lo, hi))
+}
+
+/// `iw` / `aw` (`iW` / `aW` when `big`), `n` of them.
+fn word_object(t: &str, at: usize, around: bool, big: bool, n: usize) -> Option<(usize, usize)> {
+    let (lo, mut hi) = run_at(t, at, big)?;
+    let on_blank = ch(t, at).is_some_and(is_blank);
+    if !around {
+        for _ in 1..n {
+            let Some((_, h)) = run_at(t, hi, big) else { break };
+            hi = h;
+        }
+        return Some((lo, hi));
+    }
+    if on_blank {
+        // The blanks and the word after them.
+        for i in 0..n {
+            if i > 0 && let Some((_, h)) = run_at(t, hi, big) {
+                hi = h;
+            }
+            let Some((_, h)) = run_at(t, hi, big) else { break };
+            hi = h;
+        }
+        return Some((lo, hi));
+    }
+    for _ in 1..n {
+        let Some((_, h)) = run_at(t, hi, big) else { break };
+        hi = h;
+        let Some((_, h)) = run_at(t, hi, big) else { break };
+        hi = h;
+    }
+    Some(with_blanks(t, lo, hi))
+}
+
+fn line_blank(t: &str, b: usize) -> bool {
+    t[b..eol(t, b)].trim().is_empty()
+}
+
+fn next_line(t: &str, b: usize) -> Option<usize> {
+    let e = eol(t, b);
+    (e < t.len()).then_some(e + 1)
+}
+
+fn prev_line(t: &str, b: usize) -> Option<usize> {
+    (b > 0).then(|| bol(t, b - 1))
+}
+
+/// `ip` / `ap`, `n` of them, as whole lines: from the first's start to the last's end.
+fn paragraph(t: &str, at: usize, around: bool, n: usize) -> (usize, usize) {
+    let start_line = bol(t, at);
+    let blank = line_blank(t, start_line);
+    let mut lo = start_line;
+    while let Some(p) = prev_line(t, lo)
+        && line_blank(t, p) == blank
+    {
+        lo = p;
+    }
+    // Runs of lines of one kind, alternating: `ip` takes `n`, `ap` twice that.
+    let runs = if around { 2 * n } else { n };
+    let mut last = start_line;
+    let mut kind = blank;
+    let mut taken = 0;
+    for i in 0..runs {
+        if i > 0 {
+            let Some(nx) = next_line(t, last) else { break };
+            last = nx;
+            kind = line_blank(t, nx);
+        }
+        while let Some(nx) = next_line(t, last)
+            && line_blank(t, nx) == kind
+        {
+            last = nx;
+        }
+        taken += 1;
+    }
+    // `ap` on a paragraph with no blank lines after it takes those before.
+    if around && !blank && taken < runs {
+        while let Some(p) = prev_line(t, lo)
+            && line_blank(t, p)
+        {
+            lo = p;
+        }
+    }
+    (lo, eol(t, last))
+}
+
+/// The bracket pair a text object's character names.
+fn bracket_of(c: char) -> Option<(char, char)> {
+    match c {
+        '(' | ')' | 'b' => Some(('(', ')')),
+        '[' | ']' => Some(('[', ']')),
+        '{' | '}' | 'B' => Some(('{', '}')),
+        '<' | '>' => Some(('<', '>')),
+        _ => None,
+    }
+}
+
+/// The text object `c` at `at` (`i` or, with `around`, `a`), `n` its count: `lo..hi` and
+/// whether it is whole lines.
+fn object(t: &str, at: usize, c: char, around: bool, n: usize) -> Option<(usize, usize, bool)> {
+    let n = n.max(1);
+    match c {
+        'w' | 'W' => word_object(t, at, around, c == 'W', n).map(|(a, b)| (a, b, false)),
+        'p' => {
+            let (a, b) = paragraph(t, at, around, n);
+            Some((a, b, true))
+        }
+        '"' | '\'' | '`' => {
+            let (o, cl) = quoted(t, at, c)?;
+            if around {
+                let (a, b) = with_blanks(t, o, cl + c.len_utf8());
+                Some((a, b, false))
+            } else {
+                Some((o + c.len_utf8(), cl, false))
+            }
+        }
+        _ => {
+            let (open, close) = bracket_of(c)?;
+            let (o, cl) = enclosing(t, at, open, close, n)?;
+            if around {
+                return Some((o, cl + close.len_utf8(), false));
+            }
+            // `(` ending its line and `)` first on its own: the whole lines between.
+            let (mut lo, mut hi) = (o + open.len_utf8(), cl);
+            let open_ends = ch(t, lo) == Some('\n');
+            let close_alone = t[bol(t, cl)..cl].chars().all(is_blank) && bol(t, cl) > o;
+            if open_ends {
+                lo += 1;
+            }
+            if close_alone {
+                hi = bol(t, cl).saturating_sub(1).max(lo);
+            }
+            if open_ends && close_alone {
+                if lo >= hi && lo >= bol(t, cl) {
+                    return Some((o + open.len_utf8(), o + open.len_utf8(), false));
+                }
+                return Some((lo, hi, true));
+            }
+            Some((lo, hi.max(lo), false))
+        }
+    }
 }
 
 /// Bytes `a..` of `old` became `a..` of `new`: (`a`, end in old, end in new).
@@ -650,9 +937,11 @@ impl Vim {
     fn command_key(&mut self, e: &mut TextEdit, k: Input, now: u64) -> Out {
         let normal = self.mode == Mode::Normal;
         let empty = if normal { self.keymap.normal.is_empty() } else { self.keymap.visual.is_empty() };
-        // A count's digits, and a key that `f t r g` wait for, are never mapped.
+        // A count's digits, a key that `f t r g`, a text object or a surround wait for, and an
+        // operator's `i`, `a` and `s`, are never mapped.
         let counting = self.count > 0 && matches!(k, Input::Char('0'..='9'));
-        if empty || (self.held.is_empty() && (self.wait != Wait::None || counting)) {
+        let operator = normal && self.op.is_some() && matches!(k, Input::Char('i' | 'a' | 's'));
+        if empty || (self.held.is_empty() && (self.wait != Wait::None || counting || operator)) {
             return self.live(e, k);
         }
         let mut out = Out::default();
@@ -795,6 +1084,56 @@ impl Vim {
                 self.reset();
                 return took;
             }
+            Wait::Object { around } => {
+                self.wait = Wait::None;
+                if let (Input::Char(c), Some((op, _))) = (&k, self.op) {
+                    let n = self.take_count();
+                    if let Some((lo, hi, linewise)) = object(&t, at, *c, around, n) {
+                        // `y` leaves the caret at the object's start, as Vim does.
+                        return self.op_range(e, op, lo, hi, linewise, lo);
+                    }
+                }
+                self.reset();
+                return took;
+            }
+            Wait::SurroundWith { lo, hi, linewise } => {
+                self.wait = Wait::None;
+                if let Input::Char(c) = k
+                    && surround_add(e, lo, hi, linewise, c)
+                {
+                    return self.done(true);
+                }
+                self.reset();
+                return took;
+            }
+            Wait::SurroundOld(op, n) => {
+                self.wait = Wait::None;
+                if let Input::Char(c) = k {
+                    if op == Op::Change {
+                        self.wait = Wait::SurroundNew(c, n);
+                        return took;
+                    }
+                    if surround_swap(e, at, c, None, n) {
+                        return self.done(true);
+                    }
+                }
+                self.reset();
+                return took;
+            }
+            Wait::SurroundNew(old, n) => {
+                self.wait = Wait::None;
+                if let Input::Char(c) = k
+                    && surround_swap(e, at, old, Some(c), n)
+                {
+                    return self.done(true);
+                }
+                self.reset();
+                return took;
+            }
+            Wait::SurroundVisual => {
+                self.reset();
+                return took;
+            }
             Wait::None => {}
         }
         let n = self.count.max(1);
@@ -859,21 +1198,22 @@ impl Vim {
                         Motion { to: at_column(t, b, col), kind: Kind::Linewise, col: Some(col) }
                     })
                 }
-                Input::Char('w') => {
-                    // `cw` on a word is `ce`.
+                Input::Char(w @ ('w' | 'W')) => {
+                    let big = *w == 'W';
+                    // `cw` on a word is `ce` (`cW` is `cE`).
                     if op == Some(Op::Change) && ch(t, at).is_some_and(|x| !x.is_whitespace()) {
                         // On a word's last character the first step stays put, as Vim's `cw` does.
                         let mut j = at;
                         for i in 0..c {
                             let here = ch(t, j).unwrap_or(' ');
-                            let same = ch(t, next(t, j)).is_some_and(|x| x != '\n' && class(x) == class(here));
-                            j = if i == 0 && !same { j } else { word_end(t, j) };
+                            let same = ch(t, next(t, j)).is_some_and(|x| x != '\n' && kind(x, big) == kind(here, big));
+                            j = if i == 0 && !same { j } else { word_end(t, j, big) };
                         }
                         Some(Motion { to: j, kind: Kind::Inclusive, col: None })
                     } else {
                         let mut j = at;
                         for i in 0..c {
-                            let w = word_forward(t, j);
+                            let w = word_forward(t, j, big);
                             // An operator's last word stops at its line's end.
                             if op.is_some() && i + 1 == c && eol(t, j) < w {
                                 j = eol(t, j).max(j);
@@ -890,17 +1230,17 @@ impl Vim {
                         (j != at).then_some(Motion { to: j, kind: Kind::Exclusive, col: None })
                     }
                 }
-                Input::Char('b') => {
+                Input::Char(b @ ('b' | 'B')) => {
                     let mut j = at;
                     for _ in 0..c {
-                        j = word_back(t, j);
+                        j = word_back(t, j, *b == 'B');
                     }
                     (j != at).then_some(Motion { to: j, kind: Kind::Exclusive, col: None })
                 }
-                Input::Char('e') => {
+                Input::Char(e @ ('e' | 'E')) => {
                     let mut j = at;
                     for _ in 0..c {
-                        j = word_end(t, j);
+                        j = word_end(t, j, *e == 'E');
                     }
                     (j != at).then_some(Motion { to: j, kind: Kind::Inclusive, col: None })
                 }
@@ -922,6 +1262,10 @@ impl Vim {
                 Input::Char('%') => matching(t, at).map(|to| Motion { to, kind: Kind::Inclusive, col: None }),
                 Input::Char(';') => match this.last_find {
                     Some((f, x)) => find(t, at, f, x, c, true),
+                    None => None,
+                },
+                Input::Char(',') => match this.last_find {
+                    Some((f, x)) => find(t, at, f.reversed(), x, c, true),
                     None => None,
                 },
                 _ => return None,
@@ -955,19 +1299,8 @@ impl Vim {
                     _ => Op::Yank,
                 };
                 match self.op {
-                    Some((o, _)) if o == op => {
-                        // Doubled: whole lines.
-                        let lines = self.take_count();
-                        let mut b = bol(&t, at);
-                        for _ in 1..lines {
-                            let e = eol(&t, b);
-                            if e < t.len() {
-                                b = e + 1;
-                            }
-                        }
-                        let m = Motion { to: b, kind: Kind::Linewise, col: None };
-                        self.apply(e, op, at, m)
-                    }
+                    // Doubled: whole lines.
+                    Some((o, _)) if o == op => self.lines(e, op, at),
                     Some(_) => {
                         self.reset();
                         took
@@ -979,9 +1312,55 @@ impl Vim {
                     }
                 }
             }
+            Input::Char('s') if self.op.is_some() => match self.op {
+                // `ys`: surround; `yss`: the line.
+                Some((Op::Yank, n)) => {
+                    self.op = Some((Op::Surround, n));
+                    took
+                }
+                Some((Op::Surround, _)) => self.lines(e, Op::Surround, at),
+                // `ds`, `cs`: the pair comes next.
+                Some((op, _)) => {
+                    let n = self.take_count();
+                    self.op = None;
+                    self.count = 0;
+                    self.wait = Wait::SurroundOld(op, n);
+                    took
+                }
+                None => took,
+            },
+            Input::Char(c @ ('i' | 'a')) if self.op.is_some() => {
+                self.wait = Wait::Object { around: c == 'a' };
+                took
+            }
             _ if self.op.is_some() => {
                 self.reset();
                 took
+            }
+            // `C D s X`: `c$ d$ cl dh`.
+            Input::Char(c @ ('C' | 'D' | 's' | 'X')) => {
+                let (op, key) = match c {
+                    'C' => (Op::Change, '$'),
+                    'D' => (Op::Delete, '$'),
+                    's' => (Op::Change, 'l'),
+                    _ => (Op::Delete, 'h'),
+                };
+                // `s` on an empty line takes nothing and inserts.
+                if c == 's' && at >= eol(&t, at) {
+                    self.begin_insert(e);
+                    e.set_caret(at);
+                    self.mark_insert_start(e);
+                    return took;
+                }
+                self.op = Some((op, self.count));
+                self.count = 0;
+                let m = motion(self, &Input::Char(key)).flatten();
+                self.motion(e, m)
+            }
+            Input::Char('S') => {
+                self.op = Some((Op::Change, self.count));
+                self.count = 0;
+                self.lines(e, Op::Change, at)
             }
             Input::Char('x') | Input::Delete => {
                 let end = eol(&t, at);
@@ -1117,20 +1496,56 @@ impl Vim {
 
     /// `op` over `at` to the motion's end.
     fn apply(&mut self, e: &mut TextEdit, op: Op, at: usize, m: Motion) -> Out {
-        let t = e.text.clone();
+        let t = &e.text;
         let (mut lo, mut hi) = if m.to < at { (m.to, at) } else { (at, m.to) };
         let linewise = m.kind == Kind::Linewise;
         match m.kind {
-            Kind::Inclusive => hi = next(&t, hi),
+            Kind::Inclusive => hi = next(t, hi),
             Kind::Linewise => {
-                lo = bol(&t, lo);
-                hi = eol(&t, hi);
+                lo = bol(t, lo);
+                hi = eol(t, hi);
             }
             Kind::Exclusive => {}
         }
+        self.op_range(e, op, lo, hi, linewise, at)
+    }
+
+    /// A doubled operator (`dd`, `cc`, `yy`, `yss`): the count's lines from the caret's.
+    fn lines(&mut self, e: &mut TextEdit, op: Op, at: usize) -> Out {
+        let t = &e.text;
+        let mut b = bol(t, at);
+        for _ in 1..self.take_count() {
+            let end = eol(t, b);
+            if end < t.len() {
+                b = end + 1;
+            }
+        }
+        self.apply(e, op, at, Motion { to: b, kind: Kind::Linewise, col: None })
+    }
+
+    /// The pending operator over a range a motion or text object gave. Nothing in a range of no
+    /// characters but `c`'s insert.
+    fn op_range(&mut self, e: &mut TextEdit, op: Op, lo: usize, hi: usize, linewise: bool, at: usize) -> Out {
         self.op = None;
         self.want_col = None;
-        self.range_op(e, op, lo, hi, linewise, at)
+        let took = Out { took: true, changed: false };
+        match op {
+            Op::Surround => {
+                self.wait = Wait::SurroundWith { lo, hi, linewise };
+                took
+            }
+            _ if lo == hi && !linewise => {
+                if op != Op::Change {
+                    self.reset();
+                    return took;
+                }
+                self.begin_insert(e);
+                e.set_caret(lo);
+                self.mark_insert_start(e);
+                took
+            }
+            _ => self.range_op(e, op, lo, hi, linewise, at),
+        }
     }
 
     /// `op` over `lo..hi` (for lines, from the first's start to the last's end, its `\n` not
@@ -1162,6 +1577,10 @@ impl Vim {
                 replace(e, lo, hi, "", lo);
                 self.mark_insert_start(e);
                 Out { took: true, changed: true }
+            }
+            Op::Surround => {
+                self.reset();
+                Out { took: true, changed: false }
             }
         }
     }
@@ -1276,7 +1695,42 @@ impl Vim {
         }
         let line = self.mode == Mode::VisualLine;
         let t = e.text.clone();
+        match self.wait {
+            Wait::Object { around } => {
+                self.wait = Wait::None;
+                if let Input::Char(c) = k {
+                    self.visual_object(e, c, around);
+                }
+                self.count = 0;
+                return took;
+            }
+            Wait::SurroundVisual => {
+                self.wait = Wait::None;
+                if let Input::Char(c) = k {
+                    let (lo, hi) = self.visual_range(&t);
+                    if surround_add(e, lo, hi, line, c) {
+                        // Not a change for `.`: the last one stays.
+                        self.mode = Mode::Normal;
+                        let at = clamp(&e.text, e.range().1);
+                        e.set_caret(at);
+                        self.reset();
+                        return Out { took: true, changed: true };
+                    }
+                }
+                self.reset();
+                return took;
+            }
+            _ => {}
+        }
         match k {
+            Input::Char(c @ ('i' | 'a')) if self.wait == Wait::None => {
+                self.wait = Wait::Object { around: c == 'a' };
+                return took;
+            }
+            Input::Char('S') if self.wait == Wait::None => {
+                self.wait = Wait::SurroundVisual;
+                return took;
+            }
             Input::Esc => {
                 self.mode = Mode::Normal;
                 e.set_caret(clamp(&t, self.cursor));
@@ -1316,7 +1770,7 @@ impl Vim {
         self.mode = Mode::Normal;
         let before = self.keys.len();
         let out = match k {
-            Input::Char(c) if "hjklwbe0^$G%;gfFtT123456789 ".contains(c) || (c == '0' && self.count > 0) => self.normal(e, k),
+            Input::Char(c) if "hjklwbeWEB0^$G%;,gfFtT123456789 ".contains(c) || (c == '0' && self.count > 0) => self.normal(e, k),
             Input::Left | Input::Right | Input::Up | Input::Down | Input::Home | Input::End | Input::Backspace | Input::Enter => self.normal(e, k),
             Input::Char(_) if self.wait != Wait::None => self.normal(e, k),
             _ => took,
@@ -1325,6 +1779,60 @@ impl Vim {
         self.mode = mode;
         self.cursor = e.range().1;
         self.show_visual(e);
+        out
+    }
+
+    /// Visual `i` / `a`: the selection becomes the object (`ip` / `ap` by line). When it already
+    /// is that object, a bracket's grows one level out.
+    fn visual_object(&mut self, e: &mut TextEdit, c: char, around: bool) {
+        let t = &e.text;
+        let now = self.visual_range(t);
+        let mut level = self.count.max(1);
+        let found = loop {
+            let Some((lo, hi, linewise)) = object(t, self.cursor, c, around, level) else { return };
+            if (lo, hi) != now || bracket_of(c).is_none() || level > 100 {
+                break (lo, hi, linewise);
+            }
+            level += 1;
+        };
+        let (lo, hi, linewise) = found;
+        if linewise && c == 'p' {
+            self.mode = Mode::VisualLine;
+            self.anchor = lo;
+            self.cursor = bol(t, hi);
+        } else if hi > lo {
+            self.mode = Mode::Visual;
+            self.anchor = lo;
+            self.cursor = prev(t, hi);
+        } else {
+            return;
+        }
+        self.show_visual(e);
+    }
+
+    /// The command typed so far: its count and keys, and keys held for a map. Empty in Insert
+    /// and when nothing is pending.
+    pub fn pending(&self) -> String {
+        let mut out = String::new();
+        if self.mode == Mode::Insert {
+            return out;
+        }
+        let n = if self.keys.is_empty() { self.count } else { self.lead };
+        if n > 0 {
+            out.push_str(&n.to_string());
+        }
+        out.extend(self.keys.iter().filter_map(|k| if let Input::Char(c) = k { Some(*c) } else { None }));
+        // Visual keeps no keys: its wait says what was typed.
+        if matches!(self.mode, Mode::Visual | Mode::VisualLine) {
+            match self.wait {
+                Wait::Find(f) => out.push(f.key()),
+                Wait::G => out.push('g'),
+                Wait::Object { around } => out.push(if around { 'a' } else { 'i' }),
+                Wait::SurroundVisual => out.push('S'),
+                _ => {}
+            }
+        }
+        out.extend(self.held.iter().filter_map(|k| if let Input::Char(c) = k { Some(*c) } else { None }));
         out
     }
 }
@@ -1355,6 +1863,71 @@ fn find(t: &str, at: usize, f: Find, c: char, n: usize, again: bool) -> Option<M
             Some(Motion { to, kind: Kind::Exclusive, col: None })
         }
     }
+}
+
+/// `lo..hi` wrapped in `c`'s pair, as one undo step, the caret on the opening delimiter; whole
+/// lines are wrapped from their first to their last non-blank. Whether it changed.
+fn surround_add(e: &mut TextEdit, lo: usize, hi: usize, linewise: bool, c: char) -> bool {
+    let Some(p) = pair_of(c) else { return false };
+    let t = &e.text;
+    let (lo, hi) = if linewise {
+        match trimmed(t, lo, hi) {
+            Some(r) => r,
+            None => return false,
+        }
+    } else {
+        (lo, hi)
+    };
+    if lo >= hi {
+        return false;
+    }
+    let with = wrapped(&t[lo..hi], p);
+    replace(e, lo, hi, &with, lo);
+    true
+}
+
+/// The `n`th pair of `old` around `at` taken away (`ds`), or changed to `new`'s (`cs`), as one
+/// undo step. The opening form of a bracket takes the blanks inside it too. Whether it changed.
+fn surround_swap(e: &mut TextEdit, at: usize, old: char, new: Option<char>, n: usize) -> bool {
+    let Some(po) = pair_of(old) else { return false };
+    let pn = match new {
+        Some(c) => match pair_of(c) {
+            Some(p) => Some(p),
+            None => return false,
+        },
+        None => None,
+    };
+    let t = &e.text;
+    let found = if po.open == po.close { quoted(t, at, po.open) } else { enclosing(t, at, po.open, po.close, n) };
+    let Some((o, c)) = found else { return false };
+    let (mut lo, mut hi) = (o + po.open.len_utf8(), c);
+    if po.spaced {
+        while lo < hi && ch(t, lo).is_some_and(is_blank) {
+            lo = next(t, lo);
+        }
+        while hi > lo && ch(t, prev(t, hi)).is_some_and(is_blank) {
+            hi = prev(t, hi);
+        }
+    }
+    let inner = t[lo..hi].to_string();
+    let end = c + po.close.len_utf8();
+    match pn {
+        Some(p) => replace(e, o, end, &wrapped(&inner, p), o),
+        None => {
+            // The caret stays on its character.
+            let caret = if at < lo {
+                o
+            } else if at >= hi {
+                o + inner.len() - inner.chars().next_back().map_or(0, char::len_utf8)
+            } else {
+                o + (at - lo)
+            };
+            replace(e, o, end, &inner, caret);
+            let at = clamp(&e.text, e.range().1);
+            e.set_caret(at);
+        }
+    }
+    true
 }
 
 /// Line `n` (1-based; the last when `None` or past the end), at its first non-blank.
@@ -1862,5 +2435,289 @@ mod tests {
         e.insert("x");
         keys(&mut v, &mut e, "\u{1b}");
         assert_eq!((shown(&e), v.mode), ("ab|xc".into(), Mode::Normal));
+    }
+
+    #[test]
+    fn capital_c_d_and_s_take_the_line_end_and_s_takes_characters() {
+        assert_eq!(run("one t|wo\nx", "CZ\u{1b}"), "one t|Z\nx");
+        assert_eq!(run("on|e\nx", "CZ\u{1b}"), "on|Z\nx", "at the line's end");
+        assert_eq!(run("a\n|\nb", "CZ\u{1b}"), "a\n|Z\nb", "an empty line");
+        assert_eq!(run("a|b\ncd\nef", "2CZ\u{1b}"), "a|Z\nef", "to the next line's end");
+        assert_eq!(run("one t|wo\nx", "D"), "one |t\nx");
+        assert_eq!(run("on|e", "D"), "o|n");
+        assert_eq!(run("a\n|\nb", "D"), "a\n|\nb");
+        assert_eq!(run("a|b\ncd\nef", "2D"), "|a\nef");
+        assert_eq!(run("a|bc", "sZ\u{1b}"), "a|Zc");
+        assert_eq!(run("a|bcde", "3sZ\u{1b}"), "a|Ze");
+        assert_eq!(run("ab|c\nx", "sZ\u{1b}"), "ab|Z\nx");
+        assert_eq!(run("a\n|\nb", "sZ\u{1b}"), "a\n|Z\nb", "an empty line inserts with nothing taken");
+        assert_eq!(run("a\n  b|b\nc", "SX\u{1b}"), "a\n|X\nc");
+        assert_eq!(run("|a\nb\nc", "2SX\u{1b}"), "|X\nc");
+        assert_eq!(run("a\n|\nb", "SX\u{1b}"), "a\n|X\nb");
+        assert_eq!(run("ab|c", "X"), "a|c");
+        assert_eq!(run("abc|d", "2X"), "a|d");
+        assert_eq!(run("a\n|bc", "X"), "a\n|bc", "nothing at a line's start");
+        assert_eq!(run("a\n|\nb", "X"), "a\n|\nb");
+    }
+
+    #[test]
+    fn the_new_commands_undo_in_one_step_and_repeat_with_dot() {
+        for ks in ["CXY\u{1b}", "D", "sXY\u{1b}", "SXY\u{1b}", "X"] {
+            let (mut v, mut e) = at("ab|c\nd");
+            keys(&mut v, &mut e, ks);
+            assert_ne!(e.text, "abc\nd", "{ks:?}");
+            keys(&mut v, &mut e, "u");
+            assert_eq!(e.text, "abc\nd", "{ks:?} undoes in one step");
+        }
+        assert_eq!(run("a|b\ncd", "CZ\u{1b}j0."), "aZ\n|Z");
+        assert_eq!(run("a|bc\nxyz", "Dj0."), "a\n|");
+        assert_eq!(run("|abc", "sZ\u{1b}l."), "Z|Zc");
+        assert_eq!(run("|a\nb", "SX\u{1b}j."), "X\n|X");
+        assert_eq!(run("abc|d", "X."), "a|d");
+    }
+
+    #[test]
+    fn comma_repeats_the_last_find_the_other_way() {
+        assert_eq!(run("|a,bc,d", "f,;,"), "a|,bc,d");
+        assert_eq!(run("|a,bc,d", "t,;,"), "a,|bc,d", "past the character beside it");
+        assert_eq!(run("|a,bc,d", "f,;d,"), "a|,d");
+        assert_eq!(run("|a,bc,d", "f,;v,d"), "a|d");
+        assert_eq!(run("a|b", ","), "a|b", "no find yet");
+    }
+
+    #[test]
+    fn capital_w_e_b_move_by_blank_separated_words() {
+        assert_eq!(run("|a.b c-d", "w"), "a|.b c-d");
+        assert_eq!(run("|a.b c-d", "W"), "a.b |c-d");
+        assert_eq!(run("|a.b c-d", "e"), "a|.b c-d");
+        assert_eq!(run("|a.b c-d", "E"), "a.|b c-d");
+        assert_eq!(run("a.b c-|d", "b"), "a.b c|-d");
+        assert_eq!(run("a.b c-|d", "B"), "a.b |c-d");
+        assert_eq!(run("one|\n\ntwo", "W"), "one\n|\ntwo", "an empty line is a WORD");
+        assert_eq!(run("one\n\n|two", "B"), "one\n|\ntwo");
+        assert_eq!(run("|é.b ü-d", "W"), "é.b |ü-d");
+        assert_eq!(run("|é.b ü-d", "E"), "é.|b ü-d");
+    }
+
+    #[test]
+    fn operators_over_words_by_blanks() {
+        assert_eq!(run("|a.b c-d", "dW"), "|c-d");
+        assert_eq!(run("|a.b c-d", "dE"), "| c-d");
+        assert_eq!(run("a.b c-|d", "yBP"), "a.b c|-c-d");
+        assert_eq!(run("|a.b c-d", "cWX\u{1b}"), "|X c-d", "cW is cE");
+        assert_eq!(run("a.|b c-d", "cWX\u{1b}"), "a.|X c-d", "on a WORD's last character");
+        assert_eq!(run("|a.b\nc-d", "dW"), "|\nc-d", "stops at the line's end");
+        assert_eq!(run("|a.b c-d", "vEd"), "| c-d");
+        assert_eq!(run("a.b c-|d", "vBd"), "a.b| ");
+        assert_eq!(run("|a.b c-d", "vWd"), "|-d");
+    }
+
+    #[test]
+    fn word_objects() {
+        assert_eq!(run("one t|wo three", "diw"), "one | three");
+        assert_eq!(run("one t|wo three", "daw"), "one |three");
+        assert_eq!(run("one t|wo", "daw"), "on|e", "no blanks after: those before");
+        assert_eq!(run("one t|wo three", "ciwX\u{1b}"), "one |X three");
+        assert_eq!(run("one |  two", "diw"), "one|two", "a blank run");
+        assert_eq!(run("one |  two x", "daw"), "one| x", "blanks and the word after");
+        assert_eq!(run("|one two", "d2iw"), "|two");
+        assert_eq!(run("|a.b c", "diW"), "| c");
+        assert_eq!(run("|a.b c", "daW"), "|c");
+        let (mut v, mut e) = at("a\n|\nb");
+        keys(&mut v, &mut e, "diw");
+        assert_eq!((shown(&e), v.register), ("a\n|\nb".into(), None), "nothing on an empty line");
+    }
+
+    #[test]
+    fn quote_objects() {
+        assert_eq!(run("say \"he|llo\" now", "di\""), "say \"|\" now");
+        assert_eq!(run("say \"he|llo\" now", "da\""), "say |now");
+        assert_eq!(run("say 'he|llo' now", "ci'X\u{1b}"), "say '|X' now");
+        assert_eq!(run("|say \"hello\" now", "di\""), "say \"|\" now", "before the first quote");
+        assert_eq!(run("say |\"hello\" now", "di\""), "say \"|\" now", "on the opening quote");
+        assert_eq!(run("say \"hello|\" now", "di\""), "say \"|\" now", "on the closing quote");
+        assert_eq!(run("\"foo\" a|nd \"bar\"", "ci\"X\u{1b}"), "\"foo\"|X\"bar\"", "Vim's rule between two strings");
+        assert_eq!(run("a `c|ode` b", "di`"), "a `|` b");
+        let (mut v, mut e) = at("no qu|otes");
+        keys(&mut v, &mut e, "di\"");
+        assert_eq!((shown(&e), v.register), ("no qu|otes".into(), None), "no pair: no change");
+    }
+
+    #[test]
+    fn bracket_objects() {
+        assert_eq!(run("f(a, (b|c), d)", "di("), "f(a, (|), d)");
+        assert_eq!(run("f(a, (b|c), d)", "2di("), "f(|)", "a count is the level");
+        assert_eq!(run("f(a, (b|c), d)", "da)"), "f(a, |, d)");
+        assert_eq!(run("f(a, (b|c), d)", "dib"), "f(a, (|), d)");
+        assert_eq!(run("f|(a)", "di("), "f(|)", "on the opening bracket");
+        assert_eq!(run("f(a|)", "di("), "f(|)", "on the closing bracket");
+        assert_eq!(run("a[b|c]", "di["), "a[|]");
+        assert_eq!(run("a{b|c}", "di{"), "a{|}");
+        assert_eq!(run("a{b|c}", "diB"), "a{|}");
+        assert_eq!(run("a<b|c>", "di<"), "a<|>");
+        assert_eq!(run("x {\n  a|\n}\ny", "di{"), "x {\n|}\ny", "the whole lines between");
+        assert_eq!(run("x {\n  a|\n}", "ci{Z\u{1b}"), "x {\n|Z\n}", "ci{{ keeps the lines apart");
+        assert_eq!(run("f(\n  a|,\n  b)", "di("), "f(\n|)", "( ending its line, ) after text");
+        assert_eq!(run("f(|)", "di("), "f(|)", "nothing inside");
+        let (mut v, mut e) = at("f(a|");
+        keys(&mut v, &mut e, "di(");
+        assert_eq!((shown(&e), v.register), ("f(|a".into(), None), "unmatched: no change");
+    }
+
+    #[test]
+    fn paragraph_objects() {
+        assert_eq!(run("a\n|b\n\nc", "dip"), "|\nc");
+        assert_eq!(run("a\n|b\n\nc", "dap"), "|c");
+        assert_eq!(run("a\n\n|c", "dap"), "|a", "the last paragraph takes the blank lines before");
+        assert_eq!(run("a\n|b\n\nc", "yipP"), "|a\nb\na\nb\n\nc");
+    }
+
+    #[test]
+    fn visual_text_objects() {
+        let (mut v, mut e) = at("say \"he|llo\" now");
+        keys(&mut v, &mut e, "vi\"");
+        assert_eq!((v.mode, e.range()), (Mode::Visual, (5, 10)));
+        let (mut v, mut e) = at("f(a|b)c");
+        keys(&mut v, &mut e, "va)");
+        assert_eq!(e.range(), (1, 5));
+        let (mut v, mut e) = at("one t|wo three");
+        keys(&mut v, &mut e, "viwd");
+        assert_eq!(shown(&e), "one | three");
+        let (mut v, mut e) = at("a\n|b\n\nc");
+        keys(&mut v, &mut e, "vip");
+        assert_eq!((v.mode, e.range()), (Mode::VisualLine, (0, 3)));
+        let (mut v, mut e) = at("f(a, (b|c), d)");
+        keys(&mut v, &mut e, "vi(");
+        assert_eq!(e.range(), (6, 8));
+        keys(&mut v, &mut e, "i(");
+        assert_eq!(e.range(), (2, 12), "a second i( grows one level out");
+        let (mut v, mut e) = at("no |pair");
+        keys(&mut v, &mut e, "vi(");
+        assert_eq!((v.mode, e.range()), (Mode::Visual, (3, 4)), "no pair: the selection stays");
+    }
+
+    #[test]
+    fn surround_adds_a_pair() {
+        assert_eq!(run("say he|llo now", "ysiw\""), "say |\"hello\" now");
+        assert_eq!(run("|a.b c", "ysE)"), "|(a.b) c");
+        assert_eq!(run("one |two", "ys$\""), "one |\"two\"");
+        assert_eq!(run("|hi", "ysiw("), "|( hi )", "the opening bracket is spaced");
+        assert_eq!(run("|hi", "ysiw)"), "|(hi)");
+        assert_eq!(run("|hi", "ysiwb"), "|(hi)");
+        assert_eq!(run("|hi", "ysiw>"), "|<hi>");
+        assert_eq!(run("  one |two  \nx", "yss*"), "  |*one two*  \nx", "the line from first to last non-blank");
+        assert_eq!(run("|a\nb\nc", "2yss\""), "|\"a\nb\"\nc");
+        assert_eq!(run("|  one\ntwo  \nx", "ysj\""), "  |\"one\ntwo\"  \nx", "lines wrap inline");
+        assert_eq!(run("a\n|\nb", "yss\""), "a\n|\nb", "a blank line");
+        assert_eq!(run("|hi", "ysiwQ"), "|hi", "no pair");
+        assert_eq!(run("|hi", "ysiw\u{1b}"), "|hi");
+    }
+
+    #[test]
+    fn surround_takes_away_or_changes_a_pair() {
+        assert_eq!(run("say \"he|llo\" now", "ds\""), "say he|llo now", "the caret stays on its character");
+        assert_eq!(run("( a|b )", "ds)"), " a|b ");
+        assert_eq!(run("( a|b )", "ds("), "a|b", "the opening form takes the blanks inside");
+        assert_eq!(run("**bo|ld**", "ds*"), "*bo|ld*", "one layer");
+        assert_eq!(run("**bo|ld**", "ds*."), "bo|ld");
+        assert_eq!(run("say \"he|llo\"", "cs\"'"), "say |'hello'");
+        assert_eq!(run("(a|b)", "cs)]"), "|[ab]");
+        assert_eq!(run("( a|b )", "cs(["), "|[ ab ]");
+        assert_eq!(run("`a|b`", "cs`*"), "|*ab*");
+        assert_eq!(run("x (\n  a|\n) y", "ds("), "x \n  |a\n y", "blanks, not line breaks");
+        assert_eq!(run("no |quote", "ds\""), "no |quote", "no pair");
+        assert_eq!(run("(a|b)", "cs)Q"), "(a|b)", "no new pair");
+    }
+
+    #[test]
+    fn a_surround_count_is_the_level_typed_before_or_after_d() {
+        assert_eq!(run("(x (|a) y)", "ds("), "(x |a y)");
+        assert_eq!(run("(x (|a) y)", "2ds("), "x (|a) y");
+        assert_eq!(run("(x (|a) y)", "d2s("), "x (|a) y");
+        assert_eq!(run("(x (|a) y)", "2cs)]"), "|[x (a) y]");
+    }
+
+    #[test]
+    fn visual_capital_s_wraps_the_selection() {
+        let (mut v, mut e) = at("|a.b c");
+        keys(&mut v, &mut e, "vES\"");
+        assert_eq!((shown(&e), v.mode), ("|\"a.b\" c".into(), Mode::Normal));
+        assert_eq!(run("|  one\ntwo  \nx", "VjS\""), "  |\"one\ntwo\"  \nx", "lines wrap inline");
+        assert_eq!(run("|ab", "vlS("), "|( ab )");
+        assert_eq!(run("|ab cd", "x$vS\"0."), "| c\"d\"", ". is still the x");
+    }
+
+    #[test]
+    fn surround_undoes_in_one_step_repeats_and_leaves_the_register() {
+        for ks in ["ysiw\"", "ds\"", "cs\"'", "vlS\"", "yss("] {
+            let (mut v, mut e) = at("say \"he|llo\"");
+            keys(&mut v, &mut e, "yl");
+            let reg = v.register.clone();
+            keys(&mut v, &mut e, ks);
+            assert_ne!(e.text, "say \"hello\"", "{ks:?}");
+            assert_eq!(v.register, reg, "{ks:?} leaves the register");
+            keys(&mut v, &mut e, "u");
+            assert_eq!(e.text, "say \"hello\"", "{ks:?} undoes in one step");
+        }
+        assert_eq!(run("|one two", "ysiw\"W."), "\"one\" |\"two\"");
+        assert_eq!(run("\"|a\" \"b\"", "ds\"$."), "a |b");
+        assert_eq!(run("\"|a\" \"b\"", "cs\"'$."), "'a' |'b'");
+    }
+
+    #[test]
+    fn surround_and_objects_over_multibyte_text() {
+        assert_eq!(run("caf|é ok", "ysiw\""), "|\"café\" ok");
+        assert_eq!(run("(世|界)", "ds("), "世|界");
+        assert_eq!(run("\"a😀|b\"", "ci\"X\u{1b}"), "\"|X\"");
+        assert_eq!(run("x  |é", "daw"), "|x");
+    }
+
+    #[test]
+    fn maps_never_take_an_operators_object_or_surround_keys() {
+        let rc = "nnoremap s x\nnnoremap i ^\nnnoremap a $\nvnoremap \" x";
+        let (mut v, mut e) = mapped("say \"he|llo\" now", rc);
+        keys(&mut v, &mut e, "ds\"");
+        assert_eq!(e.text, "say hello now");
+        let (mut v, mut e) = mapped("say he|llo", rc);
+        keys(&mut v, &mut e, "ysiw\"");
+        assert_eq!(e.text, "say \"hello\"");
+        let (mut v, mut e) = mapped("one t|wo three", rc);
+        keys(&mut v, &mut e, "diw");
+        assert_eq!(e.text, "one  three");
+        let (mut v, mut e) = mapped("f(a|b)", rc);
+        keys(&mut v, &mut e, "ci(X\u{1b}");
+        assert_eq!(e.text, "f(X)");
+        let (mut v, mut e) = mapped("|ab", rc);
+        keys(&mut v, &mut e, "vlS\"");
+        assert_eq!(e.text, "\"ab\"", "the pair after Visual S");
+        let (mut v, mut e) = mapped("a|bc", rc);
+        keys(&mut v, &mut e, "s");
+        assert_eq!(e.text, "ac", "plain s plays its map");
+    }
+
+    #[test]
+    fn pending_shows_the_command_typed_so_far() {
+        let (mut v, mut e) = at("say \"he|llo\"");
+        keys(&mut v, &mut e, "2d");
+        assert_eq!(v.pending(), "2d");
+        keys(&mut v, &mut e, "\u{1b}");
+        assert_eq!(v.pending(), "", "Esc ends it");
+        keys(&mut v, &mut e, "d2");
+        assert_eq!(v.pending(), "d2");
+        keys(&mut v, &mut e, "\u{1b}ys");
+        assert_eq!(v.pending(), "ys");
+        keys(&mut v, &mut e, "i");
+        assert_eq!(v.pending(), "ysi");
+        keys(&mut v, &mut e, "\u{1b}cs\"");
+        assert_eq!(v.pending(), "cs\"");
+        keys(&mut v, &mut e, "'");
+        assert_eq!((v.pending(), e.text.as_str()), ("".into(), "say 'hello'"), "the command ended");
+        keys(&mut v, &mut e, "vi");
+        assert_eq!(v.pending(), "i", "Visual's wait");
+        keys(&mut v, &mut e, "\u{1b}\u{1b}2i");
+        assert_eq!((v.mode, v.pending()), (Mode::Insert, String::new()), "nothing in Insert");
+        let (mut v, mut e) = mapped("a|b", "nnoremap ,d dd");
+        keys(&mut v, &mut e, ",");
+        assert_eq!(v.pending(), ",", "a key held for a map");
     }
 }
