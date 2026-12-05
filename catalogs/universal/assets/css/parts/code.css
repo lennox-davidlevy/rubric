@@ -9,3 +9,27 @@
 }
 .part-code figcaption + * pre, .part-code figcaption + pre { border-radius: 0 0 var(--radius) var(--radius); }
 .flow > .part-code { margin-inline: calc(-1 * var(--space-3)); }
+
+/* style=terminal: a dark window with a bar across its top, prompts in the
+   accent and what the commands print in the muted ink. */
+.part-code.style-terminal {
+  --code-paper: var(--dark-paper);
+  --code-ink: var(--dark-ink);
+  --code-muted: var(--dark-muted);
+  --code-accent: var(--dark-accent);
+  border-radius: var(--radius);
+  background: var(--code-paper);
+  overflow: hidden;
+}
+.part-code.style-terminal:not(:has(figcaption)) {
+  padding-top: 1.75rem;
+  background:
+    radial-gradient(circle, var(--code-muted) 0.22rem, transparent 0.26rem) var(--space-3) 0.5rem / 0.75rem 0.75rem no-repeat,
+    radial-gradient(circle, var(--code-muted) 0.22rem, transparent 0.26rem) calc(var(--space-3) + 1rem) 0.5rem / 0.75rem 0.75rem no-repeat,
+    radial-gradient(circle, var(--code-muted) 0.22rem, transparent 0.26rem) calc(var(--space-3) + 2rem) 0.5rem / 0.75rem 0.75rem no-repeat,
+    linear-gradient(color-mix(in srgb, var(--code-ink) 8%, var(--code-paper)), color-mix(in srgb, var(--code-ink) 8%, var(--code-paper))) top / 100% 1.75rem no-repeat,
+    var(--code-paper);
+}
+.part-code.style-terminal pre { border-radius: 0; }
+.part-code.style-terminal .gp { color: var(--code-accent); user-select: none; }
+.part-code.style-terminal .go { color: var(--code-muted); }

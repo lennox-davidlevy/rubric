@@ -1,3 +1,3 @@
-<div class="part part-table lines-{{ .s.lines }}" data-sortable>
+<div class="part part-table lines-{{ .s.lines }}"{{ if ne .s.sort "none" }} data-sortable{{ end }}>
 {{ .inner }}
 </div>

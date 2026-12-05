@@ -33,6 +33,8 @@
      writing, or in the frame around this page. */}}
 {{- /* A frame part's family is the built-in part it stands for or is a
      variant of: the built-in's script still runs for it (the sidebar's). */}}
+{{- $lightbox := false }}
+{{- $lightboxCSS := false }}
 {{- $framed := slice }}
 {{- $families := slice }}
 {{- range partial "rubric/frame-list.html" . }}{{ $framed = $framed | append .part }}{{ $families = $families | append (.family | default .part) }}{{ end }}
@@ -49,9 +51,12 @@
       {{- $css = $css | append . }}
       {{- $bundle = $bundle | append $name }}
     {{- end }}
+    {{- if and (in (slice "gallery" "figure") $name) (not $lightboxCSS) }}{{ $lightboxCSS = true }}{{ $css = $css | append (resources.Get "css/lightbox.css") }}{{ end }}
   {{- end }}
   {{- if and $part.script (or $catalog ($.HasShortcode $name) (in $framed $name) (in $families $name)) }}
     {{- with resources.Get (printf "js/parts/%s.js" $name) }}{{ $js = $js | append . }}{{ end }}
+    {{- /* The gallery and the figure share one lightbox, loaded once. */}}
+    {{- if and (in (slice "gallery" "figure") $name) (not $lightbox) }}{{ $lightbox = true }}{{ $js = $js | append (resources.Get "js/lightbox.js") }}{{ end }}
   {{- end }}
 {{- end }}
 {{- /* The skin's own layer last but the catalog page's: what the slots cannot

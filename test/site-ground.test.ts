@@ -129,7 +129,7 @@ describe("post-list alias and card covers", () => {
     );
 
     const site = await openSite(root);
-    expect(site.catalog.version).toBe(14);
+    expect(site.catalog.version).toBe((await loadCatalog(join(repo, "catalogs/universal/catalog.yaml"))).version);
     expect(Object.hasOwn(site.catalog.parts, "posts")).toBe(true);
     expect(Object.hasOwn(site.catalog.parts, "post-list")).toBe(false);
 

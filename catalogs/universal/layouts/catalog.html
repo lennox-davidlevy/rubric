@@ -59,7 +59,7 @@
 {{- $own := index . "md" }}
 {{- $s := merge $base . }}
 {{- $label := slice $name }}
-{{- range $k, $v := . }}{{ if ne $k "md" }}{{ $label = $label | append (printf "%s=%s" $k $v) }}{{ end }}{{ end }}
+{{- range $k, $v := . }}{{ if and (ne $k "md") (ne (string $v) "") }}{{ $label = $label | append (printf "%s=%s" $k $v) }}{{ end }}{{ end }}
 <p class="catalog-label"><code>::: {{ delimit $label " " }}</code></p>
 {{- /* A frame part is drawn around a sample post, as it would be on one. */}}
 {{- $ctx := cond (eq $part.place "site") (site.GetPage "/posts/second") $ }}

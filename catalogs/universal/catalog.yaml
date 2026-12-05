@@ -1,5 +1,5 @@
 name: universal
-version: 14
+version: 15
 
 # Every component a website needs, as contracts only: what each part is,
 # its settings and what it expects inside. Nothing here is drawn yet. Drawn
@@ -96,14 +96,14 @@ parts:
 
   section:
     group: Layout
-    description: A box or a band across the page that sets the writing inside it apart from the rest of the page.
+    description: A box or a band that sets some writing apart from the rest of the page.
     children: true
     body: |
       Writing set apart from the rest of the page.
     settings:
       tone:
         type: choice
-        default: theme
+        default: tint
         values:
           theme: the page's own colors
           tint: a light shade behind the writing, such as gray or a pale color
@@ -193,7 +193,7 @@ parts:
 
   callout:
     group: Writing
-    description: A short note for the reader, set off from the main prose, such as a tip or a warning.
+    description: A note in a box, set off from the prose, such as a tip or a warning.
     children: true
     body: |
       Something worth knowing before going on.
@@ -222,7 +222,7 @@ parts:
 
   sidenote:
     group: Writing
-    description: A note beside the writing, in the margin, about the sentence next to it.
+    description: A small note in the margin, about the sentence beside it.
     children: true
     body: |
       A word about the sentence beside it.
@@ -240,6 +240,7 @@ parts:
     group: Media
     description: One picture or photo on its own, maybe with a caption.
     children: true
+    script: true
     body: |
       ![What the picture shows](/images/)
 
@@ -311,7 +312,7 @@ parts:
 
   embed:
     group: Media
-    description: Something from another site shown in the page, such as a social media post, presentation slides or a gist.
+    description: A social media post, slides, a gist or a link card from another site.
     children: true
     body: |
       https://
@@ -335,7 +336,7 @@ parts:
 
   pdf:
     group: Media
-    description: A PDF document shown in the page for the reader to scroll through, with a link to open it.
+    description: A PDF document to scroll through in the page, with a link to open it.
     children: true
     body: |
       /files/document.pdf
@@ -366,6 +367,12 @@ parts:
       ```
       ```
     settings:
+      style:
+        type: choice
+        default: plain
+        values:
+          plain: the code as it is, in the site's code colors
+          terminal: commands typed at a prompt and what they print, in a terminal
       file:
         type: text
       lines:
@@ -421,6 +428,12 @@ parts:
         values:
           rows: a thin line between rows
           striped: every other row shaded
+      sort:
+        type: choice
+        default: any-column
+        values:
+          any-column: the reader sorts the rows by clicking a column's heading
+          none: the rows stay in the order they are written
 
   tabs:
     group: Layout
@@ -438,7 +451,7 @@ parts:
 
   fold:
     group: Writing
-    description: Writing that stays closed until the reader opens it, one section or several, such as questions and their answers.
+    description: Questions and answers or other writing that stays closed until opened.
     children: true
     body: |
       ## A question
@@ -456,7 +469,7 @@ parts:
 
   columns:
     group: Layout
-    description: The writing split into columns side by side.
+    description: The writing split into plain columns side by side, with no boxes.
     children: true
     body: |
       The first column.
@@ -475,7 +488,7 @@ parts:
 
   cards:
     group: Layout
-    description: A grid of boxes, each with a short title, a line of writing and maybe an icon, a picture or a link, such as features or projects.
+    description: A grid of boxes, such as features or projects, each a title and a line, maybe with an icon, a picture or a link.
     children: true
     body: |
       ### First
@@ -507,7 +520,7 @@ parts:
 
   steps:
     group: Lists and steps
-    description: Numbered points in order, each with a short title, such as steps to follow or lessons learned.
+    description: Numbered points in order, such as steps to follow or lessons learned.
     children: true
     body: |
       ### The first step
@@ -520,7 +533,7 @@ parts:
 
   timeline:
     group: Lists and steps
-    description: Events in the order they happened, along a line, each with its date.
+    description: Dated events along a line, in order, such as a history or a changelog.
     children: true
     body: |
       ### When — What happened
@@ -590,7 +603,7 @@ parts:
 
   call-to-action:
     group: Actions
-    description: A short pitch that urges the reader to sign up, buy or try something, with a button to do it.
+    description: A pitch with a heading and a button urging the reader to sign up or buy.
     children: true
     body: |
       ## What to do
@@ -609,7 +622,7 @@ parts:
 
   buttons:
     group: Actions
-    description: One or more links shown as buttons.
+    description: One or more links shown as buttons, with nothing else around them.
     children: true
     body: |
       [The main thing](#) [Something else](#)
@@ -644,6 +657,7 @@ parts:
           dated: each post's title with its date
           titles: the titles alone
           cards: each post in its own box with its summary
+          by-year: the posts grouped under a heading for each year, an archive
       count:
         type: number
       tag:
@@ -657,7 +671,7 @@ parts:
 
   divider:
     group: Writing
-    description: A break between parts of the writing.
+    description: A line, an ornament or a space marking a break in the writing.
     empty: true
     children: false
     settings:
@@ -740,7 +754,7 @@ parts:
           columns: links in several columns under headings
 
   sidebar:
-    description: A column beside the writing on every page, with links or lists such as the site's sections, recent posts or tags.
+    description: A column of the writer's own links or lists beside the writing on every page, such as the site's sections, recent posts or tags.
     place: site
     children: true
     script: true
@@ -764,7 +778,7 @@ parts:
     children: false
 
   page-contents:
-    description: This page's headings kept in view beside the writing as the reader scrolls, to jump between them.
+    description: This page's own headings, listed by themselves and kept in view beside the writing as the reader scrolls, to jump between them.
     empty: true
     place: site
     children: false
@@ -802,6 +816,7 @@ parts:
           date: the date only
           date-and-time: the date and how long it takes to read
           everything: the date, the reading time and the author
+          updated: the date, the reading time and the date it last changed
 
   author:
     description: A short box about the writer, with their photo and a line or two about them.

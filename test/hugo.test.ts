@@ -119,6 +119,55 @@ test.skipIf(!hugo)("a map, a PDF, a file tree and progress bars draw from their 
   }
 });
 
+// What the parts draw from their blocks in catalog 15: a link mark on the
+// writing's headings but not on a part's titles, a picture that opens
+// larger unless the writer linked it, a table that can be kept unsorted, a
+// player for each file of a playlist, prompts on a terminal's commands, and
+// posts under a heading for each year.
+test.skipIf(!hugo)("headings, figures, tables, playlists, terminals and archives draw from their blocks", () => {
+  const site = mkdtempSync(join(tmpdir(), "rubric-hugo-v15-"));
+  try {
+    writeFileSync(
+      join(site, "hugo.toml"),
+      readFileSync(join(root, "testing/hugo.toml"), "utf8").replace(/^themesDir = .*$/m, `themesDir = ${JSON.stringify(join(root, "catalogs"))}`),
+    );
+    mkdirSync(join(site, "content/posts"), { recursive: true });
+    writeFileSync(join(site, "content/posts/old.md"), "---\ntitle: Old\ndate: 2024-03-01\n---\n\nOld.\n");
+    writeFileSync(
+      join(site, "content/posts/p.md"),
+      ["---", "title: P", "date: 2026-01-02", "---", "",
+        "## In the writing",
+        "{{< tabs >}}\n## Tab one\n\nOne.\n\n## Tab two\n\nTwo.\n{{< /tabs >}}",
+        "{{< figure >}}\n![A walk](/images/walk.jpg)\n\nThe walk.\n{{< /figure >}}",
+        "{{< figure >}}\n[![A map](/images/map.jpg)](https://example.com/map)\n{{< /figure >}}",
+        `{{< table sort="none" >}}\n| A | B |\n|---|---|\n| ✓ | ✗ |\n{{< /table >}}`,
+        "{{< audio >}}\nTwo episodes.\n\n- [First](/audio/one.mp3)\n- [Second](/audio/two.mp3)\n{{< /audio >}}",
+        `{{< code style="terminal" >}}\n\`\`\`\nls\n\`\`\`\n{{< /code >}}`,
+        `{{< posts style="by-year" >}}\n{{< /posts >}}`,
+      ].join("\n\n"),
+    );
+    const build = Bun.spawnSync([hugo!, "--quiet", ...siteArgs(site), "-d", join(site, "public")]);
+    expect(build.stderr.toString()).toBe("");
+    const html = readFileSync(join(site, "public/posts/p/index.html"), "utf8");
+    expect(html).toMatch(/<h2 id="in-the-writing">In the writing<a class="heading-link" href="#in-the-writing"/);
+    const tabs = html.slice(html.indexOf("part-tabs"), html.indexOf("part-figure"));
+    expect(tabs).toContain("Tab one");
+    expect(tabs).not.toContain("heading-link");
+    expect(html).toContain(`<a class="part-figure-zoom" href="/images/walk.jpg">`);
+    expect(html).toContain(`href="https://example.com/map"`);
+    expect(html.match(/part-figure-zoom/g)?.length).toBe(1);
+    expect(html).toMatch(/class="part part-table[^"]*">/);
+    expect(html).not.toContain("data-sortable");
+    expect(html).toContain(`<td class="is-check"`);
+    expect(html).toContain(`<td class="is-cross"`);
+    expect(html.match(/<audio src="\/audio\/(one|two)\.mp3"/g)?.length).toBe(2);
+    expect(html).toMatch(/<span class="gp">\$/);
+    expect(html.match(/class="post-list-year">(\d+)/g)).toEqual(['class="post-list-year">2024']);
+  } finally {
+    rmSync(site, { recursive: true, force: true });
+  }
+});
+
 // A part split into titled pieces splits only at its own headings: cards
 // inside a step keep theirs, and the step stays one step.
 test.skipIf(!hugo)("a part's pieces are split at its own headings, not those of a part inside it", () => {

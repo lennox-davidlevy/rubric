@@ -14,9 +14,11 @@
   Usage: {{ $x := partial "rubric/sections.html" (dict "html" .inner "level" 3) }}
 */ -}}
 {{- $tag := printf "h%d" .level -}}
+{{- /* A piece's title is not a heading of the writing: no link mark. */ -}}
+{{- $html := replaceRE `<a class="heading-link"[^>]*></a>` "" (string .html) -}}
 {{- $nested := printf "<%s data-in-part" $tag -}}
 {{- $hidden := "<rubric-nested-heading" -}}
-{{- $chunks := split (replace (string .html) $nested $hidden) (printf "<%s" $tag) -}}
+{{- $chunks := split (replace $html $nested $hidden) (printf "<%s" $tag) -}}
 {{- $items := slice -}}
 {{- range after 1 $chunks -}}
   {{- $title := replace (replaceRE (printf `(?s)^[^>]*>(.*?)</%s>.*$` $tag) "$1" .) $hidden $nested -}}

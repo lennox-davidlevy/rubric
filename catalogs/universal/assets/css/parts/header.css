@@ -24,3 +24,46 @@
 .part-header.layout-centered .part-header-nav ul { justify-content: center; }
 .part-header.layout-centered .part-header-tools { margin: 0; }
 .part-header.sticky-stays { position: sticky; top: 0; z-index: 10; border-bottom: var(--border) solid var(--rule); }
+
+/* The menu: under 40rem a header with more than two links shows a button
+   that opens them in a panel under the bar; wider, the plain list. */
+.part-header-menu { display: none; }
+.part-header-menu > summary {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  margin-right: calc(-1 * var(--space-1));
+  list-style: none;
+  border-radius: var(--control-radius);
+  color: var(--ink);
+  cursor: pointer;
+}
+.part-header-menu > summary::-webkit-details-marker { display: none; }
+.part-header-menu > summary:hover, .part-header-menu[open] > summary { background: color-mix(in srgb, currentColor 10%, transparent); }
+@media (max-width: 40rem) {
+  .part-header:has(.part-header-nav.has-menu) { position: relative; }
+  .part-header.sticky-stays:has(.part-header-nav.has-menu) { position: sticky; }
+  .part-header:has(.part-header-menu[open]) { z-index: 30; }
+  .part-header-nav.has-menu > ul { display: none; }
+  .part-header-nav.has-menu > .part-header-menu { display: block; }
+  .part-header.layout-centered .part-header-nav.has-menu { align-self: center; }
+  .part-header-menu > ul {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    padding: var(--space-1) var(--space-3) var(--space-2);
+    background: var(--paper);
+    border-bottom: var(--border) solid var(--rule);
+    box-shadow: var(--shadow-soft);
+    font-size: var(--step-0);
+    text-align: left;
+  }
+  .part-header-menu > ul > li + li { margin-top: 0; }
+  .part-header-menu > ul a { display: block; padding: var(--space-1) 0; }
+}

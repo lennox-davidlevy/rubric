@@ -1,5 +1,7 @@
 <p class="part part-post-meta byline">
 <time datetime="{{ .page.Date.Format "2006-01-02" }}">{{ .page.Date.Format "January 2, 2006" }}</time>
 {{- if ne .s.shows "date" }} <span aria-hidden="true">·</span> {{ .page.ReadingTime }} min read{{ end }}
+{{- /* The date it last changed: its `lastmod`, when that is a later day. */}}
+{{- if and (eq .s.shows "updated") (gt (.page.Lastmod.Format "2006-01-02") (.page.Date.Format "2006-01-02")) }} <span aria-hidden="true">·</span> Updated <time datetime="{{ .page.Lastmod.Format "2006-01-02" }}">{{ .page.Lastmod.Format "January 2, 2006" }}</time>{{ end }}
 {{- if eq .s.shows "everything" }}{{ with .page.Params.author | default site.Params.author }} <span aria-hidden="true">·</span> {{ . }}{{ end }}{{ end }}
 </p>

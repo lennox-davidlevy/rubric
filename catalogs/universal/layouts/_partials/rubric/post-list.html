@@ -1,7 +1,8 @@
 {{- /*
   The list of posts, shared by the home page, section pages and the post-list
   part. Takes pages, style (dated, titles, cards), an optional count and the
-  page it is on, which is left out of its own list.
+  page it is on, which is left out of its own list. by-year is an archive:
+  the dated list, under a heading for each year, each date without its year.
 
   A card's summary is the post's description, or the first paragraph of its
   source. Never .Summary: that renders the post, and two posts that list each
@@ -11,6 +12,23 @@
 {{- with .page }}{{ $pages = where $pages "RelPermalink" "ne" .RelPermalink }}{{ end -}}
 {{- $pages = $pages.ByDate.Reverse -}}
 {{- with .count }}{{ $pages = first . $pages }}{{ end -}}
+{{- if eq .style "by-year" }}
+<div class="post-list-years">
+{{- range $pages.GroupByDate "2006" }}
+<section>
+<h3 class="post-list-year">{{ .Key }}</h3>
+<ul class="post-list style-dated">
+{{- range .Pages }}
+<li>
+  <time datetime="{{ .Date.Format "2006-01-02" }}">{{ .Date.Format "Jan 2" }}</time>
+  <a href="{{ .RelPermalink }}">{{ .LinkTitle }}</a>
+</li>
+{{- end }}
+</ul>
+</section>
+{{- end }}
+</div>
+{{- else }}
 <ul class="post-list style-{{ .style }}">
 {{- range $pages }}
 <li>
@@ -36,3 +54,4 @@
 </li>
 {{- end }}
 </ul>
+{{- end }}

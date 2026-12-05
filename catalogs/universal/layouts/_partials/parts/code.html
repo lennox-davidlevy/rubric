@@ -1,11 +1,24 @@
 {{- /* `file` names the code. When a file of that name is in the site, its
-     code is shown; otherwise the block's own code is, under the name. */ -}}
+     code is shown; otherwise the block's own code is, under the name.
+     style=terminal draws it as a terminal session: lines that start with a
+     prompt (`$`, `#`, `>`) are commands and the rest what they print; with
+     no prompt anywhere, every line is a command and gets a `$`. */ -}}
 {{- $code := .inner -}}
 {{- with .s.file }}{{ if fileExists . }}
   {{- $lang := path.Ext . | strings.TrimPrefix "." -}}
   {{- $code = transform.Highlight (os.ReadFile .) $lang (cond (ne $.s.lines "") (dict "hl_lines" $.s.lines) dict) -}}
 {{- end }}{{ end -}}
-<figure class="part part-code">
+{{- if eq .s.style "terminal" }}
+  {{- $text := replaceRE `(?s)^.*?<code[^>]*>(.*)</code>.*$` "$1" (string $code) -}}
+  {{- $text = replaceRE `<[^>]+>` "" $text | htmlUnescape | strings.TrimRight "\n" -}}
+  {{- if not (findRE `(?m)^[$#>] ` $text) }}
+    {{- $lines := slice }}
+    {{- range split $text "\n" }}{{ $lines = $lines | append (cond (eq (trim . " ") "") . (printf "$ %s" .)) }}{{ end }}
+    {{- $text = delimit $lines "\n" }}
+  {{- end }}
+  {{- $code = transform.Highlight $text "console" -}}
+{{- end -}}
+<figure class="part part-code style-{{ .s.style }}">
 {{- with .s.file }}
 <figcaption>{{ . }}</figcaption>
 {{- end }}

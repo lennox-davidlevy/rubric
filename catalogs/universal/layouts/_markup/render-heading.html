@@ -1,0 +1,7 @@
+{{- /* A heading in the writing, with a mark beside h2 to h4 that links to it,
+     so a reader can take its address. base.css shows the mark only in prose;
+     rubric/sections.html takes it out of the titles parts are split at. */ -}}
+<h{{ .Level }} id="{{ .Anchor }}"{{ range $k, $v := .Attributes }}{{ if ne $k "id" }} {{ $k }}="{{ $v }}"{{ end }}{{ end }}>{{ .Text }}
+{{- if and (ge .Level 2) (le .Level 4) }}<a class="heading-link" href="#{{ .Anchor }}" aria-label="Link to this heading"></a>{{ end -}}
+</h{{ .Level }}>
+{{- /**/ -}}

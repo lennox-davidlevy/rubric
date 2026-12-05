@@ -1,6 +1,7 @@
 {{- $x := partial "rubric/sections.html" (dict "html" .inner "level" 3) -}}
 <div class="part part-cards columns-{{ .s.columns }} edge-{{ .s.edge }}">
 {{- with trim (string $x.before) " \n" }}<div class="stack part-cards-intro">{{ . | safeHTML }}</div>{{ end }}
+<div class="part-cards-grid">
 <ul>
 {{- range $x.items }}
 <li class="stack">
@@ -9,4 +10,5 @@
 </li>
 {{- end }}
 </ul>
+</div>
 </div>
