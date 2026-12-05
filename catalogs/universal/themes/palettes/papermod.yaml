@@ -10,7 +10,7 @@ ink: "#1f1f1f"      # --content, the writing
 heading: "#1e1e1e"  # --primary
 link: "#1e1e1e"     # --primary, underlined
 accent: "#1e1e1e"   # PaperMod has none; marks and rules use --primary
-muted: "#6c6c6c"    # --secondary
+muted: "#6b6b6b"  # nudged from #6c6c6c, to read
 rule: "#eeeeee"     # --border
 tint: "#f5f5f5"     # --code-bg, behind inline code, tags, the contents box
 raised: "#ffffff"   # --entry, a post card
@@ -31,7 +31,7 @@ dark:
   paper: "#1d1e20"  # --theme
   ink: "#dadadb"    # --primary
   accent: "#dadadb"
-  muted: "#9b9c9d"  # --secondary
+  muted: "#9c9d9e"  # nudged from #9b9c9d, to read
   rule: "#414244"   # --tertiary; its --border is too faint to rule with
   tint: "#2e2e33"   # --entry and --code-block-bg
 

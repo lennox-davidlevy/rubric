@@ -10,7 +10,7 @@ ink: "#000000"
 heading: "#000000"
 link: "#0055bb"
 accent: "#0055bb"
-muted: "#64748b"
+muted: "#606f85"  # nudged from #64748b, to read
 rule: "#e9ecef"
 tint: "#f8f9fa"
 positive: "#2c7f2c"  # nudged from #3bad3b, to read

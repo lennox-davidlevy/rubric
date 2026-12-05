@@ -20,9 +20,9 @@
 }
 
 .flow a:not([class]) { color: var(--link); }
-h1, h2, h3, h4 { font-weight: var(--weight-heading); }
-blockquote { margin-inline: 0; padding: var(--space-1) var(--space-2); border-left: var(--radius) solid var(--rule); color: inherit; }
-hr { width: 100%; border-top: var(--border) solid var(--rule); }
+:where(.page-header) h1, :where(.flow, .prose) > :is(h1, h2, h3, h4) { font-weight: var(--weight-heading); }
+:where(.flow, .prose) > blockquote { margin-inline: 0; padding: var(--space-1) var(--space-2); border-left: var(--radius) solid var(--rule); color: inherit; }
+:where(.flow, .prose) > hr:where(:not(.part)) { width: 100%; border-top: var(--border) solid var(--rule); }
 
 /* A hint: a pale wash of its color, with a bar of it down the side. */
 .part-callout { margin-inline: 0; padding: var(--space-2); background: color-mix(in srgb, var(--muted) 10%, transparent); border-left: var(--radius) solid var(--muted); border-radius: var(--radius); }

@@ -14,7 +14,7 @@ muted: "#666666"
 rule: "#dddddd"
 tint: "#eeeeee"
 code-paper: "#f9f9f9"
-positive: "#1a7f37"
+positive: "#197c36"  # nudged from #1a7f37, to read
 warning: "#8a5c00"
 danger: "#cc0000"
 

@@ -44,6 +44,62 @@ func walk(miles int) string {
 
 ---
 
+{{< section tone="theme" >}}
+> A quote inside a part.
+
+---
+
+## A heading inside a part
+
+### A third-level heading inside a part
+
+| Route | Miles |
+|-------|------:|
+| Canal | 1.4 |
+
+```go
+func inside() {}
+```
+{{< /section >}}
+
+{{< columns >}}
+> A quote in the first column.
+
+## A heading in a column
+
+### A third-level heading in a column
+
+| Route | Miles |
+|-------|------:|
+| Canal | 1.4 |
+
+```go
+func inside() {}
+```
+
+---
+
+The second column.
+{{< /columns >}}
+
+{{< fold open="first" >}}
+## A question, as the fold's summary
+
+> A quote inside a fold.
+
+---
+
+### A third-level heading inside a fold
+
+| Route | Miles |
+|-------|------:|
+| Canal | 1.4 |
+
+```go
+func inside() {}
+```
+{{< /fold >}}
+
 {{< hero >}}
 # A hero with no picture and a title long enough to wrap
 

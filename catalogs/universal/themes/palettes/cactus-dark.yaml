@@ -15,7 +15,7 @@ tint: "#2c2e31"  # nudged from #212326, to read
 code-muted: "#979797"
 positive: "#2bbc8a"
 warning: "#d9a441"
-danger: "#e06c75"
+danger: "#e2737c"  # nudged from #e06c75, to read
 
 dark:
   paper: "#2b2e31"

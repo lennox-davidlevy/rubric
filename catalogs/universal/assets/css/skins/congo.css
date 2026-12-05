@@ -12,8 +12,8 @@
 .page-header h1 { font-weight: var(--weight-display); }
 .flow a:not([class]) { color: var(--link); text-decoration-line: underline; text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent); text-decoration-thickness: 0.1em; }
 .flow a:not([class]):hover { color: var(--paper); background: var(--accent); text-decoration: none; border-radius: 2px; }
-blockquote { padding-left: var(--space-2); border-left: 0.25rem solid color-mix(in srgb, var(--accent) 35%, var(--paper)); font-style: italic; color: var(--ink); }
-hr { width: 100%; border-top: var(--border) solid var(--rule); }
+:where(.flow, .prose) > blockquote { padding-left: var(--space-2); border-left: 0.25rem solid color-mix(in srgb, var(--accent) 35%, var(--paper)); font-style: italic; color: var(--ink); }
+:where(.flow, .prose) > hr:where(:not(.part)) { width: 100%; border-top: var(--border) solid var(--rule); }
 :not(pre) > code { background: none; padding: 0; font-weight: var(--weight-strong); color: var(--accent); }
 :not(pre) > code::before, :not(pre) > code::after { content: "`"; }
 

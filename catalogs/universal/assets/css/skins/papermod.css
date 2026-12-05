@@ -23,8 +23,8 @@
 
 /* A quote is a heavy rule in the ink beside upright writing; a rule is a
    thick gray line across the column. */
-blockquote { border-left: 0.3rem solid var(--ink); padding-left: var(--space-2); color: var(--ink); }
-hr { width: 100%; border-top: 2px solid var(--rule); }
+:where(.flow, .prose) > blockquote { border-left: 0.3rem solid var(--ink); padding-left: var(--space-2); color: var(--ink); }
+:where(.flow, .prose) > hr:where(:not(.part)) { width: 100%; border-top: 2px solid var(--rule); }
 
 /* Tags as tinted pills; previous and next as one tinted box in two halves. */
 .part-tags a { margin: 0 0.4rem 0.4rem 0; display: inline-block; padding: 0 0.9rem; line-height: 2.1rem; border: var(--border) solid var(--rule); border-radius: var(--radius); background: var(--tint); color: var(--muted); font-size: var(--step--1); text-decoration: none; }
@@ -58,9 +58,9 @@ hr { width: 100%; border-top: 2px solid var(--rule); }
 .post-list.style-dated time { order: 2; margin-top: var(--space-1); }
 
 /* The footer: one small centered line, with no rule above it. */
-.part-footer { border-top: 0; font-size: var(--step--1); text-align: center; }
+.part-footer { border-top: 0; font-size: var(--step--1); text-align: center; --footer-justify: center; }
 .part-footer-inner { display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 0 var(--space-2); max-width: calc(var(--measure) + 2 * var(--space-3)); padding-block: var(--space-3); }
 .part-footer-inner > * { margin: 0; }
+.part-footer-inner > :is(.part-footer-links, .part-footer-columns) { flex-basis: 100%; }
 .part-footer-links ul { margin: 0; }
-.part-footer-links ul, .part-social { justify-content: center; }
 .part-footer a { text-decoration: underline; text-underline-offset: 0.25rem; }

@@ -1,5 +1,5 @@
 /* columns: side by side on a wide screen, one after another on a phone. */
-.part-columns { --count: 2; display: grid; gap: var(--space-3) var(--space-4); }
+.part-columns { --count: 2; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3) var(--space-4); }
 @media (min-width: 40rem) {
   .part-columns { grid-template-columns: repeat(var(--count), minmax(0, 1fr)); }
   .part-columns.split-wide-first { grid-template-columns: 2fr repeat(calc(var(--count) - 1), minmax(0, 1fr)); }

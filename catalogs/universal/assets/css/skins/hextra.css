@@ -10,12 +10,12 @@
 .part-header.sticky-stays { border-bottom: var(--border) solid var(--rule); }
 
 .flow a:not([class]) { color: var(--link); }
-h2 { padding-bottom: var(--space-1); border-bottom: var(--border) solid var(--rule); }
+:where(.flow, .prose) > h2 { padding-bottom: var(--space-1); border-bottom: var(--border) solid var(--rule); }
 .flow > .catalog-part { border-bottom: 0; }
-blockquote { padding-left: var(--space-3); border-left: calc(var(--border) * 2) solid var(--rule); font-style: italic; color: var(--muted); }
-hr { width: 100%; border-top: var(--border) solid var(--rule); }
+:where(.flow, .prose) > blockquote { padding-left: var(--space-3); border-left: calc(var(--border) * 2) solid var(--rule); font-style: italic; color: var(--muted); }
+:where(.flow, .prose) > hr:where(:not(.part)) { width: 100%; border-top: var(--border) solid var(--rule); }
 :not(pre) > code { border: var(--border) solid var(--rule); border-radius: var(--control-radius); }
-pre { border: var(--border) solid var(--rule); }
+:where(.flow, .prose, .flow > .highlight, .prose > .highlight) > pre { border: var(--border) solid var(--rule); }
 
 /* An alert: a tint of its kind with a hairline in its own color. */
 .part-callout { margin-inline: 0; padding: var(--space-2); border: var(--border) solid color-mix(in srgb, var(--accent) 30%, transparent); background: var(--accent-tint); }

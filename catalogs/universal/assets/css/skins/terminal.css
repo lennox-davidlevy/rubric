@@ -14,15 +14,15 @@
 .page-header h1 { padding-bottom: var(--space-2); border-bottom: calc(var(--border) * 3) dotted var(--accent); }
 
 /* A quote: a rule above and below, and a > at its side. */
-blockquote { position: relative; padding: var(--space-3); border-left: 0; border-block: var(--border) solid var(--accent); color: var(--ink); }
-blockquote::before { content: ">"; position: absolute; left: 0; color: var(--accent); }
-hr { width: 100%; border-top: calc(var(--border) * 2) solid var(--accent); }
+:where(.flow, .prose) > blockquote { position: relative; padding: var(--space-3); border-left: 0; border-block: var(--border) solid var(--accent); color: var(--ink); }
+:where(.flow, .prose) > blockquote::before { content: ">"; position: absolute; left: 0; color: var(--accent); }
+:where(.flow, .prose) > hr:where(:not(.part)) { width: 100%; border-top: calc(var(--border) * 2) solid var(--accent); }
 
 /* List marks are dashes; tables are boxed in the ink; headings in capitals. */
-.flow > ul { list-style: "- "; }
-table, th, td { border: calc(var(--border) * 2) solid var(--ink); }
-th, td { padding: var(--space-1) var(--space-2); }
-th { text-transform: uppercase; letter-spacing: 0.04em; }
+:is(.flow, .prose) > ul { list-style: "- "; }
+:where(.flow > .table, .prose > .table) > table, :where(.flow > .table, .prose > .table) :is(th, td) { border: calc(var(--border) * 2) solid var(--ink); }
+:where(.flow > .table, .prose > .table) :is(th, td) { padding: var(--space-1) var(--space-2); }
+:where(.flow > .table, .prose > .table) th { text-transform: uppercase; letter-spacing: 0.04em; }
 
 /* Buttons are outlines in the accent, filled on hover. */
 .part-buttons a, .part-call-to-action a { border: calc(var(--border) * 2) solid var(--accent); background: transparent; color: var(--accent); }

@@ -13,9 +13,9 @@ muted: "#656565"  # nudged from #999999, to read
 rule: "#dcdcdc"
 tint: "#eaeaea"
 code-muted: "#656565"
-positive: "#1a7f37"
+positive: "#197a35"  # nudged from #1a7f37, to read
 warning: "#8a5c00"
-danger: "#cf222e"
+danger: "#cd222e"  # nudged from #cf222e, to read
 
 dark:
   paper: "#232425"

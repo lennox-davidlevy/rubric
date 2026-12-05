@@ -10,9 +10,8 @@
 .part-header.sticky-stays { border-bottom: var(--border) solid var(--rule); }
 
 .flow a:not([class]) { color: var(--link); }
-blockquote { padding-left: var(--space-2); border-left: calc(var(--border) * 4) solid var(--rule); font-style: italic; color: var(--muted); }
-hr { width: 100%; border-top: var(--border) solid var(--rule); }
+:where(.flow, .prose) > blockquote { padding-left: var(--space-2); border-left: calc(var(--border) * 4) solid var(--rule); font-style: italic; color: var(--muted); }
+:where(.flow, .prose) > hr:where(:not(.part)) { width: 100%; border-top: var(--border) solid var(--rule); }
 .part-page-contents { padding: var(--space-2); border-radius: var(--radius); background: var(--tint); }
 .post-list time { color: var(--muted); }
-.part-footer { border-top: var(--border) solid var(--rule); text-align: center; }
-.part-footer-links ul, .part-social { justify-content: center; }
+.part-footer { border-top: var(--border) solid var(--rule); text-align: center; --footer-justify: center; }

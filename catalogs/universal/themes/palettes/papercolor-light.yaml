@@ -3,24 +3,22 @@
 # writing 04 to 06, links 0D, marks 0E, notices 0B, 0A and 08.
 # Its base16 numbers hold no red, amber and green for notices, so those are the
 # scheme's own published ones.
+# Its base16 numbers put red, green and blue at 01, 02 and 04, so tint, rule
+# and muted are a shade (its own cursor line), base 08 and its comment gray.
 description: a printed-paper light gray with magenta and blue marks
 
 scheme: light
 
 paper: "#eeeeee"
-ink: "#0f0f0f"  # nudged from #444444, to read
-heading: "#001118"  # nudged from #005f87, to read
-link: "#0a0a00"  # nudged from #d75f00, to read
-accent: "#00101c"  # nudged from #005faf, to read
-muted: "#001116"  # nudged from #0087af, to read
-rule: "#008700"
-tint: "#c65858"  # nudged from #af0000, to read
-code-paper: "#ca6767"
-code-ink: "#0a0a0a"
-code-muted: "#001116"
-code-accent: "#00101c"
-positive: "#007400"  # nudged from #008700, to read
-warning: "#a64a00"  # nudged from #d75f00, to read
+ink: "#444444"
+heading: "#005f87"
+link: "#a24800"  # nudged from #d75f00, to read
+accent: "#005faf"
+muted: "#626262"  # nudged from #878787, to read
+rule: "#bcbcbc"
+tint: "#e4e4e4"
+positive: "#007500"  # nudged from #008700, to read
+warning: "#a64900"  # nudged from #d75f00, to read
 danger: "#af0000"
 
 dark:
@@ -29,7 +27,6 @@ dark:
   heading: "#edcaba"  # nudged from #d7875f, to read
   link: "#ffbdde"  # nudged from #ff5faf, to read
   accent: "#95dede"  # nudged from #00afaf, to read
-  muted: "#aed6ea"  # nudged from #5fafd7, to read
-  rule: "#5faf00"
-  tint: "#af005f"
+  muted: "#999999"  # nudged from #808080, to read
+  rule: "#585858"
   danger: "#c78080"

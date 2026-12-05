@@ -69,6 +69,8 @@ body {
 main.flow { padding-block: var(--space-4) var(--space-5); }
 
 /* A part's insides keep the same rhythm as the page. */
+/* .prose, beside .stack, marks a part's inside that is free writing; skins
+   scope their rules for prose to it and the page. No style of its own. */
 .stack > * { margin-block: 0; }
 .stack > * + * { margin-top: 1lh; }
 .stack > * + :is(h2, h3, h4) { margin-top: calc(1lh + var(--space-2)); }

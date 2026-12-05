@@ -25,7 +25,7 @@ dark:
   heading: "#cbccd1"
   link: "#2ac3de"
   accent: "#bb9af7"
-  muted: "#7f839e"  # nudged from #787c99, to read
+  muted: "#8e92aa"  # nudged from #787c99, to read
   rule: "#2f3549"
   tint: "#16161e"
   positive: "#899596"

@@ -5,10 +5,10 @@
 
 /* On the page's own headings, not a part's: a part draws its headings its
    own way. :where keeps these as easy to override as they were. */
-h1:where(:not(.part *))::before { content: "# "; opacity: 0.6; }
-h2:where(:not(.part *))::before { content: "## "; opacity: 0.6; }
-h3:where(:not(.part *))::before { content: "### "; opacity: 0.6; }
-h4:where(:not(.part *))::before { content: "#### "; opacity: 0.6; }
+:where(.page-header) h1::before, :where(.flow, .prose) > h1::before { content: "# "; opacity: 0.6; }
+:where(.flow, .prose) > h2::before { content: "## "; opacity: 0.6; }
+:where(.flow, .prose) > h3::before { content: "### "; opacity: 0.6; }
+:where(.flow, .prose) > h4::before { content: "#### "; opacity: 0.6; }
 .catalog-part::before { content: none; }
 
 /* The name as a prompt: [site] $, on a block of the notice green. */
@@ -25,8 +25,8 @@ h4:where(:not(.part *))::before { content: "#### "; opacity: 0.6; }
 .part-header.sticky-stays { border-bottom: 0; }
 
 .flow a:not([class]) { color: var(--link); }
-.flow > ul { list-style: "\2217\00A0"; }
-blockquote { position: relative; padding-left: var(--space-3); border-left: 0; color: inherit; }
-blockquote::before { content: ">"; position: absolute; left: 0; color: var(--muted); }
-hr { width: 100%; border-top: var(--border) solid var(--rule); }
+:is(.flow, .prose) > ul { list-style: "\2217\00A0"; }
+:where(.flow, .prose) > blockquote { position: relative; padding-left: var(--space-3); border-left: 0; color: inherit; }
+:where(.flow, .prose) > blockquote::before { content: ">"; position: absolute; left: 0; color: var(--muted); }
+:where(.flow, .prose) > hr:where(:not(.part)) { width: 100%; border-top: var(--border) solid var(--rule); }
 .part-footer { border-top: 0; }

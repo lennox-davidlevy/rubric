@@ -40,10 +40,10 @@ body > :is(.part-header, .masthead) {
 }
 
 .flow a:not([class]) { color: var(--link); }
-h2 { font-size: var(--step-3); }
-h3 { font-size: var(--step-2); }
-blockquote { padding-left: var(--space-2); border-left: calc(var(--border) * 3) solid var(--rule); color: inherit; }
-hr { width: 100%; border-top: var(--border) solid var(--rule); }
+:where(.flow, .prose) > h2 { font-size: var(--step-3); }
+:where(.flow, .prose) > h3 { font-size: var(--step-2); }
+:where(.flow, .prose) > blockquote { padding-left: var(--space-2); border-left: calc(var(--border) * 3) solid var(--rule); color: inherit; }
+:where(.flow, .prose) > hr:where(:not(.part)) { width: 100%; border-top: var(--border) solid var(--rule); }
 
 /* Its own notice: a filled title with an icon on a box with a colored edge. */
 .part-callout { margin-inline: 0; padding: 0; overflow: hidden; border: var(--border) solid var(--link); background: var(--paper); }

@@ -486,6 +486,21 @@ const TEXT_PAIRS: [string, string, string][] = [
   ["dark-positive", "dark-positive-tint", "a tip's label in a dark band"],
   ["dark-warning", "dark-warning-tint", "a warning's label in a dark band"],
   ["dark-danger", "dark-danger-tint", "a danger's label in a dark band"],
+  ["positive", "tint", "a mark for what went well in a tinted box"],
+  ["warning", "tint", "a warning mark in a tinted box"],
+  ["danger", "tint", "a danger mark in a tinted box"],
+  ["positive", "raised", "a mark for what went well in a raised box"],
+  ["warning", "raised", "a warning mark in a raised box"],
+  ["danger", "raised", "a danger mark in a raised box"],
+  ["muted", "accent-tint", "captions in a warning callout"],
+  ["muted", "positive-tint", "captions in a tip callout"],
+  ["muted", "warning-tint", "captions in a warning callout"],
+  ["muted", "danger-tint", "captions in a danger callout"],
+  ["dark-muted", "dark-accent-tint", "captions in a warning callout in a dark band"],
+  ["dark-warning", "dark-paper", "warnings in a dark band"],
+  ["dark-danger", "dark-paper", "dangers in a dark band"],
+  ["accent", "raised", "labels and marks in a raised box"],
+  ["link", "raised", "links in a raised box"],
 ];
 
 // Grounds that must read as different from the page, not just be different.
@@ -571,6 +586,51 @@ export function checkScale(s: Scale): Problem[] {
 // belong to themes.
 // `also`: custom properties set elsewhere, such as in a part's HTML
 // (style="--angle: 40deg"), which are the part's own, not slots.
+// Elements a Markdown writer makes. A skin's rule for one reaches every
+// part that draws the same element unless it is scoped to the prose
+// (:where(.flow, .prose) > …) or names the part.
+const PROSE_ELEMENTS = new Set(["h1", "h2", "h3", "h4", "h5", "h6", "p", "ul", "ol", "li", "blockquote", "table", "thead", "tbody", "tr", "th", "td", "pre", "img", "hr", "figure", "figcaption"]);
+
+// Splits at commas, or at combinators, outside parentheses.
+function splitTop(s: string, at: RegExp): string[] {
+  const parts: string[] = [];
+  let depth = 0, cur = "";
+  for (const ch of s) {
+    if (ch === "(") depth++;
+    else if (ch === ")") depth--;
+    if (depth === 0 && at.test(ch)) { parts.push(cur); cur = ""; continue; }
+    cur += ch;
+  }
+  return parts.concat(cur).map((p) => p.trim()).filter(Boolean);
+}
+
+// Each rule's selectors with the line it starts on, from CSS whose comments
+// are already blanked. At-rules that hold rules (@media) are walked into.
+function selectors(css: string): { line: number; selector: string }[] {
+  const out: { line: number; selector: string }[] = [];
+  let prelude = "", start = 0, line = 1, skip = 0;
+  for (const ch of css) {
+    if (ch === "\n") line++;
+    if (skip) {
+      if (ch === "{") skip++;
+      else if (ch === "}") skip--;
+      continue;
+    }
+    if (ch === "{") {
+      const p = prelude.trim();
+      prelude = "";
+      if (p.startsWith("@")) continue;
+      for (const sel of splitTop(p, /,/)) out.push({ line: start, selector: sel });
+      skip = 1;
+    } else if (ch === "}" || ch === ";") prelude = "";
+    else {
+      if (!prelude.trim() && /\S/.test(ch)) start = line;
+      prelude += ch;
+    }
+  }
+  return out;
+}
+
 export function lint(cat: Catalog, files: Record<string, string>, also: Iterable<string> = []): Problem[] {
   const out: Problem[] = [];
   const slots = new Set(cat.slots);
@@ -579,7 +639,17 @@ export function lint(cat: Catalog, files: Record<string, string>, also: Iterable
     // Comments are blanked whole, over as many lines as they run, keeping
     // the line numbers: "a solid black band" in one is not a color.
     // Strings are matched too, so a "/*" inside one starts no comment.
-    const lines = css.replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\*[\s\S]*?\*\//g, (m) => (m.startsWith("/*") ? m.replace(/[^\n]/g, " ") : m)).split("\n");
+    const blanked = css.replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\*[\s\S]*?\*\//g, (m) => (m.startsWith("/*") ? m.replace(/[^\n]/g, " ") : m));
+    const lines = blanked.split("\n");
+    if (/(^|\/)assets\/css\/skins\//.test(path)) {
+      const bare = blanked.replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g, (m) => m[0] + " ".repeat(m.length - 2) + m[0]);
+      for (const { line, selector } of selectors(bare)) {
+        if (/[.#[]/.test(selector)) continue;
+        const last = splitTop(selector, /[\s>+~]/).at(-1) ?? "";
+        const element = last.split(":")[0]!.toLowerCase();
+        if (PROSE_ELEMENTS.has(element)) out.push({ where: `${path}:${line}`, level: "error", message: `a bare ${element}; scope it to the prose or name the part` });
+      }
+    }
     lines.forEach((line, i) => {
       const where = `${path}:${i + 1}`;
       const code = line.replace(/\/\*.*?\*\//g, "");

@@ -16,9 +16,9 @@ tint: "#073642"
 code-ink: "#98a6a6"
 code-muted: "#8f9ea0"
 code-accent: "#9397d4"
-positive: "#8b9e0d"  # nudged from #859900, to read
-warning: "#b98f0d"  # nudged from #b58900, to read
-danger: "#e6706e"  # nudged from #dc322f, to read
+positive: "#8fa115"  # nudged from #859900, to read
+warning: "#bb9315"  # nudged from #b58900, to read
+danger: "#e77775"  # nudged from #dc322f, to read
 
 dark:
   paper: "#073642"
@@ -26,7 +26,7 @@ dark:
   heading: "#eee8d5"
   link: "#6fb2e2"  # nudged from #268bd2, to read
   accent: "#a2a6da"  # nudged from #6c71c4, to read
-  muted: "#99aaad"
+  muted: "#9bacaf"  # nudged from #99aaad, to read
   positive: "#a7b37c"
   warning: "#b4aa75"
   danger: "#caa1a1"

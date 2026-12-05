@@ -95,11 +95,12 @@ main.flow:has(> .page-header > :is(.byline, .part-post-meta))::after {
 
 /* The writing: justified, loose, and headings at its own size, set apart by
    room rather than size. */
-.flow > p, .flow > ul > li, .flow > ol > li, .stack > p { text-align: justify; hyphens: auto; }
+.flow > p, :is(.flow, .prose) > :is(ul, ol):where(:not(.part)) > li, .stack > p { text-align: justify; hyphens: auto; }
 .flow :is(h2, h3, h4):not(.catalog-part), .stack :is(h2, h3, h4) { font-size: var(--step-0); letter-spacing: 0; }
 .flow > * + :is(h2, h3, h4) { margin-top: calc(1lh + var(--space-4)); }
 .flow > :is(h2, h3, h4) + :is(h2, h3, h4) { margin-top: var(--space-2); }
-ul > li::marker { font-size: 0.7em; color: var(--ink); }
+:where(.flow, .prose) > ul > li::marker,
+.part-sidebar ul > li::marker { font-size: 0.7em; color: var(--ink); }
 /* A long address breaks anywhere, so a justified line is not stretched
    around it. */
 .flow > p a, .stack > p a { overflow-wrap: anywhere; }
@@ -115,10 +116,10 @@ a:hover { text-decoration-style: dotted; }
 
 /* Code in the mono on a faint ground, square. */
 :not(pre) > code { padding: 0.15em 0.3em; border-radius: 0; background: var(--tint); }
-pre, .part-code pre { border-radius: 0; }
+:where(.flow, .prose, .flow > .highlight, .prose > .highlight) > pre, .part-code pre { border-radius: 0; }
 
 /* A plain break in the writing is the ornament, not a line. */
-.flow > hr, .part-divider.style-line {
+:is(.flow, .prose) > hr:where(:not(.part)), .part-divider.style-line {
   width: auto;
   height: auto;
   overflow: visible;
@@ -126,7 +127,7 @@ pre, .part-code pre { border-radius: 0; }
   text-align: center;
   line-height: 1;
 }
-.flow > hr::before, .part-divider.style-line::before, .part-divider.style-ornament::before {
+:is(.flow, .prose) > hr:where(:not(.part))::before, .part-divider.style-line::before, .part-divider.style-ornament::before {
   content: var(--ornament);
   font-family: var(--font-ui);
   font-size: var(--step--1);
@@ -206,7 +207,7 @@ pre, .part-code pre { border-radius: 0; }
 
 /* A quote: a thin rule in the ink beside it. Large and centered quotes
    keep none, as quote.css draws them. */
-blockquote, .part-quote.size-normal.align-left blockquote {
+:where(.flow, .prose) > blockquote, .part-quote.size-normal.align-left blockquote {
   padding-left: calc(var(--space-3) - var(--border));
   border-left: var(--border) solid var(--ink);
 }
@@ -240,5 +241,5 @@ blockquote, .part-quote.size-normal.align-left blockquote {
 .part-pager-earlier span::before { content: "‹ "; }
 .part-pager-later span::after { content: " ›"; }
 .tags a::before { content: none; }
-.part-footer, .site-footer { font-size: calc(var(--step--1) * 0.85); text-align: center; }
+.part-footer, .site-footer { font-size: calc(var(--step--1) * 0.85); text-align: center; --footer-justify: center; }
 .part-footer { border-top: 0; background: transparent; }

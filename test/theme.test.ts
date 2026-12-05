@@ -147,6 +147,19 @@ describe("checks", () => {
     expect(lint(cat, { "x.css": css }).map((p) => p.where)).toEqual(["x.css:2", "x.css:3", "x.css:4"]);
   });
 
+  // A skin's rule for a bare Markdown element reaches every part drawing it.
+  const skin = "assets/css/skins/x.css";
+  test.each([
+    ["a bare blockquote in a skin", skin, "blockquote { color: var(--ink); }", [`${skin}:1`]],
+    ["a blockquote scoped to the prose", skin, ":where(.flow, .prose) > blockquote { color: var(--ink); }", []],
+    ["a blockquote inside a named part", skin, ".part-quote blockquote { color: var(--ink); }", []],
+    ["inline code outside a code block", skin, ":not(pre) > code { color: var(--ink); }", []],
+    ["a bare blockquote in base.css", "assets/css/base.css", "blockquote { color: var(--ink); }", []],
+  ])("%s", (_, path, css, where) => {
+    const cat = { ...load(blog) };
+    expect(lint(cat, { [path]: css }).map((p) => p.where)).toEqual(where);
+  });
+
   test("the catalog check fails a part that holds writing and has no body", () => {
     const dir = mkdtempSync(join(tmpdir(), "rubric-cat-check-"));
     try {

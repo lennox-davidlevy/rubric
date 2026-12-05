@@ -6,7 +6,7 @@
 {{- range $i, $it := $x.items }}
 <details class="part-fold"{{ if and (eq $i 0) (eq $.s.open "first") }} open{{ end }}>
 <summary>{{ $it.title }}</summary>
-<div class="stack">
+<div class="stack prose">
 {{ $it.body }}
 </div>
 </details>
@@ -15,7 +15,7 @@
 {{- else }}
 <details class="part part-fold"{{ if eq .s.open "first" }} open{{ end }}>
 <summary>{{ .s.summary | default "More" | markdownify }}</summary>
-<div class="stack">
+<div class="stack prose">
 {{ .inner }}
 </div>
 </details>

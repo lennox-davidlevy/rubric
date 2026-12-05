@@ -18,7 +18,7 @@ tint: "#3a3c4e"
 code-accent: "#ce92df"
 positive: "#50fa7b"
 warning: "#ffb86c"
-danger: "#ff6666"  # nudged from #ff5555, to read
+danger: "#ff8282"  # nudged from #ff5555, to read
 
 dark:
   paper: "#3a3c4e"

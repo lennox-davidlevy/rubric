@@ -15,7 +15,7 @@ tint: "#f1e9d9"     # behind code, callouts and a tinted box
 
 # Notices and marks: what went well, what to watch, what could do harm.
 positive: "#3f6212"
-warning: "#9a5b06"
+warning: "#995b06"  # nudged from #9a5b06, to read
 danger: "#b42318"
 
 # A section with tone=dark: the band of light writing on a dark ground. Its

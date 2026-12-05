@@ -12,7 +12,7 @@ band-ink: "#ffffff"
 heading: "#343840"
 link: "#0a539a"
 accent: "#205375"
-muted: "#6b6e74"
+muted: "#6a6d73"  # nudged from #6b6e74, to read
 rule: "#d9dbdd"
 tint: "#f4f6f7"
 positive: "#007e34"  # nudged from #00c853, to read
@@ -25,7 +25,7 @@ dark:
   heading: "#e0e2e3"
   link: "#89b8dc"  # nudged from #6ea8d4, to read
   accent: "#89b8dc"  # nudged from #6ea8d4, to read
-  muted: "#9aa0a4"
+  muted: "#acb1b4"  # nudged from #9aa0a4, to read
   rule: "#4a565d"
   tint: "#1d262b"
   positive: "#91bda5"

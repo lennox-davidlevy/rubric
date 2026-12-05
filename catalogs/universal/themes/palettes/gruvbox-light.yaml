@@ -13,8 +13,8 @@ accent: "#8f3f71"
 muted: "#665c54"
 rule: "#d5c4a1"
 tint: "#ebdbb2"
-positive: "#6d690c"  # nudged from #79740e, to read
-warning: "#8c5b0f"  # nudged from #b57614, to read
+positive: "#67630b"  # nudged from #79740e, to read
+warning: "#86570e"  # nudged from #b57614, to read
 danger: "#9d0006"
 
 dark:

@@ -10,7 +10,7 @@ ink: "#161209"
 heading: "#161209"
 link: "#237592"  # nudged from #2d96bd, to read
 accent: "#237592"  # nudged from #2d96bd, to read
-muted: "#707077"  # nudged from #a9a9b3, to read
+muted: "#6c6c73"  # nudged from #a9a9b3, to read
 rule: "#e4e4e4"  # nudged from #f0f0f0, to read
 tint: "#f5f5f5"
 raised: "#f8f8f8"
@@ -26,7 +26,7 @@ dark:
   heading: "#ffffff"
   link: "#55bde2"
   accent: "#55bde2"
-  muted: "#9e9ea0"  # nudged from #5d5d5f, to read
+  muted: "#a3a3a5"  # nudged from #5d5d5f, to read
   rule: "#363636"
   raised: "#252627"
   positive: "#00bfa5"
