@@ -1359,6 +1359,34 @@ fn a_part_menu_segment_sends_set_with_its_name_and_value_and_nothing_else() {
 }
 
 #[test]
+fn a_cramped_choice_opens_its_values_and_sets_the_one_chosen() {
+    let storm = || json!({ "name": "quote", "kind": "catalog", "close": 3,
+        "settings": [ { "name": "variant", "type": "choice", "values": ["plain", "blueprint", "storm", "thunderhead"], "default": "plain" } ] });
+    for by in ["keys", "pointer"] {
+        let (mut rt, sent) = part_menu(QUOTE, 1, storm(), json!({ "words": "A quote", "of": "quote", "catalog": true }));
+        let row = rt.state.panels[0].rows.iter().find(|r| r.id() == Some("set:variant")).expect("the variant's row").clone();
+        assert!(matches!(&row, Row::Item(i) if i.more), "{by}: a row that opens its values, not segments: {row:?}");
+        if by == "keys" {
+            press(&mut rt, Key::Enter);
+        } else {
+            click(&mut rt, "row-part-set:variant");
+        }
+        assert_eq!(top(&rt).as_deref(), Some("part-choices"), "{by}");
+        assert_eq!(rows(&rt), ["plain", "blueprint", "storm", "thunderhead"], "{by}");
+        if by == "keys" {
+            press(&mut rt, Key::Down);
+            press(&mut rt, Key::Down);
+            press(&mut rt, Key::Enter);
+        } else {
+            click(&mut rt, "row-part-choices-storm");
+        }
+        let set = sent_to(&sent, "rubric/part");
+        assert_eq!(set.last().expect("a set")["params"]["set"], json!({ "name": "variant", "value": "storm" }), "{by}");
+        assert_eq!(top(&rt).as_deref(), Some("part"), "{by}: the values close, the menu stays");
+    }
+}
+
+#[test]
 fn crossing_every_row_of_a_parts_menu_moves_no_focus() {
     let (mut rt, _sent) = part_menu(QUOTE, 1, quote("catalog"), json!({ "words": "A quote", "of": "quote", "catalog": true }));
     let n = rt.state.panels[0].rows.iter().filter(|r| r.takes_focus()).count();

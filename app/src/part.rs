@@ -23,6 +23,25 @@ pub const ON: &str = "part-on";
 /// A choice with more values than this is a second panel of items, not a row of segments.
 const SEGMENTS: usize = 4;
 const WIDTH: f32 = 276.0;
+/// `Row::Seg`'s label column, and the room each pill keeps around its word (its border in it).
+const SEG_LABEL: f32 = 56.0;
+const SEG_AIR: f32 = 14.0;
+/// The segments' track inside a `WIDTH` panel: the surface's padding and border, the row's
+/// padding (10, 6) and gap (8), the label column, and the track's own padding (2 a side).
+const SEG_TRACK: f32 = WIDTH - 2.0 * (crate::panel::PAD + crate::panel::BORDER) - 10.0 - 6.0 - 8.0 - SEG_LABEL - 2.0 * 2.0;
+/// The gap between two pills.
+const SEG_GAP: f32 = 2.0;
+/// The choices panel's least width, and its item row's room beside the word: padding (10, 8),
+/// two gaps, the check, and the surface's padding and border.
+const CHOICES_WIDTH: f32 = 220.0;
+const CHOICES_AIR: f32 = 10.0 + 8.0 + 2.0 * 8.0 + 12.0 + 2.0 * (crate::panel::PAD + crate::panel::BORDER);
+
+/// Whether a label and its choices sit on one row of segments without crowding.
+fn fits_segments(label: &str, choices: &[String]) -> bool {
+    choices.len() <= SEGMENTS
+        && draft::caption_width(label) <= SEG_LABEL
+        && choices.iter().map(|c| draft::caption_width(c) + SEG_AIR).sum::<f32>() + SEG_GAP * (choices.len().saturating_sub(1)) as f32 <= SEG_TRACK
+}
 
 pub fn owns(id: &str) -> bool {
     matches!(id, PART | CHOICES | CHANGE | REMOVE | ON)
@@ -96,14 +115,19 @@ impl Setting {
     }
 
     fn row(&self) -> Row {
+        self.row_as(readable(&self.name))
+    }
+
+    /// Its row under `label`: segments when they fit, else an item that opens the choices.
+    fn row_as(&self, label: String) -> Row {
         let id = format!("set:{}", self.name);
-        let label = readable(&self.name);
         if self.values.is_empty() {
             return Row::Field { id, label: Some(label), placeholder: "None".into(), value: self.value.clone().unwrap_or_default(), prompt: false };
         }
         let on = self.shown().and_then(|v| self.values.iter().position(|x| x == v)).unwrap_or(0);
-        if self.values.len() <= SEGMENTS {
-            Row::Seg { id, label, choices: self.values.iter().map(|v| readable(v)).collect(), on }
+        let choices: Vec<String> = self.values.iter().map(|v| readable(v)).collect();
+        if fits_segments(&label, &choices) {
+            Row::Seg { id, label, choices, on }
         } else {
             Row::Item(Item::new(id, label).note(self.values.get(on).map(|v| readable(v)).unwrap_or_default()).more())
         }
@@ -348,6 +372,18 @@ fn open_part_menu(s: &mut State, w: Pending, asked: Asked) {
     }
 }
 
+/// A setting's values as a list, the one shown checked and focused: as wide as its longest.
+pub fn choices(part: &Part, name: &str) -> Option<Panel> {
+    let x = part.setting(name)?;
+    let rows = x.values.iter().map(|v| Row::Item(Item::new(v.clone(), readable(v)).check(x.shown() == Some(v.as_str())))).collect();
+    let widest = x.values.iter().map(|v| draft::ui_width(&readable(v), 13.0)).fold(0.0, f32::max);
+    let mut p = Panel::new(CHOICES, readable(&x.name), (widest + CHOICES_AIR).max(CHOICES_WIDTH).ceil(), rows);
+    if let Some(v) = x.shown() {
+        p.focus(v);
+    }
+    Some(p)
+}
+
 /// The part's menu, by where its drafts are.
 pub fn panel(s: &State, open: &Open) -> Option<Panel> {
     let part = open.part.as_ref()?;
@@ -397,11 +433,8 @@ pub fn rows(part: &Part, view: &View, chip: Option<&draft::Note>) -> (Vec<Row>, 
         }
         _ => {}
     }
-    let mut rows: Vec<Row> = part.settings.iter().map(|x| match x.row() {
-        // The header's sticky is where it sits as the page scrolls.
-        Row::Seg { id, choices, on, .. } if part.contents && x.name == "sticky" => Row::Seg { id, label: "Position".into(), choices, on },
-        r => r,
-    }).collect();
+    // The header's sticky is where it sits as the page scrolls.
+    let mut rows: Vec<Row> = part.settings.iter().map(|x| if part.contents && x.name == "sticky" { x.row_as("Position".into()) } else { x.row() }).collect();
     // A hairline only between groups: none at the menu's top.
     let sep = |rows: &mut Vec<Row>| if !rows.is_empty() { rows.push(Row::Sep) };
     if let Some(sc) = &part.scope {
@@ -520,12 +553,7 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
                 close(s);
             }
             name if name.starts_with("set:") => {
-                let Some(x) = part.setting(&name[4..]) else { return };
-                let rows = x.values.iter().map(|v| Row::Item(Item::new(v.clone(), readable(v)).check(x.shown() == Some(v.as_str())))).collect();
-                let mut p = Panel::new(CHOICES, readable(&x.name), 220.0, rows);
-                if let Some(v) = x.shown() {
-                    p.focus(v);
-                }
+                let Some(p) = choices(&part, &name[4..]) else { return };
                 draft::second(s, p, name);
             }
             // The draft's own rows: as on a `new:` line.
@@ -681,6 +709,71 @@ mod tests {
 
     fn changeable() -> View {
         View { of: Some("quote".into()), ..View::default() }
+    }
+
+    fn choice(name: &str, values: &[&str]) -> Setting {
+        Setting { name: name.into(), values: values.iter().map(|v| v.to_string()).collect(), default: values.first().map(|v| v.to_string()), value: None }
+    }
+
+    fn segmented(x: &Setting) -> bool {
+        match x.row() {
+            Row::Seg { .. } => true,
+            Row::Item(i) if i.more => false,
+            r => panic!("{r:?}"),
+        }
+    }
+
+    #[test]
+    fn the_catalogs_short_choices_stay_segments() {
+        for values in [
+            &["prose", "wide", "full"][..],
+            &["small", "medium", "large"],
+            &["none", "soft", "deep"],
+            &["none", "outlined"],
+            &["theme", "square", "round"],
+            &["normal", "smaller", "bigger"],
+            &["gathering", "rolling"],
+        ] {
+            assert!(segmented(&choice("text", values)), "{values:?}");
+        }
+    }
+
+    #[test]
+    fn choices_that_crowd_the_row_open_a_list_instead() {
+        for values in [
+            &["plain", "cat-patrol", "kittens", "spotlight"][..],
+            &["plain", "blueprint", "storm", "thunderhead"],
+            &["a-long-first-choice", "a-long-second-choice"],
+            &["candlelight", "moonlight", "starlight"],
+        ] {
+            let x = choice("variant", values);
+            assert!(!segmented(&x), "{values:?}");
+            let Row::Item(i) = x.row() else { unreachable!() };
+            assert_eq!(i.note.as_deref(), Some(readable(values[0]).as_str()), "the list row shows what is chosen");
+        }
+    }
+
+    #[test]
+    fn a_long_setting_name_opens_a_list_too() {
+        assert!(segmented(&choice("fill", &["none", "soft"])));
+        assert!(!segmented(&choice("background", &["none", "soft"])));
+    }
+
+    #[test]
+    fn the_headers_sticky_reads_position_as_segments_or_a_list() {
+        let mut p = part("catalog", None);
+        p.contents = true;
+        p.settings = vec![choice("sticky", &["top", "none"])];
+        let label = |p: &Part| match &rows(p, &changeable(), None).0[0] {
+            Row::Seg { label, .. } => label.clone(),
+            Row::Item(i) => i.label.clone(),
+            r => panic!("{r:?}"),
+        };
+        assert!(matches!(rows(&p, &changeable(), None).0[0], Row::Seg { .. }));
+        assert_eq!(label(&p), "Position");
+        p.settings = vec![choice("sticky", &["stays-at-the-top", "scrolls-away-with-page"])];
+        assert!(matches!(rows(&p, &changeable(), None).0[0], Row::Item(_)));
+        assert_eq!(label(&p), "Position");
     }
 
     #[test]
