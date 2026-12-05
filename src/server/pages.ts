@@ -11,6 +11,8 @@ import { pageKind, type Site } from "../site.ts";
 
 export interface SitePage {
   uri: string;
+  // The page's address on the site, as Hugo makes it.
+  url: string;
   kind: "home" | "page" | "post" | "tag";
   title: string;
   date?: string;
@@ -75,6 +77,7 @@ export async function listSitePages(
       if (slug) {
         tagPages.set(slug, {
           uri: pathToFileURL(full).href,
+          url: pageUrl(rel, text),
           kind: "tag",
           title: meta.title,
           draft: meta.draft,
@@ -93,6 +96,7 @@ export async function listSitePages(
     }
     pages.push({
       uri: pathToFileURL(full).href,
+      url: pageUrl(rel, text),
       kind,
       title: meta.title,
       ...(meta.date ? { date: meta.date } : {}),
@@ -124,13 +128,30 @@ export async function listSitePages(
   };
 }
 
-interface PageMeta {
+// The address Hugo gives a page, as near as the file says: its url or slug
+// in the front matter, or its path, lowercased, with an index file standing
+// for its folder.
+export function pageUrl(rel: string, text: string): string {
+  const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? "";
+  const field = (name: string) => new RegExp(`^${name}:\\s*["']?([^"'\\n]+?)["']?\\s*$`, "m").exec(fm)?.[1];
+  const url = field("url");
+  if (url) return url.startsWith("/") ? url : `/${url}`;
+  const parts = rel.replace(/\\/g, "/").replace(/\.md$/, "").split("/");
+  const last = parts.pop()!;
+  if (last !== "_index" && last !== "index") parts.push(field("slug") ?? last);
+  const path = parts.map((p) => p.toLowerCase().replace(/\s+/g, "-")).join("/");
+  return path ? `/${path}/` : "/";
+}
+
+export interface PageMeta {
   title: string;
   // True when `title` came from front matter or a heading (not the file name fallback).
   fromContent: boolean;
   date?: string;
   draft: boolean;
   tags: string[];
+  // Front matter `aliases`: more addresses Hugo answers for the page.
+  aliases?: string[];
 }
 
 // Sitting 1's title rule: front matter `title`, else the first ATX heading
@@ -146,6 +167,7 @@ export function parsePageMeta(file: string, text: string): PageMeta {
   let date: string | undefined;
   let draft = false;
   let tags: string[] = [];
+  let aliases: string[] = [];
 
   if (delim === "---" || delim === "+++") {
     let end = -1;
@@ -179,21 +201,23 @@ export function parsePageMeta(file: string, text: string): PageMeta {
       date = formatDate(rec.date);
       draft = rec.draft === true;
       tags = parseTags(rec.tags);
+      if (Array.isArray(rec.aliases)) aliases = rec.aliases.filter((a): a is string => typeof a === "string" && a.trim() !== "").map((a) => a.trim());
     }
   }
 
+  const more = aliases.length > 0 ? { aliases } : {};
   if (fmTitle) {
-    return { title: fmTitle, fromContent: true, ...(date ? { date } : {}), draft, tags };
+    return { title: fmTitle, fromContent: true, ...(date ? { date } : {}), draft, tags, ...more };
   }
   if (emptyFmTitle) {
-    return { title: "Untitled", fromContent: false, ...(date ? { date } : {}), draft, tags };
+    return { title: "Untitled", fromContent: false, ...(date ? { date } : {}), draft, tags, ...more };
   }
 
   const heading = firstHeading(src, bodyStart);
   if (heading) {
-    return { title: heading, fromContent: true, ...(date ? { date } : {}), draft, tags };
+    return { title: heading, fromContent: true, ...(date ? { date } : {}), draft, tags, ...more };
   }
-  return { title: fallback, fromContent: false, ...(date ? { date } : {}), draft, tags };
+  return { title: fallback, fromContent: false, ...(date ? { date } : {}), draft, tags, ...more };
 }
 
 function parseTags(v: unknown): string[] {

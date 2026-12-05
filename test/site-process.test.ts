@@ -677,3 +677,70 @@ test("rubric/checkKey answers ok, refused, and unreachable against the stub", as
     expect(await until(() => !alive(pid))).toBe(true);
   }
 }, 20_000);
+
+test("the relay's cursor says its run and how many times the editor moved to a page; the one sent on connect says it is a replay", async () => {
+  const root = join(tmp, "relay-show");
+  newSite(root);
+  writeFileSync(join(root, "pages/about.md"), "---\ntitle: About\n---\n\nWho.\n");
+  const e = await editor(root);
+  const serving = readServing(root)!;
+  pids.push(serving.pid!);
+  type Cursor = { source?: string; line?: number; show?: number; run?: string; replay?: boolean };
+  let events: Cursor[] = [];
+  let ac = new AbortController();
+  const listen = async () => {
+    const mine = events;
+    const res = await fetch(`http://127.0.0.1:${serving.relay}/events`, { signal: ac.signal });
+    const reader = res.body!.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const frames = buf.split("\n\n");
+        buf = frames.pop() ?? "";
+        for (const f of frames) {
+          const line = f.split("\n").find((l) => l.startsWith("data: "));
+          const c = line ? (JSON.parse(line.slice(6)) as Cursor) : undefined;
+          if (c && "source" in c) mine.push(c);
+        }
+      }
+    } catch {
+      // Aborted.
+    }
+  };
+  const post = join(root, "pages/posts/first.md");
+  const about = join(root, "pages/about.md");
+  const cursor = (file: string, line: number) => e.conn.sendNotification("rubric/cursor", { uri: pathToFileURL(file).href, line });
+  try {
+    await open(e, post, readFileSync(post, "utf8"));
+    void listen();
+    await cursor(post, 0);
+    expect(await until(() => events.length === 1)).toBe(true);
+    expect(events[0]!.replay).toBeUndefined();
+    // A page connecting now gets that cursor again, as a replay.
+    ac.abort();
+    ac = new AbortController();
+    events = [];
+    void listen();
+    expect(await until(() => events.length === 1)).toBe(true);
+    const replayed = events[0]!;
+    expect(replayed.replay).toBe(true);
+    expect(typeof replayed.run).toBe("string");
+
+    await cursor(post, 3);
+    expect(await until(() => events.length === 2)).toBe(true);
+    expect(events[1]).toMatchObject({ line: 3, show: replayed.show, run: replayed.run });
+    expect(events[1]!.replay).toBeUndefined();
+
+    await open(e, about, readFileSync(about, "utf8"));
+    await cursor(about, 0);
+    expect(await until(() => events.length === 3)).toBe(true);
+    expect(events[2]!.show!).toBeGreaterThan(replayed.show!);
+  } finally {
+    ac.abort();
+    await leave(e);
+  }
+}, 20_000);

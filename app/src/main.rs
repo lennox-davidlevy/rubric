@@ -92,6 +92,7 @@ fn site_scene(s: &mut State, tag: bool) {
             page("post", "Soup for a week", Some("2026-10-16"), &["Cooking"]),
         ],
         tags: vec![tag_row("Cooking"), tag_row("Raising kids"), tag_row("Technology")],
+        tag_pages: Vec::new(),
     });
     s.drawer.open = true;
     s.drawer.tag = tag.then(|| "cooking".into());
@@ -1195,8 +1196,8 @@ fn main() {
             if url != "about:blank" {
                 eprintln!("page loaded {url} {} ms", begun.elapsed().as_millis());
                 rubric_app::trace::say(|| format!("page   loaded {url}"));
-                load_handle.update_if(|s, _| {
-                    state::page_loaded(s);
+                load_handle.update_if(move |s, _| {
+                    state::page_loaded(s, &url);
                     false
                 });
             }
@@ -1236,8 +1237,20 @@ fn main() {
                 rubric_app::toolbar::refresh_view_panel(s);
             });
         };
+        // A link clicked in the page: the site's own opens its document in the writing too;
+        // anything else goes to the system browser.
+        let link_handle = handle.clone();
+        let link = move |path: String| {
+            rubric_app::trace::say(|| format!("page   link {path}"));
+            link_handle.update(move |s, tx| {
+                state::page_link(s, &path, tx);
+            });
+        };
+        let external = move |url: String| {
+            rubric_app::sites::open_in_browser(&url);
+        };
         let window_scale = window.scale().unwrap_or(1.0);
-        let page = Page::attach(id, window_scale, "about:blank", loaded, |e| eprintln!("page failed: {e}"), died, pressed, on_key, page_covered.clone(), outside, zoomed);
+        let page = Page::attach(id, window_scale, "about:blank", loaded, |e| eprintln!("page failed: {e}"), died, pressed, on_key, page_covered.clone(), outside, zoomed, link, external);
         handle.update(move |s, tx| state::page_attached(s, page, tx.scale()));
     })
     // Linux runs `on_close` when the window closes but not `on_quit`, so the server and the page go here.

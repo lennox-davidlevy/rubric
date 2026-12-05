@@ -51,6 +51,32 @@ pub fn frame_origin(url: &str) -> Option<String> {
     Some(format!("{scheme}{host}/"))
 }
 
+/// Where a link clicked in the page goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LinkTarget {
+    /// The site's own address: its path, with any query and fragment.
+    Internal(String),
+    /// Somewhere else, for the system browser.
+    External(String),
+    /// Nowhere (`tel:`, `javascript:`, `file:` and the like).
+    Ignore,
+}
+
+/// Classifies `uri`, a link clicked in a page served at `origin` (`http://127.0.0.1:1415/`).
+pub fn link_target(origin: Option<&str>, uri: &str) -> LinkTarget {
+    if let Some(origin) = origin
+        && frame_origin(uri).as_deref() == Some(origin)
+    {
+        let rest = &uri[origin.trim_end_matches('/').len()..];
+        return LinkTarget::Internal(if rest.is_empty() { "/".into() } else { rest.to_string() });
+    }
+    if crate::sites::opens_in_browser(uri) {
+        LinkTarget::External(uri.to_string())
+    } else {
+        LinkTarget::Ignore
+    }
+}
+
 /// The script call that sets the frame: `rubricFrame(width, scale, x, y)`.
 pub fn frame_call(width: f32, scale: f32, anchor: Option<(f32, f32)>) -> String {
     match anchor {
@@ -222,7 +248,10 @@ mod linux {
         HandleError, HasWindowHandle, RawWindowHandle, WindowHandle, XlibWindowHandle,
     };
     use wry::dpi::{PhysicalPosition, PhysicalSize};
-    use webkit2gtk::{SettingsExt, WebViewExt};
+    use webkit2gtk::{
+        NavigationPolicyDecision, NavigationPolicyDecisionExt, NavigationType, PolicyDecisionExt, PolicyDecisionType,
+        SettingsExt, URIRequestExt, WebViewExt,
+    };
     use wry::{Rect, WebView, WebViewBuilder, WebViewExtUnix};
 
     use super::PageCmd;
@@ -254,6 +283,8 @@ mod linux {
         colors: RefCell<(String, String)>,
         /// The address the frame holds: the one last loaded in it, else the one asked for.
         inner: RefCell<Option<String>>,
+        /// The site's origin (`http://127.0.0.1:1415/`) while the frame holds one of its pages.
+        site_origin: RefCell<Option<String>>,
     }
 
     thread_local! {
@@ -270,7 +301,10 @@ mod linux {
         /// no longer: it and its release stop before WebKit, and `outside` is called instead.
         /// `zoomed` is called for Ctrl+wheel over the page, which never reaches WebKit, with the
         /// wheel's steps (down is positive) and the pointer in the view, in points. The page
-        /// draws at `window_scale`, the app window's own scale (`gdk_window_scale`).
+        /// draws at `window_scale`, the app window's own scale (`gdk_window_scale`). A link the
+        /// writer clicks in the page goes to `link` with its path when it is the site's (the
+        /// frame follows it), and to `external` when it is for the system browser (the frame
+        /// stays).
         #[allow(clippy::too_many_arguments)]
         pub fn attach(
             parent_x11_window: u32,
@@ -284,6 +318,8 @@ mod linux {
             covered: std::sync::Arc<std::sync::atomic::AtomicBool>,
             outside: impl Fn() + Send + 'static,
             zoomed: impl Fn(f64, f64, f64) + Send + 'static,
+            link: impl Fn(String) + Send + 'static,
+            external: impl Fn(String) + Send + 'static,
         ) -> Page {
             let (tx, rx) = mpsc::channel();
             let url = url.to_string();
@@ -326,6 +362,46 @@ mod linux {
                         Ok(view) => {
                             let webview = view.webview();
                             webview.connect_web_process_terminated(move |_, reason| died(format!("{reason:?}")));
+                            // Links the writer clicks, and nothing else: the frame page's own loads,
+                            // scripts moving the page and embeds loading are not `LinkClicked`.
+                            webview.connect_decide_policy(move |_, decision, kind| {
+                                let new_window = match kind {
+                                    PolicyDecisionType::NavigationAction => false,
+                                    PolicyDecisionType::NewWindowAction => true,
+                                    _ => return false,
+                                };
+                                let Some(nav) = decision.downcast_ref::<NavigationPolicyDecision>() else { return false };
+                                let Some(action) = nav.navigation_action() else { return false };
+                                if action.navigation_type() != NavigationType::LinkClicked {
+                                    return false;
+                                }
+                                let Some(uri) = action.request().and_then(|r| r.uri()) else { return false };
+                                let origin = OWNED.with(|o| o.borrow().as_ref().and_then(|w| w.site_origin.borrow().clone()));
+                                match super::link_target(origin.as_deref(), &uri) {
+                                    super::LinkTarget::Internal(path) => {
+                                        if new_window {
+                                            // Shown in the frame, as a plain click is.
+                                            decision.ignore();
+                                            let url = format!("{}{}", origin.as_deref().unwrap_or("").trim_end_matches('/'), path);
+                                            OWNED.with(|o| {
+                                                if let Some(owned) = o.borrow().as_ref() {
+                                                    *owned.inner.borrow_mut() = Some(url.clone());
+                                                    load_frame(owned, &url);
+                                                }
+                                            });
+                                        } else {
+                                            decision.use_();
+                                        }
+                                        link(path);
+                                    }
+                                    super::LinkTarget::External(to) => {
+                                        decision.ignore();
+                                        external(to);
+                                    }
+                                    super::LinkTarget::Ignore => decision.ignore(),
+                                }
+                                true
+                            });
                             let keys_held = Rc::new(Cell::new(false));
                             let on_key: Rc<dyn Fn(rune::KeyEvent)> = Rc::new(key);
                             if let Some(top) = webview.toplevel() {
@@ -392,6 +468,7 @@ mod linux {
                                 frame: Cell::new((0.0, 1.0)),
                                 colors: RefCell::new(("#e8e6e1".into(), "#d9d6cf".into())),
                                 inner: RefCell::new(None),
+                                site_origin: RefCell::new(super::frame_origin(&url)),
                             }));
                         }
                         Err(e) => {
@@ -590,6 +667,7 @@ mod linux {
                         }
                         PageCmd::Load(url) => {
                             *owned.inner.borrow_mut() = Some(url.clone());
+                            *owned.site_origin.borrow_mut() = super::frame_origin(&url);
                             load_frame(owned, &url);
                         }
                         PageCmd::MediaOff => {
@@ -746,6 +824,8 @@ impl Page {
         _covered: std::sync::Arc<std::sync::atomic::AtomicBool>,
         _outside: impl Fn() + Send + 'static,
         _zoomed: impl Fn(f64, f64, f64) + Send + 'static,
+        _link: impl Fn(String) + Send + 'static,
+        _external: impl Fn(String) + Send + 'static,
     ) -> Page {
         failed("no web view on this system yet".into());
         Page
@@ -757,7 +837,21 @@ impl Page {
 
 #[cfg(test)]
 mod frame_tests {
-    use super::{frame_html, frame_origin};
+    use super::{LinkTarget, frame_html, frame_origin, link_target};
+
+    #[test]
+    fn a_link_in_the_page_is_the_sites_own_the_browsers_or_nothing() {
+        let site = Some("http://127.0.0.1:1415/");
+        assert_eq!(link_target(site, "http://127.0.0.1:1415/about/#team"), LinkTarget::Internal("/about/#team".into()));
+        assert_eq!(link_target(site, "http://127.0.0.1:1415"), LinkTarget::Internal("/".into()));
+        assert_eq!(link_target(site, "http://127.0.0.1:1416/events"), LinkTarget::External("http://127.0.0.1:1416/events".into()), "another port is not the site");
+        assert_eq!(link_target(site, "https://dumbbunny.io"), LinkTarget::External("https://dumbbunny.io".into()));
+        assert_eq!(link_target(site, "mailto:me@example.com"), LinkTarget::External("mailto:me@example.com".into()));
+        for nowhere in ["tel:+15551234", "javascript:void(0)", "file:///etc/passwd", "about:blank", "https://"] {
+            assert_eq!(link_target(site, nowhere), LinkTarget::Ignore, "{nowhere}");
+        }
+        assert_eq!(link_target(None, "http://127.0.0.1:1415/about/"), LinkTarget::External("http://127.0.0.1:1415/about/".into()), "no site page shown");
+    }
 
     #[test]
     fn the_frame_page_is_at_the_site_origin_and_holds_its_address_as_a_string() {

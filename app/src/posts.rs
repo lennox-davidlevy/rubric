@@ -338,6 +338,8 @@ pub fn rename_open_if_untitled(s: &mut State) -> Option<PathBuf> {
                     "textDocument": { "uri": new_uri, "languageId": "markdown", "version": 1, "text": full },
                 }));
             }
+            // Its new address, for a link to it clicked in the page.
+            request_pages(s);
             Some(new_path)
         }
         Ok(None) => None,

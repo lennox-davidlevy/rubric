@@ -78,6 +78,24 @@ pub fn page_url(site: &Path, path: &Path) -> Option<String> {
     Some(format!("/{}/", parts.join("/").to_lowercase()))
 }
 
+/// A site address as compared: no query or fragment, `%XX` decoded, lowercase, one leading `/`
+/// and a trailing `/` unless its last segment has an extension (`/index.xml`). The server's
+/// `normPath` (`src/core/links.ts`) is its twin.
+pub fn norm_path(address: &str) -> String {
+    let path = address.split(['?', '#']).next().unwrap_or("");
+    let decoded = String::from_utf8_lossy(&state::unescaped(path)).to_lowercase();
+    let mut out = String::from("/");
+    for seg in decoded.split('/').filter(|s| !s.is_empty()) {
+        out.push_str(seg);
+        out.push('/');
+    }
+    let last = decoded.rsplit('/').next().unwrap_or("");
+    if !last.is_empty() && last.contains('.') {
+        out.pop();
+    }
+    out
+}
+
 /// A tag's address.
 pub fn tag_url(slug: &str) -> String {
     format!("/tags/{slug}/")
@@ -233,6 +251,15 @@ mod tests {
             Op::Rewrite { url: "/tags/cooking/".into(), to: "/tags/baking/".into(), was: Some("Cooking".into()), label: "Baking".into() },
         ]);
         assert_eq!(got, vec![l("About", "/about/"), l("Kitchen", "/tags/baking/")]);
+    }
+
+    #[test]
+    fn addresses_compare_without_query_fragment_case_or_slash() {
+        for (a, b) in [("/about", "/about/"), ("/About/#team", "/about/"), ("/posts/?page=2", "/posts/"), ("/", "/"), ("", "/"), ("/caf%C3%A9/", "/café/"), ("//a//b", "/a/b/")] {
+            assert_eq!(norm_path(a), b, "{a}");
+        }
+        assert_eq!(norm_path("/index.xml"), "/index.xml");
+        assert_eq!(norm_path("/files/Route.PDF?x"), "/files/route.pdf");
     }
 
     #[test]

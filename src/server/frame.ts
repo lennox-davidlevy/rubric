@@ -4,6 +4,7 @@
 
 import {
   familyOf as familyIn,
+  HEADER_LINK,
   formatPlain,
   parsePlain,
   preprocess,
@@ -216,7 +217,7 @@ function activeBlocks(text: string, catalog: Catalog, resolve: Resolve): ActiveB
 export function parseHeaderLinks(body: string): FrameLink[] {
   const links: FrameLink[] = [];
   for (const raw of body.split(/\r?\n/)) {
-    const m = /^\s*(?:[-*+]\s+)?\[([^\]]+)\]\(([^)]+)\)\s*$/.exec(raw);
+    const m = HEADER_LINK.exec(raw);
     if (m) links.push({ label: m[1]!, url: m[2]!.trim() });
   }
   return links;

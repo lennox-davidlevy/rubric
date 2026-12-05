@@ -9,6 +9,7 @@ export * from "./resolve.ts";
 export * from "./cache.ts";
 export * from "./write.ts";
 export * from "./frame.ts";
+export * from "./links.ts";
 export { isKind, KINDS, POST_ONLY, SCOPE, SCOPE_SETTING, scopeAllowed, scopeDefault, scopeOf, scopeProblems, scopeValue, scopeWords, type Kind } from "./scope.ts";
 export * from "./frontmatter.ts";
 export * from "./live.ts";

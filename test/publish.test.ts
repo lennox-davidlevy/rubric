@@ -9,7 +9,7 @@ import { join, relative } from "node:path";
 import { PassThrough } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { createMessageConnection, StreamMessageReader, StreamMessageWriter } from "vscode-jsonrpc/node";
-import { buildSite, dropAddressPath, hasUnpublishedChanges, MARKER, MARKER_LINE, pageProblems, PUBLISHED, type Built } from "../src/build.ts";
+import { buildSite, dropAddressPath, hasUnpublishedChanges, MARKER, MARKER_LINE, pageProblems, publishOutline, PUBLISHED, type Built } from "../src/build.ts";
 import { Cache, preprocess } from "../src/core/index.ts";
 import { liveContent } from "../src/core/live.ts";
 import { hugoSiteArgs } from "../src/hugo-config.ts";
@@ -25,6 +25,7 @@ const tmp = mkdtempSync(join(tmpdir(), "rubric-publish-"));
 const plain = join(tmp, "plain");
 const addressed = join(tmp, "addressed");
 let addressedBuilt: Built;
+let plainRubric = "";
 
 const FUTURE = "---\ntitle: Next year\ndate: 2099-01-01\n---\n\nAhead.\n";
 const DRAFT = "---\ntitle: Unfinished\ndraft: true\n---\n\n::: a quote about the sea\n";
@@ -60,6 +61,10 @@ beforeAll(async () => {
   writeFileSync(join(plain, "pages/posts/ahead.md"), FUTURE);
   writeFileSync(join(plain, "pages/posts/unfinished.md"), DRAFT);
   writeFileSync(join(plain, "pages/about.md"), ASKING);
+  // A page still a draft, in the header as a new page is.
+  writeFileSync(join(plain, "pages/plans.md"), "---\ntitle: Plans\ndraft: true\n---\n");
+  writeFileSync(join(plain, "rubric.md"), readFileSync(join(plain, "rubric.md"), "utf8").replace("- [Posts](/posts/)", "- [Posts](/posts/)\n- [Plans](/plans/)"));
+  plainRubric = readFileSync(join(plain, "rubric.md"), "utf8");
   mkdirSync(join(plain, "content/posts"), { recursive: true });
   writeFileSync(join(plain, "content/posts/first.md"), "---\ntitle: The first post\n---\n\n<!-- rubric-line 4 -->\nAs typed.\n");
   mkdirSync(join(plain, ".rubric/hugo/layouts/_partials/parts"), { recursive: true });
@@ -89,6 +94,13 @@ test.skipIf(!hugo)("a site named by a relative path builds, leaving the preview'
 test.skipIf(!hugo)("a post dated after today is published and a draft is not", () => {
   expect(existsSync(join(plain, "public/posts/ahead/index.html"))).toBe(true);
   expect(existsSync(join(plain, "public/posts/unfinished"))).toBe(false);
+});
+
+test.skipIf(!hugo)("the published header leaves out a draft's link and keeps the rest; rubric.md stays as written", () => {
+  const html = readFileSync(join(plain, "public/index.html"), "utf8");
+  expect(html).not.toMatch(/href="?[^" >]*plans/);
+  expect(html).toMatch(/href="?[^" >]*posts\/?"?/);
+  expect(readFileSync(join(plain, "rubric.md"), "utf8")).toBe(plainRubric);
 });
 
 test.skipIf(!hugo)("without an address: no sitemap, no robots.txt, no canonical link", () => {
@@ -220,6 +232,35 @@ test.skipIf(!hugo)("rubric/publish writes when and where it published, and two a
     toServer.destroy();
     toEditor.destroy();
   }
+});
+
+test("a header link to a draft is out of what is published, unless that draft is included", async () => {
+  const root = join(tmp, "draft-header");
+  newSite(root);
+  writeFileSync(join(root, "pages/plans.md"), "---\ntitle: Plans\ndraft: true\n---\n");
+  const site = await openSite(root);
+  const cache = await Cache.load(site.cache);
+  const without = (await publishOutline(site, cache)).hash;
+  writeFileSync(join(root, "rubric.md"), readFileSync(join(root, "rubric.md"), "utf8").replace("- [Posts](/posts/)", "- [Posts](/posts/)\n- [Plans](/plans/)"));
+  const outline = await publishOutline(site, cache);
+  expect(outline.hash).toBe(without);
+  expect(outline.problems).toEqual([]);
+  const included = await publishOutline(site, cache, join(root, "pages/plans.md"));
+  expect(included.hash).not.toBe(without);
+});
+
+test("a published page or rubric.md linking to nothing, or without https://, is a problem", async () => {
+  const root = join(tmp, "broken-links");
+  newSite(root);
+  writeFileSync(join(root, "pages/about.md"), "---\ntitle: About\n---\n\n[Gone](/gone/) and [Home](/).\n");
+  writeFileSync(join(root, "pages/posts/draft.md"), "---\ntitle: Draft\ndraft: true\n---\n\n[Gone](/gone/)\n");
+  writeFileSync(join(root, "pages/links.md"), "---\ntitle: Links\n---\n\n[Shop](dumbbunny.io) [Plan](/posts/draft/)\n");
+  writeFileSync(join(root, "rubric.md"), readFileSync(join(root, "rubric.md"), "utf8").replace("- [RSS](/index.xml)", "- [RSS](/index.xml)\n- [Old](/old/)"));
+  const site = await openSite(root);
+  const problems = await pageProblems(site, await Cache.load(site.cache));
+  const uri = (f: string) => pathToFileURL(join(root, f)).href;
+  expect(problems.map((p) => p.uri).sort()).toEqual([uri("pages/about.md"), uri("pages/links.md"), uri("rubric.md")].sort());
+  expect(problems.find((p) => p.uri === uri("rubric.md"))!.title).toBe("Rubric");
 });
 
 // An editor attached to a server for `root`, initialized.

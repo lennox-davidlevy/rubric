@@ -422,6 +422,18 @@ function startRelay(port: number): Relay {
   let lit: string | undefined;
   let rev = 0;
   const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type" };
+  // This relay's run: a page keeps the cursor it browsed away from by run and
+  // `show`, and one from an earlier run says nothing about this one's.
+  const run = Math.random().toString(36).slice(2, 10);
+  // A cursor as sent: with the run, and `replay` when it is the last one
+  // again, sent to a page as it connects.
+  const stamped = (body: string, replay: boolean) => {
+    try {
+      return JSON.stringify({ ...(JSON.parse(body) as object), run, ...(replay ? { replay: true } : {}) });
+    } catch {
+      return body;
+    }
+  };
   const broadcast = (body: string) => {
     for (const c of listeners) {
       try {
@@ -433,7 +445,7 @@ function startRelay(port: number): Relay {
   };
   const push = (body: string) => {
     last = body;
-    broadcast(body);
+    broadcast(stamped(body, false));
   };
   const built = () => {
     rev++;
@@ -468,7 +480,7 @@ function startRelay(port: number): Relay {
             listeners.add(c);
             c.enqueue(": rubric\n\n");
             c.enqueue(`data: ${JSON.stringify({ built: rev })}\n\n`);
-            if (last) c.enqueue(`data: ${last}\n\n`);
+            if (last) c.enqueue(`data: ${stamped(last, true)}\n\n`);
             if (lit) c.enqueue(`data: ${lit}\n\n`);
           },
           cancel() {

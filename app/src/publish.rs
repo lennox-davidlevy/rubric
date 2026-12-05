@@ -478,7 +478,12 @@ pub fn asked(s: &mut State, ask: Ask, tx: &mut Tx) {
                 // The page opens in the writing's place, not behind Parts or the theme picker.
                 crate::parts::leave(s, tx);
                 crate::site_theme::leave(s, tx);
-                state::switch_document(s, path, tx);
+                // rubric.md opens whole, as Rubric, never as a post.
+                if crate::posts::site_root(s).is_some_and(|root| root.join("rubric.md") == path) {
+                    state::open_rubric(s, None, tx);
+                } else {
+                    state::switch_document(s, path, tx);
+                }
             }
         }
     }
