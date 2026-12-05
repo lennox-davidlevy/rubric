@@ -1,7 +1,8 @@
 # Terminal's type (github.com/panr/hugo-theme-terminal, MIT), from
 # assets/css/main.css: Fira Code for everything, at one weight of bold, and
 # nothing set in capitals. Fira Code is SIL OFL, vendored from
-# @fontsource-variable/fira-code 5.3.0, the Latin subset.
+# @fontsource-variable/fira-code 5.3.0, the Latin subset. It has no italic:
+# the browser slants it, as in Terminal.
 description: Fira Code for everything, a programmer's monospace with joined symbols
 
 faces:
@@ -19,6 +20,7 @@ tracking: { display: 0em, label: 0em }
 labels: none
 numerals: lining
 quote: normal
+italic: slanted
 ornament: "- - -"
 code: 1em
 links: always

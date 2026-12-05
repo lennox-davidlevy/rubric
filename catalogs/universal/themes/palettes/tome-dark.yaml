@@ -4,6 +4,7 @@
 description: dark paper with a soft crimson and a gold mark
 
 scheme: dark
+twin: tome-light
 
 paper: "#2f2920"  # nudged from #241e14, to read
 ink: "#ccc1af"

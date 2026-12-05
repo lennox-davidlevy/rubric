@@ -1,7 +1,21 @@
-/* system-mono: the reader's own monospace for everything, like a text file.
+/* system-mono: Fira Mono for everything, like a text file.
    Made by `bun scripts/theme.ts build` from themes/pairings/system-mono.yaml.
    Edit that file, not this one. */
 
+@font-face {
+  font-family: "Fira Mono";
+  src: url("../fonts/fira-mono-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Fira Mono";
+  src: url("../fonts/fira-mono-700.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
 
 :root {
   --font-body: "Fira Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -10,8 +24,8 @@
   --font-ui: "Fira Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --weight-body: 400;
   --weight-strong: 700;
-  --weight-heading: 600;
-  --weight-display: 600;
+  --weight-heading: 700;
+  --weight-display: 700;
   --leading-body: 1.5;
   --leading-heading: 1.5;
   --leading-display: 1.5;

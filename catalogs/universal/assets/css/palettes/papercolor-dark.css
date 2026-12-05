@@ -1,4 +1,4 @@
-/* papercolor-dark: a true dark with bright pink and blue marks.
+/* papercolor-dark: a true dark with pale pink links, cyan marks and a magenta band.
    Made by `bun scripts/theme.ts build` from themes/palettes/papercolor-dark.yaml.
    Edit that file, not this one. */
 
@@ -45,4 +45,50 @@
   --dark-danger-tint: #b8196f;
   --shadow-soft: 0 1px 2px rgb(0 0 0 / 0.06), 0 2px 8px rgb(0 0 0 / 0.05);
   --shadow-deep: 0 2px 4px rgb(0 0 0 / 0.06), 0 16px 40px rgb(0 0 0 / 0.14);
+}
+
+/* Its light twin, papercolor-light: a printed-paper light gray with orange links and blue marks. */
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --paper: #eeeeee;
+  --ink: #444444;
+  --accent: #005faf;
+  --muted: #626262;
+  --rule: #bcbcbc;
+  --tint: #e4e4e4;
+  --dark-paper: #1c1c1c;
+  --dark-ink: #d5d5d5;
+  --dark-accent: #95dede;
+  --raised: #eeeeee;
+  --link: #a24800;
+  --heading: #005f87;
+  --code-paper: #e4e4e4;
+  --code-ink: #444444;
+  --code-muted: #626262;
+  --code-accent: #005faf;
+  --positive: #007500;
+  --warning: #a64900;
+  --danger: #af0000;
+  --accent-tint: #dbe3e9;
+  --positive-tint: #dbe4db;
+  --warning-tint: #e8e1db;
+  --danger-tint: #e9dbdb;
+  --dark-link: #ffbdde;
+  --dark-heading: #edcaba;
+  --band: #1c1c1c;
+  --band-ink: #d5d5d5;
+  --dark-muted: #999999;
+  --dark-rule: #585858;
+  --dark-tint: #2d2d2d;
+  --dark-raised: #2d2d2d;
+  --dark-accent-tint: #2b3333;
+  --dark-positive: #75aa75;
+  --dark-warning: #c09675;
+  --dark-danger: #c78080;
+  --dark-positive-tint: #272d27;
+  --dark-warning-tint: #302b27;
+  --dark-danger-tint: #312828;
+  --shadow-soft: 0 1px 2px rgb(68 68 68 / 0.06), 0 2px 8px rgb(68 68 68 / 0.05);
+  --shadow-deep: 0 2px 4px rgb(68 68 68 / 0.06), 0 16px 40px rgb(68 68 68 / 0.14);
 }

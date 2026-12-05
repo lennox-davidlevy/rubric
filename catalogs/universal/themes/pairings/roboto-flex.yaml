@@ -1,11 +1,13 @@
 # Relearn's type (assets/css/fonts.css, variables.css): Roboto Flex at a light
 # weight of heading. SIL OFL, vendored from @fontsource-variable/roboto-flex
-# 5.3.0, the Latin subset. It has no italic of its own; a slant stands in.
+# 5.3.0, the Latin subset, with its weight and slant axes. It has no italic of
+# its own; its slant axis stands in, from the same file.
 description: Roboto Flex for everything, a tidy sans, with light, airy headings
 
 faces:
-  - { family: Roboto Flex, file: roboto-flex-normal.woff2, style: normal, weight: [100, 1000] }
-preload: [roboto-flex-normal.woff2]
+  - { family: Roboto Flex, file: roboto-flex-slnt.woff2, style: normal, weight: [100, 1000] }
+  - { family: Roboto Flex, file: roboto-flex-slnt.woff2, style: oblique, slant: 10, weight: [100, 1000] }
+preload: [roboto-flex-slnt.woff2]
 
 body: [Roboto Flex, Helvetica, Tahoma, Geneva, Arial, sans-serif]
 display: body

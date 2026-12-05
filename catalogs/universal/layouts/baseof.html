@@ -1,5 +1,7 @@
+{{- $t := partial "rubric/theme.html" . }}
+{{- $scheme := (index hugo.Data.palettes $t.palette | default dict).scheme | default "light" -}}
 <!doctype html>
-<html lang="{{ site.Language.Locale | default "en" }}">
+<html lang="{{ site.Language.Locale | default "en" }}"{{ if eq $scheme "dark" }} data-scheme="dark"{{ end }}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -14,7 +16,6 @@
 {{- /* A theme is a palette, a pairing and a scale (themes.yaml); which one,
      and any piece swapped, is worked out in rubric/theme.html. */}}
 {{- $catalog := .Params.rubric.catalog | default false }}
-{{- $t := partial "rubric/theme.html" . }}
 {{- $palette := $t.palette }}
 {{- $pairing := $t.pairing }}
 {{- $scale := $t.scale }}
@@ -92,9 +93,14 @@
 <script src="{{ .RelPermalink }}"></script>
 {{- end }}
 {{- end }}
-{{- if partial "rubric/frame-has.html" (dict "page" . "part" "theme-switch") }}
-{{- /* Before anything is drawn, so a reader who chose dark never sees a light flash. */}}
+{{- if and (partial "rubric/frame-has.html" (dict "page" . "part" "theme-switch")) (partial "rubric/light-side.html" .) }}
+{{- /* Before anything is drawn, so a reader who chose dark never sees a light
+     flash. A dark palette opens dark until the reader turns it light. */}}
+{{- if eq $scheme "dark" }}
+<script>try{document.documentElement.dataset.theme=localStorage.getItem("rubric-theme")||"dark"}catch(e){}</script>
+{{- else }}
 <script>try{var t=localStorage.getItem("rubric-theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");document.documentElement.dataset.theme=t}catch(e){}</script>
+{{- end }}
 {{- end }}
 </head>
 <body>

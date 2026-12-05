@@ -7,7 +7,7 @@ body: [16, 16]
 ratio: [1.2, 1.25]
 steps: [-1, 4]
 space: [0.25, 1, 1.5, [2, 2.25], [2.5, 3.5]]
-measure: 48rem
+measure: 44rem  # its own 48rem is about 95 characters a line
 wide: 60rem
 radius: 6px
 border: 1px

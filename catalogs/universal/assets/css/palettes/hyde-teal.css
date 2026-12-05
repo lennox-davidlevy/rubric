@@ -7,7 +7,7 @@
 
   --paper: #ffffff;
   --ink: #515151;
-  --accent: #4a726b;
+  --accent: #2a7062;
   --muted: #6f6f6f;
   --rule: #e5e5e5;
   --tint: #f9f9f9;
@@ -15,16 +15,16 @@
   --dark-ink: #e8e8e8;
   --dark-accent: #8fc3e8;
   --raised: #ffffff;
-  --link: #4a726b;
+  --link: #2a7062;
   --heading: #313131;
   --code-paper: #f9f9f9;
   --code-ink: #515151;
   --code-muted: #6f6f6f;
-  --code-accent: #4e7871;
+  --code-accent: #2a7062;
   --positive: #1a7f37;
   --warning: #8a5c00;
   --danger: #aa5159;
-  --accent-tint: #f1f4f3;
+  --accent-tint: #eef4f2;
   --positive-tint: #edf5ef;
   --warning-tint: #f6f2eb;
   --danger-tint: #f8f1f2;

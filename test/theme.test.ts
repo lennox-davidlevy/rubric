@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { check, checkPairing, checkPalette, contrast, cssString, fluid, hex, lint, load, pairingCss, paletteCss, parsePairing, parsePalette, scaleCss } from "../src/theme.ts";
+import { check, checkPairing, checkPalette, contrast, cssString, fluid, hex, lint, load, pairingCss, paletteCss, parsePairing, parsePalette, parseScale, scaleCss, SMALLEST, ThemeError } from "../src/theme.ts";
 
 const blog = join(import.meta.dir, "../catalogs/blog");
 
@@ -109,6 +109,40 @@ describe("checks", () => {
       tracking: { display: "0", label: "0" }, labels: "none", numerals: "lining", quote: "normal", ornament: "*", code: "0.9em",
     });
     expect(checkPairing(p, "/nowhere")).toEqual([]);
+  });
+
+  test("a dark palette carries its light twin for the switch, and a light palette names none", () => {
+    const dark = { paper: "#2a2520", ink: "#f3ede2", accent: "#e5936a" };
+    const light = parsePalette("day", { ...paper, dark });
+    const night = parsePalette("night", { ...paper, scheme: "dark", twin: "day", paper: "#1a170f", ink: "#eceae5", accent: "#eec35e", muted: "#a8a59c", rule: "#4a463a", tint: "#28241a", dark: { paper: "#2a261b", ink: "#eceae5", accent: "#eec35e" } });
+    expect(night.twin).toBe("day");
+    const css = paletteCss(night, light);
+    const turned = css.slice(css.indexOf(':root[data-theme="light"]'));
+    expect(turned).toContain(`--paper: ${paper.paper};`);
+    expect(turned).toContain("color-scheme: light;");
+    expect(paletteCss(night)).not.toContain("data-theme");
+    expect(() => parsePalette("day", { ...paper, twin: "night", dark })).toThrow(ThemeError);
+  });
+
+  test("a slant axis, or the browser's slant where a pairing accepts it, stands in for an italic", () => {
+    const base = {
+      description: "d", preload: ["a.woff2"], body: ["A", "serif"], display: "body", mono: ["monospace"],
+      weight: { body: 400, strong: 700, heading: 700, display: 700 }, leading: { body: 1.5, heading: 1.2, display: 1.1 },
+      tracking: { display: "0", label: "0" }, labels: "none", numerals: "lining", quote: "normal", ornament: "*", code: "0.9em",
+    };
+    const upright = { family: "A", file: "a.woff2", style: "normal", weight: [400, 700] };
+    const italics = (raw: Record<string, unknown>) => checkPairing(parsePairing("x", raw), "/nowhere").filter((x) => x.message.includes("italic"));
+    expect(italics({ ...base, faces: [upright] })).toHaveLength(1);
+    expect(italics({ ...base, faces: [upright], italic: "slanted" })).toEqual([]);
+    const slant = { ...upright, style: "oblique", slant: 10 };
+    expect(italics({ ...base, faces: [upright, slant] })).toEqual([]);
+    expect(pairingCss(parsePairing("x", { ...base, faces: [upright, slant] }))).toContain("font-style: oblique 0deg 10deg;");
+  });
+
+  test("small print stays at 13px or more, however steep the scale", () => {
+    const steep = parseScale("s", { description: "d", screen: [320, 1240], body: [16, 16], ratio: [1.25, 1.3], steps: [-1, 4], space: [1], measure: "40rem", wide: "50rem", radius: "0" });
+    const small = /--step--1: ([^;]+);/.exec(scaleCss(steep))![1];
+    expect(small).toBe(`${SMALLEST / 16}rem`);
   });
 
   test("a weight no face can draw is refused", () => {

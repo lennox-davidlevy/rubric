@@ -4,6 +4,7 @@
 description: the black terminal of an old desktop with hard primary colors
 
 scheme: dark
+twin: windows-95-light
 
 paper: "#000000"
 ink: "#a8a8a8"

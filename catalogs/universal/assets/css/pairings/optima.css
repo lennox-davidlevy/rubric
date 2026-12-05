@@ -4,10 +4,10 @@
 
 
 :root {
-  --font-body: Optima, Candara, Calibri, Arial, sans-serif;
-  --font-display: Optima, Candara, Calibri, Arial, sans-serif;
+  --font-body: Optima, Candara, Calibri, Carlito, "Noto Sans", sans-serif;
+  --font-display: Optima, Candara, Calibri, Carlito, "Noto Sans", sans-serif;
   --font-mono: "Lucida Console", Monaco, monospace;
-  --font-ui: Optima, Candara, Calibri, Arial, sans-serif;
+  --font-ui: Optima, Candara, Calibri, Carlito, "Noto Sans", sans-serif;
   --weight-body: 400;
   --weight-strong: 700;
   --weight-heading: 700;

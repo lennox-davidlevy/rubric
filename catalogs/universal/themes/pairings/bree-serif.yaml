@@ -1,6 +1,7 @@
 # Yinyang's type (github.com/joway/hugo-theme-yinyang, MIT), from
 # assets/css/index.css: Bree Serif for everything, at its one weight. SIL OFL,
-# vendored from @fontsource/bree-serif 5.3.0. No italic: a quote stays upright.
+# vendored from @fontsource/bree-serif 5.3.0. No italic: a quote stays upright,
+# and the browser slants emphasis, as in Yinyang.
 description: Bree Serif for everything, a friendly upright slab at one weight
 
 faces:
@@ -18,6 +19,7 @@ tracking: { display: 0em, label: 0.04em }
 labels: none
 numerals: lining
 quote: normal
+italic: slanted
 ornament: "~"
 code: 0.85em
 links: always

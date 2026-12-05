@@ -5,7 +5,7 @@
 # scheme's own published ones.
 # Its base16 numbers put red, green and blue at 01, 02 and 04, so tint, rule
 # and muted are a shade (its own cursor line), base 08 and its comment gray.
-description: a printed-paper light gray with magenta and blue marks
+description: a printed-paper light gray with orange links and blue marks
 
 scheme: light
 

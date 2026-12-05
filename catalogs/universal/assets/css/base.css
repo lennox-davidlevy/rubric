@@ -304,8 +304,9 @@ sup a[role="doc-noteref"], .footnote-ref {
 }
 
 /* Dark, when the frame's theme-switch is set to it: the palette's own dark
-   band, for the whole page. */
-:root[data-theme="dark"] {
+   band, for the whole page. A dark palette is its own dark; its light side
+   is its twin, in its own CSS. */
+:root[data-theme="dark"]:not([data-scheme="dark"]) {
   color-scheme: dark;
   --paper: var(--dark-paper);
   --ink: var(--dark-ink);

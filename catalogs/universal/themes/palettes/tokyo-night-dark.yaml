@@ -6,6 +6,7 @@
 description: a midnight navy with neon blue and purple
 
 scheme: dark
+twin: tokyo-night-light
 
 paper: "#252631"  # nudged from #1a1b26, to read
 ink: "#a9b1d6"
@@ -13,7 +14,7 @@ heading: "#cbccd1"
 link: "#2ac3de"
 accent: "#bb9af7"
 muted: "#9599af"  # nudged from #787c99, to read
-rule: "#2f3549"
+rule: "#30364a"  # nudged from #2f3549, to show
 tint: "#16161e"
 code-muted: "#7f839e"
 positive: "#9ece6a"

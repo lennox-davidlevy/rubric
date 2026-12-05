@@ -14,6 +14,11 @@ target = "data/themes.yaml"
 source = "themes/pairings"
 target = "data/pairings"
 
+# A palette's scheme and light twin decide whether theme-switch is drawn.
+[[module.mounts]]
+source = "themes/palettes"
+target = "data/palettes"
+
 [[module.mounts]]
 source = "samples.yaml"
 target = "data/samples.yaml"

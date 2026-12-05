@@ -61,12 +61,17 @@ export type Palette = {
   name: string;
   description: string;
   scheme: "light" | "dark";
+  // A dark palette's light twin, which theme-switch turns the page to. A dark
+  // palette with none has no light side, and the switch is not drawn.
+  twin?: string;
   // Every color slot, filled: the given ones and the derived ones.
   colors: Record<string, string>;
   shadow: { color: string; strength: number };
 };
 
-export type Face = { family: string; file: string; style: "normal" | "italic"; weight: [number, number] };
+// An oblique face is a variable font with a slant axis, standing in for an
+// italic: `slant` is how far it leans, in degrees.
+export type Face = { family: string; file: string; style: "normal" | "italic" | "oblique"; weight: [number, number]; slant?: number };
 
 export type Pairing = {
   name: string;
@@ -82,6 +87,9 @@ export type Pairing = {
   labels: "uppercase" | "none";
   numerals: "oldstyle" | "lining";
   quote: "italic" | "normal";
+  // "slanted": the body font has no italic, and the browser's slant of the
+  // upright is the emphasis, as in the theme it came from.
+  italic: "face" | "slanted";
   ornament: string;
   code: string;
   // Buttons, labels, navigation and forms: often a sans beside a serif.
@@ -212,11 +220,13 @@ export function parsePalette(name: string, raw: Raw): Palette {
     c[k] = given === undefined ? make() : hex(String(given));
   }
   const shadow = (raw.shadow ?? {}) as Raw;
+  if (raw.twin !== undefined && scheme !== "dark") throw new ThemeError(`${where}: only a dark palette names a light twin`);
   const colors = Object.fromEntries(Object.entries(c).map(([k, v]) => [k, toHex(v)]));
   return {
     name,
     description: str(raw, "description", where),
     scheme,
+    ...(raw.twin === undefined ? {} : { twin: str(raw, "twin", where) }),
     colors,
     shadow: {
       color: shadow.color === undefined ? (scheme === "light" ? colors.ink! : "#000000") : toHex(hex(String(shadow.color))),
@@ -234,7 +244,8 @@ export function parsePairing(name: string, raw: Raw): Pairing {
   const faces = facesRaw.map((f: Raw, i) => {
     const w = `${where} faces[${i}]`;
     const weight = typeof f.weight === "number" ? [f.weight, f.weight] as [number, number] : pair(f, "weight", w);
-    return { family: str(f, "family", w), file: str(f, "file", w), style: oneOf(f, "style", w, ["normal", "italic"] as const), weight };
+    const style = oneOf(f, "style", w, ["normal", "italic", "oblique"] as const);
+    return { family: str(f, "family", w), file: str(f, "file", w), style, weight, ...(style === "oblique" ? { slant: num(f, "slant", w) } : {}) };
   });
   const weight = section(raw, "weight", where), leading = section(raw, "leading", where), tracking = section(raw, "tracking", where);
   return {
@@ -254,6 +265,7 @@ export function parsePairing(name: string, raw: Raw): Pairing {
     labels: oneOf(raw, "labels", where, ["uppercase", "none"] as const),
     numerals: oneOf(raw, "numerals", where, ["oldstyle", "lining"] as const),
     quote: oneOf(raw, "quote", where, ["italic", "normal"] as const),
+    italic: raw.italic === undefined ? "face" : oneOf(raw, "italic", where, ["face", "slanted"] as const),
     ornament: str(raw, "ornament", where),
     code: str(raw, "code", where),
     ui: raw.ui === undefined || raw.ui === "body" ? list(raw, "body", where) : list(raw, "ui", where),
@@ -356,20 +368,31 @@ const header = (kind: Kind, name: string, what: string) =>
 const block = (vars: [string, string][], extra = "") =>
   `:root {\n${extra}${vars.map(([k, v]) => `  --${k}: ${v};`).join("\n")}\n}\n`;
 
-export function paletteCss(p: Palette): string {
+const paletteVars = (p: Palette): [string, string][] => {
   const sc = hex(p.shadow.color).join(" "), k = p.shadow.strength;
   const a = (n: number) => round(Math.min(1, n * k), 3);
-  const vars: [string, string][] = [
+  return [
     ...Object.entries(p.colors),
     ["shadow-soft", `0 1px 2px rgb(${sc} / ${a(0.06)}), 0 2px 8px rgb(${sc} / ${a(0.05)})`],
     ["shadow-deep", `0 2px 4px rgb(${sc} / ${a(0.06)}), 0 16px 40px rgb(${sc} / ${a(0.14)})`],
   ];
-  return header("palettes", p.name, `${p.name}: ${p.description}.`) + "\n" + block(vars, `  color-scheme: ${p.scheme};\n\n`);
+};
+
+// A dark palette with a twin carries the twin whole, for when theme-switch
+// turns the page light (base.css leaves a dark palette's page as it is when
+// the switch says dark).
+export function paletteCss(p: Palette, twin?: Palette): string {
+  let css = header("palettes", p.name, `${p.name}: ${p.description}.`) + "\n" + block(paletteVars(p), `  color-scheme: ${p.scheme};\n\n`);
+  if (twin) {
+    const vars = paletteVars(twin).map(([k, v]) => `  --${k}: ${v};`).join("\n");
+    css += `\n/* Its light twin, ${twin.name}: ${twin.description}. */\n:root[data-theme="light"] {\n  color-scheme: light;\n\n${vars}\n}\n`;
+  }
+  return css;
 }
 
 export function pairingCss(p: Pairing): string {
   const faces = p.faces.map((f) =>
-    `@font-face {\n  font-family: "${f.family}";\n  src: url("../fonts/${f.file}") format("woff2");\n  font-weight: ${f.weight[0] === f.weight[1] ? f.weight[0] : f.weight.join(" ")};\n  font-style: ${f.style};\n  font-display: swap;\n}\n`).join("");
+    `@font-face {\n  font-family: "${f.family}";\n  src: url("../fonts/${f.file}") format("woff2");\n  font-weight: ${f.weight[0] === f.weight[1] ? f.weight[0] : f.weight.join(" ")};\n  font-style: ${f.style === "oblique" ? `oblique 0deg ${f.slant}deg` : f.style};\n  font-display: swap;\n}\n`).join("");
   const vars: [string, string][] = [
     ["font-body", family(p.body)],
     ["font-display", family(p.display)],
@@ -396,10 +419,15 @@ export function pairingCss(p: Pairing): string {
   return header("pairings", p.name, `${p.name}: ${p.description}.`) + "\n" + faces + "\n" + block(vars);
 }
 
+// Small print (captions, dates, labels) is never set under this, in px,
+// however steep a scale's ratio.
+export const SMALLEST = 13;
+
 export function scaleCss(s: Scale): string {
   const vars: [string, string][] = [];
   for (let i = s.steps[0]; i <= s.steps[1]; i++) {
-    vars.push([`step-${i}`, fluid(s.body[0] * s.ratio[0] ** i, s.body[1] * s.ratio[1] ** i, s.screen)]);
+    const [min, max] = [s.body[0] * s.ratio[0] ** i, s.body[1] * s.ratio[1] ** i].map((px) => (i < 0 ? Math.max(px, SMALLEST) : px));
+    vars.push([`step-${i}`, fluid(min!, max!, s.screen)]);
   }
   s.space.forEach((v, i) => vars.push([`space-${i + 1}`, Array.isArray(v) ? fluid(v[0] * 16, v[1] * 16, s.screen) : `${v}rem`]));
   vars.push(["measure", s.measure], ["wide", s.wide], ["radius", s.radius], ["border", s.border], ["control-radius", s.controlRadius], ["rule-style", s.rules]);
@@ -410,7 +438,7 @@ export function scaleCss(s: Scale): string {
 // Every generated file, by its path under the catalog folder.
 export function outputs(cat: Catalog): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const p of Object.values(cat.palettes)) out[`assets/css/palettes/${p.name}.css`] = paletteCss(p);
+  for (const p of Object.values(cat.palettes)) out[`assets/css/palettes/${p.name}.css`] = paletteCss(p, p.twin ? cat.palettes[p.twin] : undefined);
   for (const p of Object.values(cat.pairings)) out[`assets/css/pairings/${p.name}.css`] = pairingCss(p);
   for (const s of Object.values(cat.scales)) out[`assets/css/scales/${s.name}.css`] = scaleCss(s);
   return out;
@@ -428,7 +456,7 @@ const TEXT_PAIRS: [string, string, string][] = [
   ["ink", "paper", "the writing"],
   ["link", "paper", "links"],
   ["link", "tint", "links in a tinted box"],
-  ["link", "accent-tint", "links in a callout on the accent's tint"],
+  ["link", "accent-tint", "links in a note callout"],
   ["heading", "paper", "headings"],
   ["code-ink", "code-paper", "code blocks"],
   ["code-muted", "code-paper", "comments in code blocks"],
@@ -446,8 +474,8 @@ const TEXT_PAIRS: [string, string, string][] = [
   ["muted", "tint", "a callout's label"],
   ["accent", "tint", "keywords in code"],
   ["muted", "raised", "captions in a raised box"],
-  ["ink", "accent-tint", "a warning callout"],
-  ["accent", "accent-tint", "a warning callout's label"],
+  ["ink", "accent-tint", "a note callout"],
+  ["accent", "accent-tint", "a note callout's label"],
   ["ink", "raised", "a raised box"],
   ["heading", "tint", "a heading in a tinted box"],
   ["heading", "raised", "a heading in a raised box"],
@@ -470,8 +498,8 @@ const TEXT_PAIRS: [string, string, string][] = [
   ["dark-ink", "dark-tint", "a tinted box in a dark band"],
   ["dark-muted", "dark-tint", "code comments in a dark band"],
   ["dark-accent", "dark-tint", "keywords in code in a dark band"],
-  ["dark-ink", "dark-accent-tint", "a warning callout in a dark band"],
-  ["dark-accent", "dark-accent-tint", "a warning callout's label in a dark band"],
+  ["dark-ink", "dark-accent-tint", "a note callout in a dark band"],
+  ["dark-accent", "dark-accent-tint", "a note callout's label in a dark band"],
   ["dark-paper", "dark-accent", "a filled button in a dark band, on hover"],
   ["dark-heading", "dark-tint", "a heading in a tinted box in a dark band"],
   ["dark-ink", "dark-positive-tint", "a tip callout in a dark band"],
@@ -481,7 +509,7 @@ const TEXT_PAIRS: [string, string, string][] = [
   ["dark-link", "dark-warning-tint", "links in a warning callout in a dark band"],
   ["dark-link", "dark-danger-tint", "links in a danger callout in a dark band"],
   ["dark-positive", "dark-paper", "marks for what went well in a dark band"],
-  ["dark-link", "dark-accent-tint", "links in a warning callout in a dark band"],
+  ["dark-link", "dark-accent-tint", "links in a note callout in a dark band"],
   ["dark-link", "dark-raised", "links in a raised box in a dark band"],
   ["dark-positive", "dark-positive-tint", "a tip's label in a dark band"],
   ["dark-warning", "dark-warning-tint", "a warning's label in a dark band"],
@@ -492,11 +520,11 @@ const TEXT_PAIRS: [string, string, string][] = [
   ["positive", "raised", "a mark for what went well in a raised box"],
   ["warning", "raised", "a warning mark in a raised box"],
   ["danger", "raised", "a danger mark in a raised box"],
-  ["muted", "accent-tint", "captions in a warning callout"],
+  ["muted", "accent-tint", "captions in a note callout"],
   ["muted", "positive-tint", "captions in a tip callout"],
   ["muted", "warning-tint", "captions in a warning callout"],
   ["muted", "danger-tint", "captions in a danger callout"],
-  ["dark-muted", "dark-accent-tint", "captions in a warning callout in a dark band"],
+  ["dark-muted", "dark-accent-tint", "captions in a note callout in a dark band"],
   ["dark-warning", "dark-paper", "warnings in a dark band"],
   ["dark-danger", "dark-paper", "dangers in a dark band"],
   ["accent", "raised", "labels and marks in a raised box"],
@@ -506,7 +534,7 @@ const TEXT_PAIRS: [string, string, string][] = [
 // Grounds that must read as different from the page, not just be different.
 const APART: [string, string, number, string][] = [
   ["tint", "paper", 1.05, "a tinted box would not show against the page"],
-  ["rule", "paper", 1.15, "rules and borders would be too faint to see"],
+  ["rule", "paper", 1.25, "rules and borders would be too faint to see"],
   ["dark-rule", "dark-paper", 1.15, "rules in a dark band would be too faint to see"],
 ];
 
@@ -556,16 +584,16 @@ export function checkPairing(p: Pairing, fontsDir: string): Problem[] {
     ["body", p.weight.strong, "normal"],
     ["display", p.weight.heading, "normal"],
     ["display", p.weight.display, "normal"],
-    ["body", p.weight.body, "italic"],
   ];
-  if (p.quote === "italic") uses.push(["body", p.weight.body, "italic"]);
+  if (p.italic === "face") uses.push(["body", p.weight.body, "italic"]);
   for (const [role, w, style] of uses) {
     const fam = first(role === "body" ? p.body : p.display);
     if (!fam) {
       out.push({ where, level: "warning", message: `the ${role} font has no face here, so the reader's own fonts are used` });
       continue;
     }
-    const ok = p.faces.some((f) => f.family === fam && f.style === style && f.weight[0] <= w && w <= f.weight[1]);
+    // A slant axis stands in for an italic.
+    const ok = p.faces.some((f) => f.family === fam && (f.style === style || (style === "italic" && f.style === "oblique")) && f.weight[0] <= w && w <= f.weight[1]);
     if (!ok) out.push({ where, level: style === "italic" ? "warning" : "error", message: `${fam} has no ${style} face at weight ${w}; the browser would fake it` });
   }
   if (!p.preload.length) out.push({ where, level: "warning", message: `nothing is preloaded, so the first screen may draw in a fallback font` });
@@ -680,7 +708,13 @@ export function check(cat: Catalog): Problem[] {
       out.push({ where, level: "error", message: `no skin "${t.skin}" in assets/css/skins/` });
     }
   }
-  for (const p of Object.values(cat.palettes)) out.push(...checkPalette(p));
+  for (const p of Object.values(cat.palettes)) {
+    out.push(...checkPalette(p));
+    if (!p.twin) continue;
+    const twin = cat.palettes[p.twin], where = `palettes/${p.name}.yaml`;
+    if (!twin) out.push({ where, level: "error", message: `no palette "${p.twin}" in themes/palettes/ for its twin` });
+    else if (twin.scheme !== "light") out.push({ where, level: "error", message: `its twin ${p.twin} is not a light palette` });
+  }
   for (const p of Object.values(cat.pairings)) out.push(...checkPairing(p, join(cat.dir, "static/fonts")));
   for (const s of Object.values(cat.scales)) out.push(...checkScale(s));
 

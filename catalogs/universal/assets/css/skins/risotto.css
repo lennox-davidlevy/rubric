@@ -30,3 +30,12 @@
 :where(.flow, .prose) > blockquote::before { content: ">"; position: absolute; left: 0; color: var(--muted); }
 :where(.flow, .prose) > hr:where(:not(.part)) { width: 100%; border-top: var(--border) solid var(--rule); }
 .part-footer { border-top: 0; }
+
+/* Every size is the writing's (the flat scale), so the parts that stand out
+   by size stand out by weight, space and rules instead: a hero's title
+   underlined twice, as a text file marks one, its lead in the ink, a large
+   quote between rules, and a count's number in the accent over a rule. */
+.part-hero-text > :is(h1, h2):first-child { padding-bottom: var(--space-2); border-bottom: calc(var(--border) * 3) double var(--heading); }
+.part-hero-text > :is(h1, h2) + p, .intro p:first-child { color: var(--ink); font-weight: var(--weight-strong); }
+.part-quote.size-large blockquote { padding-block: var(--space-3); border-block: var(--border) solid var(--rule); }
+.part-stats li strong { margin-bottom: var(--space-1); padding-bottom: var(--space-1); border-bottom: var(--border) solid var(--rule); color: var(--accent); }

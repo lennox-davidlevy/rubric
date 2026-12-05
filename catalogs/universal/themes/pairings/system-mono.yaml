@@ -1,22 +1,27 @@
 # Risotto's type (github.com/joeroe/risotto, MIT), from
-# assets/css/typography.css: Fira Mono if the reader has it, or their own
-# monospace, with every heading the size of the writing. Nothing to fetch.
-description: the reader's own monospace for everything, like a text file
+# assets/css/typography.css: Fira Mono, with every heading the size of the
+# writing. Fira Mono is SIL OFL, vendored from @fontsource/fira-mono 5.3.0,
+# the Latin subset, at the two weights used. It has no italic: the browser
+# slants it, as in Risotto.
+description: Fira Mono for everything, like a text file
 
-faces: []
-preload: []
+faces:
+  - { family: Fira Mono, file: fira-mono-400.woff2, style: normal, weight: 400 }
+  - { family: Fira Mono, file: fira-mono-700.woff2, style: normal, weight: 700 }
+preload: [fira-mono-400.woff2]
 
 body: [Fira Mono, ui-monospace, SF Mono, Menlo, Consolas, monospace]
 display: body
 mono: [Fira Mono, ui-monospace, SF Mono, Menlo, Consolas, monospace]
 
-weight: { body: 400, strong: 700, heading: 600, display: 600 }
+weight: { body: 400, strong: 700, heading: 700, display: 700 }
 leading: { body: 1.5, heading: 1.5, display: 1.5 }
 tracking: { display: 0em, label: 0em }
 
 labels: none
 numerals: lining
 quote: normal
+italic: slanted
 ornament: "* * *"
 code: 1em
 links: always

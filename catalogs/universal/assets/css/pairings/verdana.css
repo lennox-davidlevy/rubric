@@ -4,10 +4,10 @@
 
 
 :root {
-  --font-body: Verdana, "DejaVu Sans", Geneva, sans-serif;
-  --font-display: Verdana, "DejaVu Sans", Geneva, sans-serif;
+  --font-body: Verdana, "DejaVu Sans", Geneva, "Noto Sans", sans-serif;
+  --font-display: Verdana, "DejaVu Sans", Geneva, "Noto Sans", sans-serif;
   --font-mono: ui-monospace, Menlo, Consolas, monospace;
-  --font-ui: Verdana, "DejaVu Sans", Geneva, sans-serif;
+  --font-ui: Verdana, "DejaVu Sans", Geneva, "Noto Sans", sans-serif;
   --weight-body: 400;
   --weight-strong: 700;
   --weight-heading: 700;

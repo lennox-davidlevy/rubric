@@ -1,0 +1,5 @@
+{{- /* Whether the page's palette has a light side for theme-switch to turn
+     to: a light palette has its own; a dark one, only a light twin.
+     Usage: {{ if partial "rubric/light-side.html" $page }} */ -}}
+{{- $p := index hugo.Data.palettes (partial "rubric/theme.html" .).palette | default dict -}}
+{{- return or (ne $p.scheme "dark") (isset $p "twin") -}}

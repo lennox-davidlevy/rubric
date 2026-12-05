@@ -3,7 +3,7 @@
    Edit that file, not this one. */
 
 :root {
-  --step--1: clamp(0.8rem, 0.813rem + -0.056vw, 0.7692rem);
+  --step--1: 0.8125rem;
   --step-0: 1rem;
   --step-1: clamp(1.25rem, 1.23rem + 0.091vw, 1.3rem);
   --step-2: clamp(1.5625rem, 1.51rem + 0.232vw, 1.69rem);
