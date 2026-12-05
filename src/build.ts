@@ -10,11 +10,12 @@ import { existsSync, statSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { Cache, frame, FRAME_PAGE, framePage, preprocess, writeWhole } from "./core/index.ts";
+import { accepts, Cache, classifyLink, dropHeaderLinks, frame, FRAME_PAGE, framePage, headerLines, linkProblems, makeRoutes, preprocess, scan, writeWhole, type Routes } from "./core/index.ts";
 import { hugoSiteArgs, PUBLISH_DIR, readConfig, siteAddress } from "./hugo-config.ts";
 import { ensureHugo } from "./hugo.ts";
 import { HUGO_TREE, writeHugoTree } from "./parts.ts";
 import { parsePageMeta } from "./server/pages.ts";
+import { readRoutePages, routeOptions, staticFile } from "./server/routes.ts";
 import { PREVIEW_DIR } from "./server/library.ts";
 import { SAMPLE_DIR } from "./server/sample.ts";
 import { openSite, pageKind, type Site } from "./site.ts";
@@ -68,10 +69,47 @@ interface Drawn {
   problem?: PageProblem;
 }
 
+// What a build will have at each address: the site's pages less its drafts
+// (but `include`, a file published as though it were none).
+interface Published {
+  routes: Routes;
+  hasFile: (path: string) => boolean;
+}
+
+async function published(site: Site, include?: string): Promise<Published> {
+  const pages = await readRoutePages(site);
+  const routes = makeRoutes(pages, { publish: true, ...(include ? { include: pathToFileURL(include).href } : {}), ...routeOptions(site.root) });
+  return { routes, hasFile: staticFile(site) };
+}
+
+// A header link whose target the build has: an address elsewhere, or one the build answers.
+function keepLink(p: Published): (url: string) => boolean {
+  return (url) => {
+    const k = classifyLink(url);
+    return k.kind !== "site" || accepts(p.routes, k.path, p.hasFile);
+  };
+}
+
+// rubric.md's frame as published, and whether it has a problem: a mistake,
+// words not resolved yet, or a link with nothing there.
+async function drawFrame(site: Site, cache: Cache, p: Published, say: Say): Promise<{ page: string; problem?: PageProblem }> {
+  const file = join(site.root, "rubric.md");
+  const text = await readFile(file, "utf8").catch(() => "");
+  const { entries, output } = frame(text, site.catalog, cache.resolver(site.catalog, "site"));
+  const links = linkProblems(text, scan(text, site.catalog).code, { ...p, draft: false, header: headerLines(text, site.catalog), publish: true });
+  for (const d of [...output.diagnostics, ...links]) say(`rubric.md:${d.line + 1}:${d.start + 1}: ${d.code}: ${d.message}`);
+  const unresolved = output.entries.filter((e) => e.reason === "unresolved");
+  for (const e of unresolved) say(`rubric.md:${e.line + 1}: words, not resolved yet: "${e.words}"`);
+  // With the theme line's theme, which the layout draws the site in.
+  const page = framePage(dropHeaderLinks(entries, keepLink(p)), output.theme);
+  const problem = output.diagnostics.length > 0 || unresolved.length > 0 || links.length > 0;
+  return { page, ...(problem ? { problem: { uri: pathToFileURL(file).href, title: "Rubric" } } : {}) };
+}
+
 // One page as Hugo gets it, what is wrong with it said, and whether it is a
 // problem worth listing: drafts are not published, so are never listed.
 // `include`: the page at this file is published as though it were no draft.
-async function drawPage(site: Site, cache: Cache, rel: string, say: Say, include?: string): Promise<Drawn | undefined> {
+async function drawPage(site: Site, cache: Cache, rel: string, say: Say, p: Published, include?: string): Promise<Drawn | undefined> {
   const file = join(site.pages, rel);
   const text = await readFile(file, "utf8").catch(() => undefined);
   if (text === undefined) return undefined;
@@ -81,7 +119,9 @@ async function drawPage(site: Site, cache: Cache, rel: string, say: Say, include
   for (const e of unresolved) say(`${join("pages", rel)}:${e.line + 1}: words, not resolved yet: "${e.words}"`);
   const meta = parsePageMeta(file, text);
   const draft = meta.draft && resolve(file) !== include;
-  const problem = !draft && (out.diagnostics.length > 0 || unresolved.length > 0);
+  const links = draft ? [] : linkProblems(text, scan(text, site.catalog).code, { ...p, draft: false });
+  for (const d of links) say(`${join("pages", rel)}:${d.line + 1}:${d.start + 1}: ${d.code}: ${d.message}`);
+  const problem = !draft && (out.diagnostics.length > 0 || unresolved.length > 0 || links.length > 0);
   return { rel, content: out.content, draft, ...(problem ? { problem: { uri: pathToFileURL(file).href, title: meta.title } } : {}) };
 }
 
@@ -140,11 +180,12 @@ export async function publishOutline(site: Site, cache: Cache, include?: string)
   const outline: Outline = { posts: 0, pages: 0, drafts: 0, problems: [], hash: "", newest: Math.max(await mtime(join(site.root, "hugo.toml")), await mtime(join(site.root, "rubric.md"))) };
   const hasher = new Bun.CryptoHasher("sha1");
   hasher.update(`hugo.toml\0${readConfig(site.root)}\0`);
-  const frameText = await readFile(join(site.root, "rubric.md"), "utf8").catch(() => "");
-  const framed = frame(frameText, site.catalog, cache.resolver(site.catalog, "site"));
-  hasher.update(`rubric.md\0${framePage(framed.entries, framed.output.theme)}\0`);
+  const p = await published(site, include);
+  const framed = await drawFrame(site, cache, p, () => {});
+  hasher.update(`rubric.md\0${framed.page}\0`);
+  if (framed.problem) outline.problems.push(framed.problem);
   for (const rel of await pageFiles(site)) {
-    const drawn = await drawPage(site, cache, rel, () => {}, include);
+    const drawn = await drawPage(site, cache, rel, () => {}, p, include);
     if (!drawn) continue;
     if (drawn.problem) outline.problems.push(drawn.problem);
     const kind = pageKind(rel);
@@ -163,15 +204,12 @@ export async function publishOutline(site: Site, cache: Cache, include?: string)
   return outline;
 }
 
-// rubric.md's frame, into the page Hugo reads but never publishes.
-async function writeFrame(site: Site, cache: Cache, content: string, say: Say): Promise<void> {
-  const text = await readFile(join(site.root, "rubric.md"), "utf8").catch(() => "");
-  const { entries, output } = frame(text, site.catalog, cache.resolver(site.catalog, "site"));
+// rubric.md's frame as published, into the page Hugo reads but never publishes.
+async function writeFrame(site: Site, cache: Cache, content: string, p: Published, say: Say): Promise<PageProblem | undefined> {
+  const framed = await drawFrame(site, cache, p, say);
   await mkdir(dirname(join(content, FRAME_PAGE)), { recursive: true });
-  // With the theme line's theme, which the layout draws the site in.
-  await writeFile(join(content, FRAME_PAGE), framePage(entries, output.theme));
-  for (const d of output.diagnostics) say(`rubric.md:${d.line + 1}:${d.start + 1}: ${d.code}: ${d.message}`);
-  for (const e of output.entries) if (e.reason === "unresolved") say(`rubric.md:${e.line + 1}: words, not resolved yet: "${e.words}"`);
+  await writeFile(join(content, FRAME_PAGE), framed.page);
+  return framed.problem;
 }
 
 // Writes every page into `content` (content/ unless named) and the site's
@@ -183,15 +221,17 @@ export async function writeContent(site: Site, cache: Cache, say: Say = console.
   await writeHugoTree(site.root, site.own, true, tree);
   for (const p of site.ownProblems) say(`left out: ${p}`);
   const files = await pageFiles(site);
+  const p = await published(site);
   const problems: PageProblem[] = [];
+  const framed = await writeFrame(site, cache, content, p, say);
+  if (framed) problems.push(framed);
   for (const rel of files) {
-    const drawn = await drawPage(site, cache, rel, say);
+    const drawn = await drawPage(site, cache, rel, say, p);
     if (!drawn) continue;
     await mkdir(dirname(join(content, rel)), { recursive: true });
     await writeFile(join(content, rel), drawn.content);
     if (drawn.problem) problems.push(drawn.problem);
   }
-  await writeFrame(site, cache, content, say);
   const keep = new Set([...files, FRAME_PAGE]);
   const existing = await readdir(content, { recursive: true }).catch(() => [] as string[]);
   for (const f of existing) if (f.endsWith(".md") && !keep.has(f)) await rm(join(content, f));

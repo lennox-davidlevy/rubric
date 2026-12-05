@@ -94,7 +94,9 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
   const running = (d: Drafter) => (modeOf(d) === "fast" ? fastDrafter(d) : d);
   // A drafter in parts for the app's note; with --stub the stand-in drafts whatever is set.
   const noteOf = (d: Drafter) => (opts.stub ? { standIn: true as const } : note(d));
-  const shared = { lastCursor: "" };
+  // `show` counts the times an editor opened a page or moved to another: a
+  // page in the preview the writer browsed to stays until it goes up.
+  const shared = { lastCursor: "", show: 0, lastSource: undefined as string | undefined };
 
   const severity: Record<Severity, DiagnosticSeverity> = {
     warning: DiagnosticSeverity.Warning,
@@ -379,6 +381,7 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
         opens.set(f, (opens.get(f) ?? 0) + 1);
       }
       void (elsewhere ? workspace.change(f, document.getText(), document.version) : workspace.open(f, document.getText(), document.version));
+      if (workspace.cursor(f, 0)) shared.show++;
       tellPage(document.uri, f);
     });
     documents.onDidChangeContent(({ document }) => {
@@ -496,7 +499,11 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       const at = f && workspace?.cursor(f, params.line);
       if (!at || !workspace || !f) return;
       tellPage(params.uri, f);
-      const body = JSON.stringify(at);
+      if (at.source !== shared.lastSource) {
+        shared.lastSource = at.source;
+        shared.show++;
+      }
+      const body = JSON.stringify({ ...at, show: shared.show });
       if (body === shared.lastCursor) return;
       shared.lastCursor = body;
       opts.cursor?.(body, at.source, workspace.lines(f) ?? 0);

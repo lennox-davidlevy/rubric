@@ -65,6 +65,34 @@ export function frame(text: string, catalog: Catalog, resolve: Resolve, drawAs?:
   return { entries: out, output };
 }
 
+// A header link on a line of its own: `- [Label](/url/)`, the list mark optional.
+export const HEADER_LINK = /^\s*(?:[-*+]\s+)?\[([^\]]+)\]\(([^)]+)\)\s*$/;
+
+// The frame as published: each header's link whose target `keep` refuses is
+// left out, with the items indented under it. Other parts are as they were.
+export function dropHeaderLinks(entries: FrameEntry[], keep: (url: string) => boolean): FrameEntry[] {
+  return entries.map((e) => {
+    if ((e.family ?? e.part) !== "header" || !e.body) return e;
+    const lines = e.body.split("\n");
+    const kept: string[] = [];
+    let under: number | undefined;
+    for (const line of lines) {
+      const indent = /^\s*/.exec(line)![0].length;
+      if (under !== undefined) {
+        if (line.trim() !== "" && indent > under) continue;
+        under = undefined;
+      }
+      const m = HEADER_LINK.exec(line);
+      if (m && !keep(m[2]!.trim())) {
+        under = indent;
+        continue;
+      }
+      kept.push(line);
+    }
+    return kept.length === lines.length ? e : { ...e, body: kept.join("\n").trim() };
+  });
+}
+
 // The frame page: headless, so Hugo reads it but never publishes it. It also
 // carries the theme from rubric.md's `::: theme` line, or the one being
 // looked at in the editor's list, which the layout uses before hugo.toml's.

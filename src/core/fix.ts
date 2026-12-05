@@ -52,6 +52,15 @@ export function fixesFor(text: string, catalog: Catalog, place: Place, d: Diagno
       }];
     }
 
+    case "bare-domain": {
+      const url = line.slice(d.start, d.end);
+      return [{
+        title: `Use https://${url}`,
+        preferred: true,
+        edit: { startLine: d.line, startChar: d.start, endLine: d.line, endChar: d.start, newText: "https://" },
+      }];
+    }
+
     case "stray-closer":
       return [{ title: "Remove :::", preferred: true, edit: deleteLine(src, d.line) }];
 

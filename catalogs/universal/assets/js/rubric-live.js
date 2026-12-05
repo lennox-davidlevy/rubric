@@ -305,6 +305,44 @@
     });
   }
 
+  // The cursor last seen (its relay's run and `show`), and the mark a link
+  // followed in the page leaves: the page it opens is browsed to, and keeps
+  // its place against any cursor no newer than the mark.
+  let seen;
+  let anchored = (location.hash || "").length > 1;
+  const KEY = "rubric-browsed";
+  const browsed = (set) => {
+    try {
+      if (set === undefined) {
+        const v = sessionStorage.getItem(KEY);
+        return v ? JSON.parse(v) : undefined;
+      }
+      if (set === null) sessionStorage.removeItem(KEY);
+      else sessionStorage.setItem(KEY, JSON.stringify(set));
+    } catch {}
+    return undefined;
+  };
+  // A plain click on a link to this site: in place or in a new page (the app
+  // shows that in the preview too). The sample stays: such a link goes nowhere.
+  document.addEventListener("click", (e) => {
+    if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    const el = e.target instanceof Element ? e.target : e.target?.parentElement;
+    const a = el?.closest?.("a[href]");
+    if (!a || a.hasAttribute("download")) return;
+    const target = (a.getAttribute("target") || "").toLowerCase();
+    if (target && target !== "_self" && target !== "_blank") return;
+    let to;
+    try { to = new URL(a.getAttribute("href"), location.href); } catch { return; }
+    if (to.origin !== location.origin) return;
+    if (stays) {
+      e.preventDefault();
+      return;
+    }
+    if (to.pathname === location.pathname && to.search === location.search) return;
+    if (seen) browsed(seen);
+    else if (!browsed()) browsed({});
+  });
+
   if (relay && "EventSource" in window) {
     const events = new EventSource(`${relay}/events`);
     events.onmessage = (e) => {
@@ -327,14 +365,35 @@
         light();
         return;
       }
+      if (typeof c.run === "string" && typeof c.show === "number") seen = { run: c.run, show: c.show };
       if (c.source === source) {
+        browsed(null);
         cursor = c;
         // The writer's own click: the block is where they are looking.
         const mine = clicked && clicked.line === c.line && Date.now() - clicked.at < 3000;
         clicked = undefined;
+        // A link to a place in the page keeps it: the first cursor does not move it.
+        if (anchored) {
+          anchored = false;
+          return;
+        }
         // A redraw under way has the page's old markers; it follows when done.
         if (!running) follow(c.line, mine);
-      } else if (c.url && c.url !== location.pathname && !stays) location.assign(c.url);
+        return;
+      }
+      // A page the writer browsed to stays until the editor opens another.
+      const mark = browsed();
+      if (mark) {
+        if (mark.run === undefined && c.replay && seen) {
+          browsed(seen);
+          return;
+        }
+        if (c.replay || (c.run === mark.run && c.show <= mark.show)) return;
+      }
+      if (c.url && c.url !== location.pathname && !stays) {
+        browsed(null);
+        location.assign(c.url);
+      }
     };
   }
 })();

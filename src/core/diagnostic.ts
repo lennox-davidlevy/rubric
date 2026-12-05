@@ -36,6 +36,12 @@ export type Code =
   | "draft-ready"
   | "draft-failed"
   | "missing-file"
+  // A site address (`/about/`) the site has no page or file at.
+  | "broken-link"
+  // A link to a page that is still a draft, from one that will be published.
+  | "draft-link"
+  // An address with no scheme that names another site (`dumbbunny.io`).
+  | "bare-domain"
   | "needs-setting"
   | "jev-error"
   | "left-at-default"

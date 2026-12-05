@@ -11,6 +11,7 @@ import { pathToFileURL } from "node:url";
 import {
   applyRefine, atPlace, Cache, isPlain, resolveAlias, splitRefine, SCOPE, scopeAllowed, scopeDefault, scopeOf, scopeValue, scopeWords, fixesFor, frontMatterProblem, liveContent, settingsOf, formatPlain, frame, FRAME_PAGE, framePage, parsePlain, preprocess, refineWords, scan, lines as splitLines,
   formatThemeLine, PIECES, THEME, THRESHOLDS, writeWhole, type Fix, type Piece, drawnForm, partOrVariant, PLAIN, VARIANT, variantOf, type DrawAs,
+  headerLines, linkProblems, makeRoutes, type RoutePage, type Routes,
   type Catalog, type Code, type Diagnostic, type Directive, type PlainForm, type Refine, type Entry, type JevErrorKind, type PageKind, type Part, type Place, type Refined, type Resolution, type Resolve, type Setting, type ThemeChoice,
 } from "../core/index.ts";
 import { catalogFiles, changeable, DRAFT_INDEX, frameChangeable, DRAFT_LOGS, draftKey, DRAFTS, keepLocal, keepTake, makeGlobal, ownKey, putAway, readDrafts, setEverywhere, shownTake, takesFor, variantKey, variantsOf, writeHugoTree, type DraftState } from "../parts.ts";
@@ -22,7 +23,8 @@ import { removeSample, SAMPLE_URL, writeSample } from "./sample.ts";
 import { libraryList, partUses, PREVIEW_URL, removePreview, writePreview, type LibraryEntry } from "./library.ts";
 import { fileExists, isSiteAddress, pictures } from "./files.ts";
 import { editSiteFrame, keepFrameText, readSiteFrame, type FrameEditRequest, type SiteFrame } from "./frame.ts";
-import { listSitePages, type SitePages } from "./pages.ts";
+import { listSitePages, pageUrl, type SitePages } from "./pages.ts";
+import { readRoutePages, routeOptions, routePage, staticFile } from "./routes.ts";
 
 export type Resolver = (directive: string, page: PageKind) => Promise<{ resolution: Resolution; model: string }>;
 
@@ -305,6 +307,13 @@ export class Workspace {
   // Every draft on disk, by id, and the runs in flight, by words.
   #drafts = new Map<string, DraftState>();
   #running = new Map<string, { id: string; stop: AbortController; started: Promise<void>; done: Promise<void> }>();
+  // The site's pages for the link check, by uri, and the table made from
+  // them: read once, then kept until a page is added, removed, opened,
+  // closed or has its front matter changed, so typing reads no file.
+  #routeFiles: Map<string, RoutePage> | undefined;
+  #routeTable: Routes | undefined;
+  #routeGen = 0;
+  #fronts = new Map<string, string>();
   // This server's list of open pages in .rubric/open/, for the others.
   #claim = `${process.pid}-${randomUUID().slice(0, 8)}.json`;
 
@@ -332,6 +341,43 @@ export class Workspace {
     for (const d of readDrafts(site.root)) {
       this.#drafts.set(d.id, d.status === "drafting" ? { ...d, status: "failed", message: "the editor closed while it was being drafted" } : d);
     }
+  }
+
+  #forgetRoutes(): void {
+    this.#routeFiles = undefined;
+    this.#routeTable = undefined;
+    this.#routeGen++;
+  }
+
+  async #routes(): Promise<Routes> {
+    if (this.#routeTable) return this.#routeTable;
+    if (!this.#routeFiles) {
+      const gen = this.#routeGen;
+      const pages = await readRoutePages(this.site, (f) => this.#docs.get(f)?.text);
+      if (gen !== this.#routeGen) return this.#routes();
+      this.#routeFiles = new Map(pages.map((p) => [p.uri, p]));
+      // An open page not saved yet is one too.
+      for (const [file, doc] of this.#docs) {
+        const page = doc.page === "site" ? undefined : routePage(this.site, file, doc.text);
+        if (page) this.#routeFiles.set(page.uri, page);
+      }
+    }
+    this.#routeTable = makeRoutes([...this.#routeFiles.values()], { publish: false, ...routeOptions(this.site.root) });
+    return this.#routeTable;
+  }
+
+  // An open page's front matter changed: its entry is read again from the text.
+  #frontChanged(file: string, text: string): void {
+    const front = /^(?:---|\+\+\+)\r?\n[\s\S]*?\r?\n(?:---|\+\+\+)/.exec(text)?.[0] ?? "";
+    if (this.#fronts.get(file) === front) return;
+    this.#fronts.set(file, front);
+    if (!this.#routeFiles) return;
+    const page = routePage(this.site, file, text);
+    if (!page) return;
+    const was = this.#routeFiles.get(page.uri);
+    if (was && JSON.stringify(was) === JSON.stringify(page)) return;
+    this.#routeFiles.set(page.uri, page);
+    this.#routeTable = undefined;
   }
 
   #canDraft(): boolean {
@@ -369,6 +415,7 @@ export class Workspace {
   // way: drawn again from disk, unless an editor holds it open. A page gone
   // takes its content with it.
   async fromDisk(file: string): Promise<void> {
+    if (!relative(this.site.pages, file).startsWith("..")) this.#forgetRoutes();
     const rubric = join(this.site.root, "rubric.md");
     const rel = file === rubric ? "rubric.md" : relative(this.site.pages, file);
     if (rel.startsWith("..") || !rel.endsWith(".md") || this.#docs.has(file) || (await this.#openElsewhere()).has(file)) return;
@@ -438,6 +485,7 @@ export class Workspace {
   // lines already asked in it cost nothing.
   async reload(site: Site): Promise<void> {
     this.site = site;
+    this.#forgetRoutes();
     this.#onReload?.(site);
     this.#errors.clear();
     this.#written.clear();
@@ -488,6 +536,8 @@ export class Workspace {
     const rel = pagePath(this.site, file);
     if (rel === undefined) return;
     this.#docs.set(file, { text, rel, page: pageKind(rel), ...(version === undefined ? {} : { version }) });
+    this.#forgetRoutes();
+    this.#fronts.delete(file);
     await this.#claimOpen();
     await this.#render(file);
     // Lines on disk are finished; ask about them now.
@@ -499,6 +549,7 @@ export class Workspace {
     if (!doc) return this.open(file, text, version);
     doc.editing = firstChangedLine(doc.text, text);
     doc.text = text;
+    if (doc.page !== "site") this.#frontChanged(file, text);
     if (version !== undefined) doc.version = version;
     // A part looked at on a line was for the text as it was.
     if (this.#lineAs?.file === file) this.#lineAs = undefined;
@@ -576,6 +627,8 @@ export class Workspace {
     const doc = this.#docs.get(file);
     if (!doc) return;
     this.#docs.delete(file);
+    this.#forgetRoutes();
+    this.#fronts.delete(file);
     if (this.#lineAs?.file === file) this.#lineAs = undefined;
     // Opened again, its starters are sent again.
     this.#starters.delete(file);
@@ -2098,6 +2151,7 @@ export class Workspace {
       }
     }
     const { entries, diagnostics } = await this.#write(doc.rel, doc.page, text, doc.chosen, doc.cancelled);
+    const routes = await this.#routes();
     const place = this.#place(doc.page);
     this.#sendStarters(file, { ...doc, text }, entries);
     this.#publish(file, [
@@ -2113,6 +2167,7 @@ export class Workspace {
       ...this.#neededNotes(doc, entries),
       ...this.#refineNotes(doc),
       ...this.#fileNotes(doc),
+      ...this.#linkNotes(doc, routes),
       ...this.#newNotes(doc),
     ].sort((a, b) => a.line - b.line || a.start - b.start), version);
   }
@@ -2127,6 +2182,14 @@ export class Workspace {
       : preprocess(doc.text, this.site.catalog, this.#resolve(doc.page, doc.chosen, doc.cancelled), "writing", this.#drawAs);
     const actions: Fix[] = [];
     for (const d of out.diagnostics) {
+      if (d.line < range.start.line || d.line > range.end.line) continue;
+      if (d.line === range.start.line && d.end < range.start.character) continue;
+      if (d.line === range.end.line && d.start > range.end.character) continue;
+      actions.push(...fixesFor(doc.text, this.site.catalog, place, d));
+    }
+    // Only an address missing https:// has a fix, and it needs no table.
+    const loose = makeRoutes([], { publish: false, unchecked: true });
+    for (const d of linkProblems(doc.text, scan(doc.text, this.site.catalog).code, { routes: loose, hasFile: () => true, draft: true })) {
       if (d.line < range.start.line || d.line > range.end.line) continue;
       if (d.line === range.start.line && d.end < range.start.character) continue;
       if (d.line === range.end.line && d.start > range.end.character) continue;
@@ -2399,6 +2462,21 @@ export class Workspace {
     return notes;
   }
 
+  // Links with nothing at their site address, to a draft from a page that
+  // will be published, or missing https://; the preview has drafts, so a
+  // link to one is no broken link here.
+  #linkNotes(doc: Doc, routes: Routes): Note[] {
+    const text = doc.text;
+    const uri = pathToFileURL(join(doc.page === "site" ? this.site.root : this.site.pages, doc.rel)).href;
+    const draft = doc.page !== "site" && (this.#routeFiles?.get(uri)?.draft ?? false);
+    const header = doc.page === "site" ? headerLines(text, this.site.catalog) : undefined;
+    const place = this.#place(doc.page);
+    return linkProblems(text, scan(text, this.site.catalog).code, { routes, hasFile: staticFile(this.site), draft, ...(header ? { header } : {}) }).map((d) => {
+      const fix = fixesFor(text, this.site.catalog, place, d).find((f) => f.preferred);
+      return { ...d, severity: "warning", ...(fix ? { data: { fix: toNoteFix(fix) } } : {}) };
+    });
+  }
+
   // A placed part missing a setting it needs, such as a form with nowhere to
   // send: it draws, but does not work. The site's [params.rubric] may give
   // the value for every page.
@@ -2501,21 +2579,6 @@ function firstChangedLine(before: string, after: string): number {
   let i = 0;
   while (i < a.length && i < b.length && a[i] === b[i]) i++;
   return i;
-}
-
-// The address Hugo gives a page, as near as the file says: its url or slug
-// in the front matter, or its path, lowercased, with an index file standing
-// for its folder.
-export function pageUrl(rel: string, text: string): string {
-  const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? "";
-  const field = (name: string) => new RegExp(`^${name}:\\s*["']?([^"'\\n]+?)["']?\\s*$`, "m").exec(fm)?.[1];
-  const url = field("url");
-  if (url) return url.startsWith("/") ? url : `/${url}`;
-  const parts = rel.replace(/\\/g, "/").replace(/\.md$/, "").split("/");
-  const last = parts.pop()!;
-  if (last !== "_index" && last !== "index") parts.push(field("slug") ?? last);
-  const path = parts.map((p) => p.toLowerCase().replace(/\s+/g, "-")).join("/");
-  return path ? `/${path}/` : "/";
 }
 
 // Whether a process is still running. EPERM means it is, as someone else's.

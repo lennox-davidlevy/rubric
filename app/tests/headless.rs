@@ -12250,3 +12250,189 @@ fn the_vimrc_is_never_checked() {
     assert!(rt.state.spell.misses.is_empty() && underlined(&rt).is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// `rubric/pages` with each page's address, and a tag with its own page.
+fn pages_with_urls(home: &PathBuf, first: &PathBuf, second: &PathBuf, water: &PathBuf) -> Value {
+    json!({
+        "site": "Low Tide",
+        "pages": [
+            { "uri": rubric_app::state::file_uri(home), "url": "/", "kind": "home", "title": "Low Tide", "draft": false },
+            { "uri": rubric_app::state::file_uri(first), "url": "/posts/first/", "kind": "post", "title": "First walk", "date": "2026-06-12", "draft": true },
+            { "uri": rubric_app::state::file_uri(second), "url": "/posts/the-second/", "kind": "post", "title": "Second walk", "date": "2025-11-04", "draft": false, "tags": ["Water"] }
+        ],
+        "tags": [{ "name": "Water", "slug": "water", "count": 1, "page": { "uri": rubric_app::state::file_uri(water), "url": "/tags/water/", "kind": "tag", "title": "Water", "draft": false } }]
+    })
+}
+
+fn link_site(name: &str) -> (Runtime<State>, std::sync::mpsc::Receiver<Value>, PathBuf, PathBuf, PathBuf, PathBuf) {
+    let (mut rt, sent, dir, home, first, second) = site_runtime(name);
+    let water = dir.join("pages/tags/water/_index.md");
+    std::fs::create_dir_all(water.parent().unwrap()).unwrap();
+    std::fs::write(&water, "---\ntitle: Water\n---\n\nBy the water.\n").unwrap();
+    let reply = pages_with_urls(&home, &first, &second, &water);
+    rt.update(move |s, _| {
+        s.site_pages = rubric_app::state::SitePages::parse(&reply);
+        s.page_url = Some("http://127.0.0.1:1415/".into());
+        s.page_path = Some("/posts/first/".into());
+    });
+    (rt, sent, dir, first, second, water)
+}
+
+#[test]
+fn a_link_clicked_in_the_page_opens_its_document_by_the_servers_address() {
+    let (mut rt, sent, dir, first, second, water) = link_site("page-link");
+    let tags = rt.state.site_pages.as_ref().unwrap().tag_pages.clone();
+    assert_eq!(tags.len(), 1, "a tag's own page is kept for finding by address");
+    assert!(rt.state.site_pages.as_ref().unwrap().pages.iter().all(|p| p.url.is_some()));
+
+    // The slug's address, not the file's name, with a fragment.
+    let mut sentcmds = vec![rubric_app::page::PageCmd::Reload];
+    rt.update(|s, tx| sentcmds = rubric_app::state::page_link(s, "/posts/The-Second#tide", tx));
+    assert!(sentcmds.is_empty());
+    assert_eq!(rt.state.path, second);
+    let msgs: Vec<Value> = std::iter::from_fn(|| sent.try_recv().ok()).collect();
+    assert!(msgs.iter().any(|m| m["method"] == "textDocument/didClose"), "the old document closes");
+    assert!(msgs.iter().any(|m| m["method"] == "textDocument/didOpen" && m["params"]["textDocument"]["uri"] == rubric_app::state::file_uri(&second)));
+
+    // A tag's own page.
+    rt.update(|s, tx| { rubric_app::state::page_link(s, "/tags/water/", tx); });
+    assert_eq!(rt.state.path, water);
+
+    // Back to the first; then a link to where it already is changes nothing.
+    rt.update(|s, tx| { rubric_app::state::page_link(s, "/posts/first/", tx); });
+    assert_eq!(rt.state.path, first);
+    while sent.try_recv().is_ok() {}
+    rt.update(|s, tx| { rubric_app::state::page_link(s, "/posts/first/?x=1#top", tx); });
+    assert_eq!(rt.state.path, first);
+    assert!(sent.try_recv().is_err(), "nothing sent for the open document");
+
+    // A list page, a feed, the sample: the page browses, the writing stays.
+    for path in ["/posts/", "/index.xml", "/posts/rubric-sample/", "/nowhere/"] {
+        rt.update(|s, tx| { rubric_app::state::page_link(s, path, tx); });
+        assert_eq!(rt.state.path, first, "{path}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_page_link_leaves_the_writing_alone_under_rubric_and_the_other_screens() {
+    let (mut rt, _sent, dir, first, _second, _water) = link_site("page-link-screens");
+    for screen in ["rubric", "theme", "parts", "sites", "waiting"] {
+        rt.update(|s, _| { match screen {
+            "rubric" => s.rubric.open = true,
+            "theme" => s.site_theme.open = true,
+            "parts" => s.parts.open = true,
+            "sites" => s.sites.open = true,
+            _ => s.waiting_for_page = true,
+        } });
+        rt.update(|s, tx| { rubric_app::state::page_link(s, "/posts/the-second/", tx); });
+        assert_eq!(rt.state.path, first, "{screen}");
+        rt.update(|s, _| {
+            s.rubric.open = false;
+            s.site_theme.open = false;
+            s.parts.open = false;
+            s.sites.open = false;
+            s.waiting_for_page = false;
+        });
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_page_link_the_writing_cannot_follow_puts_the_page_back() {
+    let (mut rt, _sent, dir, first, _second, _water) = link_site("page-link-refused");
+    // Unsaved writing, and the file changed on disk: a conflict, which refuses leaving.
+    rt.ime(Ime::Commit("App version.\n".into()));
+    rt.frame(1.0 / 60.0);
+    std::fs::write(&first, "---\ntitle: Disk\n---\n\nElsewhere.\n").unwrap();
+    rt.window_focus(false);
+    rt.frame(1.0 / 60.0);
+    rt.window_focus(true);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.disk_conflict);
+    let mut cmds = Vec::new();
+    rt.update(|s, tx| cmds = rubric_app::state::page_link(s, "/posts/the-second/", tx));
+    assert_eq!(rt.state.path, first, "the conflict keeps the document open");
+    assert_eq!(cmds, vec![rubric_app::page::PageCmd::Load("http://127.0.0.1:1415/posts/first/".into())]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_open_documents_page_comes_back_after_browsing_away() {
+    let (mut rt, _sent, dir, _first, _second, _water) = link_site("page-back");
+    rt.update(|s, _| {
+        rubric_app::state::page_loaded(s, "http://127.0.0.1:1415/posts/first/");
+    });
+    assert!(rubric_app::state::page_to_open(&rt.state).is_empty(), "already on it");
+    rt.update(|s, _| {
+        rubric_app::state::page_loaded(s, "http://127.0.0.1:1415/tags/water/");
+    });
+    assert_eq!(rubric_app::state::page_to_open(&rt.state), vec![rubric_app::page::PageCmd::Load("http://127.0.0.1:1415/posts/first/".into())]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_rubric_problem_in_publish_opens_rubric_whole() {
+    let (mut rt, _sent, dir, _first, _second, _water) = link_site("publish-rubric");
+    let uri = rubric_app::state::file_uri(&dir.join("rubric.md"));
+    rt.update(move |s, tx| rubric_app::publish::asked(s, rubric_app::publish::Ask::Page(uri), tx));
+    assert_eq!(rt.state.post, rubric_app::post::Post::Rubric);
+    assert_eq!(rt.state.path, dir.join("rubric.md"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_page_link_before_the_list_of_pages_asks_for_it_and_follows_when_it_comes() {
+    let (mut rt, sent, dir, home, first, second) = site_runtime("page-link-wait");
+    let water = dir.join("pages/tags/water/_index.md");
+    rt.update(|s, tx| { rubric_app::state::page_link(s, "/posts/the-second/", tx); });
+    assert_eq!(rt.state.path, first);
+    let req = std::iter::from_fn(|| sent.try_recv().ok()).find(|m| m["method"] == "rubric/pages").expect("asks rubric/pages");
+    tell(&mut rt, Incoming::Response { id: req["id"].as_i64().unwrap(), result: Ok(pages_with_urls(&home, &first, &second, &water)) });
+    assert_eq!(rt.state.path, second, "followed once the list came");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_page_link_leaves_a_block_of_rubric_alone() {
+    let (mut rt, _sent, dir, first, _second, _water) = link_site("page-link-block");
+    let (block, _) = rubric_app::post::split_block("::: banner\nHi.\n:::\n", "banner", "Banner", 0, 2).unwrap();
+    rt.update(|s, _| s.post = rubric_app::post::Post::Block(block));
+    let mut cmds = vec![rubric_app::page::PageCmd::Load("unset".into())];
+    rt.update(|s, tx| cmds = rubric_app::state::page_link(s, "/posts/the-second/", tx));
+    assert_eq!(rt.state.path, first);
+    assert!(cmds.is_empty(), "the page browses");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_document_opened_while_a_page_link_waits_is_not_left_for_it() {
+    let (mut rt, sent, dir, home, first, second) = site_runtime("page-link-superseded");
+    let water = dir.join("pages/tags/water/_index.md");
+    rt.update(|s, tx| { rubric_app::state::page_link(s, "/posts/the-second/", tx); });
+    let req = std::iter::from_fn(|| sent.try_recv().ok()).find(|m| m["method"] == "rubric/pages").expect("asks rubric/pages");
+    let text = std::fs::read_to_string(&home).unwrap();
+    rt.update(|s, _| rubric_app::state::open_document(s, home.clone(), text));
+    tell(&mut rt, Incoming::Response { id: req["id"].as_i64().unwrap(), result: Ok(pages_with_urls(&home, &first, &second, &water)) });
+    assert_eq!(rt.state.path, home, "the drawer's pick stays");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn another_site_starts_with_no_page_address_or_waiting_link() {
+    let (mut rt, _sent, dir, _home, _first, _second) = site_runtime("page-link-site-a");
+    rt.update(|s, tx| {
+        rubric_app::state::page_loaded(s, "http://127.0.0.1:1415/posts/first/");
+        rubric_app::state::page_link(s, "/posts/the-second/", tx);
+    });
+    assert!(rt.state.page_at.is_some() && rt.state.link_pending.is_some());
+    let other = std::env::temp_dir().join(format!("rubric-app-page-link-site-b-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&other);
+    std::fs::create_dir_all(other.join("pages/posts")).unwrap();
+    std::fs::write(other.join("rubric.md"), "").unwrap();
+    rt.update(|s, tx| assert!(rubric_app::sites::switch_to_site(s, other.clone(), tx)));
+    assert_eq!(rt.state.page_at, None);
+    assert_eq!(rt.state.link_pending, None);
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&other).unwrap();
+}

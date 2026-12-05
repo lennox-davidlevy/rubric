@@ -878,6 +878,28 @@ pub fn opens_as_url(url: &str) -> bool {
     rest.is_some_and(|r| !r.is_empty() && !r.starts_with('/') && !r.chars().any(char::is_whitespace))
 }
 
+/// An address a link in the page hands to the system browser: one `opens_as_url` takes, or
+/// `mailto:` and an address with no space or control character in it.
+pub fn opens_in_browser(url: &str) -> bool {
+    if opens_as_url(url) {
+        return true;
+    }
+    url.get(..7).is_some_and(|s| s.eq_ignore_ascii_case("mailto:"))
+        && url.len() > 7
+        && !url[7..].starts_with('-')
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// Opens a link from the page in the system browser (or mail program); anything
+/// `opens_in_browser` refuses is not opened.
+pub fn open_in_browser(url: &str) -> bool {
+    if !opens_in_browser(url) {
+        return false;
+    }
+    let cmd = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    spawn_reaped(Command::new(cmd).arg(url)).is_ok()
+}
+
 /// Starts `cmd` and waits for it on a thread of its own, so it never lingers as a zombie and the
 /// app never waits on it.
 /// Returns the child's pid and the waiting thread.
@@ -1050,6 +1072,8 @@ pub fn switch_to_site(s: &mut State, target_site: PathBuf, tx: &mut Tx) -> bool 
     s.page_problem = None;
     s.hugo_retrying = false;
     s.page_path = None;
+    s.page_at = None;
+    s.link_pending = None;
     if let Some(page) = &s.page {
         page.send(crate::page::PageCmd::Load("about:blank".into()));
     }
@@ -1978,6 +2002,17 @@ mod tests {
         for bad in ["file:///etc/passwd", "javascript:alert(1)", "https://", "https:///x", "first-kitchen.vercel.app", "-https://x", "https://a b", ""] {
             assert!(!opens_as_url(bad), "{bad}");
             assert!(!open_url(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn page_links_open_http_https_and_mailto_only() {
+        for good in ["https://dumbbunny.io", "http://example.com/x", "mailto:me@example.com", "MAILTO:me@example.com?subject=Hi"] {
+            assert!(opens_in_browser(good), "{good}");
+        }
+        for bad in ["mailto:", "mailto:a b", "mailto:-x", "tel:+15551234", "javascript:alert(1)", "file:///etc/passwd", "dumbbunny.io", "mailto:a\nb"] {
+            assert!(!opens_in_browser(bad), "{bad}");
+            assert!(!open_in_browser(bad), "{bad}");
         }
     }
 

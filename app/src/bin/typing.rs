@@ -598,7 +598,7 @@ fn picker_bench(text: &str, samples: usize) {
                 "idle" => settle(&mut rt),
                 "restyling" => {
                     rt.frame(1.0 / 120.0);
-                    rt.update(|s, _| { rubric_app::state::page_loaded(s); });
+                    rt.update(|s, _| { rubric_app::state::page_loaded(s, "http://127.0.0.1:1415/"); });
                     rt.frame(1.0 / 120.0);
                 }
                 _ => for _ in 0..3 { rt.frame(1.0 / 120.0); },
@@ -615,7 +615,7 @@ fn picker_bench(text: &str, samples: usize) {
                 "idle" => r.play(0.5),
                 "restyling" => {
                     r.play(2.0 / 120.0);
-                    r.act("loaded", |rt| rt.update(|s, _| { rubric_app::state::page_loaded(s); }));
+                    r.act("loaded", |rt| rt.update(|s, _| { rubric_app::state::page_loaded(s, "http://127.0.0.1:1415/"); }));
                     r.play(0.5);
                 }
                 _ => r.play(3.0 / 120.0),

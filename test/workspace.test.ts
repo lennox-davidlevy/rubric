@@ -10,6 +10,7 @@ import { Cache } from "../src/core/index.ts";
 import { stubResolver } from "../src/server/stub.ts";
 import { Workspace, type Note, type Resolver } from "../src/server/workspace.ts";
 import { openSite } from "../src/site.ts";
+import { newSite } from "../src/new-site.ts";
 
 const repo = join(import.meta.dir, "..");
 let dir: string;
@@ -549,5 +550,63 @@ describe("first-run diagnostics", () => {
     } finally {
       keyWs.dispose();
     }
+  });
+});
+
+describe("links", () => {
+  let ldir: string;
+  let lw: Workspace;
+  const lnotes = new Map<string, Note[]>();
+  let post: string;
+  let rubric: string;
+
+  beforeAll(async () => {
+    ldir = join(mkdtempSync(join(tmpdir(), "rubric-links-")), "site");
+    newSite(ldir);
+    writeFileSync(join(ldir, "pages/about.md"), "---\ntitle: About\ndraft: true\n---\n\nWho.\n");
+    const site = await openSite(ldir);
+    lw = new Workspace(site, await Cache.load(site.cache), stubResolver(site.catalog, 5), (f, n) => lnotes.set(f, n), { idleMs: 5, waitMs: 1000, drawMs: 5 });
+    post = join(ldir, "pages/posts/linky.md");
+    rubric = join(ldir, "rubric.md");
+  });
+
+  afterAll(() => {
+    lw.dispose();
+    rmSync(join(ldir, ".."), { recursive: true, force: true });
+  });
+
+  const linkNotes = (file: string) => (lnotes.get(file) ?? []).filter((n) => ["broken-link", "draft-link", "bare-domain"].includes(n.code));
+  const body = "[a](/aboot/) [b](/about/) [c](dumbbunny.io) [d](/posts/first/) [e](/new/)";
+
+  test("a published post notes a missing page, a draft and a missing https://, with its fix", async () => {
+    await lw.open(post, `---\ntitle: Linky\n---\n${body}\n`);
+    await lw.settle();
+    const found = linkNotes(post);
+    expect(found.map((n) => n.code)).toEqual(["broken-link", "draft-link", "bare-domain", "broken-link"]);
+    const bare = found.find((n) => n.code === "bare-domain")!;
+    expect(bare.data?.fix?.newText).toBe("https://");
+    const actions = lw.codeActions(post, { start: { line: bare.line, character: bare.start }, end: { line: bare.line, character: bare.end } });
+    expect(actions.some((a) => a.edit.newText === "https://" && a.edit.startChar === bare.start)).toBe(true);
+  });
+
+  test("a draft post links to drafts freely, read from the front matter as it is typed", async () => {
+    await lw.change(post, `---\ntitle: Linky\ndraft: true\n---\n${body}\n`);
+    await lw.settle();
+    expect(linkNotes(post).map((n) => n.code)).toEqual(["broken-link", "bare-domain", "broken-link"]);
+  });
+
+  test("a page made on disk is a target at once", async () => {
+    const made = join(ldir, "pages/new.md");
+    writeFileSync(made, "---\ntitle: New\n---\n");
+    await lw.fromDisk(made);
+    await lw.change(post, `---\ntitle: Linky\ndraft: true\n---\n${body} \n`);
+    await lw.settle();
+    expect(linkNotes(post).map((n) => n.code)).toEqual(["broken-link", "bare-domain"]);
+  });
+
+  test("rubric.md's header may link to a draft; its footer may not", async () => {
+    await lw.open(rubric, "::: header\n- [About](/about/)\n:::\n\n::: footer\n- [About](/about/)\n:::\n");
+    await lw.settle();
+    expect(linkNotes(rubric).map((n) => [n.line, n.code])).toEqual([[5, "draft-link"]]);
   });
 });

@@ -136,6 +136,8 @@ pub struct PageEntry {
     pub draft: bool,
     /// A post's tags, as written.
     pub tags: Vec<String>,
+    /// The page's address on the site, as the server works it out (front matter `url:`/`slug:`).
+    pub url: Option<String>,
 }
 
 impl PageEntry {
@@ -158,6 +160,9 @@ pub struct SitePages {
     pub pages: Vec<PageEntry>,
     /// The tags posts carry, in the server's order, as `tag` entries.
     pub tags: Vec<PageEntry>,
+    /// The tags' own pages (`pages/tags/<slug>/_index.md`), for finding a page by its address;
+    /// never drawer rows.
+    pub tag_pages: Vec<PageEntry>,
 }
 
 impl SitePages {
@@ -174,8 +179,20 @@ impl SitePages {
                 date: p.get("date").and_then(|d| d.as_str()).map(str::to_string),
                 draft: p.get("draft").and_then(|d| d.as_bool()).unwrap_or(false),
                 tags: strings(p, "tags"),
+                url: p.get("url").and_then(|u| u.as_str()).map(str::to_string),
             })
         }).collect();
+        let tag_pages = v.get("tags").and_then(|t| t.as_array()).map(|a| a.iter().filter_map(|t| {
+            let p = t.get("page")?;
+            Some(PageEntry {
+                uri: p.get("uri")?.as_str()?.to_string(),
+                kind: "tag".into(),
+                title: p.get("title").and_then(|x| x.as_str()).unwrap_or_default().to_string(),
+                draft: p.get("draft").and_then(|d| d.as_bool()).unwrap_or(false),
+                url: p.get("url").and_then(|u| u.as_str()).map(str::to_string),
+                ..PageEntry::default()
+            })
+        }).collect()).unwrap_or_default();
         // A tag no post carries any more (only its own page is left) is not listed.
         let tags = v.get("tags").and_then(|t| t.as_array()).map(|a| a.iter().filter_map(|t| {
             let count = t.get("count").and_then(serde_json::Value::as_u64).unwrap_or(0);
@@ -187,7 +204,7 @@ impl SitePages {
                 ..PageEntry::default()
             })
         }).collect()).unwrap_or_default();
-        Some(SitePages { site, pages, tags })
+        Some(SitePages { site, pages, tags, tag_pages })
     }
 }
 
@@ -303,6 +320,10 @@ pub struct State {
     pub view_slide: std::cell::Cell<Option<ViewSlide>>,
     /// The language server, once it answered initialize (task 3).
     pub client: Option<crate::lsp::Client>,
+    /// The address the page last loaded (its path on the site), when it is the site's.
+    pub page_at: Option<String>,
+    /// A link clicked in the page, waiting for `rubric/pages` to find its document.
+    pub link_pending: Option<String>,
     /// Last line sent as rubric/cursor.
     pub cursor_line: Option<u32>,
     /// The page's address from rubric/serving, loaded once.
@@ -627,7 +648,7 @@ impl State {
             save_error: None, save_arm: false, save_due: None, shut_done: false, waiting_for_page: false, pages_req: None, site_pages: None,
             drawer: crate::drawer::Drawer::default(), site_theme: crate::site_theme::Picker::default(), rubric: crate::rubric::Rubric::default(), parts: crate::parts::Parts::default(), publish: crate::publish::Publish::default(), switched: std::cell::Cell::new(None),
             page: None, width: 0.0,
-            bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_url: None, page_problem: None, hugo_retrying: false, page_path: None, ghost: None, starters: Vec::new(), links: crate::links::Sync::default(), asked: None, height: 0.0,
+            bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_at: None, link_pending: None, page_url: None, page_problem: None, hugo_retrying: false, page_path: None, ghost: None, starters: Vec::new(), links: crate::links::Sync::default(), asked: None, height: 0.0,
             view: None, choice: None, drafts: Vec::new(), jev_errors: Vec::new(), problems: Vec::new(), problems_len, problems_typing_line: None, spell: crate::spell::Spell { misses_len: problems_len, ..Default::default() }, jev_refused: false, flash: None, now_ms: draft::now_ms(),
             pending: HashMap::new(), looked: std::cell::Cell::new(None), looked_sent: None, looked_server_ms: 0.0, sent_at: HashMap::new(), ticker: None, look, title, pane: [0.0; 4],
             panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, inline: crate::inline::Inline::default(), setting: false, insert: None, drafter: None, drafter_tool: None, drafter_note: None, chooser_filter: TextEdit::new(""), chooser_filter_live: false, prompt_back: None, chooser_reveal: false, focus_field: false, focus_editor: false, reveal_caret: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, band_synced: false, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_scale: 1.0, page_zoom_sent: std::cell::Cell::new(1.0), page_frame_sent: std::cell::Cell::new((0.0, 1.0)), page_free: None, page_colors_sent: std::cell::RefCell::new(None), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, vim_on: false, vim: crate::vim::Vim::default(), system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_models_loading: false, tool_models: HashMap::new(), tool_models_reqs: HashMap::new(), tool_errors: HashMap::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_close_settings: None, settings_open: false, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
@@ -1156,6 +1177,8 @@ pub fn display_title(s: &State) -> String {
 /// server when connected.
 pub fn open_document(s: &mut State, path: PathBuf, text: String) {
     crate::look::close_panels(s);
+    // A preview click still waiting for the list of pages is not this switch's.
+    s.link_pending = None;
     let (post, body) = if is_vimrc(s, &path) { (crate::post::Post::Vimrc, text.clone()) } else { crate::post::split(&text) };
     let title_str = post.details().map(|d| d.title.clone()).unwrap_or_default();
     let mut title_edit = TextEdit::new(title_str);
@@ -2083,6 +2106,12 @@ fn marks_sig(marks: &[draft::Mark]) -> u64 {
 /// After a message from the server: a field a panel opened with takes the keys, any queued
 /// autosave is armed on the window's clock, and any new or removed draft line updates its box.
 pub fn follow_up(s: &mut State, tx: &mut Tx) {
+    // A link clicked in the page waited for the list of pages, which has come.
+    if s.pages_req.is_none()
+        && let Some(path) = s.link_pending.take()
+    {
+        follow_link(s, &path, tx, false);
+    }
     if std::mem::take(&mut s.chooser_reveal) {
         crate::draft::reveal_chosen(s, tx);
     }
@@ -3326,14 +3355,87 @@ pub fn set_page_width(s: &mut State, width: crate::toolbar::PageWidth, scale: f3
 }
 
 /// The web view finished loading a page: reapplies the active zoom level.
-pub fn page_loaded(s: &mut State) -> Vec<crate::page::PageCmd> {
+pub fn page_loaded(s: &mut State, url: &str) -> Vec<crate::page::PageCmd> {
     use crate::page::PageCmd;
+    s.page_at = crate::page::frame_origin(url).map(|o| {
+        let rest = &url[o.trim_end_matches('/').len()..];
+        if rest.is_empty() { "/".to_string() } else { rest.to_string() }
+    });
     let mut cmds = Vec::new();
     let z = s.page_zoom_sent.get();
     if (z - 1.0).abs() > 1e-4 {
         cmds.push(PageCmd::Zoom(z));
     }
     send_page(s, cmds)
+}
+
+/// The open document's address on the site: its entry's from `rubric/pages`, else the server's
+/// last `rubric/page`.
+pub fn open_address(s: &State) -> Option<String> {
+    s.site_pages.as_ref()
+        .and_then(|p| p.pages.iter().chain(&p.tag_pages).find(|e| unescaped(&e.uri) == unescaped(&s.uri)))
+        .and_then(|e| e.url.clone())
+        .or_else(|| s.page_path.clone())
+}
+
+/// The page shows another address than the open document's (the writer browsed away in it):
+/// it is loaded with the open document's page again. Returns what was sent.
+pub fn page_to_open(s: &State) -> Vec<crate::page::PageCmd> {
+    let (Some(at), Some(open)) = (s.page_at.as_deref(), open_address(s)) else { return Vec::new() };
+    if crate::links::norm_path(at) == crate::links::norm_path(&open) {
+        return Vec::new();
+    }
+    match crate::toolbar::browser_url(s) {
+        Some(url) => send_page(s, vec![crate::page::PageCmd::Load(url)]),
+        None => Vec::new(),
+    }
+}
+
+/// A link the writer clicked in the page, to `path` on the site (the page goes there). When it
+/// is a document the app can open, other than the open one, the writing opens it as the drawer
+/// would; when the open document cannot be left (a failed save, a change on disk), the page goes
+/// back to it. Under the theme picker, Parts, Sites, Rubric and the `vimrc`, and for an address
+/// with no document (a list page, a feed, a file), the page browses and the writing stays.
+/// The list of pages, when it has not come yet or has no page at `path` (one made since), is
+/// asked for once more and the link followed when it comes. Returns what was sent to the page.
+pub fn page_link(s: &mut State, path: &str, tx: &mut Tx) -> Vec<crate::page::PageCmd> {
+    follow_link(s, path, tx, true)
+}
+
+fn follow_link(s: &mut State, path: &str, tx: &mut Tx, may_ask: bool) -> Vec<crate::page::PageCmd> {
+    if s.waiting_for_page || s.site_theme.open || s.parts.open || s.sites.open || s.rubric.open {
+        return Vec::new();
+    }
+    if s.post.from_layout() || s.post.is_vimrc() {
+        return Vec::new();
+    }
+    let ask_again = |s: &mut State| {
+        if may_ask && s.client.is_some() {
+            s.link_pending = Some(path.to_string());
+            if s.pages_req.is_none() {
+                s.pages_req = request(s, "rubric/pages", json!({}));
+            }
+        }
+        Vec::new()
+    };
+    let Some(pages) = s.site_pages.as_ref() else { return ask_again(s) };
+    let to = crate::links::norm_path(path);
+    if open_address(s).is_some_and(|u| crate::links::norm_path(&u) == to) {
+        return Vec::new();
+    }
+    let Some(target) = pages.pages.iter().chain(&pages.tag_pages)
+        .find(|e| e.url.as_deref().is_some_and(|u| crate::links::norm_path(u) == to))
+        .and_then(|e| uri_path(&e.uri))
+    else {
+        return ask_again(s);
+    };
+    if crate::drawer::open_path(s, target, tx) {
+        return Vec::new();
+    }
+    match crate::toolbar::browser_url(s) {
+        Some(url) => send_page(s, vec![crate::page::PageCmd::Load(url)]),
+        None => Vec::new(),
+    }
 }
 
 /// Starts a view-switch slide synchronously when `s.split` changes from `old_split` to `s.split`:

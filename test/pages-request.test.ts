@@ -138,6 +138,7 @@ test("rubric/pages counts tags from open text and attaches tag _index.md pages u
     expect(water!.count).toBeGreaterThanOrEqual(1);
     expect(water!.page).toEqual({
       uri: pathToFileURL(waterPage).href,
+      url: "/tags/water/",
       kind: "tag",
       title: "Water & Streams",
       draft: false,
@@ -161,4 +162,14 @@ test("rubric/pages counts tags from open text and attaches tag _index.md pages u
   } finally {
     rmSync(join(dir, "pages/tags"), { recursive: true, force: true });
   }
+});
+
+test("each page carries its address as Hugo makes it, its own url or slug first", async () => {
+  writeFileSync(join(dir, "pages/posts/slugged.md"), "---\ntitle: Slugged\nslug: by-the-sea\n---\n");
+  writeFileSync(join(dir, "pages/elsewhere.md"), "---\ntitle: Elsewhere\nurl: /somewhere/else/\n---\n");
+  const res = await ws.pages();
+  const at = (file: string) => res.pages.find((p) => p.uri === pathToFileURL(join(dir, file)).href)?.url;
+  expect(at("pages/posts/slugged.md")).toBe("/posts/by-the-sea/");
+  expect(at("pages/elsewhere.md")).toBe("/somewhere/else/");
+  expect(at("pages/_index.md")).toBe("/");
 });

@@ -99,6 +99,13 @@ interface HarnessOptions {
   markers?: FakeEl[];
   // The page is the app's sample post.
   sample?: boolean;
+  // The page's own file (`rubric-source`); none for a list page.
+  source?: string | null;
+  // The page's address: path and hash.
+  path?: string;
+  hash?: string;
+  // The tab's session storage, kept across pages of one test.
+  session?: Map<string, string>;
 }
 
 // An element for clicks: where it is in the document, what it is inside, and
@@ -110,7 +117,11 @@ class FakeEl {
   children: FakeEl[] = [];
   nextElementSibling: FakeEl | null = null;
   dataset: Record<string, string> = {};
+  // A link's attributes, when the element is one.
+  attrs: Record<string, string> = {};
   constructor(public takes = false, public top = 0) {}
+  getAttribute(name: string): string | null { return this.attrs[name] ?? null; }
+  hasAttribute(name: string): boolean { return name in this.attrs; }
   add(...kids: FakeEl[]): this {
     for (const k of kids) {
       const last = this.children.at(-1);
@@ -124,8 +135,8 @@ class FakeEl {
     for (let e = o; e; e = e.parentElement) if (e === this) return true;
     return false;
   }
-  closest(): FakeEl | null {
-    for (let e: FakeEl | null = this; e; e = e.parentElement) if (e.takes) return e;
+  closest(sel?: string): FakeEl | null {
+    for (let e: FakeEl | null = this; e; e = e.parentElement) if (sel === "a[href]" ? "href" in e.attrs : e.takes) return e;
     return null;
   }
   compareDocumentPosition(o: FakeEl): number {
@@ -166,7 +177,7 @@ function mount(opts: HarnessOptions) {
     body: doc.body,
     head: { append() {} },
     querySelector: (sel: string) => {
-      if (sel === 'meta[name="rubric-source"]') return { content: "posts/long.md" };
+      if (sel === 'meta[name="rubric-source"]') return opts.source === null ? null : { content: opts.source ?? "posts/long.md" };
       if (sel === 'meta[name="rubric-relay"]') return opts.relay ? { content: opts.relay } : null;
       if (sel === 'meta[name="rubric-sample"]') return opts.sample ? { content: "true" } : null;
       return null;
@@ -189,9 +200,13 @@ function mount(opts: HarnessOptions) {
     ipc: { postMessage: (m: string) => ipcMessages.push(m) },
   };
 
+  const path = opts.path ?? "/posts/long/";
   const locationObj = {
-    href: "http://127.0.0.1:1415/posts/long/",
-    pathname: "/posts/long/",
+    href: `http://127.0.0.1:1415${path}${opts.hash ?? ""}`,
+    origin: "http://127.0.0.1:1415",
+    pathname: path,
+    search: "",
+    hash: opts.hash ?? "",
     reload: () => { reloads++; },
     assign: (url: string) => { assigned.push(url); },
   };
@@ -207,8 +222,14 @@ function mount(opts: HarnessOptions) {
     return opts.fetchImpl(url, init);
   };
 
+  const session = opts.session ?? new Map<string, string>();
+  const sessionStorage = {
+    getItem: (k: string) => session.get(k) ?? null,
+    setItem: (k: string, v: string) => void session.set(k, v),
+    removeItem: (k: string) => void session.delete(k),
+  };
   const fn = new Function(
-    "window", "document", "location", "fetch", "DOMParser", "EventSource", "Node", "CustomEvent", "console", "matchMedia", "scrollTo", "Element", "getSelection",
+    "window", "document", "location", "fetch", "DOMParser", "EventSource", "Node", "CustomEvent", "console", "matchMedia", "scrollTo", "Element", "getSelection", "sessionStorage",
     SCRIPT,
   );
   fn(
@@ -225,6 +246,7 @@ function mount(opts: HarnessOptions) {
     scrollSpy,
     FakeEl,
     () => ({ isCollapsed: true }),
+    sessionStorage,
   );
 
   const Plugin = windowObj.LiveReloadPluginRubric as new () => { reload(path: string): boolean };
@@ -239,12 +261,14 @@ function mount(opts: HarnessOptions) {
     assigned,
     scrolls,
     scrollBy: (y: number) => { windowObj.scrollY = y; },
-    // A press and its click at (x, y) on `target`.
+    // A press and its click at (x, y) on `target`. Says whether the click was prevented.
     click: (target: FakeEl, y: number, more: Record<string, unknown> = {}, from?: { x: number; y: number }) => {
       for (const f of listeners.get("pointerdown") ?? []) f({ clientX: from?.x ?? 10, clientY: from?.y ?? y });
-      const e = { button: 0, detail: 1, clientX: 10, clientY: y, target, defaultPrevented: false, ...more };
+      const e = { button: 0, detail: 1, clientX: 10, clientY: y, target, defaultPrevented: false, ...more, preventDefault() { e.defaultPrevented = true; } };
       for (const f of listeners.get("click") ?? []) f(e);
+      return e.defaultPrevented;
     },
+    session,
   };
 }
 
@@ -456,4 +480,66 @@ test("the sample post never follows a cursor to another page but is still redraw
   await Bun.sleep(10);
   post.sse()!.onmessage!({ data: away });
   expect(post.assigned).toEqual(["/"]);
+});
+
+// A page on the relay, with a link to `href` in it.
+const quiet = async () => ({ ok: true, status: 200, text: async () => JSON.stringify(["initial"]) });
+const linkTo = (href: string, target?: string) => {
+  const a = new FakeEl();
+  a.attrs = { href, ...(target ? { target } : {}) };
+  return a;
+};
+const say = (h: ReturnType<typeof mount>, c: Record<string, unknown>) => h.sse()!.onmessage!({ data: JSON.stringify(c) });
+
+test("a page the writer browsed to keeps its place against the replay and cursors no newer than the click", () => {
+  const session = new Map<string, string>();
+  const from = mount({ relay: "http://127.0.0.1:1416", fetchImpl: quiet, session });
+  say(from, { source: "posts/long.md", url: "/posts/long/", line: 0, run: "r1", show: 4, replay: true });
+  expect(from.click(linkTo("/posts/"), 10)).toBe(false);
+
+  // The list page it opens: no file of its own.
+  const list = mount({ relay: "http://127.0.0.1:1416", fetchImpl: quiet, session, source: null, path: "/posts/" });
+  say(list, { source: "posts/long.md", url: "/posts/long/", line: 0, run: "r1", show: 4, replay: true });
+  say(list, { source: "posts/long.md", url: "/posts/long/", line: 9, run: "r1", show: 4 });
+  expect(list.assigned).toEqual([]);
+  // The editor opened another page: the list follows it.
+  say(list, { source: "about.md", url: "/about/", line: 0, run: "r1", show: 5 });
+  expect(list.assigned).toEqual(["/about/"]);
+  expect(session.size).toBe(0);
+});
+
+test("a page not browsed to follows the replay, as at startup and in a Neovim tab", () => {
+  const h = mount({ relay: "http://127.0.0.1:1416", fetchImpl: quiet, source: null, path: "/" });
+  say(h, { source: "posts/long.md", url: "/posts/long/", line: 0, run: "r1", show: 1, replay: true });
+  expect(h.assigned).toEqual(["/posts/long/"]);
+});
+
+test("a link followed before any cursor keeps the mark, and the first replay fills it in", () => {
+  const session = new Map<string, string>([["rubric-browsed", JSON.stringify({ run: "r1", show: 7 })]]);
+  const from = mount({ relay: "http://127.0.0.1:1416", fetchImpl: quiet, session });
+  from.click(linkTo("/tags/water/", "_blank"), 10);
+  expect(JSON.parse(session.get("rubric-browsed")!)).toEqual({ run: "r1", show: 7 });
+
+  session.set("rubric-browsed", "{}");
+  const next = mount({ relay: "http://127.0.0.1:1416", fetchImpl: quiet, session, source: null, path: "/tags/water/" });
+  say(next, { source: "posts/long.md", url: "/posts/long/", line: 0, run: "r2", show: 3, replay: true });
+  say(next, { source: "posts/long.md", url: "/posts/long/", line: 5, run: "r2", show: 3 });
+  expect(next.assigned).toEqual([]);
+  expect(JSON.parse(session.get("rubric-browsed")!)).toEqual({ run: "r2", show: 3 });
+});
+
+test("the sample keeps its links from going anywhere; a link elsewhere is the app's", () => {
+  const h = mount({ relay: "http://127.0.0.1:1416", fetchImpl: quiet, sample: true });
+  expect(h.click(linkTo("/posts/"), 10)).toBe(true);
+  expect(h.click(linkTo("https://dumbbunny.io"), 10)).toBe(false);
+  expect(h.session.size).toBe(0);
+});
+
+test("a page opened at an anchor keeps it against the first cursor for itself", () => {
+  const h = mount({ relay: "http://127.0.0.1:1416", fetchImpl: quiet, hash: "#team", marks: [{ line: 0, y: 0 }, { line: 9, y: 900 }] });
+  h.scrollBy(500);
+  say(h, { source: "posts/long.md", url: "/posts/long/", line: 0, run: "r1", show: 1, replay: true });
+  expect(h.scrolls).toEqual([]);
+  say(h, { source: "posts/long.md", url: "/posts/long/", line: 9, run: "r1", show: 1 });
+  expect(h.scrolls.length).toBe(1);
 });

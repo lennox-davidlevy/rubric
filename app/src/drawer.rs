@@ -160,6 +160,7 @@ pub static RUBRIC_ROW: std::sync::LazyLock<PageEntry> = std::sync::LazyLock::new
     date: None,
     draft: false,
     tags: Vec::new(),
+    url: None,
 });
 
 /// Selectable rows in display order (Layout, Home, pages, tags while their group is open, then
@@ -387,12 +388,28 @@ pub fn open_row(s: &mut State, index: usize, tx: &mut Tx) {
         close(s, tx);
         return;
     };
+    open_path(s, path, tx);
+}
+
+/// Opens the document at `path` in the writing, as a drawer row does (saving the open one
+/// first), keeps the drawer's selection on it and closes the drawer. The open document's own
+/// row brings its page back to the preview when the writer browsed away from it there.
+/// Returns false when the open document cannot be left.
+pub fn open_path(s: &mut State, path: std::path::PathBuf, tx: &mut Tx) -> bool {
+    let same = !s.waiting_for_page && !s.uri.is_empty() && state::unescaped(&state::file_uri(&path)) == state::unescaped(&s.uri);
     s.switched.set(Some(std::time::Instant::now()));
     let switched = state::switch_document(s, path, tx);
-    if !switched {
+    if !switched || same {
         s.switched.set(None);
     }
-    close(s, tx);
+    if switched && same {
+        state::page_to_open(s);
+    }
+    sync_selection(s);
+    if s.drawer.open {
+        close(s, tx);
+    }
+    switched
 }
 
 /// The platform delete key matching `part.rs`: `Backspace` (⌘⌫) on macOS, `Delete` (Ctrl+Delete) elsewhere.
