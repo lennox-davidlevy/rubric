@@ -11562,7 +11562,7 @@ fn i_a_letter_and_esc_leave_the_letter_and_normal() {
     let mut rt = vim_runtime("ab", 1);
     typed_keys(&mut rt, "ix");
     assert_eq!(rt.state.vim.mode, rubric_app::vim::Mode::Insert);
-    assert!(rt.find("vim-mode").is_none(), "nothing shows in Insert");
+    assert_eq!(text_of(&rt, "vim-mode").as_deref(), Some(rubric_app::vim::Mode::Insert.word()), "the shelf says Insert");
     press(&mut rt, Key::Escape);
     assert_eq!(rt.state.edit.text, "axb");
     assert_eq!(rt.state.vim.mode, rubric_app::vim::Mode::Normal);
@@ -11890,4 +11890,103 @@ fn a_saved_vimrc_maps_keys_at_once_and_posts_keep_its_maps() {
     assert!(rt.state.version > version);
     assert!(methods(&sent).iter().any(|(m, _)| m == "textDocument/didChange"), "the post is the server's again");
     let _ = std::fs::remove_dir_all(dir);
+}
+
+
+// ===========================================================================
+// Vim: the shelf
+// ===========================================================================
+
+#[test]
+fn the_vim_shelf_names_each_mode_at_the_bands_height() {
+    use rubric_app::vim::Mode;
+    let mut rt = vim_runtime("one\ntwo", 1);
+    let check = |rt: &Runtime<State>, mode: Mode| {
+        assert_eq!(rt.state.vim.mode, mode);
+        assert_eq!(text_of(rt, "vim-mode").as_deref(), Some(mode.word()), "{mode:?}");
+        assert_eq!(rect_of(rt, "vim-shelf")[3], rubric_app::band::HEIGHT);
+    };
+    check(&rt, Mode::Normal);
+    typed_keys(&mut rt, "i");
+    check(&rt, Mode::Insert);
+    press(&mut rt, Key::Escape);
+    typed_keys(&mut rt, "v");
+    check(&rt, Mode::Visual);
+    press(&mut rt, Key::Escape);
+    typed_keys(&mut rt, "V");
+    check(&rt, Mode::VisualLine);
+    rt.update(|s, _| rubric_app::state::set_vim(s, false));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("vim-shelf").is_none(), "Vim off");
+}
+
+#[test]
+fn the_vim_shelf_shows_the_pending_command_until_it_ends() {
+    let mut rt = vim_runtime("one two", 0);
+    assert!(rt.find("vim-pending").is_none());
+    typed_keys(&mut rt, "2d");
+    assert_eq!(text_of(&rt, "vim-pending"), Some(rt.state.vim.pending()));
+    assert!(!rt.state.vim.pending().is_empty());
+    press(&mut rt, Key::Escape);
+    assert!(rt.find("vim-pending").is_none(), "Esc ends it");
+    typed_keys(&mut rt, "ysiw\"");
+    assert_eq!(rt.state.edit.text, "\"one\" two");
+    assert!(rt.find("vim-pending").is_none(), "the command ended");
+}
+
+#[test]
+fn the_vim_shelf_hides_in_rubric_list_and_links_but_not_text() {
+    let (mut rt, _sent, dir, _first) = s28_rubric("vim-shelf-rubric");
+    rt.update(|s, _| rubric_app::state::set_vim(s, true));
+    settle(&mut rt);
+    assert!(rt.find("vim-shelf").is_some(), "Rubric's Text is writing");
+    click(&mut rt, "rubric-view-list");
+    settle(&mut rt);
+    assert!(rt.state.rubric.open);
+    assert!(rt.find("vim-shelf").is_none(), "List");
+    click(&mut rt, "rubric-view-text");
+    settle(&mut rt);
+    assert!(rt.find("vim-shelf").is_some());
+    rt.update(|s, tx| rubric_app::rubric::open_links(s, tx));
+    settle(&mut rt);
+    assert!(rt.state.rubric.links_from.is_some());
+    assert!(rt.find("vim-shelf").is_none(), "the header's links");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_writing_then_the_shelf_then_the_status_line_stack_without_gaps() {
+    let text = "The path climbs behind the church.\n\n::: new: a tide clock\n:::\n";
+    let mut rt = vim_runtime(text, "The path climbs behind the church.\n\n::: n".len());
+    settle(&mut rt);
+    let (w, shelf, status, pane) = (rect_of(&rt, "writing"), rect_of(&rt, "vim-shelf"), rect_of(&rt, "status"), rect_of(&rt, "writing-pane"));
+    assert_eq!(w[1] + w[3], shelf[1], "the writing ends where the shelf starts");
+    assert_eq!(shelf[1] + shelf[3], status[1], "the shelf ends where the status line starts");
+    assert_eq!(status[1] + status[3], pane[1] + pane[3], "the status line is the pane's last");
+    // A short post does not scroll under them.
+    let body = rect_of(&rt, "writing-body");
+    assert!(body[3] <= w[3], "{body:?} fits {w:?}");
+    rt.wheel(w[0] + 50.0, w[1] + 50.0, -500.0);
+    settle(&mut rt);
+    assert_eq!(rect_of(&rt, "writing-body")[1], body[1], "nothing scrolled");
+}
+
+#[test]
+fn a_draft_edge_behind_the_shelf_is_not_drawn() {
+    // Line 16's bottom falls between the shelf's top and the pane's bottom.
+    let line = 16;
+    let mut lines: Vec<String> = (0..60).map(|i| format!("line {i}")).collect();
+    lines[line] = "::: new: a tide clock".into();
+    lines[line + 1] = ":::".into();
+    let text = lines.join("\n");
+    let mut rt = vim_runtime(&text, 0);
+    settle(&mut rt);
+    let key = format!("draft-edge-{line}");
+    let shelf = rect_of(&rt, "vim-shelf");
+    let r = rt.text_line("editor", rubric_app::position::line_range(&text, line as u32).start).unwrap().rect;
+    assert!(r[1] + r[3] > shelf[1] && r[1] + r[3] <= shelf[1] + shelf[3], "the line ends behind the shelf: {r:?} {shelf:?}");
+    assert!(rt.find(&key).is_none(), "behind the shelf");
+    rt.update(|s, _| rubric_app::state::set_vim(s, false));
+    settle(&mut rt);
+    assert!(rt.find(&key).is_some(), "drawn once the shelf is gone");
 }

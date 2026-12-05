@@ -663,6 +663,10 @@ fn main() {
             }),
             ("vim-normal-new", |s: &mut State| vim_scene(s, "The path climbs behind the church.\n\n::: new: a tide clock\n:::\n", "The path climbs behind the church.\n\n::: n".len(), "")),
             ("vim-visual", |s: &mut State| vim_scene(s, "The path climbs behind the church.\n\nWords on the page.\n", "The path ".len(), "vee")),
+            // The Vim shelf: each mode's word, and the command typed so far.
+            ("vim-insert", |s: &mut State| vim_scene(s, "The path climbs behind the church.\n\nWords on the page.\n", "The path ".len(), "i")),
+            ("vim-visual-line", |s: &mut State| vim_scene(s, "The path climbs behind the church.\n\nWords on the page.\n", "The path ".len(), "Vj")),
+            ("vim-pending", |s: &mut State| vim_scene(s, "The path climbs behind the church.\n\nWords on the page.\n", "The path ".len(), "ys")),
             // Sitting 3 of the interface pass: the boards `Inline-Problem`, `Inline-Complete`
             // and `Inline-Draft`.
             ("inline-problem", |s: &mut State| {
