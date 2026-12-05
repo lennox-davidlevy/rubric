@@ -1,0 +1,19 @@
+{{- /* The photo is the `photo` setting, or a picture on a line of its own
+     in the block, which is then taken out of the writing. */ -}}
+{{- $html := string .inner -}}
+{{- $photo := "" -}}
+{{- with .s.photo }}{{ $photo = . | relURL }}{{ end -}}
+{{- if not $photo -}}
+  {{- with findRESubmatch `<p>\s*<img[^>]*\ssrc="([^"]*)"[^>]*>\s*</p>` $html 1 -}}
+    {{- $photo = index (index . 0) 1 -}}
+    {{- $html = replace $html (index (index . 0) 0) "" 1 -}}
+  {{- end -}}
+{{- end -}}
+<section class="part part-profile">
+{{- with $photo }}
+<img class="part-profile-photo" src="{{ . | safeURL }}" alt="" width="160" height="160">
+{{- end }}
+<div class="part-profile-text stack">
+{{ $html | safeHTML }}
+</div>
+</section>

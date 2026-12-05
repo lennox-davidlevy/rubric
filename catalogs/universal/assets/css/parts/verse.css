@@ -1,0 +1,12 @@
+/* verse: a poem or a song, each line where the writer broke it. A line set
+   in keeps its spaces as --indent; a line too long for the room hangs its
+   rest under it, set further in, as poems are printed. */
+.part-verse { --indent: 0; }
+.part-verse > p { margin: 0; }
+.part-verse > p + p { margin-top: 1lh; }
+.part-verse-line {
+  display: block;
+  padding-left: calc(var(--indent) * 0.5em + 2em);
+  text-indent: -2em;
+  text-wrap: pretty;
+}

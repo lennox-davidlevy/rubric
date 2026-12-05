@@ -1,0 +1,36 @@
+{{- /* Each line of the block as written, from the raw block: Markdown would
+     join the lines and take an indent of four spaces for code. A blank line
+     starts a new verse; the spaces before a line set it in from the
+     margin (a tab counts four), less the indent every line shares. Each
+     line is rendered on its own, so emphasis and links still work, with
+     the mark it starts with escaped where Markdown would read it as a
+     block: a list's -, *, + or "1984.", a quote's >, a heading's #, a rule
+     or a code fence. */ -}}
+{{- $lines := split (replace (replace (string .raw) "\r" "") "\t" "    ") "\n" -}}
+{{- $least := -1 -}}
+{{- range $lines }}{{ if trim . " " }}{{ $n := sub (len .) (len (strings.TrimLeft " " .)) }}{{ if or (lt $least 0) (lt $n $least) }}{{ $least = $n }}{{ end }}{{ end }}{{ end -}}
+{{- $verses := slice -}}
+{{- $verse := "" -}}
+{{- range $lines -}}
+  {{- if not (trim . " ") -}}
+    {{- with $verse }}{{ $verses = $verses | append . }}{{ end }}{{ $verse = "" -}}
+  {{- else -}}
+    {{- $n := sub (sub (len .) (len (strings.TrimLeft " " .))) $least -}}
+    {{- $md := strings.TrimLeft " " . -}}
+    {{- if findRE `^(?:[-*_][ \t]*){3,}$` $md }}{{ $md = replaceRE `([-*_])` `\$1` $md }}{{ end -}}
+    {{- $md = replaceRE `^([-+*]|#{1,6})(\s|$)` `\${1}${2}` $md -}}
+    {{- $md = replaceRE `^(>|\x60{3,}|~{3,})` `\${1}` $md -}}
+    {{- $md = replaceRE `^(\d{1,9})([.)])(\s|$)` `${1}\${2}${3}` $md -}}
+    {{- $text := $.page.RenderString (dict "display" "inline") $md -}}
+    {{- $verse = printf "%s<span class=\"part-verse-line\"%s>%s</span>\n" $verse (cond (gt $n 0) (printf ` style="--indent: %d"` $n) "") $text -}}
+  {{- end -}}
+{{- end -}}
+{{- with $verse }}{{ $verses = $verses | append . }}{{ end -}}
+{{- with $verses }}
+<div class="part part-verse">
+{{- range . }}
+<p>
+{{ . | safeHTML }}</p>
+{{- end }}
+</div>
+{{- end -}}

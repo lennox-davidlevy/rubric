@@ -1,0 +1,20 @@
+{{- /* The score is the first paragraph that is all bold, such as
+     "**4 out of 5**", set large where it is written. The first list is what is good and the second what is
+     bad, each with the heading the writer put over it; the two sit side by
+     side where the score was not. The rest stays as written. */ -}}
+{{- $html := string .inner -}}
+{{- with findRESubmatch `<p><strong>([^<]+)</strong></p>` $html 1 -}}
+  {{- $html = replace $html (index (index . 0) 0) (printf `<p class="part-review-score">%s</p>` (index (index . 0) 1)) 1 -}}
+{{- end -}}
+{{- $lists := findRE `(?s)(?:<h[2-6][^>]*>(?:[^<]|<[^/]|</[^h])*</h[2-6]>\s*)?<ul>.*?</ul>` $html 2 -}}
+{{- with $lists -}}
+  {{- $sides := "" -}}
+  {{- range $i, $l := . -}}
+    {{- $sides = printf `%s<div class="part-review-%s">%s</div>` $sides (cond (eq $i 0) "good" "bad") $l -}}
+    {{- $html = replace $html $l (cond (eq $i 0) "<!--rubric-review-sides-->" "") 1 -}}
+  {{- end -}}
+  {{- $html = replace $html "<!--rubric-review-sides-->" (printf `<div class="part-review-sides">%s</div>` $sides) 1 -}}
+{{- end -}}
+<section class="part part-review stack">
+{{ $html | safeHTML }}
+</section>

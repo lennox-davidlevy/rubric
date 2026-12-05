@@ -457,3 +457,57 @@ related:
 
 posts:
   settings: { count: 5 }
+
+verse:
+  md: |
+    The bus stopped running in April,
+      so I walk the last two miles,
+    past the reservoir, the lock,
+      the gasworks going dark.
+
+    Nobody planned the best part of the day.
+    It was the part left over.
+
+dialogue:
+  md: |
+    **Ruth:** Where did the lower path go?
+
+    **Sam:** Under the water, since the gate flooded in January.
+
+    **Ruth:** Then we take the towpath and come back by the lock.
+
+    They took the towpath.
+
+profile:
+  md: |
+    ## A. Writer
+
+    Walks the same two miles every evening and writes about it here: the canal, the reservoir, the books read on the way home.
+
+    [Read the posts](/posts/)
+  settings: { photo: /images/gallery/sample-2.jpg }
+
+review:
+  md: |
+    ## The Field Notes walking boot
+
+    **4 out of 5**
+
+    A boot that was as good in the second winter as the first, once it was broken in.
+
+    ### Good
+
+    - Dry through a flooded towpath
+    - The laces stay tied
+
+    ### Bad
+
+    - Two weeks of blisters to break in
+    - Heavy on a long day
+
+compare:
+  md: |
+    ![January](/images/gallery/sample-1.jpg)
+    ![June](/images/gallery/sample-3.jpg)
+
+    The towpath by the lock, in January and in June.

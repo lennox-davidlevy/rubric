@@ -1,0 +1,29 @@
+{{- /* The posts whose front matter names the same series as this one
+     (`series: A year of walks`, or a list whose first name is taken), oldest
+     first, with this one marked. Nothing on a post in no series, or alone
+     in its series. */ -}}
+{{- $name := .page.Params.series -}}
+{{- if reflect.IsSlice $name }}{{ $name = cond (gt (len $name) 0) (index $name 0) "" }}{{ end -}}
+{{- with $name -}}
+  {{- $series := string . -}}
+  {{- $in := slice -}}
+  {{- range site.RegularPages.ByDate -}}
+    {{- $s := .Params.series -}}
+    {{- if reflect.IsSlice $s }}{{ $s = cond (gt (len $s) 0) (index $s 0) "" }}{{ end -}}
+    {{- if eq (string ($s | default "")) $series }}{{ $in = $in | append . }}{{ end -}}
+  {{- end -}}
+  {{- if gt (len $in) 1 }}
+<nav class="part part-series" aria-label="{{ $series }}">
+<h2>{{ $series }}</h2>
+<ol>
+{{- range $in }}
+{{- if eq .RelPermalink $.page.RelPermalink }}
+<li aria-current="page">{{ .LinkTitle }}</li>
+{{- else }}
+<li><a href="{{ .RelPermalink }}">{{ .LinkTitle }}</a></li>
+{{- end }}
+{{- end }}
+</ol>
+</nav>
+  {{- end -}}
+{{- end -}}

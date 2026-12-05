@@ -209,7 +209,7 @@ def build_causal_part_prompt(
         rng.shuffle(place_parts)
 
     keys = OPTION_KEYS[: len(place_parts)]
-    desc_chars = 128 if len(place_parts) <= 20 else 72
+    desc_chars = 128 if len(place_parts) <= 24 else 72
     prefix_lines = ["Parts:\n"]
     for key, (pname, desc) in zip(keys, place_parts):
         prefix_lines.append(f"{key}:{pname}={trim_desc(desc, desc_chars)}\n")

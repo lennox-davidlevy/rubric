@@ -287,4 +287,77 @@ And a third.
 {{< /logos >}}
 {{< /tabs >}}
 
+Each line kept, one long enough to wrap and hang:
+
+{{< verse >}}
+The bus stopped running in April,
+  so I walk the last two miles,
+    past the reservoir, the lock, the gasworks going dark, and a line long enough to wrap on a phone.
+
+A second verse, with *emphasis* and a [link](#).
+{{< /verse >}}
+
+{{< dialogue >}}
+**Ruth Okafor, editor at Northfield Press:** A name long enough to wrap, and a line long enough to wrap beside it on a laptop too.
+
+**Sam:** A short answer.
+
+They walked on.
+{{< /dialogue >}}
+
+{{< dialogue style="bubbles" >}}
+**Ruth:** A bubble with a [link](#) and `code`, long enough to wrap onto a second line.
+
+**Sam:** Short.
+
+**Sam:** A second line by the same voice.
+{{< /dialogue >}}
+
+{{< profile photo="/images/gallery/sample-2.jpg" >}}
+## A name long enough to wrap beside the photo on a phone
+
+A few lines with a [link](#) about who they are.
+{{< /profile >}}
+
+{{< review >}}
+**4.5 out of 5**
+
+The verdict, with a [link](#).
+
+### Good
+
+- A point long enough to wrap onto a second line in its column
+
+### Bad
+
+- One
+{{< /review >}}
+
+{{< compare >}}
+![A label long enough to cover a good part of the picture](/images/gallery/sample-1.jpg)
+![After](/images/gallery/sample-3.jpg)
+
+A caption under the two pictures.
+{{< /compare >}}
+
+{{< section tone="dark" >}}
+{{< dialogue style="bubbles" >}}
+**Ruth:** Bubbles on the dark ground, with a [link](#).
+
+**Sam:** And an answer.
+{{< /dialogue >}}
+
+{{< review >}}
+**3 out of 5**
+
+### Good
+
+- On the dark ground
+
+### Bad
+
+- Also on it
+{{< /review >}}
+{{< /section >}}
+
 [^note]: A footnote, smaller, with a [link](#) back.

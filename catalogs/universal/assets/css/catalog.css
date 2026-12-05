@@ -32,3 +32,6 @@
 .flow > .part-reading-progress.style-ruler { display: block; height: 8rem; }
 .flow > .part-reading-progress .part-reading-progress-open { display: none; }
 .flow > .part-reading-progress .part-reading-progress-panel:not(:popover-open) { display: block; position: absolute; inset: 0 0 0 auto; }
+
+/* Back to top as a sample: in the column, shown whatever the scroll. */
+.flow > .part-to-top { position: static; animation: none; visibility: visible; opacity: 1; }

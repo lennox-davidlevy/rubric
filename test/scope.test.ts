@@ -111,6 +111,9 @@ describe("rubric/frame and rubric/frameEdit", () => {
     expect(by("banner")).toMatchObject({ scope: ["home"], scopeDefault: ["home", "pages", "posts"] });
     expect(by("header")).toMatchObject({ scope: ["home", "pages", "posts"] });
     expect(by("tags")).toMatchObject({ scope: ["posts"], scopeDefault: ["posts"], scopeAllowed: ["posts"] });
+    // Catalog 16's frame parts: a series belongs to posts, to-top to every page.
+    expect(f.post.find((p) => p.name === "series")).toMatchObject({ on: false, scopeAllowed: ["posts"] });
+    expect(f.page.find((p) => p.name === "to-top")).toMatchObject({ on: false, scopeAllowed: ["home", "pages", "posts"] });
   });
 
   test("writes on= only when it differs from the default, the rest byte for byte", async () => {

@@ -8,7 +8,9 @@ Ship `bun build --compile` for steps 8 and 9. Rewrite after launch, starting wit
 
 Every measured number passes the thresholds below by a wide margin except size, and size is a 38 MB download the writer pays once. The rewrite is 8 ± 2 builder sittings on the code that can lose writing, with two live branches (`catalog`, `local-decision`) still changing `src/`. Nothing a writer would feel improves except the download.
 
-The one open risk is the Mac: signing and notarizing a Bun executable was not tested here. That is the only finding that could change this, and it is step 9's to settle.
+The one open risk is the Mac: signing and notarizing a Bun executable was not tested here. That is the only finding that could change this.
+
+So step 9 starts with a spike, one day at most: compile for `bun-darwin-arm64`, sign it with the JIT entitlements and the hardened runtime, notarize it, and run `rubric lsp` and `rubric build` from it on a Mac. Bun or Rust for the Mac release is decided on its result, before any other Mac work on the server.
 
 ## What was measured
 
@@ -99,7 +101,7 @@ No Mac was available, and no cross-build was run because it downloads a runtime 
 - Signing needs an entitlements file granting JIT (`allow-jit`, `allow-unsigned-executable-memory`, `disable-executable-page-protection`, and two more). A Rust server would need none.
 - The `.app` holds three executables (`rubric-app`, `rubric`, `hugo`), each signed with the hardened runtime before notarization. Nothing may touch the Bun file after signing.
 
-Whether a notarized Bun executable with those entitlements runs cleanly is the thing to test first in step 9.
+Whether a notarized Bun executable with those entitlements runs cleanly is what the step 9 spike tests.
 
 ## The rewrite
 
@@ -162,12 +164,12 @@ Move the rewrite before launch only if one of these fails.
 | Key round trip | over 1 ms | 0.05 ms |
 | Server memory, idle, one editor | over 250 MB | 132 MB (82 MB without the bridge) |
 | Fixes needed to run compiled | more than one sitting | about 30 lines |
-| Mac: signed, notarized binary runs | no, after a day of trying | not tested; step 9 |
+| Mac: signed, notarized binary runs | no, after the one-day spike | not tested; first task of step 9 |
 
-## David's to decide
+## Decided by David, 2026-12-05
 
-1. **Is a 70 MB download acceptable for launch?** 38 MB of it is Bun. Recommended: yes.
-2. **Rewrite timing.** Recommended: after step 10, starting with `rubric-core`, unless the Mac threshold fails in step 9.
-3. **Which Linux packages first.** Recommended: a `.deb` and a PKGBUILD that depend on the system web view; an AppImage only if a quiet user needs one.
-4. **The app without the bridge (hybrid 2).** Recommended: yes, if it fits step 8's second sitting; it is not needed to ship.
-5. **Local decider in the package.** Recommended: no. It stays opt-in with its own paths until its branch settles.
+1. **The download.** 70 MB is fine for launch.
+2. **Rewrite timing.** After launch, starting with `rubric-core`, unless the step 9 Mac spike fails.
+3. **Linux packages.** A `.deb` and a PKGBUILD first, built on an older glibc base, using the system's WebKitGTK.
+4. **The app without the bridge (hybrid 2).** Yes, in step 8's second sitting, if it is small.
+5. **Local decider.** Out of the package for now.

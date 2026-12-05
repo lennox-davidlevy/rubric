@@ -1,0 +1,76 @@
+# Lines for the parts catalog 16 adds to the universal catalog: verse,
+# dialogue, profile, review and compare in the writing, series and to-top in
+# the frame. Each new part is probed on its own and against the parts it is
+# nearest to (docs/catalog-deep-dive.md, "Pairs to probe"), with lines for
+# the older part of each pair too, so a new part that takes them shows here.
+# Written before any run, in the words a writer would use. Run against Jev in
+# sitting 6 only, when asked for; tests read it with no call.
+
+# verse
+- { directive: a poem, want: verse }
+- { directive: the lyrics of the song, want: verse }
+- { directive: "my poem, keep the line breaks as I wrote them", want: verse }
+- { directive: a haiku, want: verse }
+
+# verse and quote
+- { directive: a few lines of a poem by Mary Oliver, want: verse, also_ok: [quote] }
+- { directive: a quote from the poet's letter, want: quote }
+
+# dialogue
+- { directive: the interview as questions and answers between us, want: dialogue }
+- { directive: a conversation between two characters, want: dialogue }
+- { directive: our text messages as chat bubbles, want: dialogue style=bubbles }
+- { directive: a scene written like a play, want: dialogue style=script }
+
+# dialogue and quote
+- { directive: what she said to me on the bridge, want: quote }
+- { directive: "the back and forth between me and my editor, with our names", want: dialogue }
+
+# profile
+- { directive: about me with my photo, want: profile }
+- { directive: a short intro to who I am at the top of the home page, want: profile }
+- { directive: my picture and a few lines about me, want: profile }
+
+# profile and hero, people, testimonial
+- { directive: a big title opening the home page, want: hero }
+- { directive: our team with their photos and roles, want: people }
+- { directive: "what a reader said about the newsletter, with her photo", want: testimonial }
+- { directive: "a bio of the author, with her headshot", want: profile }
+
+# review
+- { directive: "my verdict on the camera, with a score", want: review }
+- { directive: pros and cons of the new bike and a rating, want: review }
+- { directive: a book review with stars out of five, want: review }
+
+# review and stats, testimonial, pricing
+- { directive: three big numbers about the year, want: stats }
+- { directive: a customer's praise for the shop, want: testimonial }
+- { directive: the plans and what each costs, want: pricing }
+- { directive: "what I liked and didn't about the restaurant, with a score", want: review }
+
+# compare
+- { directive: the kitchen before and after the renovation, want: compare }
+- { directive: a slider between the old photo and the new one, want: compare }
+- { directive: the garden in winter and in summer side by side with a slider, want: compare }
+
+# compare and gallery, columns
+- { directive: photos from the renovation, want: gallery }
+- { directive: the old plan and the new plan in two columns of text, want: columns }
+- { directive: "before and after shots of the logo redesign", want: compare }
+
+# ── place: site, written in rubric.md ──────────────────────────────────
+
+# series
+- { place: site, directive: the other parts of this series, want: series }
+- { place: site, directive: "links to every post in the same series, in order", want: series }
+- { place: site, directive: part 1 part 2 part 3 navigation for a multi-part post, want: series }
+
+# series and related, pager
+- { place: site, directive: posts similar to this one, want: related }
+- { place: site, directive: the next and previous post, want: pager }
+- { place: site, directive: the list of chapters in this run of posts, want: series }
+
+# to-top
+- { place: site, directive: a back to top button, want: to-top }
+- { place: site, directive: a button to scroll back up, want: to-top }
+- { place: site, directive: an arrow in the corner that jumps to the top of the page, want: to-top }

@@ -55,8 +55,8 @@ const SWITCHES: &[(&str, &str, [(&str, &str); 2])] = &[
 /// List's page order, by family: what is above the writing, then what is around and under it.
 const ABOVE: &[&str] = &["header", "banner", "search", "theme-switch", "languages"];
 const BELOW: &[&str] = &[
-    "breadcrumbs", "cover", "post-meta", "sidebar", "page-contents", "author", "tags", "share", "related", "pager", "comments",
-    "footer", "social", "reading-progress",
+    "breadcrumbs", "cover", "post-meta", "sidebar", "page-contents", "author", "tags", "share", "series", "related", "pager", "comments",
+    "footer", "social", "reading-progress", "to-top",
 ];
 
 /// The checkbox's square box.

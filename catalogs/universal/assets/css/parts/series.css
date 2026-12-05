@@ -1,0 +1,7 @@
+/* series: the posts of one series in order, this one marked. */
+.part-series { margin-top: var(--space-4) !important; padding: var(--space-3); border-radius: var(--radius); background: var(--tint); font-family: var(--font-ui); font-size: var(--step--1); }
+.part-series h2 { margin: 0 0 var(--space-1); font-size: var(--step-0); font-family: var(--font-ui); }
+.part-series ol { margin: 0; padding-left: 1.6em; }
+.part-series li + li { margin-top: 0.2em; }
+.part-series li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
+.part-series [aria-current] { font-weight: var(--weight-strong); color: var(--ink); }

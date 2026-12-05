@@ -18,7 +18,7 @@ export const SCOPE_SETTING: Setting = { type: "text" };
 
 // The built-in frame parts that belong to a post. They stay on posts for now:
 // what each draws on Home and on other pages is not settled.
-export const POST_ONLY: readonly string[] = ["cover", "post-meta", "author", "tags", "share", "related", "pager", "comments"];
+export const POST_ONLY: readonly string[] = ["cover", "post-meta", "author", "tags", "share", "series", "related", "pager", "comments"];
 
 // The built-in frame part a frame part stands for or is drawn in place of:
 // its `for:`, the part a variant is of, or itself. The layouts place, hide
