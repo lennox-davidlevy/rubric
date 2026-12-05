@@ -2,7 +2,7 @@
 
 One builder sitting. Misspelled words in the writing get a quiet underline. With the caret on one, a tip under it offers suggestions and `Add word`, and `Tab` takes the top suggestion. Everything runs in the app, in Rust, offline. It makes no server round-trip and works with `--stub`. A `Spellcheck` switch in Settings turns it off.
 
-This is not a roadmap step. Build nothing until David has reviewed this plan and answered the open points below.
+This is not a roadmap step. Every decision below is settled; the plan is ready to build.
 
 ## Decisions (settled by David, 2026-12-05)
 
@@ -19,15 +19,13 @@ This is not a roadmap step. Build nothing until David has reviewed this plan and
 6. Underline: `ink` at about 0.3 alpha, tuned in Paper and Ink snaps. Problems stay at 0.55, so they read as stronger.
 7. Branch `spellcheck` from `main`, one commit.
 
-## Open points from the spellbook audit (David)
+## From the spellbook audit (settled by David, 2026-12-05)
 
-Each has a recommendation.
+A. **Accented words.** SCOWL's size-60 lists have no `café`, `naïve`, `résumé`, `fiancée` or `jalapeño`. **Accept a word whose accent-free form is in the dictionary** (`café` is accepted because `cafe` is). This takes a fixed table of about 60 Latin-1 letters in `spell.rs` and adds no data. `déjà` is still flagged, because `deja` is not a word, and `Add word` takes it.
 
-A. **Accented words.** SCOWL's size-60 lists have no `café`, `naïve`, `résumé`, `fiancée` or `jalapeño`. **Recommend accepting a word whose accent-free form is in the dictionary** (`café` is accepted because `cafe` is). This takes a fixed table of about 60 Latin-1 letters in `spell.rs` and adds no data. `déjà` is still flagged, because `deja` is not a word, and `Add word` takes it.
+B. **Suggestions on demand.** A spellbook suggestion takes 4–11 ms, against harper's 0.8 ms. Checking every word in `long.md` takes 0.4 ms. **The worker returns misses without suggestions, and suggests for the miss under the caret only**, through a `Suggest` job, with results cached per word. The tip opens when its suggestions arrive, about 10 ms later, so it never opens with only `Add word` and then fills in.
 
-B. **Suggestions on demand.** A spellbook suggestion takes 4–11 ms, against harper's 0.8 ms. Checking every word in `long.md` takes 0.4 ms. **Recommend the worker returns misses without suggestions, and suggests for the miss under the caret only**, through a `Suggest` job, with results cached per word. The tip opens when its suggestions arrive, about 10 ms later, so it never opens with only `Add word` and then fills in.
-
-C. **Frequency tie-breaker: include it.** It adds 12 KB gzipped: the 4,453 words of SCOWL level 10, which is the same source and license as the dictionary. Among spellbook's first five suggestions, it reorders only suggestions at the same edit distance from the typo, so the more common word comes first. This fixed 5 of 50 typos (`writting`, `adress`, `speling`, `wich`, `wiht`) and broke none. A plain frequency sort broke two (`mispelled` → `spelled`, `alot` → `lot`).
+C. **Frequency tie-breaker, included.** It adds 12 KB gzipped: the 4,453 words of SCOWL level 10, which is the same source and license as the dictionary. Among spellbook's first five suggestions, it reorders only suggestions at the same edit distance from the typo, so the more common word comes first. This fixed 5 of 50 typos (`writting`, `adress`, `speling`, `wich`, `wiht`) and broke none. A plain frequency sort broke two (`mispelled` → `spelled`, `alot` → `lot`).
 
 D. **User words through `Dictionary::add`, not a `HashSet` beside it.** `add` is O(1) (it measured as 0.000 ms) and needs no rebuild. The added word is then offered as a suggestion, and it follows Hunspell's casing rules: adding `Jev` accepts `Jev` and `JEV` but not `jev`. The only drawback is that `add` reads `/` as the start of flags. A tokenizer word never contains `/`, and `add_word` refuses one anyway.
 
@@ -181,10 +179,11 @@ The probe ran this tokenizer over a fixture that held all of these cases, front 
   - `on`, `tx: Option<Sender<Job>>`;
   - `misses`, `misses_len`;
   - `suggestions: HashMap<String, Vec<String>>`, filled by `suggested`;
+  - `suggesting: Option<String>`, the word whose `Suggest` is in flight;
   - `typing: Option<usize>`, `dismissed: Option<(i32, usize)>`.
 - `state::sent` calls `spell::on_edit(s)` next to `problems::on_edit`. Misses after the edit shift by the delta, and misses overlapping the edit are dropped. `on_edit` then sends `Check { version: s.version, text }`.
 - `answered` drops any answer whose `version < s.version` (stale), sets `misses`, and rebuilds `s.spans`. Then it calls `inline::changed`.
-- When the caret rests on a visible miss whose word has no suggestions yet, `inline::sync` sends `Suggest` once. `suggested` stores the list and calls `inline::changed`, which then opens the tip.
+- When the caret rests on a visible miss whose word has no suggestions yet, and `suggesting` is not that word, `inline::sync` sets `suggesting` and sends `Suggest`. Moving the caret within the same word (`r|ecieve` → `re|cieve`) before the reply lands sends nothing more. `suggested` stores the list, clears `suggesting`, and calls `inline::changed`, which then opens the tip.
 - Document switches (every `problems::clear` call site) call `spell::clear` and send the new text.
 
 **The word being typed is never marked.**
@@ -226,6 +225,7 @@ The probe ran this tokenizer over a fixture that held all of these cases, front 
 - `add` calls `spell::add_word(s)`:
   - appends to `dictionary.txt`;
   - drops every miss of that exact word so the underline goes at once, which matches Hunspell's casing for an added word (D);
+  - clears `s.spell.suggestions` and `suggesting`, as the worker clears its cache, so the new word can be suggested for nearby typos at once;
   - sends `AddWord` so the worker adds the word and re-checks.
 
 **Precedence.** `state::tab` is **not** changed. Tab reaches the tip through `look::key`, which `editor::key` runs before Vim and before `state::tab`.
@@ -267,6 +267,8 @@ Loading the dictionary costs about 6 ms once per test binary. The tokenizer test
 - Active-word suppression: a miss touching the caret's word is hidden while it is being typed, and shown after a separator or a caret move.
 - On-edit shifting: a miss after an edit keeps its exact word, and one overlapping the edit is dropped. A stale answer (`version < s.version`) is ignored.
 - The debounce loop keeps only the last `Check`, and answers a `Suggest` without waiting.
+- Moving the caret within a misspelled word before its suggestions arrive sends one `Suggest`, not one a move.
+- After `Add word`, a nearby typo of the added word gets it as a suggestion.
 
 **`app/tests/inline.rs` (headless; the problem tip's tests live here):**
 
