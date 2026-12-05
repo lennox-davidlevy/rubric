@@ -22,7 +22,7 @@ pub const WINDOW_WIDTH: f32 = 540.0;
 /// The Settings window's one height, for every state: the Remove step's confirmation fits in it
 /// (`settings_has_one_size_that_holds_every_state`). A window that cannot change size is floated
 /// by tiling desktops.
-pub const WINDOW_HEIGHT: f32 = 778.0;
+pub const WINDOW_HEIGHT: f32 = 832.0;
 
 /// Where the Settings window opens, in physical desktop pixels: centered over the main window's
 /// content (`content_position` and `content_size` in physical pixels, `scale` its factor).
@@ -124,6 +124,7 @@ impl KeyCheckResult {
 pub struct AppSettings {
     pub markdown: MarkdownMode,
     pub vim: bool,
+    pub spellcheck: bool,
     pub new_sites_in: PathBuf,
     pub drafter: Option<SavedDrafter>,
     pub jev_key_later: bool,
@@ -134,6 +135,7 @@ impl Default for AppSettings {
         AppSettings {
             markdown: MarkdownMode::Styled,
             vim: false,
+            spellcheck: true,
             new_sites_in: crate::sites::default_sites_dir(),
             drafter: None,
             jev_key_later: false,
@@ -141,7 +143,7 @@ impl Default for AppSettings {
     }
 }
 
-/// Reads `markdown`, `vim`, `newSitesIn`, `drafter`, and `jevKeyLater` from `<config>/app.json`.
+/// Reads `markdown`, `vim`, `spellcheck`, `newSitesIn`, `drafter`, and `jevKeyLater` from `<config>/app.json`.
 pub fn load_app_settings(config: &Path) -> AppSettings {
     let mut out = AppSettings::default();
     let Some(v) = std::fs::read_to_string(config.join("app.json"))
@@ -155,6 +157,9 @@ pub fn load_app_settings(config: &Path) -> AppSettings {
     }
     if let Some(on) = v.get("vim").and_then(Value::as_bool) {
         out.vim = on;
+    }
+    if let Some(on) = v.get("spellcheck").and_then(Value::as_bool) {
+        out.spellcheck = on;
     }
     if let Some(dir) = v.get("newSitesIn").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
         if let Some(d) = crate::sites::typed_folder(dir) {
@@ -191,6 +196,12 @@ pub fn save_markdown_mode(config: &Path, mode: MarkdownMode) -> io::Result<()> {
 pub fn save_vim(config: &Path, on: bool) -> io::Result<()> {
     update_app_json(config, |m| {
         m.insert("vim".into(), Value::Bool(on));
+    })
+}
+
+pub fn save_spellcheck(config: &Path, on: bool) -> io::Result<()> {
+    update_app_json(config, |m| {
+        m.insert("spellcheck".into(), Value::Bool(on));
     })
 }
 
@@ -677,6 +688,7 @@ pub struct Snapshot {
     pub look: Look,
     pub markdown: MarkdownMode,
     pub vim: bool,
+    pub spellcheck: bool,
     pub new_sites_in: PathBuf,
     pub config_dir: Option<PathBuf>,
     pub has_server: bool,
@@ -704,6 +716,7 @@ pub struct SettingsState {
     pub system_dark: bool,
     pub markdown: MarkdownMode,
     pub vim: bool,
+    pub spellcheck: bool,
     pub config_dir: Option<PathBuf>,
     /// Whether `TYPESAFE_API_KEY` is set in the environment (never reads `.env`).
     pub env_key: bool,
@@ -765,6 +778,7 @@ pub struct SettingsState {
     pub on_theme: Option<Box<dyn Fn(ThemeChoice)>>,
     pub on_markdown: Option<Box<dyn Fn(MarkdownMode)>>,
     pub on_vim: Option<Box<dyn Fn(bool)>>,
+    pub on_spellcheck: Option<Box<dyn Fn(bool)>>,
     /// Opens `<config>/vimrc` in the main window's writing.
     pub on_edit_vimrc: Option<Box<dyn Fn()>>,
     pub on_drafter_query: Option<Box<dyn Fn(String, Option<String>)>>,
@@ -788,6 +802,7 @@ impl Default for SettingsState {
             system_dark: false,
             markdown: app_cfg.markdown,
             vim: app_cfg.vim,
+            spellcheck: app_cfg.spellcheck,
             config_dir,
             env_key: env_has_jev_key(),
             key_file,
@@ -830,6 +845,7 @@ impl Default for SettingsState {
             on_theme: None,
             on_markdown: None,
             on_vim: None,
+            on_spellcheck: None,
             on_edit_vimrc: None,
             on_drafter_query: None,
             on_tool_models: None,
@@ -851,6 +867,7 @@ impl SettingsState {
             system_dark: false,
             markdown: app_cfg.markdown,
             vim: app_cfg.vim,
+            spellcheck: app_cfg.spellcheck,
             config_dir,
             env_key,
             key_file,
@@ -893,6 +910,7 @@ impl SettingsState {
             on_theme: None,
             on_markdown: None,
             on_vim: None,
+            on_spellcheck: None,
             on_edit_vimrc: None,
             on_drafter_query: None,
             on_tool_models: None,
@@ -904,7 +922,7 @@ impl SettingsState {
 
     /// What the window draws from a snapshot, to tell whether one changed anything.
     fn drawn(&self) -> String {
-        format!("{:?} {:?}", (&self.look.palette, &self.look.name, self.look.follow_system, self.markdown, self.vim, &self.new_sites_in, self.has_server, self.harnesses_loaded, &self.tools, &self.harness, &self.model),
+        format!("{:?} {:?}", (&self.look.palette, &self.look.name, self.look.follow_system, self.markdown, self.vim, self.spellcheck, &self.new_sites_in, self.has_server, self.harnesses_loaded, &self.tools, &self.harness, &self.model),
             (&self.effort, &self.models, self.models_loading, &self.efforts, &self.drafter_error, &self.key_file, &self.key_source, self.key_revealed, self.key_checking, &self.key_error, &self.key_notice, &self.tool_errors))
     }
 
@@ -918,6 +936,7 @@ impl SettingsState {
         self.look = snap.look;
         self.markdown = snap.markdown;
         self.vim = snap.vim;
+        self.spellcheck = snap.spellcheck;
         self.new_sites_in = snap.new_sites_in;
         self.config_dir = snap.config_dir;
         self.has_server = snap.has_server;
@@ -1072,6 +1091,23 @@ pub fn pick_vim(s: &mut SettingsState, on: bool, tx: &mut Tx) {
         eprintln!("vim keys not kept: {e}");
     }
     if let Some(cb) = &s.on_vim {
+        cb(on);
+    }
+}
+
+/// Turns Spellcheck on or off, saves to `app.json`, and notifies the main window.
+pub fn pick_spellcheck(s: &mut SettingsState, on: bool, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    if s.spellcheck == on {
+        return;
+    }
+    s.spellcheck = on;
+    if let Some(cfg) = &s.config_dir
+        && let Err(e) = save_spellcheck(cfg, on)
+    {
+        eprintln!("spellcheck not kept: {e}");
+    }
+    if let Some(cb) = &s.on_spellcheck {
         cb(on);
     }
 }
@@ -1633,6 +1669,15 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
         }));
     }
 
+    let spell_seg = crate::chrome::segmented::<SettingsState>(
+        "settings-spellcheck",
+        &[crate::chrome::Choice::words("Off"), crate::chrome::Choice::words("On")],
+        usize::from(s.spellcheck),
+        false,
+        &p,
+        move |s, n, tx| pick_spellcheck(s, n == 1, tx),
+    );
+
     // Drafting: one line, and `Change…`, which opens the chooser under it.
     let no_tools = s.has_server && s.harnesses_loaded && !s.tools.is_empty() && s.tools.iter().all(|t| !t.installed);
     let line = if no_tools {
@@ -1776,6 +1821,7 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
         .child(section("settings-theme-row", "App theme", theme_list, &p))
         .child(section("settings-md-row", "Markdown", md_seg, &p))
         .child(section("settings-vim-row", "Vim keys", vim_row, &p))
+        .child(section("settings-spellcheck-row", "Spellcheck", spell_seg, &p))
         .child(section("settings-drafting-row", "Drafting", drafting, &p))
         .child(key_row)
         .child(section("settings-sites-row", "New sites", sites_body, &p));

@@ -575,3 +575,273 @@ fn rubric_scope_label_hides_while_its_line_shows_draft_status() {
     assert!(rt.find("draft-line-2-stop").is_some(), "drafting footer shows Stop");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+// --- A misspelled word ---
+
+/// The writing checked (as the worker would answer), with the caret's word's suggestions in.
+fn spelled(text: &str, caret: usize) -> (Runtime<State>, Receiver<Value>) {
+    let (mut rt, sent) = runtime(text, caret, (1000.0, 700.0));
+    rt.update(|s, _| {
+        rubric_app::spell::check_now(s);
+        rubric_app::spell::suggest_now(s);
+    });
+    rt.frame(1.0 / 60.0);
+    (rt, sent)
+}
+
+/// The words underlined in the writing.
+fn underlined(rt: &Runtime<State>) -> Vec<String> {
+    let s = &rt.state;
+    s.spans.iter().filter(|sp| sp.underline.is_some()).map(|sp| s.edit.text[sp.start as usize..sp.end as usize].to_string()).collect()
+}
+
+fn undo(rt: &mut Runtime<State>) {
+    rt.key(KeyEvent { key: Key::Command('z'), mods: Mods { cmd: true, ..Mods::default() } });
+    rt.frame(1.0 / 60.0);
+}
+
+const SPELT: &str = "We recieve it.\nMore here.\n";
+
+#[test]
+fn a_misspelled_word_is_underlined_but_not_while_it_is_typed() {
+    let (mut rt, _sent) = spelled("", 0);
+    typed(&mut rt, "We recieve");
+    rt.update(|s, _| rubric_app::spell::check_now(s));
+    assert!(underlined(&rt).is_empty(), "the word being typed");
+    typed(&mut rt, " it");
+    rt.update(|s, _| rubric_app::spell::check_now(s));
+    assert_eq!(underlined(&rt), ["recieve"]);
+}
+
+#[test]
+fn on_the_word_its_suggestions_and_add_word_show_once_they_come() {
+    let (mut rt, _sent) = spelled(SPELT, 0);
+    assert!(rt.state.panels.is_empty(), "off the word");
+    caret_to(&mut rt, 5);
+    assert!(rt.state.panels.is_empty(), "not before its suggestions");
+    rt.update(|s, _| rubric_app::spell::suggest_now(s));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(top(&rt).as_deref(), Some("spell"));
+    let ids = rows(&rt, 0);
+    assert_eq!(ids.first().map(String::as_str), Some("use:0"));
+    assert_eq!(ids.last().map(String::as_str), Some("add"));
+    assert!(ids.len() <= 4);
+}
+
+fn ctrl(rt: &mut Runtime<State>, c: char) {
+    rt.key(KeyEvent { key: Key::Command(c), mods: Mods { cmd: true, ctrl: true, ..Mods::default() } });
+    rt.frame(1.0 / 60.0);
+}
+
+fn shift_tab(rt: &mut Runtime<State>) {
+    rt.key(KeyEvent { key: Key::Tab, mods: Mods { shift: true, ..Mods::default() } });
+    rt.frame(1.0 / 60.0);
+}
+
+fn active(rt: &Runtime<State>) -> Option<String> {
+    rt.state.panels.last().and_then(|p| p.active_id()).map(str::to_string)
+}
+
+#[test]
+fn enter_takes_the_active_suggestion_as_one_undo() {
+    let (mut rt, _sent) = spelled(SPELT, 5);
+    assert_eq!(active(&rt).as_deref(), Some("use:0"));
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.state.edit.text, "We receive it.\nMore here.\n");
+    assert_eq!(rt.state.edit.range(), (10, 10), "the caret after the word");
+    assert!(underlined(&rt).is_empty());
+    undo(&mut rt);
+    assert_eq!(rt.state.edit.text, SPELT);
+}
+
+#[test]
+fn tab_and_shift_tab_cycle_the_rows_and_wrap() {
+    let (mut rt, _sent) = spelled(SPELT, 5);
+    let ids = rows(&rt, 0);
+    let last = ids.last().cloned();
+    assert_eq!(last.as_deref(), Some("add"));
+    for id in &ids[1..] {
+        press(&mut rt, Key::Tab);
+        assert_eq!(active(&rt).as_ref(), Some(id));
+    }
+    press(&mut rt, Key::Tab);
+    assert_eq!(active(&rt).as_deref(), Some("use:0"), "from Add word back to the top");
+    shift_tab(&mut rt);
+    assert_eq!(active(&rt), last, "from the top up to Add word");
+    shift_tab(&mut rt);
+    assert_eq!(active(&rt).as_ref(), ids.get(ids.len() - 2));
+    assert_eq!(rt.state.edit.text, SPELT, "cycling changes nothing");
+
+    // Enter on the second suggestion takes it.
+    let (mut rt, _sent) = spelled(SPELT, 5);
+    let second = match &rt.state.panels[0].rows[1] {
+        rubric_app::panel::Row::Item(i) => i.label.clone(),
+        r => panic!("{r:?}"),
+    };
+    press(&mut rt, Key::Tab);
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.state.edit.text, format!("We {second} it.\nMore here.\n"));
+}
+
+#[test]
+fn enter_on_add_word_adds_it() {
+    let (mut rt, _sent) = spelled(SPELT, 5);
+    shift_tab(&mut rt);
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.state.edit.text, SPELT);
+    assert!(underlined(&rt).is_empty());
+    assert!(rt.state.panels.is_empty());
+}
+
+#[test]
+fn a_click_takes_another_suggestion() {
+    let (mut rt, _sent) = spelled(SPELT, 5);
+    let second = match &rt.state.panels[0].rows[1] {
+        rubric_app::panel::Row::Item(i) => i.label.clone(),
+        r => panic!("{r:?}"),
+    };
+    click(&mut rt, "row-spell-use:1");
+    assert_eq!(rt.state.edit.text, format!("We {second} it.\nMore here.\n"));
+}
+
+#[test]
+fn pressing_a_row_leaves_the_tip_under_its_word() {
+    let (mut rt, _sent) = spelled(SPELT, 5);
+    for _ in 0..10 {
+        rt.frame(1.0 / 60.0);
+    }
+    let before = rt.find("row-spell-use:0").expect("the tip is drawn");
+    let (x, y) = rt.find("row-spell-add").unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(x, y);
+    for _ in 0..3 {
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.find("row-spell-use:0"), Some(before), "the tip stays put while pressed");
+    }
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+    assert!(underlined(&rt).is_empty(), "the press added the word");
+}
+
+/// Vim keys on, in Normal, the caret at `at`, the word under it checked.
+fn vim_spelled(text: &str, at: usize) -> (Runtime<State>, Receiver<Value>) {
+    let (mut rt, sent) = runtime(text, at, (1000.0, 700.0));
+    rt.update(move |s, _| {
+        rubric_app::state::set_vim(s, true);
+        s.edit.set_caret(at);
+        rubric_app::state::moved(s);
+        rubric_app::spell::check_now(s);
+        rubric_app::spell::suggest_now(s);
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(top(&rt).as_deref(), Some("spell"));
+    (rt, sent)
+}
+
+#[test]
+fn in_vim_normal_enter_leaves_the_block_on_the_lines_last_letter_and_u_undoes_it() {
+    let text = "We recieve\nMore here.\n";
+    let (mut rt, _sent) = vim_spelled(text, 5);
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.state.edit.text, "We receive\nMore here.\n");
+    assert_eq!(rt.state.edit.range(), (9, 9), "on the last e, not the line's end");
+    press(&mut rt, Key::Text("u".into()));
+    assert_eq!(rt.state.edit.text, text);
+}
+
+#[test]
+fn in_vim_ctrl_j_and_ctrl_k_cycle_and_j_k_stay_vims() {
+    let (mut rt, _sent) = vim_spelled(SPELT, 5);
+    ctrl(&mut rt, 'j');
+    assert_eq!(active(&rt).as_deref(), Some("use:1"));
+    ctrl(&mut rt, 'k');
+    ctrl(&mut rt, 'k');
+    assert_eq!(active(&rt).as_deref(), Some("add"), "wraps to Add word");
+    assert_eq!(rt.state.edit.text, SPELT);
+    press(&mut rt, Key::Text("j".into()));
+    assert_eq!(rubric_app::position::line_char(&rt.state.edit.text, rt.state.edit.focus).0, 1, "j is Vim's");
+
+    let (mut rt, _sent) = vim_spelled(SPELT, 5);
+    press(&mut rt, Key::Text("i".into()));
+    rt.update(|s, _| rubric_app::inline::changed(s));
+    ctrl(&mut rt, 'j');
+    assert_eq!(active(&rt).as_deref(), Some("use:1"));
+    ctrl(&mut rt, 'k');
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.state.edit.text, "We receive it.\nMore here.\n");
+    assert_eq!(rt.state.vim.mode, rubric_app::vim::Mode::Insert);
+}
+
+#[test]
+fn in_vim_insert_enter_takes_the_suggestion_and_esc_leaves_insert() {
+    let (mut rt, _sent) = vim_spelled(SPELT, 5);
+    press(&mut rt, Key::Text("i".into()));
+    assert_eq!(rt.state.vim.mode, rubric_app::vim::Mode::Insert);
+    rt.update(|s, _| rubric_app::inline::changed(s));
+    assert_eq!(top(&rt).as_deref(), Some("spell"));
+    press(&mut rt, Key::Escape);
+    assert_eq!(rt.state.vim.mode, rubric_app::vim::Mode::Normal, "Esc is Vim's in Insert");
+
+    let (mut rt, _sent) = vim_spelled(SPELT, 5);
+    press(&mut rt, Key::Text("i".into()));
+    rt.update(|s, _| rubric_app::inline::changed(s));
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.state.edit.text, "We receive it.\nMore here.\n");
+    press(&mut rt, Key::Escape);
+    press(&mut rt, Key::Text("u".into()));
+    assert_eq!(rt.state.edit.text, SPELT, "one undo");
+}
+
+#[test]
+fn with_the_spelling_tip_up_and_down_move_the_caret() {
+    let (mut rt, _sent) = spelled(SPELT, 5);
+    press(&mut rt, Key::Down);
+    rt.update(|s, _| {
+        rubric_app::state::moved(s);
+    });
+    assert_eq!(rubric_app::position::line_char(&rt.state.edit.text, rt.state.edit.focus).0, 1);
+    assert!(rt.state.panels.is_empty());
+    assert_eq!(rt.state.edit.text, SPELT);
+}
+
+#[test]
+fn esc_closes_the_spelling_tip_at_that_caret() {
+    let (mut rt, _sent) = spelled(SPELT, 5);
+    press(&mut rt, Key::Escape);
+    assert!(rt.state.panels.is_empty());
+    rt.update(|s, _| rubric_app::inline::changed(s));
+    assert!(rt.state.panels.is_empty(), "stays closed at the same caret");
+    caret_to(&mut rt, 6);
+    assert_eq!(top(&rt).as_deref(), Some("spell"));
+}
+
+#[test]
+fn tab_off_prose_still_opens_the_lines_menu() {
+    let text = "We recieve it.\n::: quote cite=Grandmaa\nWords.\n:::\n\nEnd.";
+    let (mut rt, sent) = spelled(text, 0);
+    assert_eq!(underlined(&rt), ["recieve"], "the part's line is not checked");
+    caret_to(&mut rt, "We recieve it.\n::: q".len());
+    assert!(rt.state.panels.is_empty());
+    while sent.try_recv().is_ok() {}
+    press(&mut rt, Key::Tab);
+    assert_eq!(rt.state.edit.text, text);
+    assert_eq!(sent_of(&sent, "rubric/part").len(), 1, "the part's menu is asked for");
+
+    let (mut rt, _sent) = spelled(text, text.len() - "\nEnd.".len());
+    press(&mut rt, Key::Tab);
+    assert_eq!(top(&rt).as_deref(), Some("insert-menu"));
+}
+
+#[test]
+fn a_problems_tip_wins_over_a_miss_on_its_word() {
+    let (mut rt, _sent) = spelled(SPELT, 0);
+    tell(&mut rt, json!([{
+        "range": { "start": { "line": 0, "character": 3 }, "end": { "line": 0, "character": 10 } },
+        "severity": 2, "code": "unknown-setting", "source": "rubric", "message": "x"
+    }]));
+    caret_to(&mut rt, 5);
+    assert_eq!(top(&rt).as_deref(), Some("problem"));
+    assert_eq!(underlined(&rt), ["recieve"], "one underline, the problem's");
+    assert!(rt.state.spans.iter().filter(|s| s.underline.is_some()).count() == 1);
+}

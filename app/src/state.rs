@@ -338,6 +338,8 @@ pub struct State {
     /// Body line last edited while the caret stays on it: keeps bare `:::` openers quiet until the
     /// writer moves off the line.
     pub problems_typing_line: Option<u32>,
+    /// Spellcheck: the misspelled words, their suggestions, and the worker that finds them.
+    pub spell: crate::spell::Spell,
     /// True once Jev refuses the active key, until the key changes.
     pub jev_refused: bool,
     /// Something that just happened, said at the bottom of the writing until the time in ms.
@@ -626,7 +628,7 @@ impl State {
             drawer: crate::drawer::Drawer::default(), site_theme: crate::site_theme::Picker::default(), rubric: crate::rubric::Rubric::default(), parts: crate::parts::Parts::default(), publish: crate::publish::Publish::default(), switched: std::cell::Cell::new(None),
             page: None, width: 0.0,
             bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_url: None, page_problem: None, hugo_retrying: false, page_path: None, ghost: None, starters: Vec::new(), links: crate::links::Sync::default(), asked: None, height: 0.0,
-            view: None, choice: None, drafts: Vec::new(), jev_errors: Vec::new(), problems: Vec::new(), problems_len, problems_typing_line: None, jev_refused: false, flash: None, now_ms: draft::now_ms(),
+            view: None, choice: None, drafts: Vec::new(), jev_errors: Vec::new(), problems: Vec::new(), problems_len, problems_typing_line: None, spell: crate::spell::Spell { misses_len: problems_len, ..Default::default() }, jev_refused: false, flash: None, now_ms: draft::now_ms(),
             pending: HashMap::new(), looked: std::cell::Cell::new(None), looked_sent: None, looked_server_ms: 0.0, sent_at: HashMap::new(), ticker: None, look, title, pane: [0.0; 4],
             panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, inline: crate::inline::Inline::default(), setting: false, insert: None, drafter: None, drafter_tool: None, drafter_note: None, chooser_filter: TextEdit::new(""), chooser_filter_live: false, prompt_back: None, chooser_reveal: false, focus_field: false, focus_editor: false, reveal_caret: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, band_synced: false, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_scale: 1.0, page_zoom_sent: std::cell::Cell::new(1.0), page_frame_sent: std::cell::Cell::new((0.0, 1.0)), page_free: None, page_colors_sent: std::cell::RefCell::new(None), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, vim_on: false, vim: crate::vim::Vim::default(), system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_models_loading: false, tool_models: HashMap::new(), tool_models_reqs: HashMap::new(), tool_errors: HashMap::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_close_settings: None, settings_open: false, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
             view_btn_rect: [0.0; 4], toolbar_hover: None, tips: crate::tip::Tips::default(),
@@ -696,6 +698,7 @@ pub fn load_saved_settings(s: &mut State, config: Option<&std::path::Path>) {
     let cfg = crate::settings::load_app_settings(dir);
     s.markdown_mode = cfg.markdown;
     set_vim_from(s, cfg.vim, Some(dir));
+    s.spell.on = cfg.spellcheck;
     s.sites.default_parent = cfg.new_sites_in;
     s.jev_key_later = cfg.jev_key_later;
     if let Some(d) = cfg.drafter {
@@ -753,6 +756,21 @@ fn set_vim_from(s: &mut State, on: bool, config: Option<&std::path::Path>) {
     s.last_range = s.edit.range();
 }
 
+/// Turns Spellcheck on (the worker started, the text checked) or off (every mark and the
+/// spelling tip gone, and the dictionary freed).
+pub fn set_spellcheck(s: &mut State, on: bool) {
+    if s.spell.on == on {
+        return;
+    }
+    s.spell.on = on;
+    if on {
+        crate::spell::start(s);
+    } else {
+        crate::spell::stop(s);
+    }
+    s.spans = spans(s);
+}
+
 /// Another text replaced the writing: Vim starts it clean in Normal, its register kept.
 pub fn vim_new_text(s: &mut State) {
     if s.vim_on {
@@ -772,6 +790,7 @@ pub fn settings_snapshot(s: &State) -> crate::settings::Snapshot {
         look: s.look.clone(),
         markdown: s.markdown_mode,
         vim: s.vim_on,
+        spellcheck: s.spell.on,
         new_sites_in: s.sites.default_parent.clone(),
         config_dir: s.look.config.clone(),
         has_server: s.client.is_some(),
@@ -1173,6 +1192,7 @@ pub fn open_document(s: &mut State, path: PathBuf, text: String) {
     s.drafts.clear();
     s.jev_errors.clear();
     crate::problems::clear(s);
+    crate::spell::clear(s);
     s.flash = None;
     s.pending.clear();
     s.looked.set(None);
@@ -1239,6 +1259,7 @@ pub fn open_block(s: &mut State, part: &str, label: &str, line: u32, close: u32,
     vim_new_text(s);
     s.title_edit = TextEdit::new("");
     crate::problems::clear(s);
+    crate::spell::clear(s);
     s.req_shift.clear();
     s.ghost = None;
     s.asked = None;
@@ -1346,6 +1367,7 @@ pub fn open_rubric(s: &mut State, line: Option<u32>, tx: &mut Tx) -> bool {
         vim_new_text(s);
         s.title_edit = TextEdit::new("");
         crate::problems::clear(s);
+    crate::spell::clear(s);
         s.req_shift.clear();
         s.ghost = None;
         s.asked = None;
@@ -1433,6 +1455,7 @@ pub fn open_unsaved_kept(s: &mut State, tx: &mut Tx) -> bool {
     s.edit = edit;
     vim_new_text(s);
     crate::problems::clear(s);
+    crate::spell::clear(s);
     s.unsaved_kept = None;
     s.unsaved_remove_on_save = Some(kept);
     s.disk_conflict = false;
@@ -1498,6 +1521,7 @@ fn apply_disk_text(s: &mut State, text: String, stamp: Option<DiskStamp>, keep_l
     s.edit = edit;
     vim_new_text(s);
     crate::problems::clear(s);
+    crate::spell::clear(s);
     s.saved = text;
     s.disk = stamp.or_else(|| DiskStamp::of(&s.path));
     s.disk_conflict = false;
@@ -1592,6 +1616,9 @@ pub fn switch_drawn(s: &State) -> Option<String> {
     Some(format!("post drawn {:.1} ms: {}", begun.elapsed().as_secs_f64() * 1000.0, s.title))
 }
 
+/// How strong a misspelled word's underline is, beside a problem's 0.55.
+const SPELL_ALPHA: f32 = 0.3;
+
 /// The Markdown's colors from the app's theme.
 pub fn marks(p: &crate::theme::Palette) -> markdown::Theme {
     markdown::Theme { dim: p.ink3, accent: p.accent, warn: p.fail }
@@ -1607,6 +1634,7 @@ pub fn spans(s: &State) -> Vec<Span> {
     let tones: Vec<(u32, draft::Tone)> = s.drafts.iter().map(|(l, st)| (*l, st.tone())).collect();
     let mut out = markdown::spans_with_mode(&s.edit.text, &marks(&s.look.palette), &tones, s.writing_scale(), s.markdown_mode);
     crate::problems::underline_spans(&s.problems, &s.edit.text, s.problems_typing_line, s.look.palette.ink.alpha(0.55), &mut out);
+    crate::spell::underline_spans(s, s.look.palette.ink.alpha(SPELL_ALPHA), &mut out);
     out
 }
 
@@ -1944,6 +1972,7 @@ fn sent(s: &mut State) {
     s.version += 1;
     s.ghost = None;
     crate::problems::on_edit(s);
+    crate::spell::on_edit(s);
     s.spans = spans(s);
     s.draft_marks = draft::marks(s);
     s.title = display_title(s);
@@ -2163,8 +2192,11 @@ pub fn moved(s: &mut State) -> bool {
     // The caret went elsewhere: the panels were for where it was.
     crate::look::close_panels(s);
     let line = position::line_char(&s.edit.text, s.edit.focus).0;
+    let left_word = crate::spell::moved(s);
     if s.problems_typing_line.is_some_and(|l| l != line) {
         s.problems_typing_line = None;
+        s.spans = spans(s);
+    } else if left_word {
         s.spans = spans(s);
     }
     if s.cursor_line != Some(line) && s.client.is_some() {

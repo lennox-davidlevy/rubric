@@ -398,7 +398,7 @@ impl Panel {
         BORDER + PAD + self.rows.iter().take(i).map(|r| row_height(r, self.width)).sum::<f32>()
     }
 
-    fn step(&mut self, down: bool) -> bool {
+    pub(crate) fn step(&mut self, down: bool) -> bool {
         let takes = |&i: &usize| self.rows[i].takes_focus();
         let found = if down {
             (self.active + 1..self.rows.len()).find(takes).or_else(|| self.wraps.then(|| (0..self.active).find(takes)).flatten())

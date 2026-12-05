@@ -152,12 +152,26 @@ pub fn on_edit(s: &mut State) {
     if s.problems.is_empty() {
         return;
     }
-    let (ra, rb) = s.last_range;
-    let (old_a, old_b) = (ra.min(rb).min(old_len), ra.max(rb).min(old_len));
-    let (ca, cb) = s.edit.range();
     let delta = new_len as isize - old_len as isize;
+    let Some((edit_start, edit_end_old, edit_end_new)) = edit_bounds(s.last_range, old_len, s.edit.range(), new_len) else {
+        for p in &mut s.problems {
+            p.suppressed = true;
+        }
+        return;
+    };
 
-    let edit_bounds = if ca == cb && cb >= old_a && (cb - old_a) as isize == delta + (old_b - old_a) as isize {
+    shift_for_edit(&mut s.problems, &s.edit, edit_start, edit_end_old, edit_end_new, delta);
+}
+
+/// The one edit that took the text from `old_len` bytes with the selection `before` to
+/// `new_len` with the selection `after`: where it starts, where it ended in the old text and
+/// where it ends in the new. None when the selections do not tell (more than one edit).
+pub(crate) fn edit_bounds(before: (usize, usize), old_len: usize, after: (usize, usize), new_len: usize) -> Option<(usize, usize, usize)> {
+    let (ra, rb) = before;
+    let (old_a, old_b) = (ra.min(rb).min(old_len), ra.max(rb).min(old_len));
+    let (ca, cb) = after;
+    let delta = new_len as isize - old_len as isize;
+    if ca == cb && cb >= old_a && (cb - old_a) as isize == delta + (old_b - old_a) as isize {
         Some((old_a, old_b, cb))
     } else if ca == cb && old_a == old_b && delta < 0 && cb as isize == old_a as isize + delta {
         Some((cb, old_a, cb))
@@ -166,16 +180,7 @@ pub fn on_edit(s: &mut State) {
         (end_old <= old_len).then_some((old_a, end_old, old_a))
     } else {
         None
-    };
-
-    let Some((edit_start, edit_end_old, edit_end_new)) = edit_bounds else {
-        for p in &mut s.problems {
-            p.suppressed = true;
-        }
-        return;
-    };
-
-    shift_for_edit(&mut s.problems, &s.edit, edit_start, edit_end_old, edit_end_new, delta);
+    }
 }
 
 fn shift_for_edit(

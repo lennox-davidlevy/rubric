@@ -1,6 +1,6 @@
 //! Panels that open by themselves at the caret (the design's `Inline-Problem` and
-//! `Inline-Complete`): a problem's message and fix under its word, and a part's settings and
-//! values after a space on its `:::` line. Neither takes a key it does not need: the tip only
+//! `Inline-Complete`): a problem's message and fix under its word, a misspelled word's
+//! suggestions under it, and a part's settings and values after a space on its `:::` line. Neither takes a key it does not need: the tip only
 //! Tab and Esc; the settings Up, Down, Right, Return, Tab and Esc, while typing and Backspace go
 //! to the writing and narrow the list.
 //!
@@ -18,17 +18,20 @@ use crate::part::Part;
 use crate::position;
 use crate::state::State;
 
-/// The panels' ids: a problem's tip, a part's settings, and one setting's values.
+/// The panels' ids: a problem's tip, a misspelled word's, a part's settings, and one setting's
+/// values.
 pub const PROBLEM: &str = "problem";
+pub const SPELL: &str = "spell";
 pub const COMPLETE: &str = "complete";
 pub const VALUES: &str = "complete-values";
 
 const TIP_WIDTH: f32 = 250.0;
+const SPELL_WIDTH: f32 = 200.0;
 const SETTINGS_WIDTH: f32 = 220.0;
 const VALUES_WIDTH: f32 = 170.0;
 
 pub fn owns(id: &str) -> bool {
-    matches!(id, PROBLEM | COMPLETE | VALUES)
+    matches!(id, PROBLEM | SPELL | COMPLETE | VALUES)
 }
 
 /// What the inline panels keep between keys.
@@ -51,6 +54,9 @@ pub struct Inline {
     pub built: Option<(i32, usize, u32)>,
     /// Goes up when problems or a part's settings arrive, so the panels are built again.
     pub seq: u32,
+    /// Where a tip's word was last drawn, at this version and caret: the tip stays there for a
+    /// frame in which the writing has no caret (a press on one of its rows).
+    pub word_at: std::cell::Cell<Option<((i32, usize), [f32; 4])>>,
 }
 
 /// A part's name and the `variant=` its line sets, if any.
@@ -237,10 +243,24 @@ pub fn sync(s: &mut State) {
             _ => {}
         }
     }
-    match tip(s) {
+    match tip(s).or_else(|| spelling(s)) {
         Some(p) => s.panels = vec![p],
         None => clear(s),
     }
+}
+
+/// The misspelled word under the caret: its suggestions, then `Add word`. None until its
+/// suggestions came (they are asked for here).
+fn spelling(s: &mut State) -> Option<Panel> {
+    let (_, list) = crate::spell::at_caret(s)?;
+    let mut rows: Vec<Row> = list.into_iter().enumerate().map(|(i, w)| Row::Item(Item::new(format!("use:{i}"), w))).collect();
+    if !rows.is_empty() {
+        rows.push(Row::Sep);
+    }
+    rows.push(Row::Item(Item::new("add", "Add word")));
+    let mut p = Panel::new(SPELL, "Spelling", SPELL_WIDTH, rows);
+    p.wraps = true;
+    Some(p)
 }
 
 /// One `rubric/part` for a part not asked about yet.
@@ -374,8 +394,47 @@ fn dismiss(s: &mut State) {
 /// writing, which builds the panel again for where the caret is after it.
 pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> Taken {
     let Some(top) = s.panels.last().map(|p| p.id.clone()) else { return Taken::Passed };
+    if top == SPELL {
+        // Ctrl+J and Ctrl+K step through the rows as Tab and Shift+Tab do.
+        let ctrl = ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift;
+        let step = match &ev.key {
+            Key::Command('j') if ctrl => Some(true),
+            Key::Command('k') if ctrl => Some(false),
+            Key::Text(t) if ctrl && t == "j" => Some(true),
+            Key::Text(t) if ctrl && t == "k" => Some(false),
+            _ => None,
+        };
+        if let Some(down) = step {
+            if let Some(p) = s.panels.last_mut() {
+                p.step(down);
+            }
+            return Taken::Moved;
+        }
+    }
     if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
         return Taken::Passed;
+    }
+    if top == SPELL {
+        return match ev.key {
+            Key::Tab => {
+                if let Some(p) = s.panels.last_mut() {
+                    p.step(!ev.mods.shift);
+                }
+                Taken::Moved
+            }
+            Key::Enter if !ev.mods.shift => {
+                let Some(id) = s.panels.last().and_then(|p| p.active_id()).map(str::to_string) else { return Taken::Passed };
+                act(s, SPELL, Taken::Chose(id.clone()), tx);
+                Taken::Chose(id)
+            }
+            // In Vim's Insert, Esc is Vim's: it leaves Insert.
+            Key::Escape if s.vim_on && s.vim.inserting() => Taken::Passed,
+            Key::Escape => {
+                dismiss(s);
+                Taken::Closed
+            }
+            _ => Taken::Passed,
+        };
     }
     if top == PROBLEM {
         return match ev.key {
@@ -428,6 +487,16 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
         PROBLEM => {
             s.panels.clear();
             if crate::problems::apply_fix(s) {
+                crate::state::schedule_save(s, tx);
+            }
+        }
+        SPELL => {
+            s.panels.clear();
+            if row == "add" {
+                crate::spell::add_word(s);
+            } else if let Some(n) = row.strip_prefix("use:").and_then(|n| n.parse().ok())
+                && crate::spell::apply(s, n)
+            {
                 crate::state::schedule_save(s, tx);
             }
         }
@@ -502,11 +571,12 @@ fn set(s: &mut State, t: &Typing, name: &str, value: &str) {
     draft::send(s, "rubric/part", What::Set, t.line, text, params);
 }
 
-/// Where a tip's word starts, from the caret's left edge `caret_x` on its line.
+/// Where a tip's word starts (a problem's or a misspelled one's), from the caret's left edge
+/// `caret_x` on its line.
 pub fn word_x(s: &State, caret_x: f32) -> f32 {
     let caret = s.edit.focus;
-    let Some(p) = crate::problems::caret_problem(s) else { return caret_x };
-    let start = p.start.min(caret);
+    let Some(start) = crate::problems::caret_problem(s).map(|p| p.start).or_else(|| crate::spell::caret_miss(s).map(|m| m.start)) else { return caret_x };
+    let start = start.min(caret);
     // A word that wraps onto the caret's line starts at the line's start.
     let between = &s.edit.text[start..caret];
     if between.contains('\n') {

@@ -12160,3 +12160,93 @@ fn a_draft_edge_behind_the_shelf_is_not_drawn() {
     settle(&mut rt);
     assert!(rt.find(&key).is_some(), "drawn once the shelf is gone");
 }
+
+// --- Spellcheck ---
+
+fn underlined(rt: &Runtime<State>) -> Vec<String> {
+    let s = &rt.state;
+    s.spans.iter().filter(|sp| sp.underline.is_some()).map(|sp| s.edit.text[sp.start as usize..sp.end as usize].to_string()).collect()
+}
+
+/// The writing checked as the worker would answer, the config in `dir`.
+fn spell_runtime(dir: &std::path::Path, text: &str, caret: usize) -> Runtime<State> {
+    let mut rt = runtime(text, caret);
+    let d = dir.to_path_buf();
+    rt.update(move |s, _| {
+        s.look.config = Some(d);
+        rubric_app::spell::check_now(s);
+        rubric_app::spell::suggest_now(s);
+    });
+    rt.frame(1.0 / 60.0);
+    rt
+}
+
+#[test]
+fn add_word_takes_the_underline_off_at_once_and_keeps_the_word() {
+    let dir = config("spell-add");
+    let mut rt = spell_runtime(&dir, "Jevv reads. Jevv picks.", 1);
+    assert_eq!(underlined(&rt), ["Jevv", "Jevv"]);
+    for _ in 0..10 {
+        rt.frame(1.0 / 60.0);
+    }
+    let (x, y) = rt.find("row-spell-add").expect("Add word is drawn");
+    rt.pointer_down(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+    assert!(underlined(&rt).is_empty());
+    assert!(rt.state.panels.is_empty());
+    assert_eq!(rubric_app::spell::load_user(&dir), ["Jevv"]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn spellcheck_off_in_settings_clears_the_marks_and_is_kept() {
+    let dir = config("spell-off");
+    let mut st = settings_runtime(&dir, false);
+    let said = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let w = said.clone();
+    st.update(move |s, _| s.on_spellcheck = Some(Box::new(move |on| w.lock().unwrap().push(on))));
+    click_settings(&mut st, "settings-spellcheck-off");
+    assert_eq!(*said.lock().unwrap(), [false]);
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("app.json")).unwrap()).unwrap();
+    assert_eq!(saved["spellcheck"], Value::Bool(false));
+
+    let mut rt = spell_runtime(&dir, "We recieve it.", 5);
+    assert_eq!(rt.state.panels.last().map(|p| p.id.as_str()), Some("spell"));
+    rt.update(|s, _| rubric_app::state::set_spellcheck(s, false));
+    rt.frame(1.0 / 60.0);
+    assert!(underlined(&rt).is_empty() && rt.state.panels.is_empty());
+    rt.update(|s, _| rubric_app::spell::check_now(s));
+    assert!(underlined(&rt).is_empty(), "off checks nothing");
+    rt.update(|s, _| {
+        rubric_app::state::set_spellcheck(s, true);
+        rubric_app::spell::check_now(s);
+    });
+    assert_eq!(underlined(&rt), ["recieve"]);
+
+    // Off from `app.json` at start.
+    let mut rt = runtime("We recieve it.", 0);
+    rt_load(&mut rt, &dir);
+    rt.update(|s, _| rubric_app::spell::check_now(s));
+    assert!(underlined(&rt).is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_vimrc_is_never_checked() {
+    let dir = config("spell-vimrc");
+    let mut rt = runtime("", 0);
+    let d = dir.clone();
+    rt.update(move |s, tx| {
+        s.look.config = Some(d);
+        assert!(rubric_app::state::open_vimrc(s, tx));
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.post.is_vimrc());
+    typed_keys(&mut rt, "nnoremap recieve teh ");
+    rt.update(|s, _| rubric_app::spell::check_now(s));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.spell.misses.is_empty() && underlined(&rt).is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}

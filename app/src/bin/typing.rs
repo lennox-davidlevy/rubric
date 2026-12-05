@@ -21,6 +21,15 @@ fn runtime(text: &str, body_caret: usize) -> Runtime<State> {
     let clamped = body_caret.min(s.edit.text.len());
     s.edit.set_caret(clamped);
     s.width = 1400.0;
+    // Spellcheck on, its worker started and its first answer in, as in the app.
+    let (to_bench, replies) = std::sync::mpsc::channel();
+    let to_bench = std::sync::Mutex::new(to_bench);
+    s.spell.reply = Some(std::sync::Arc::new(move |r| {
+        let _ = to_bench.lock().unwrap().send(r);
+    }));
+    rubric_app::spell::start(&mut s);
+    let first = replies.recv_timeout(std::time::Duration::from_secs(5)).expect("the spell worker answers");
+    rubric_app::spell::reply(&mut s, first);
     let mut rt = Runtime::with_text(s, rubric_app::view, (1400.0, 900.0), Env::new(false, 1.0), rubric_app::fonts::text_system());
     rt.frame(0.0);
     let mut n = 0;
@@ -40,6 +49,7 @@ fn main() {
         eprintln!("typing: a debug build; measure a --release one");
     }
     println!("POST bytes={} words={} lines={}", text.len(), text.split_whitespace().count(), text.lines().count());
+    spell_bench(&text);
     // `--picker` measures the theme picker alone.
     if args.iter().any(|a| a == "--picker") {
         picker_bench(&text, samples);
@@ -329,6 +339,60 @@ fn main() {
     if args.iter().any(|a| a == "--server") {
         server(&text, samples);
     }
+}
+
+/// The resident set, in MB.
+fn rss_mb() -> f64 {
+    let statm = std::fs::read_to_string("/proc/self/statm").unwrap_or_default();
+    let pages: f64 = statm.split_whitespace().nth(1).and_then(|p| p.parse().ok()).unwrap_or(0.0);
+    pages * 4096.0 / 1_048_576.0
+}
+
+/// Spellcheck: loading the dictionary, a full check of the post, and the resident memory the
+/// worker holds and gives back when it is dropped.
+fn spell_bench(text: &str) {
+    use rubric_app::spell::{self, Job, Reply, Speller};
+    let mut loads = Vec::new();
+    for _ in 0..7 {
+        let t = Instant::now();
+        let sp = Speller::load(&[]);
+        loads.push(t.elapsed().as_secs_f64() * 1000.0);
+        std::hint::black_box(sp);
+    }
+    let (m, p, x) = stats(loads);
+    println!("METRIC case=spell_load metric=wall_ms median={m:.4} p95={p:.4} max={x:.4} n=7");
+    let sp = Speller::load(&[]);
+    let mut runs = Vec::new();
+    let mut found = Vec::new();
+    for _ in 0..100 {
+        let t = Instant::now();
+        found = spell::check(&sp, text);
+        runs.push(t.elapsed().as_secs_f64() * 1000.0);
+    }
+    let (m, p, x) = stats(runs);
+    let words: Vec<&str> = found.iter().map(|f| &text[f.start..f.end]).collect();
+    println!("METRIC case=spell_check_post metric=wall_ms median={m:.4} p95={p:.4} max={x:.4} n=100 words={} misses={words:?}", spell::words(text).len());
+    drop(sp);
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::malloc_trim(0);
+    }
+    // The worker as the app runs it.
+    let before = rss_mb();
+    let (out, replies) = std::sync::mpsc::channel();
+    let out = std::sync::Mutex::new(out);
+    let tx = spell::spawn(None, std::sync::Arc::new(move |r| {
+        let _ = out.lock().unwrap().send(r);
+    }));
+    tx.send(Job::Check { version: 1, text: text.to_string() }).unwrap();
+    let got = replies.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    assert!(matches!(got, Reply::Checked { .. }));
+    let loaded = rss_mb();
+    drop(tx);
+    // The thread ends (its replies with it) once it has dropped the dictionary and trimmed.
+    assert!(replies.recv_timeout(std::time::Duration::from_secs(5)).is_err());
+    let after = rss_mb();
+    println!("METRIC case=spell_rss metric=mb before={before:.2} loaded={loaded:.2} delta={:.2} after_off={after:.2} left={:.2}", loaded - before, after - before);
 }
 
 fn drawer_bench(text: &str, samples: usize) {

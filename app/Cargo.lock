@@ -3373,6 +3373,7 @@ dependencies = [
 name = "rubric-app"
 version = "0.0.1"
 dependencies = [
+ "flate2",
  "gdkx11",
  "gtk",
  "libc",
@@ -3381,6 +3382,7 @@ dependencies = [
  "rune-kit",
  "serde",
  "serde_json",
+ "spellbook",
  "webkit2gtk",
  "wry",
 ]

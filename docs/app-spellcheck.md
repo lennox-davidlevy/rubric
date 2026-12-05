@@ -1,6 +1,6 @@
 # Spellcheck in the writing
 
-One builder sitting. Misspelled words in the writing get a quiet underline. With the caret on one, a tip under it offers suggestions and `Add word`, and `Tab` takes the top suggestion. Everything runs in the app, in Rust, offline. It makes no server round-trip and works with `--stub`. A `Spellcheck` switch in Settings turns it off.
+One builder sitting. Misspelled words in the writing get a quiet underline. With the caret on one, a tip under it offers suggestions and `Add word`; `Tab` moves through them and `Enter` takes one. Everything runs in the app, in Rust, offline. It makes no server round-trip and works with `--stub`. A `Spellcheck` switch in Settings turns it off.
 
 This is not a roadmap step. Every decision below is settled; the plan is ready to build.
 
@@ -11,11 +11,12 @@ This is not a roadmap step. Every decision below is settled; the plan is ready t
 3. Check the body only (`s.edit`), not `Title`, this sitting.
 4. Check `rubric.md` prose like any post, with `:::` lines masked. Never check the `vimrc`.
 5. Keys at the tip:
-   - `Tab` takes the top suggestion as one undo step.
-   - `Up`, `Down` and typing stay the editor's.
+   - `Tab` and `Ctrl+J` move to the next row, `Shift+Tab` and `Ctrl+K` to the one before; both wrap between the first suggestion and `Add word`. `Ctrl+N` is not used (it is New post).
+   - `Enter` takes the active row (a suggestion, as one undo step, or `Add word`).
+   - `Up`, `Down`, `j`, `k` and typing stay the editor's (or Vim's).
    - A click picks another suggestion or `Add word`.
    - `Esc` closes the tip in the plain editor and in Vim Normal. In Vim Insert, `Esc` goes to Vim and leaves Insert.
-   - `spell::apply` clamps the caret in Vim Normal (`state::vim_command(s)`), so `Tab` on a misspelling at the end of a line never leaves the block caret on the `\n`.
+   - `spell::apply` clamps the caret in Vim Normal (`state::vim_command(s)`), so `Enter` on a misspelling at the end of a line never leaves the block caret on the `\n`.
 6. Underline: `ink` at about 0.3 alpha, tuned in Paper and Ink snaps. Problems stay at 0.55, so they read as stronger.
 7. Branch `spellcheck` from `main`, one commit.
 
@@ -212,9 +213,13 @@ The probe ran this tokenizer over a fixture that held all of these cases, front 
 
 | Key | Does |
 |---|---|
-| `Tab` (no Shift), with a suggestion | `act(use:0)` |
+| `Tab`, `Ctrl+J` | the next row, wrapping from `Add word` to the first suggestion |
+| `Shift+Tab`, `Ctrl+K` | the row before, wrapping from the first suggestion to `Add word` |
+| `Enter` (no Shift) | `act` on the active row (`use:N` or `add`) |
 | `Esc` | `dismiss`, except in Vim Insert, where it is `Passed` (decision 5) |
-| Anything else | `Passed`; `Up`, `Down` and typing go to the editor, and the tip is rebuilt for the new caret |
+| Anything else | `Passed`; `Up`, `Down`, `j`, `k` and typing go to the editor, and the tip is rebuilt for the new caret |
+
+The panel wraps (`p.wraps = true`). `Ctrl+J` and `Ctrl+K` are read before the check that passes every other modified key. The tip's rows keep the writing's focus when pressed, and the tip keeps its word's last drawn place for a frame with no caret, so it never jumps while a row is pressed.
 
 **Actions** (`inline::act`, `SPELL`):
 
@@ -233,7 +238,7 @@ The probe ran this tokenizer over a fixture that held all of these cases, front 
 - On `:::` lines and empty lines, Tab works as it does today (picks, starters, fixes, line menus).
 - On a prose line with no tip (dismissed, or no suggestion), Tab still does nothing, as today.
 
-**Vim.** `look::key` comes before `vim_key`, so the tip's `Tab` works in Insert and Normal. `apply` is one `undo_group`, so `u`, `Ctrl+Z` and `Ctrl+r` treat it as one step. A test proves this in Vim.
+**Vim.** `look::key` comes before `vim_key`, so the tip's `Tab`, `Ctrl+J`, `Ctrl+K` and `Enter` work in Insert and Normal. `apply` is one `undo_group`, so `u`, `Ctrl+Z` and `Ctrl+r` treat it as one step. A test proves this in Vim.
 
 ### 3. Settings (`settings.rs`, `state.rs`, `main.rs`)
 
@@ -274,8 +279,9 @@ Loading the dictionary costs about 6 ms once per test binary. The tokenizer test
 
 - A misspelled word in prose gets an underline span, and the word being typed does not.
 - With the caret moved onto the word, the `spell` tip opens with suggestion rows and `add`.
-- `Tab` replaces the word with the top suggestion. One undo restores it, both with Vim off and in Vim Insert and Normal (`u`).
-- In Vim Normal, `Tab` on a misspelled last word of a line leaves the caret on that line's last character, not on the `\n`.
+- `Tab` and `Shift+Tab` (and `Ctrl+J`/`Ctrl+K` in Vim) cycle the rows and wrap. `Enter` replaces the word with the active suggestion, or adds the word. One undo restores a replacement, both with Vim off and in Vim Insert and Normal (`u`).
+- Pressing a row leaves the tip where it is until the press ends.
+- In Vim Normal, `Enter` on a misspelled last word of a line leaves the caret on that line's last character, not on the `\n`.
 - `Up` and `Down` with the tip open move the caret, and the text is unchanged.
 - `Esc` closes it at that caret. In Vim Insert, `Esc` leaves Insert.
 - `Tab` on a `:::` line still opens the settings or the part's menu. On an empty line it opens Insert. A problem's tip wins over a miss on the same word.
