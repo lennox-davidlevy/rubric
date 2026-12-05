@@ -1,0 +1,28 @@
+{{- /* The block's first two pictures, before and after, each named by its
+     alt text; what else is written is the caption. Side by side as drawn
+     here; js/parts/compare.js lays the second over the first with a slider
+     between them, which the arrow keys and the pointer both move. */ -}}
+{{- $imgs := findRE `<img[^>]*>` .inner 2 -}}
+{{- $pics := slice -}}
+{{- range $imgs -}}
+  {{- $alt := "" -}}
+  {{- if findRE `\salt="` . }}{{ $alt = replaceRE `(?s).*\salt="([^"]*)".*` "$1" . }}{{ end -}}
+  {{- $pics = $pics | append (dict "src" (replaceRE `(?s).*\ssrc="([^"]*)".*` "$1" .) "alt" ($alt | htmlUnescape)) -}}
+{{- end -}}
+{{- $caption := trim (replaceRE `(?s)<p>\s*(?:(?:<a[^>]*>\s*)?<img[^>]*>\s*(?:</a>\s*)?)+</p>` "" (string .inner)) " \n" -}}
+<figure class="part part-compare">
+{{- if eq (len $pics) 2 }}
+{{- $before := index $pics 0 }}{{ $after := index $pics 1 }}
+<div class="part-compare-frame">
+<div class="part-compare-before"><img src="{{ $before.src | safeURL }}" alt="{{ $before.alt }}" loading="lazy" decoding="async">{{ with $before.alt }}<span class="part-compare-label">{{ . }}</span>{{ end }}</div>
+<div class="part-compare-after"><img src="{{ $after.src | safeURL }}" alt="{{ $after.alt }}" loading="lazy" decoding="async">{{ with $after.alt }}<span class="part-compare-label">{{ . }}</span>{{ end }}</div>
+<input class="part-compare-range" type="range" min="0" max="100" step="1" value="50" aria-label="{{ with $before.alt }}{{ . }}{{ else }}Before{{ end }} / {{ with $after.alt }}{{ . }}{{ else }}After{{ end }}" hidden>
+<span class="part-compare-handle" aria-hidden="true"><span class="part-compare-knob"><svg viewBox="0 0 24 24"><path d="m9 7-5 5 5 5M15 7l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></span>
+</div>
+{{- else }}
+{{- range $pics }}<img src="{{ .src | safeURL }}" alt="{{ .alt }}" loading="lazy" decoding="async">{{ end }}
+{{- end }}
+{{- with $caption }}
+<figcaption>{{ . | safeHTML }}</figcaption>
+{{- end }}
+</figure>

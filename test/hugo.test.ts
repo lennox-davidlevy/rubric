@@ -422,3 +422,87 @@ test.skipIf(!hugo)("the fallback cover loads the cover's CSS and reads cover, no
     rmSync(site, { recursive: true, force: true });
   }
 });
+
+// The parts catalog 16 adds, from their blocks: a verse keeps its lines and
+// indents, a dialogue sides its voices, a profile takes its photo from the
+// block, a review sets the good beside the bad, a compare brings its slider
+// and script, a series lists its posts in order on posts in it only, and
+// to-top is drawn on every kind of page.
+test.skipIf(!hugo)("verse, dialogue, profile, review, compare, series and to-top draw from their blocks", () => {
+  const site = mkdtempSync(join(tmpdir(), "rubric-hugo-v16-"));
+  try {
+    writeFileSync(
+      join(site, "hugo.toml"),
+      readFileSync(join(root, "testing/hugo.toml"), "utf8").replace(/^themesDir = .*$/m, `themesDir = ${JSON.stringify(join(root, "catalogs"))}`),
+    );
+    mkdirSync(join(site, "content/posts"), { recursive: true });
+    mkdirSync(join(site, "content/rubric-frame"), { recursive: true });
+    writeFileSync(join(site, "content/rubric-frame/index.md"), JSON.stringify({ title: "f", build: { render: "never", list: "never" }, frame: [{ part: "series", settings: {} }, { part: "to-top", settings: {} }], theme: { name: "paper" } }));
+    writeFileSync(join(site, "content/posts/one.md"), "---\ntitle: One\ndate: 2026-01-01\nseries: Walks\n---\n\nOne.\n");
+    writeFileSync(join(site, "content/posts/three.md"), "---\ntitle: Three\ndate: 2026-03-01\nseries: [Walks]\n---\n\nThree.\n");
+    // An empty series list is no series, and breaks no build.
+    writeFileSync(join(site, "content/posts/none.md"), "---\ntitle: None\ndate: 2026-05-01\nseries: []\n---\n\nNone.\n");
+    writeFileSync(join(site, "content/posts/alone.md"), "---\ntitle: Alone\ndate: 2026-04-01\nseries: Elsewhere\n---\n\nAlone.\n");
+    writeFileSync(join(site, "content/about.md"), "---\ntitle: About\n---\n\nAbout.\n");
+    writeFileSync(
+      join(site, "content/posts/two.md"),
+      ["---", "title: Two", "date: 2026-02-01", "series: Walks", "---", "",
+        "{{< verse >}}\n  The first line,\n      set in,\n  *back* out.\n\n  A second verse.\n  - a dash,\n  1984. a year.\n{{< /verse >}}",
+        "{{< dialogue style=\"bubbles\" >}}\n**Ruth:** Where?\n\n**Sam**: Here.\n\nSam: Still here.\n\nRuth: And now?\n\nThey walked on.\n\nRuth: Yes.\n{{< /dialogue >}}",
+        "{{< profile >}}\n![Ana](/images/ana.jpg)\n\n## Ana\n\nWrites.\n{{< /profile >}}",
+        "{{< review >}}\n## A boot\n\n**4 out of 5**\n\n### Good\n\n- Dry\n\n### Bad\n\n- Heavy\n{{< /review >}}",
+        "{{< compare >}}\n![Before](/images/a.jpg)\n![After](/images/b.jpg)\n\nThe lock.\n{{< /compare >}}",
+      ].join("\n\n"),
+    );
+    const build = Bun.spawnSync([hugo!, "--quiet", ...siteArgs(site), "-d", join(site, "public")]);
+    expect(build.stderr.toString()).toBe("");
+    const html = readFileSync(join(site, "public/posts/two/index.html"), "utf8");
+
+    const verse = html.slice(html.indexOf("part-verse"), html.indexOf("part-dialogue"));
+    expect(verse.match(/<p>/g)?.length).toBe(2);
+    expect(verse.match(/class="part-verse-line"/g)?.length).toBe(6);
+    // A line that starts as a Markdown list would stays a line of the verse.
+    expect(verse).not.toMatch(/<(ul|ol|li)\b/);
+    expect(verse).toContain(`<span class="part-verse-line">- a dash,</span>`);
+    expect(verse).toContain(`<span class="part-verse-line">1984. a year.</span>`);
+    expect(verse).toContain(`style="--indent: 4">set in,`);
+    expect(verse).toContain("<em>back</em> out.");
+
+    // A line by the voice before it is marked so; a stage direction between
+    // two lines by one voice ends the run.
+    expect([...html.matchAll(/part-dialogue-line side-(a|b)( same-voice)?"><span class="part-dialogue-name">(\w+)/g)].map((m) => `${m[3]}:${m[1]}${m[2] ? "+" : ""}`))
+      .toEqual(["Ruth:a", "Sam:b", "Sam:b+", "Ruth:a", "Ruth:a"]);
+    expect(html).toMatch(/<p>They walked on\.<\/p>\s*<div class="part-dialogue-line side-a">/);
+
+    const profile = html.slice(html.indexOf("part-profile"), html.indexOf("part-review"));
+    expect(profile).toContain(`class="part-profile-photo" src="/images/ana.jpg"`);
+    expect(profile.match(/<img/g)?.length).toBe(1);
+
+    const review = html.slice(html.indexOf("part part-review"), html.indexOf("part part-compare"));
+    expect(review.indexOf("A boot")).toBeLessThan(review.indexOf(`class="part-review-score">4 out of 5`));
+    expect(review).toMatch(/class="part-review-good"><h3[^>]*>Good.*?<li>Dry<\/li>/s);
+    expect(review).toMatch(/class="part-review-bad"><h3[^>]*>Bad.*?<li>Heavy<\/li>/s);
+
+    expect(html).toMatch(/<div class="part-compare-before"><img src="\/images\/a\.jpg" alt="Before"/);
+    expect(html).toMatch(/<div class="part-compare-after"><img src="\/images\/b\.jpg" alt="After"/);
+    expect(html).toMatch(/<input class="part-compare-range" type="range"[^>]*hidden>/);
+    expect(html).toMatch(/<figcaption><p>The lock\.<\/p><\/figcaption>/);
+    expect(html).toMatch(/<script src="\/js\/parts\/compare[^"]*\.js"/);
+
+    const series = (slug: string) => {
+      const page = readFileSync(join(site, `public/${slug}/index.html`), "utf8");
+      const nav = /<nav class="part part-series"[\s\S]*?<\/nav>/.exec(page)?.[0];
+      return { page, nav };
+    };
+    const two = series("posts/two").nav!;
+    expect([...two.matchAll(/<li[^>]*>(?:<a [^>]*>)?(\w+)/g)].map((m) => m[1])).toEqual(["One", "Two", "Three"]);
+    expect(two).toMatch(/<li aria-current="page">Two<\/li>/);
+    expect(series("posts/alone").nav).toBeUndefined();
+    expect(series("posts/none").nav).toBeUndefined();
+    const about = series("about");
+    expect(about.nav).toBeUndefined();
+    expect(about.page).toContain(`class="part part-to-top" href="#top"`);
+  } finally {
+    rmSync(site, { recursive: true, force: true });
+  }
+});

@@ -151,7 +151,7 @@ function buildPartPrefix(catalog: Catalog, place: Place): { prefixText: string; 
     throw new Error(`Catalog has ${placeParts.length} ${place} parts (> ${OPTION_KEYS.length} option keys)`);
   }
   const keys = OPTION_KEYS.slice(0, placeParts.length);
-  const descChars = placeParts.length <= 20 ? 128 : 72;
+  const descChars = placeParts.length <= 24 ? 128 : 72;
   const lines = ["Parts:\n"];
   const fpBits = [
     "part",

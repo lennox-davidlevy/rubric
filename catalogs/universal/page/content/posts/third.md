@@ -1,6 +1,7 @@
 ---
 title: On keeping a notebook
 date: 2026-10-26
+series: A year of evening walks
 tags: [writing]
 ---
 

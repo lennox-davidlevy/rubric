@@ -1,6 +1,7 @@
 ---
 title: The walk home
 date: 2026-09-14
+series: A year of evening walks
 tags: [walking]
 ---
 

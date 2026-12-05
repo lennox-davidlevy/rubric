@@ -91,6 +91,7 @@ export const PAGE_PARTS = [
   "social",
   "page-contents",
   "reading-progress",
+  "to-top",
 ] as const;
 
 export const POST_PARTS = [
@@ -99,6 +100,7 @@ export const POST_PARTS = [
   "author",
   "tags",
   "share",
+  "series",
   "related",
   "pager",
   "comments",
@@ -118,11 +120,13 @@ const LABELS: Record<string, string> = {
   social: "Profiles",
   "page-contents": "Contents",
   "reading-progress": "Progress",
+  "to-top": "To top",
   cover: "Cover",
   "post-meta": "Date",
   author: "Author",
   tags: "Tags",
   share: "Share",
+  series: "Series",
   related: "Related",
   pager: "Next and previous",
   comments: "Comments",

@@ -1,0 +1,27 @@
+{{- /* A paragraph that starts with a name and a colon is a line spoken:
+     "**Ana:** words", "**Ana**: words" or "Ana: words". The first name
+     heard speaks from one side, every other from the other. Anything
+     else, such as a stage direction, stays as written, across both. A
+     line by the voice of the line before it is marked same-voice, and its
+     name is not drawn again. */ -}}
+{{- $html := string .inner -}}
+{{- $first := "" -}}
+{{- $prev := "" -}}
+{{- $said := `(?s)^\s*(?:<strong>([^<]{1,60}?):</strong>|<strong>([^<]{1,60}?)</strong>:|([^<:\n]{1,40}):)\s+(.+?)\s*$` -}}
+{{- range findRE `(?s)<p>.*?</p>` $html -}}
+  {{- $p := . -}}
+  {{- $spoken := false -}}
+  {{- with findRESubmatch $said (strings.TrimSuffix "</p>" (strings.TrimPrefix "<p>" $p)) 1 -}}
+    {{- $m := index . 0 -}}
+    {{- $name := trim (or (index $m 1) (index $m 2) (index $m 3)) " " -}}
+    {{- if not $first }}{{ $first = $name }}{{ end -}}
+    {{- $line := printf `<div class="part-dialogue-line side-%s%s"><span class="part-dialogue-name">%s</span><p class="part-dialogue-words">%s</p></div>` (cond (eq $name $first) "a" "b") (cond (eq $name $prev) " same-voice" "") $name (index $m 4) -}}
+    {{- $html = replace $html $p $line 1 -}}
+    {{- $prev = $name -}}
+    {{- $spoken = true -}}
+  {{- end -}}
+  {{- if not $spoken }}{{ $prev = "" }}{{ end -}}
+{{- end -}}
+<div class="part part-dialogue style-{{ .s.style }}">
+{{ $html | safeHTML }}
+</div>

@@ -1,0 +1,30 @@
+/* dialogue: lines spoken, each with who speaks it. A stage direction or any
+   other writing sits across the whole width, in the muted color. */
+.part-dialogue > :not(.part-dialogue-line) { margin: 0; color: var(--muted); font-style: var(--quote-style); }
+.part-dialogue > * + * { margin-top: var(--space-2); }
+.part-dialogue-name { font-family: var(--font-ui); font-weight: var(--weight-strong); color: var(--heading); }
+.part-dialogue-words { margin: 0; }
+
+/* script: names in a column beside the lines, as a play or an interview is
+   printed; under a narrow room the name sits over its line. */
+.part-dialogue.style-script .part-dialogue-line { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-3); }
+.part-dialogue.style-script .part-dialogue-name { flex: 0 0 8rem; font-size: var(--step--1); line-height: inherit; }
+.part-dialogue.style-script .part-dialogue-words { flex: 1 1 18rem; }
+
+/* bubbles: as messages on a phone, the first voice on one side and every
+   other on the other. */
+.part-dialogue.style-bubbles > * + * { margin-top: var(--space-1); }
+.part-dialogue.style-bubbles .part-dialogue-line { display: flex; flex-direction: column; align-items: flex-start; gap: 0.2em; }
+.part-dialogue.style-bubbles .part-dialogue-line.side-b { align-items: flex-end; }
+.part-dialogue.style-bubbles .part-dialogue-name { padding-inline: var(--space-2); font-size: var(--step--1); color: var(--muted); font-weight: var(--weight-body); }
+.part-dialogue.style-bubbles .part-dialogue-words {
+  max-width: min(32rem, 85%);
+  padding: var(--space-1) var(--space-2);
+  border-radius: calc(var(--radius) + 0.75rem);
+  background: var(--tint);
+}
+.part-dialogue.style-bubbles .side-a .part-dialogue-words { border-bottom-left-radius: var(--radius); }
+.part-dialogue.style-bubbles .side-b .part-dialogue-words { border-bottom-right-radius: var(--radius); background: var(--accent-tint); }
+/* A run of lines by one voice names it once. */
+.part-dialogue.style-bubbles .same-voice .part-dialogue-name { display: none; }
+.part-dialogue.style-bubbles > :not(.part-dialogue-line) { text-align: center; font-size: var(--step--1); }

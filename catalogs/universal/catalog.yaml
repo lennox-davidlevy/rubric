@@ -1,5 +1,5 @@
 name: universal
-version: 15
+version: 16
 
 # Every component a website needs, as contracts only: what each part is,
 # its settings and what it expects inside. Nothing here is drawn yet. Drawn
@@ -706,6 +706,73 @@ parts:
         needed: where it sends, a form service's address or an email
         site: form
 
+  verse:
+    group: Writing
+    description: A poem or song lyrics, with each line break and indent kept as written.
+    children: true
+    body: |
+      The first line,
+        a line set in,
+      the last line of the verse.
+
+      The next verse.
+
+  dialogue:
+    group: Writing
+    description: A conversation or interview, each line with the name of who is speaking.
+    children: true
+    body: |
+      **A name:** What they said.
+
+      **Another name:** What they said back.
+    settings:
+      style:
+        type: choice
+        default: script
+        values:
+          script: names beside the lines, like a play or an interview
+          bubbles: chat bubbles on two sides, like messages on a phone
+
+  profile:
+    group: People and business
+    description: The writer's photo and name with a few lines introducing them.
+    children: true
+    body: |
+      ## A name
+
+      A few lines about who they are and what they write about.
+    settings:
+      photo:
+        type: image
+
+  review:
+    group: Writing
+    description: "A verdict on something reviewed: a score, what is good and what is bad."
+    children: true
+    body: |
+      **4 out of 5**
+
+      The verdict, in a line or two.
+
+      ### Good
+
+      - What works
+
+      ### Bad
+
+      - What does not
+
+  compare:
+    group: Media
+    description: Two pictures of the same thing, before and after, with a slider between.
+    children: true
+    script: true
+    body: |
+      ![Before](/images/)
+      ![After](/images/)
+
+      A line about what changed.
+
   # ── The frame around the writing, chosen in rubric.md ─────────────────
 
   header:
@@ -887,6 +954,18 @@ parts:
 
   languages:
     description: A way to switch the site to another language.
+    empty: true
+    place: site
+    children: false
+
+  series:
+    description: The other posts in the same series as this one, in order.
+    empty: true
+    place: site
+    children: false
+
+  to-top:
+    description: A button that takes the reader back to the top of the page.
     empty: true
     place: site
     children: false

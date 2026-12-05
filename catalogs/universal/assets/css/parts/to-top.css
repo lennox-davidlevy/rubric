@@ -1,0 +1,38 @@
+/* to-top: a round button in the corner back to the top of the page. Where
+   the browser ties an animation to the scroll, it shows only once the page
+   has been scrolled a screen's worth; elsewhere it is always there. */
+.part-to-top {
+  position: fixed;
+  right: var(--space-3);
+  bottom: var(--space-3);
+  z-index: 15;
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border: var(--border) solid var(--rule);
+  border-radius: 50%;
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: var(--shadow-soft);
+}
+.part-to-top svg { width: 1.25rem; height: 1.25rem; }
+.part-to-top:hover { color: var(--accent); }
+@supports (animation-timeline: scroll()) {
+  .part-to-top {
+    animation: part-to-top-show linear both;
+    animation-timeline: scroll(root);
+    animation-range: 0 100svh;
+  }
+  @keyframes part-to-top-show {
+    0%, 60% { visibility: hidden; opacity: 0; }
+    100% { visibility: visible; opacity: 1; }
+  }
+}
+/* On a phone, above the sidebar's and the ruler's buttons when they are in
+   the same corner. */
+@media (max-width: 63.99rem) {
+  body:is(:has(.part-sidebar-open.side-right), :has(.part-reading-progress-open)) .part-to-top { bottom: calc(var(--space-3) * 2 + 2.75rem); }
+  body:has(.part-sidebar-open.side-right):has(.part-reading-progress-open) .part-to-top { bottom: calc(var(--space-3) * 3 + 2.75rem * 2); }
+}
+@media print { .part-to-top { display: none; } }

@@ -1,0 +1,7 @@
+/* profile: the writer's photo beside their name and a few lines about them.
+   The words go under the photo when the room is too narrow for both. */
+.part-profile { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.part-profile-photo { flex: 0 0 auto; width: 8rem; height: 8rem; border-radius: 50%; object-fit: cover; background: var(--tint); }
+.part-profile-text { flex: 1 1 18rem; }
+.part-profile-text > :is(h1, h2, h3):first-child { font-size: var(--step-2); }
+.part-profile-text > :is(h1, h2, h3):first-child + p { color: var(--muted); }
