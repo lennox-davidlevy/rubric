@@ -3,6 +3,8 @@
 # writing 04 to 06, links 0D, marks 0E, notices 0B, 0A and 08. The band is 01.
 # Its base16 numbers hold no red, amber and green for notices, so those are the
 # scheme's own published ones.
+# Its base16 numbers put red, green and blue at 01, 02 and 04, so tint, rule
+# and muted are a shade (its own cursor line), base 08 and its comment gray.
 description: a true dark with bright pink and blue marks
 
 scheme: dark
@@ -12,9 +14,9 @@ ink: "#cfcfcf"  # nudged from #808080, to read
 heading: "#edcaba"  # nudged from #d7875f, to read
 link: "#ffbdde"  # nudged from #ff5faf, to read
 accent: "#95dede"  # nudged from #00afaf, to read
-muted: "#aed6ea"  # nudged from #5fafd7, to read
-rule: "#5faf00"
-tint: "#af005f"
+muted: "#979797"  # nudged from #808080, to read
+rule: "#585858"
+tint: "#303030"
 code-ink: "#d5d5d5"
 code-muted: "#aed6ea"
 code-accent: "#95dede"

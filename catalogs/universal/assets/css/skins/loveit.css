@@ -12,12 +12,12 @@
 
 .page-header h1 { font-size: 1.6rem; }
 .page-header { text-align: left; }
-h2 { font-size: 1.5rem; }
-h3 { font-size: 1.25rem; }
+:where(.flow, .prose) > h2 { font-size: 1.5rem; }
+:where(.flow, .prose) > h3 { font-size: 1.25rem; }
 .flow a:not([class]) { color: var(--link); text-decoration-line: none; }
 .flow a:not([class]):hover { color: var(--accent); }
-blockquote { padding: 0.25rem 0.75rem; border-left: 0.5rem solid var(--accent); background: var(--accent-tint); color: inherit; }
-hr { width: 100%; border-top: var(--border) dashed var(--rule); }
+:where(.flow, .prose) > blockquote { padding: 0.25rem 0.75rem; border-left: 0.5rem solid var(--accent); background: var(--accent-tint); color: inherit; }
+:where(.flow, .prose) > hr:where(:not(.part)) { width: 100%; border-top: var(--border) dashed var(--rule); }
 
 /* Its admonition: a title strip with an icon and a thick border at the left. */
 .part-callout { margin-inline: 0; padding: 0; overflow: hidden; border-left: 0.25rem solid var(--accent); background: var(--accent-tint); }
@@ -32,5 +32,4 @@ hr { width: 100%; border-top: var(--border) dashed var(--rule); }
 .part-callout.kind-danger .part-callout-title { color: var(--danger); }
 
 .part-fold { border: 0; border-left: 0.25rem solid var(--rule); padding-left: var(--space-1); }
-.part-footer { border-top: 0; text-align: center; }
-.part-footer-links ul, .part-social { justify-content: center; }
+.part-footer { border-top: 0; text-align: center; --footer-justify: center; }

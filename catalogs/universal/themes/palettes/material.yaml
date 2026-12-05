@@ -15,7 +15,7 @@ rule: "#314549"
 tint: "#2e3c43"
 positive: "#c3e88d"
 warning: "#ffcb6b"
-danger: "#f27f85"  # nudged from #f07178, to read
+danger: "#f28287"  # nudged from #f07178, to read
 
 dark:
   paper: "#2e3c43"

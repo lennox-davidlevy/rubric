@@ -5,7 +5,7 @@
 {{- $icon := partial "rubric/callout-icon.html" .s.icon -}}
 <aside class="part part-callout kind-{{ .s.kind }}{{ if $icon }} has-icon{{ end }}" aria-label="{{ $label }}">
 {{ $icon }}
-<div class="stack">
+<div class="stack prose">
 {{- with $.s.title }}<p class="part-callout-label">{{ . }}</p>{{ end }}
 {{ .inner }}
 </div>

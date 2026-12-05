@@ -31,8 +31,8 @@ body > :is(.part-header, .masthead) {
 /* Headings white, links the accent with no line until touched. */
 .flow a:not([class]) { color: var(--link); }
 .flow a:not([class]):hover { color: var(--heading); }
-blockquote { padding-left: var(--space-2); border-left: calc(var(--border) * 3) solid var(--accent); color: inherit; }
-hr { width: 100%; border-top: var(--border) solid var(--rule); }
+:where(.flow, .prose) > blockquote { padding-left: var(--space-2); border-left: calc(var(--border) * 3) solid var(--accent); color: inherit; }
+:where(.flow, .prose) > hr:where(:not(.part)) { width: 100%; border-top: var(--border) solid var(--rule); }
 .part-footer { border-top: 0; }
 
 .part-header.layout-split .part-header-nav { margin-left: 0; }

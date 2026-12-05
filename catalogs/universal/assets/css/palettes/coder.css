@@ -21,13 +21,13 @@
   --code-ink: #212121;
   --code-muted: #5f5f5f;
   --code-accent: #1460b6;
-  --positive: #007669;
-  --warning: #8b6100;
-  --danger: #c5302e;
+  --positive: #007064;
+  --warning: #845c00;
+  --danger: #ba2d2b;
   --accent-tint: #e8eef5;
   --positive-tint: #e6efee;
-  --warning-tint: #f1eee6;
-  --danger-tint: #f6eaea;
+  --warning-tint: #f1ede6;
+  --danger-tint: #f5eae9;
   --dark-link: #65b6f6;
   --dark-heading: #dadada;
   --band: #212121;
@@ -37,12 +37,12 @@
   --dark-tint: #424242;
   --dark-raised: #424242;
   --dark-accent-tint: #29333b;
-  --dark-positive: #78ada7;
-  --dark-warning: #b6a478;
-  --dark-danger: #d18e8d;
-  --dark-positive-tint: #2b3231;
-  --dark-warning-tint: #33312b;
-  --dark-danger-tint: #362e2e;
+  --dark-positive: #78aaa5;
+  --dark-warning: #b3a178;
+  --dark-danger: #cc8c8b;
+  --dark-positive-tint: #2b3131;
+  --dark-warning-tint: #33302b;
+  --dark-danger-tint: #352e2e;
   --shadow-soft: 0 1px 2px rgb(33 33 33 / 0.06), 0 2px 8px rgb(33 33 33 / 0.05);
   --shadow-deep: 0 2px 4px rgb(33 33 33 / 0.06), 0 16px 40px rgb(33 33 33 / 0.14);
 }

@@ -12,8 +12,8 @@
 .part-header.sticky-stays { border-bottom: 0; }
 
 strong { color: var(--heading); }
-blockquote { padding-left: var(--space-3); border-left: var(--border) solid var(--muted); font-style: italic; color: var(--heading); }
-hr { width: 100%; border-top: var(--border) var(--rule-style) var(--ink); }
+:where(.flow, .prose) > blockquote { padding-left: var(--space-3); border-left: var(--border) solid var(--muted); font-style: italic; color: var(--heading); }
+:where(.flow, .prose) > hr:where(:not(.part)) { width: 100%; border-top: var(--border) var(--rule-style) var(--ink); }
 :not(pre) > code { background: none; }
 
 /* The list of posts: a monospace date in a fixed column, then the title. */
@@ -21,7 +21,6 @@ hr { width: 100%; border-top: var(--border) var(--rule-style) var(--ink); }
 .post-list time { font-family: var(--font-mono); font-size: var(--step--1); }
 .post-list a { color: var(--link); }
 
-.part-footer { border-top: 0; text-align: center; }
-.part-footer-links ul, .part-social { justify-content: center; }
+.part-footer { border-top: 0; text-align: center; --footer-justify: center; }
 
 .part-header.layout-split .part-header-nav { margin-left: 0; }

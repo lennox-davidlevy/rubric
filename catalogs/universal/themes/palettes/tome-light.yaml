@@ -15,7 +15,7 @@ accent: "#9e142e"
 muted: "#6b6b6b"
 rule: "#d0d0d0"
 tint: "#ececec"  # nudged from #f8f8f8, to read
-positive: "#2e7d32"
+positive: "#2d7a31"  # nudged from #2e7d32, to read
 warning: "#ab4f09"  # nudged from #b45309, to read
 danger: "#c62828"
 

@@ -7,7 +7,7 @@
 {{- if eq $name "none" }}{{ $name = index $kinds .s.kind }}{{ end -}}
 <aside class="part part-callout kind-{{ .s.kind }}" aria-label="{{ $label }}">
 <p class="part-callout-title">{{ partial "rubric/callout-icon.html" $name }}<span>{{ $label }}</span></p>
-<div class="stack">
+<div class="stack prose">
 {{ .inner }}
 </div>
 </aside>

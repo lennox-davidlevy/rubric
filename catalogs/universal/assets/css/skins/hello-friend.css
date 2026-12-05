@@ -12,10 +12,9 @@
 
 .page-header { text-align: center; }
 .part-post-meta { text-align: center; }
-blockquote { padding: var(--space-2) var(--space-3); border-left: 0; border-radius: var(--radius); background: var(--tint); color: inherit; }
-pre { border-radius: var(--radius); }
+:where(.flow, .prose) > blockquote { padding: var(--space-2) var(--space-3); border-left: 0; border-radius: var(--radius); background: var(--tint); color: inherit; }
+:where(.flow, .prose, .flow > .highlight, .prose > .highlight) > pre { border-radius: var(--radius); }
 .part-tags a { display: inline-block; margin: 0 0.3rem 0.3rem 0; padding: 0 0.6rem; border-radius: var(--radius); background: var(--tint); color: var(--ink); text-decoration: none; }
 .part-pager { border-top: var(--border) solid var(--rule); padding-top: var(--space-2); }
 .part-pager a { border-top: 0; }
-.part-footer { border-top: 0; text-align: center; }
-.part-footer-links ul, .part-social { justify-content: center; }
+.part-footer { border-top: 0; text-align: center; --footer-justify: center; }

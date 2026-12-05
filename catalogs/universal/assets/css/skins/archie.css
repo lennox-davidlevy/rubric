@@ -9,7 +9,7 @@
 .part-header-nav a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--accent); }
 .part-header.sticky-stays { border-bottom: 0; }
 
-.flow > :is(h1, h2, h3, h4):where(:not(.part, .part *))::before, .page-header h1::before { content: "# "; color: var(--accent); }
+:is(.flow, .prose) > :is(h1, h2, h3, h4):where(:not(.part))::before, .page-header h1::before { content: "# "; color: var(--accent); }
 .flow > .catalog-part::before { content: none; }
 
 /* A link is underlined in the accent, and fills with it on hover. */
@@ -17,8 +17,8 @@
 .flow a:not([class]):hover { background: var(--accent); color: var(--paper); text-decoration: none; }
 ::selection { background: var(--accent); color: var(--paper); }
 
-blockquote { padding-left: var(--space-2); border-left: calc(var(--border) * 3) solid var(--tint); color: var(--muted); }
-hr { width: 100%; border-top: calc(var(--border) * 3) solid var(--tint); }
+:where(.flow, .prose) > blockquote { padding-left: var(--space-2); border-left: calc(var(--border) * 3) solid var(--tint); color: var(--muted); }
+:where(.flow, .prose) > hr:where(:not(.part)) { width: 100%; border-top: calc(var(--border) * 3) solid var(--tint); }
 :not(pre) > code { color: var(--accent); }
-pre { border: calc(var(--border) * 3) solid var(--code-paper); }
+:where(.flow, .prose, .flow > .highlight, .prose > .highlight) > pre { border: calc(var(--border) * 3) solid var(--code-paper); }
 .part-footer { border-top: 0; }

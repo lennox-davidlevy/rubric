@@ -6,16 +6,16 @@
 // catalogs/<catalog>/shots/<theme>/ with an index.html to look at them side
 // by side.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { hugoPath } from "../src/hugo.ts";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import type { Problem } from "../src/theme.ts";
+import { ThemeError, type Problem } from "../src/theme.ts";
 
 export const WIDTHS = [360, 768, 1280];
 
-type Found = { kind: "contrast" | "overflow" | "spill"; what: string; detail: string };
+type Found = { kind: "contrast" | "overflow" | "spill" | "nested"; what: string; detail: string };
 
 // Runs in the page. Kept free of outside names, since it is sent as source.
 function inspect(): Found[] {
@@ -98,7 +98,66 @@ function inspect(): Found[] {
     for (const e of outer.slice(0, 3)) found.push({ kind: "overflow", what: name(e), detail: `reaches ${Math.round(e.getBoundingClientRect().right - edge)}px past the screen` });
     if (!outer.length) found.push({ kind: "overflow", what: "the page", detail: `is ${document.documentElement.scrollWidth - edge}px wider than the screen` });
   }
+  // Prose inside a part (.prose) looks like prose on the page: a skin's rule
+  // for a quote, rule, heading, code block or table reaches both or neither.
+  // A section in a tone of its own changes the ground on purpose, so only
+  // sections in the theme's tone are compared.
+  const looks = (e: Element) => {
+    const cs = getComputedStyle(e);
+    const keys = ["border-left-width", "border-bottom-width", "border-top-width", "background-color", "font-style", "text-transform"] as const;
+    return keys.map((k) => `${k}: ${cs.getPropertyValue(k)}`).concat(`::before: ${getComputedStyle(e, "::before").content}`);
+  };
+  const probes: [string, (x: string) => string, string[]][] = [
+    ["blockquote", (x) => `${x} > blockquote`, []],
+    ["hr", (x) => `${x} > hr:not(.part)`, []],
+    ["h2", (x) => `${x} > h2`, []],
+    ["h3", (x) => `${x} > h3`, []],
+    ["pre", (x) => `${x} > pre, ${x} > .highlight > pre`, []],
+    ["table", (x) => `${x} > .table > table`, ["th", "td"]],
+  ];
+  for (const [tag, at, inner] of probes) {
+    // The catalog page's own headings are not prose.
+    const page = [...document.querySelectorAll(at("main.flow"))].find((e) => ![...e.classList].some((c) => c.startsWith("catalog")));
+    if (!page) continue;
+    const pairs: [Element, Element, string][] = [];
+    for (const nested of document.querySelectorAll(at(".prose"))) {
+      if (nested.closest(".part-section:not(.tone-theme)")) continue;
+      pairs.push([page, nested, tag]);
+      for (const q of inner) {
+        const [a, b] = [page.querySelector(q), nested.querySelector(q)];
+        if (a && b) pairs.push([a, b, `${tag} ${q}`]);
+      }
+    }
+    for (const [a, b, what] of pairs) {
+      const [x, y] = [looks(a), looks(b)];
+      const diff = x.flatMap((v, i) => (v === y[i] ? [] : [`${v}, inside ${y[i]!.slice(y[i]!.indexOf(":") + 2)}`]));
+      const holder = b.closest(".part")?.classList[1] ?? "a part";
+      if (diff.length) found.push({ kind: "nested", what: `${what} in ${holder}`, detail: `differs from the page's: ${diff.join("; ")}` });
+    }
+  }
   return found;
+}
+
+// The browser to draw with. Playwright wants the exact build it was released
+// with, which a machine that updated its cache separately may not have.
+export function chromiumPath(): string {
+  const set = process.env.RUBRIC_CHROMIUM;
+  if (set) return set;
+  const own = chromium.executablePath();
+  if (existsSync(own)) return own;
+  const cache = join(homedir(), ".cache/ms-playwright");
+  const shells = existsSync(cache)
+    ? readdirSync(cache).filter((d) => /^chromium_headless_shell-\d+$/.test(d)).sort((a, b) => +b.split("-")[1]! - +a.split("-")[1]!)
+    : [];
+  for (const d of shells) {
+    const bin = join(cache, d, "chrome-headless-shell-linux64", "chrome-headless-shell");
+    if (existsSync(bin)) return bin;
+  }
+  for (const name of ["chromium", "chromium-browser"]) {
+    const bin = Bun.which(name);
+    if (bin) return bin;
+  }
+  throw new ThemeError(`no browser to draw with: set RUBRIC_CHROMIUM, or install Playwright's (${own}), a chromium_headless_shell-* in ${cache}, or chromium on PATH`);
 }
 
 function serve(dir: string) {
@@ -128,11 +187,12 @@ export async function previews(catalog: string, themes: string[]): Promise<strin
     throw new Error(`hugo failed: ${build.stderr.toString() || build.stdout.toString()}`);
   }
   const server = serve(built);
-  const browser = await chromium.launch();
   const dir = join(catalog, "previews");
   mkdirSync(dir, { recursive: true });
   const made: string[] = [];
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   try {
+    browser = await chromium.launch({ executablePath: chromiumPath() });
     const page = await browser.newPage({ viewport: { width: PREVIEW.width, height: PREVIEW.height } });
     for (const theme of themes) {
       await page.goto(`http://localhost:${server.port}/sample/${theme}/`, { waitUntil: "networkidle" });
@@ -146,7 +206,7 @@ export async function previews(catalog: string, themes: string[]): Promise<strin
       made.push(out);
     }
   } finally {
-    await browser.close();
+    await browser?.close();
     server.stop(true);
     rmSync(built, { recursive: true, force: true });
   }
@@ -163,16 +223,17 @@ export async function look(catalog: string, themes: string[]): Promise<Problem[]
     return [{ where: "catalog page", level: "error", message: `hugo failed: ${(build.stderr.toString() + build.stdout.toString()).trim().split("\n").filter((l) => /ERROR/.test(l)).join("\n") || "see hugo's output"}` }];
   }
   const server = serve(built);
-  const browser = await chromium.launch();
   const shots = join(catalog, "shots");
   const sheet: string[] = [];
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   try {
+    browser = await chromium.launch({ executablePath: chromiumPath() });
     for (const theme of themes) {
       mkdirSync(join(shots, theme), { recursive: true });
       // The catalog and stress pages in the theme, and a post wearing the
       // site's frame; each in dark too, which a frame's theme-switch offers
       // and which the reader's system asks for.
-      const pages: [string, string, boolean][] = [["catalog", `/${theme}/`, false], ["stress", `/stress/${theme}/`, false], ["stress-dark", `/stress/${theme}/`, true]];
+      const pages: [string, string, boolean][] = [["catalog", `/${theme}/`, false], ["catalog-dark", `/${theme}/`, true], ["stress", `/stress/${theme}/`, false], ["stress-dark", `/stress/${theme}/`, true]];
       if (await Bun.file(join(built, "posts/second/index.html")).exists() && theme === themes[0]) pages.push(["post", "/posts/second/", false], ["post-dark", "/posts/second/", true]);
       for (const [label, path, dark] of pages) {
         sheet.push(`<h2>${theme}: ${label}</h2><div class="row">`);
@@ -190,7 +251,7 @@ export async function look(catalog: string, themes: string[]): Promise<Problem[]
           for (const f of fonts) out.push({ where, level: "error", message: `the font ${f} failed to load` });
           for (const f of new Set(failed)) out.push({ where, level: "error", message: `missing file ${f}` });
           // A catalog page that shows no parts is broken, however clean it looks.
-          if (label === "catalog" && (await page.locator(".catalog-part").count()) === 0) {
+          if (label.startsWith("catalog") && (await page.locator(".catalog-part").count()) === 0) {
             out.push({ where, level: "error", message: "the catalog page shows no parts" });
           }
           const seen = new Set<string>();
@@ -209,7 +270,7 @@ export async function look(catalog: string, themes: string[]): Promise<Problem[]
       }
     }
   } finally {
-    await browser.close();
+    await browser?.close();
     server.stop(true);
     rmSync(built, { recursive: true, force: true });
   }

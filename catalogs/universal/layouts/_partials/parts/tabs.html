@@ -5,7 +5,7 @@
 {{- range $x.items }}
 <section class="part-tabs-panel">
 <h2 class="part-tabs-title"{{ with .id }} id="{{ . }}"{{ end }}>{{ .title }}</h2>
-<div class="stack">
+<div class="stack prose">
 {{ .body }}
 </div>
 </section>

@@ -12,8 +12,8 @@
 
 .flow a:not([class]) { color: var(--link); }
 .flow a:not([class]):hover { text-decoration-line: underline; }
-blockquote { padding-left: var(--space-2); border-left: calc(var(--border) * 3) solid var(--rule); color: var(--muted); }
-hr { width: 100%; border-top: var(--border) solid var(--rule); }
+:where(.flow, .prose) > blockquote { padding-left: var(--space-2); border-left: calc(var(--border) * 3) solid var(--rule); color: var(--muted); }
+:where(.flow, .prose) > hr:where(:not(.part)) { width: 100%; border-top: var(--border) solid var(--rule); }
 :not(pre) > code { background: none; padding: 0; }
 .post-list time { color: var(--muted); }
 .part-footer { border-top: 0; color: var(--muted); }

@@ -12,7 +12,7 @@ band-ink: "#ffffff"
 heading: "#ffffff"
 link: "#7caff4"  # nudged from #2f81eb, to read
 accent: "#aaaaaa"  # nudged from #272727, to read
-muted: "#a0a0a0"
+muted: "#acacac"  # nudged from #a0a0a0, to read
 rule: "#555555"
 tint: "#272727"
 code-accent: "#909090"

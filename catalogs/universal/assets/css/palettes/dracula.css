@@ -23,11 +23,11 @@
   --code-accent: #ce92df;
   --positive: #50fa7b;
   --warning: #ffb86c;
-  --danger: #ff6666;
+  --danger: #ff8282;
   --accent-tint: #353144;
   --positive-tint: #2b3a3c;
   --warning-tint: #39343a;
-  --danger-tint: #392e3a;
+  --danger-tint: #39303c;
   --dark-link: #62d6e8;
   --dark-heading: #f1f2f8;
   --band: #3a3c4e;
@@ -39,10 +39,10 @@
   --dark-accent-tint: #4d4a60;
   --dark-positive: #a4f1be;
   --dark-warning: #f3d3b7;
-  --dark-danger: #f3aeb4;
+  --dark-danger: #f3bbc1;
   --dark-positive-tint: #47525b;
   --dark-warning-tint: #504e5b;
-  --dark-danger-tint: #504a5a;
+  --dark-danger-tint: #504b5c;
   --shadow-soft: 0 1px 2px rgb(0 0 0 / 0.06), 0 2px 8px rgb(0 0 0 / 0.05);
   --shadow-deep: 0 2px 4px rgb(0 0 0 / 0.06), 0 16px 40px rgb(0 0 0 / 0.14);
 }

@@ -35,10 +35,10 @@ body > :is(.part-header, .masthead) {
 }
 
 /* Headings in the sans; only the site's name and a page's title are display. */
-h2, h3, h4 { font-family: var(--font-ui); font-weight: var(--weight-strong); }
+:where(.flow, .prose) > :is(h2, h3, h4) { font-family: var(--font-ui); font-weight: var(--weight-strong); }
 .page-header h1 { font-size: var(--step-3); }
-blockquote { padding-left: 1.25rem; border-left: 0.25rem solid var(--rule); color: var(--muted); }
-hr { width: 100%; border-top: var(--border) solid var(--rule); }
+:where(.flow, .prose) > blockquote { padding-left: 1.25rem; border-left: 0.25rem solid var(--rule); color: var(--muted); }
+:where(.flow, .prose) > hr:where(:not(.part)) { width: 100%; border-top: var(--border) solid var(--rule); }
 :not(pre) > code { background: var(--tint); color: var(--danger); }
 .part-footer { border-top: 0; }
 

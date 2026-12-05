@@ -21,10 +21,10 @@ body > .masthead { padding-bottom: var(--space-2); padding-top: var(--space-2); 
 .part-header-nav a:hover { text-decoration: underline; }
 .part-header.sticky-stays { border-bottom: 0; }
 
-h1, h2, h3, h4 { font-family: var(--font-display); }
+:where(.page-header) h1, :where(.flow, .prose) > :is(h1, h2, h3, h4) { font-family: var(--font-display); }
 .flow a:not([class]) { color: var(--link); }
-blockquote { margin-inline: 0; padding: var(--space-2); border-left: calc(var(--border) * 3) solid var(--rule); background: var(--tint); color: inherit; }
-hr { width: 100%; border-top: var(--border) solid var(--rule); }
+:where(.flow, .prose) > blockquote { margin-inline: 0; padding: var(--space-2); border-left: calc(var(--border) * 3) solid var(--rule); background: var(--tint); color: inherit; }
+:where(.flow, .prose) > hr:where(:not(.part)) { width: 100%; border-top: var(--border) solid var(--rule); }
 :not(pre) > code { padding: 0.1em 0.3em; }
 
 /* A hint: a bold title on a line of its own, a colored edge, a pale box. */

@@ -166,14 +166,14 @@ hyde-orange:
   skin: hyde
 
 hyde-yellow:
-  description: white with a ochre column on the left and a huge display name, in PT Sans; after Hyde
+  description: white with an ochre column on the left and a huge display name, in PT Sans; after Hyde
   palette: hyde-yellow
   pairing: pt-abril
   scale: hyde
   skin: hyde
 
 hyde-green:
-  description: white with a olive green column on the left and a huge display name, in PT Sans; after Hyde
+  description: white with an olive green column on the left and a huge display name, in PT Sans; after Hyde
   palette: hyde-green
   pairing: pt-abril
   scale: hyde
@@ -453,7 +453,7 @@ relearn-red:
   skin: relearn
 
 relearn-neon:
-  description: documentation with near-black with neon pink and cyan, light headings in Roboto Flex, notices with a filled title; after Relearn
+  description: documentation in near-black with neon pink and cyan, light headings in Roboto Flex, notices with a filled title; after Relearn
   palette: relearn-neon
   pairing: roboto-flex
   scale: relearn
