@@ -726,6 +726,16 @@ fn main() {
                 s.edit.focused = true;
                 rubric_app::inline::changed(s);
             }),
+            ("inline-spell", |s: &mut State| {
+                s.site_failed = false;
+                let body = "The path climbs behind the church.\n\nWe never recieve letters from the valley now.\n";
+                s.edit = rune::TextEdit::new(body);
+                s.edit.set_caret(body.find("recieve").unwrap_or(0) + 3);
+                s.edit.focused = true;
+                s.last_range = s.edit.range();
+                rubric_app::spell::check_now(s);
+                rubric_app::spell::suggest_now(s);
+            }),
             ("inline-complete", |s: &mut State| {
                 s.site_failed = false;
                 s.edit = rune::TextEdit::new("The path climbs behind the church.\n\n::: quote size=large \nNot all those who wander are lost.\n:::\n");
@@ -868,6 +878,10 @@ fn main() {
             let hv = main_h.clone();
             st.on_vim = Some(Box::new(move |on| {
                 hv.update(move |s, _| state::set_vim(s, on));
+            }));
+            let hs = main_h.clone();
+            st.on_spellcheck = Some(Box::new(move |on| {
+                hs.update(move |s, _| state::set_spellcheck(s, on));
             }));
             let he = main_h.clone();
             st.on_edit_vimrc = Some(Box::new(move || {
@@ -1113,7 +1127,20 @@ fn main() {
     let page_covered = covered_flag.clone();
     let moves = app.handle();
     let handle = app.handle();
+    // Spellcheck's worker starts once the first frame is drawn, and answers into the state.
+    let spell_handle = app.handle();
+    let mut spell_started = false;
     app.on_frame_drawn(move |rt| {
+        if !spell_started {
+            spell_started = true;
+            let h = spell_handle.clone();
+            let reply: rubric_app::spell::Replies = std::sync::Arc::new(move |r| h.update_if(move |s, _| rubric_app::spell::reply(s, r)));
+            spell_handle.update_if(move |s, _| {
+                s.spell.reply = Some(reply);
+                rubric_app::spell::start(s);
+                false
+            });
+        }
         // During a view switch or page-only drawer/popover slide, follow Rune's presented `"page"`
         // rect with position-only moves, resizing once at rest when shrinking.
         if let Some(slide) = rt.state.view_slide.get()

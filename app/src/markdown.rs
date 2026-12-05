@@ -111,7 +111,7 @@ pub fn spans_at(text: &str, theme: &Theme, drafts: &[(u32, Tone)], scale: f32) -
 }
 
 /// A code fence's character and length, when the line opens or closes one.
-fn fence_of(rest: &str) -> Option<(u8, usize)> {
+pub(crate) fn fence_of(rest: &str) -> Option<(u8, usize)> {
     let ch = *rest.as_bytes().first()?;
     if ch != b'`' && ch != b'~' {
         return None;

@@ -32,6 +32,7 @@ pub mod site_theme;
 pub mod site_window;
 pub mod sites;
 pub mod split;
+pub mod spell;
 pub mod starters;
 pub mod tags;
 pub mod state;
@@ -466,9 +467,22 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         let kept = s.anchor.filter(|a| a.holds(at, start, ed[2]));
         // Opened from a List row's `···`, they hang from it.
         let from_list = crate::rubric::panel_anchor(s);
-        // A problem's tip hangs under its word.
-        let word = (s.panels[0].id == crate::inline::PROBLEM).then(|| cx.caret("editor")).flatten()
-            .map(|c| [crate::inline::word_x(s, c[0]).max(ed[0]), c[1], 1.0, c[3]]);
+        // A problem's or a misspelled word's tip hangs under its word, and stays there for a
+        // frame with no caret (a press on one of its rows takes the writing's focus).
+        let tip = matches!(s.panels[0].id.as_str(), crate::inline::PROBLEM | crate::inline::SPELL);
+        let at_word = (s.version, s.edit.focus);
+        let word = match tip.then(|| cx.caret("editor")) {
+            Some(Some(c)) => {
+                let r = [crate::inline::word_x(s, c[0]).max(ed[0]), c[1], 1.0, c[3]];
+                s.inline.word_at.set(Some((at_word, r)));
+                Some(r)
+            }
+            Some(None) => s.inline.word_at.get().filter(|(k, _)| *k == at_word).map(|(_, r)| r),
+            None => {
+                s.inline.word_at.set(None);
+                None
+            }
+        };
         let line = match (from_list.or(word), kept, kept.is_none().then(|| cx.caret("editor")).flatten()) {
             (Some(r), _, _) => r,
             (None, Some(a), _) => [ed[0], ed[1] + a.dy, 1.0, a.h],
@@ -803,6 +817,8 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
     let el = match r {
         Row::Item(item) => {
             let e = item_view(&c, item, depth, i)
+                // A tip's rows leave the writing its caret, so the tip stays under its word.
+                .preserve_focus_on_press(crate::inline::owns(&p.id))
                 .fill(if on { c.hover } else { c.pop.alpha(0.0) })
                 .on_pointer_move_local(hover)
                 .on_press_tx(move |s: &mut State, tx| look::pressed(s, depth, i, None, tx));

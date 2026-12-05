@@ -361,7 +361,7 @@ fn eol(t: &str, i: usize) -> usize {
 }
 
 /// Where Normal's caret may be on `i`'s line: on its last character, at most.
-fn clamp(t: &str, i: usize) -> usize {
+pub(crate) fn clamp(t: &str, i: usize) -> usize {
     let i = i.min(t.len());
     let (b, e) = (bol(t, i), eol(t, i));
     if i >= e && e > b { prev(t, e) } else { i }

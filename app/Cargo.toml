@@ -13,6 +13,10 @@ wry = "0.57.2"
 raw-window-handle = "0.6.2"
 # The writer's own day for a new post (`localtime_r`); already in the tree through Rune.
 libc = "0.2"
+# Spellcheck in the writing: Hunspell in Rust, and the gzipped dictionary in `dict/`. Both are
+# already in the tree through Rune and `png`.
+spellbook = { version = "=0.4.2", default-features = false }
+flate2 = "1.1.11"
 
 # The web view's thread runs GTK on Linux only; elsewhere the page is not attached yet.
 [target.'cfg(target_os = "linux")'.dependencies]
