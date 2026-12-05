@@ -1345,6 +1345,7 @@ pub fn panel(s: &State) -> Option<Panel> {
             label: Some("Cover".into()),
             placeholder: "/images/cover.jpg".into(),
             value: details.cover.clone().unwrap_or_default(),
+            prompt: false,
         }
     } else {
         let cover_name = details.cover.as_deref()
@@ -1355,10 +1356,10 @@ pub fn panel(s: &State) -> Option<Panel> {
     };
     let unread = date_unread(s, &date_val);
     let mut rows = vec![
-        Row::Field { id: "title".into(), label: Some("Title".into()), placeholder: "Untitled".into(), value: details.title.clone() },
-        Row::Field { id: "date".into(), label: Some("Date".into()), placeholder: "12 June 2026".into(), value: date_val },
+        Row::Field { id: "title".into(), label: Some("Title".into()), placeholder: "Untitled".into(), value: details.title.clone(), prompt: false },
+        Row::Field { id: "date".into(), label: Some("Date".into()), placeholder: "12 June 2026".into(), value: date_val, prompt: false },
         Row::Item(Item::new("draft", "Draft").check(details.draft)),
-        Row::Field { id: "tags".into(), label: Some("Tags".into()), placeholder: "coast, walking".into(), value: details.tags.join(", ") },
+        Row::Field { id: "tags".into(), label: Some("Tags".into()), placeholder: "coast, walking".into(), value: details.tags.join(", "), prompt: false },
         cover_row,
     ];
     if unread {

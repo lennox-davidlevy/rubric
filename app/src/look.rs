@@ -192,6 +192,21 @@ fn on_field(s: &State) -> bool {
     matches!(s.panels.last().and_then(Panel::row), Some(Row::Field { .. }))
 }
 
+/// The field's text changed: whoever reads it as it is typed reads it, and a prompt's row keeps
+/// it (its box grows with it). A prompt's words go on one line, so it holds no line break.
+pub fn field_typed(s: &mut State, tx: &mut Tx) {
+    crate::insert::typed(s, tx);
+    crate::post::typed(s, tx);
+    let Some(p) = s.panels.last_mut() else { return };
+    let Some(Row::Field { prompt: true, value, .. }) = p.rows.get_mut(p.active) else { return };
+    if s.field.text.contains(['\n', '\r']) {
+        s.field.text = crate::post::sanitize_single_line(&s.field.text);
+        let end = s.field.text.len();
+        s.field.set_caret(end);
+    }
+    value.clone_from(&s.field.text);
+}
+
 /// The field gets the keys.
 pub fn give_field(s: &mut State, tx: &mut Tx) {
     s.field_live = true;
@@ -209,8 +224,7 @@ fn wake_field(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> Option<Taken> {
         Key::Text(t) => {
             s.field.insert(t);
             give_field(s, tx);
-            crate::insert::typed(s, tx);
-            crate::post::typed(s, tx);
+            field_typed(s, tx);
             Some(Taken::Typing)
         }
         Key::Backspace => {
@@ -220,8 +234,7 @@ fn wake_field(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> Option<Taken> {
                 s.field.insert("");
             }
             give_field(s, tx);
-            crate::insert::typed(s, tx);
-            crate::post::typed(s, tx);
+            field_typed(s, tx);
             Some(Taken::Typing)
         }
         Key::Enter if !ev.mods.shift => {
@@ -252,8 +265,7 @@ pub fn typed_on_field(s: &mut State, tx: &mut Tx) -> bool {
     s.edit = held;
     s.field.insert(&typed);
     give_field(s, tx);
-    crate::insert::typed(s, tx);
-    crate::post::typed(s, tx);
+    field_typed(s, tx);
     true
 }
 

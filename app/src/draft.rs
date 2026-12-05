@@ -1342,6 +1342,7 @@ fn answer(s: &mut State, id: i64, asked: Asked, result: Result<Value, String>) {
 
 /// The menu's line is gone (the panels closed): a part being looked at leaves the page.
 pub fn closed(s: &mut State, peeking: bool) {
+    s.prompt_back = None;
     if peeking {
         peek(s, None);
     }
@@ -1580,20 +1581,7 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
                 second(s, Panel::new(NEAR, "Similar parts", 264.0, rows).as_list(), "near");
                 moved(s, NEAR);
             }
-            "notes" => {
-                s.field = TextEdit::new("");
-                let reroll = Item::new("reroll", "Reroll").key(Key::Enter);
-                let reroll = match chip(s, &open) {
-                    Some(c) => reroll.drafter(&c),
-                    None => reroll,
-                };
-                let rows = vec![
-                    Row::Field { id: "notes".into(), label: None, placeholder: "What to change".into(), value: String::new() },
-                    Row::Sep,
-                    Row::Item(reroll),
-                ];
-                second(s, Panel::new(NOTES, "Reroll with changes", 280.0, rows), "notes");
-            }
+            "notes" => open_notes(s, &open, String::new()),
             "takes" => {
                 let shown = open.view.take;
                 let rows = open.view.list.iter().enumerate().map(|(n, t)| {
@@ -1624,7 +1612,7 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
                 done(s);
             }
         },
-        (MENU, Taken::Chip(_)) => open_drafter(s),
+        (MENU | NOTES, Taken::Chip(_)) => open_drafter(s),
         (MENU, Taken::Closed | Taken::Passed) => closed(s, false),
         (NEAR, Taken::Chose(part)) => {
             // The part stays on the page until the answer's line draws it.
@@ -1656,14 +1644,54 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
         }
         (TAKES, Taken::Closed | Taken::Passed) => closed(s, false),
         (NOTES, Taken::Submitted(..) | Taken::Chose(_)) => {
-            let words = s.field.text.trim().to_string();
+            let words = crate::post::sanitize_single_line(&s.field.text).trim().to_string();
             ask(s, "reroll", What::Build, line, text, json!({ "change": words }));
             done(s);
         }
         (NOTES, Taken::Closed | Taken::Passed) => closed(s, false),
         (DRAFTER, Taken::Closed | Taken::Passed) => closed(s, false),
+        (DRAFTER, Taken::Back) => back_to_prompt(s),
         _ => {}
     }
+}
+
+/// Reroll with changes: what to change (`words`), then "Reroll" with the drafter.
+fn open_notes(s: &mut State, open: &Open, words: String) {
+    s.field = TextEdit::new(&words);
+    let reroll = Item::new("reroll", "Reroll").key(Key::Enter);
+    let reroll = match chip(s, open) {
+        Some(c) => reroll.drafter(&c),
+        None => reroll,
+    };
+    let rows = vec![
+        Row::Field { id: "notes".into(), label: None, placeholder: "What to change".into(), value: words, prompt: true },
+        Row::Sep,
+        Row::Item(reroll),
+    ];
+    second(s, Panel::new(NOTES, "Reroll with changes", crate::panel::PROMPT_WIDTH, rows), "notes");
+}
+
+/// The chooser left (its back row, Esc, or a model or effort taken): the prompt it took the
+/// place of, with its words, and the drafter as chosen now on its row.
+fn back_to_prompt(s: &mut State) {
+    let Some((id, _, words)) = s.prompt_back.take() else { return };
+    if s.panels.len() != 1 {
+        return;
+    }
+    if id == crate::part::CHANGE {
+        crate::part::open_change(s, Some(words));
+    } else if id == NOTES {
+        let Some(open) = s.view.clone() else { return };
+        open_notes(s, &open, words);
+    }
+    crate::look::sync_field(s);
+}
+
+/// The chooser opened from a prompt goes back to it: the same as its back row.
+fn leave_chooser(s: &mut State, tx: &mut Tx) {
+    s.panels.truncate(1);
+    s.chooser_filter_live = false;
+    tx.focus("editor", false);
 }
 
 /// Opens `p` beside the menu at the row `from`, in place of any second panel.
@@ -1680,6 +1708,13 @@ pub fn open_drafter(s: &mut State) {
     let Some(line) = find(&s.edit.text, open.asked.line, &open.asked.text) else { return };
     let text = open.asked.text.clone();
     let c = choice_for(s, &text).cloned();
+    // From a prompt: its words wait for the chooser to go back to them.
+    s.prompt_back = s.panels.get(1).filter(|p| p.id == crate::part::CHANGE || p.id == NOTES).and_then(|p| {
+        p.rows.iter().find_map(|r| match r {
+            Row::Field { prompt: true, value, .. } => Some((p.id.clone(), p.name.clone(), value.clone())),
+            _ => None,
+        })
+    });
     s.panels.truncate(1);
     if let Some(o) = &mut s.view {
         o.tools = None;
@@ -1736,6 +1771,9 @@ fn drafter_panel(s: &mut State) {
         Row::Item(i) if i.note_of.is_some() => Some(i.label.clone()),
         _ => None,
     }).unwrap_or_else(|| "Draft".into());
+    // From a prompt, the way back is to it.
+    let back = s.prompt_back.as_ref().map_or(back, |(_, name, _)| name.clone());
+    let beside = s.panels.get(1).is_some_and(|p| p.chooser.is_none());
     match s.panels.get_mut(1).and_then(|q| q.chooser.as_mut()) {
         Some(old) => {
             fresh.nav = old.nav.clone();
@@ -1743,6 +1781,9 @@ fn drafter_panel(s: &mut State) {
             fresh.settle();
             **old = fresh;
         }
+        // Another panel beside the menu (the prompt gone back to): an answer that comes late
+        // does not take its place.
+        None if beside => {}
         None => {
             fresh.start();
             s.chooser_filter = TextEdit::new("");
@@ -1773,8 +1814,13 @@ pub fn chooser_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> Taken {
     let filter_had = s.chooser_filter_live;
     let Some(c) = chooser_mut(s) else { return Taken::Passed };
     c.narrow = narrow;
+    let zone_before = c.nav.zone;
     let act = c.key(ev);
     let zone = c.nav.zone;
+    // From a prompt, Return on a model or on the effort takes it and goes back to the prompt.
+    let plain = !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift;
+    let confirm = s.prompt_back.is_some()
+        && (matches!(act, Act::Model(_)) || (zone_before == crate::chooser::Zone::Effort && ev.key == Key::Enter && plain));
     let taken = match act {
         Act::Typing if filter_had => return Taken::Typing,
         // Typed while the writing had the keys: into the filter, which takes them.
@@ -1794,9 +1840,8 @@ pub fn chooser_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> Taken {
             Taken::Moved
         }
         Act::Back => {
-            s.panels.truncate(1);
-            s.chooser_filter_live = false;
-            tx.focus("editor", false);
+            leave_chooser(s, tx);
+            back_to_prompt(s);
             return Taken::Back;
         }
         Act::Pass => {
@@ -1809,6 +1854,11 @@ pub fn chooser_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> Taken {
             Taken::Moved
         }
     };
+    if confirm {
+        leave_chooser(s, tx);
+        back_to_prompt(s);
+        return Taken::Back;
+    }
     follow_zone(s, zone, tx);
     reveal_lit(s, tx);
     taken
@@ -1839,7 +1889,14 @@ fn reveal_lit(s: &mut State, tx: &mut Tx) {
 
 impl crate::chooser::Owner for State {
     fn act(s: &mut State, a: crate::chooser::Act, tx: &mut Tx) {
+        use crate::chooser::Act;
+        // From a prompt, a model or an effort pressed is taken and the prompt comes back.
+        let confirm = s.prompt_back.is_some() && matches!(a, Act::Model(_) | Act::Effort(_));
         chooser_act(s, a, tx);
+        if confirm && s.panels.get(1).is_some_and(|p| p.id == DRAFTER) {
+            leave_chooser(s, tx);
+            back_to_prompt(s);
+        }
     }
 
     fn filter(s: &mut State) -> &mut TextEdit {

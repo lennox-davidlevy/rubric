@@ -781,6 +781,18 @@ pub(crate) fn panel_view(s: &State, p: &Panel, depth: usize, rect: [f32; 4], bac
     panel_el
 }
 
+/// A paste into a panel's field: line breaks go on one line as single spaces (a field's own
+/// single-line mode would drop them, joining the words on either side).
+fn one_line_paste(s: &mut State, content: &rune::ClipboardContent, tx: &mut rune::Tx) -> bool {
+    let raw = content.text();
+    if !raw.contains(['\n', '\r']) {
+        return false;
+    }
+    s.field.insert(&post::sanitize_single_line(raw));
+    look::field_typed(s, tx);
+    true
+}
+
 fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
     let c = s.look.palette;
     let on = i == p.active && r.takes_focus();
@@ -891,7 +903,47 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
                 .child(row().gap(2.0).center_y().child(dec).child(val).child(inc).child(reset))
                 .on_pointer_move_local(hover)
         }
-        Row::Field { id, label, placeholder, value } if depth + 1 < s.panels.len() || !on => {
+        // A prompt: its words wrapped in a box as tall as they are, within `PROMPT_LINES`, the
+        // same whether it has the keys or not.
+        Row::Field { placeholder, value, prompt: true, .. } => {
+            let live = depth + 1 == s.panels.len() && on;
+            let line_h = fonts::ui(400.0).line_px();
+            let lines = panel::prompt_lines(value, p.width);
+            let inner = if live {
+                let input = text_input(&s.field, fonts::ui(400.0))
+                    .key("panel-field")
+                    .label(placeholder.clone())
+                    .w_full()
+                    .color(c.ink)
+                    .caret(c.accent, c.accent.alpha(0.25))
+                    .placeholder(placeholder.clone(), c.ink3)
+                    .reveal_caret_on_focus(true)
+                    .on_edit(|s: &mut State| &mut s.field)
+                    .on_input_paste(one_line_paste)
+                    .on_input_change(|s: &mut State, tx| {
+                        trace::say(|| format!("change prompt {:?}", s.field.text));
+                        look::field_typed(s, tx);
+                    })
+                    .on_input_key(editor::field_key);
+                col().key("panel-prompt-scroll").w_full().h(lines * line_h).min_h(0.0)
+                    .scroll(ScrollSpec { stick_bottom: false }).instant_changes().child(input)
+            } else {
+                let shown = if value.is_empty() { (placeholder.clone(), c.ink3) } else { (value.clone(), c.ink) };
+                col().w_full().h(lines * line_h).min_h(0.0)
+                    .child(text(shown.0).font(fonts::ui(400.0)).color(shown.1).wrap())
+            };
+            let boxed = col().key(format!("panel-prompt-{depth}")).grow(1.0).min_w(0.0)
+                .h(panel::prompt_box(value, p.width))
+                .px(panel::PROMPT_PAD.0).py(panel::PROMPT_PAD.1)
+                .radius(6.0).fill(c.pane).border(1.0, c.line).clip_rounded(6.0)
+                .child(inner);
+            let mut line = row().w_full().h(panel::prompt_height(value, p.width)).py(3.0).px(2.0);
+            if depth + 1 == s.panels.len() {
+                line = line.on_pointer_move_local(hover).on_press_tx(move |s: &mut State, tx| look::pressed(s, depth, i, None, tx));
+            }
+            line.child(boxed)
+        }
+        Row::Field { id, label, placeholder, value, .. } if depth + 1 < s.panels.len() || !on => {
             // Not the one typed in (under a second panel, or another row has the focus): its
             // text, not a field.
             let is_date = p.id == post::PANEL && id == "date";
@@ -923,10 +975,11 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
                 .caret(c.accent, c.accent.alpha(0.25))
                 .placeholder(placeholder.clone(), c.ink3)
                 .on_edit(|s: &mut State| &mut s.field)
+                .single_line()
+                .on_input_paste(one_line_paste)
                 .on_input_change(|s: &mut State, tx| {
                     trace::say(|| format!("change field  {:?}", s.field.text));
-                    insert::typed(s, tx);
-                    post::typed(s, tx);
+                    look::field_typed(s, tx);
                 })
                 .on_input_key(editor::field_key);
             let mut boxed = row().grow(1.0).h(30.0).px(9.0).center_y().radius(6.0).fill(c.pane).border(1.0, c.line).child(input);

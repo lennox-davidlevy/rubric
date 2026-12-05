@@ -687,8 +687,8 @@ pub fn open_new(s: &mut State, tx: &mut Tx) {
     if !can_insert(s) {
         return;
     }
-    let rows = vec![Row::Field { id: "words".into(), label: None, placeholder: "What it is".into(), value: query(&s.parts) }];
-    s.panels = vec![Panel::new(NEW, "New part", 280.0, rows)];
+    let rows = vec![Row::Field { id: "words".into(), label: None, placeholder: "What it is".into(), value: query(&s.parts), prompt: true }];
+    s.panels = vec![Panel::new(NEW, "New part", crate::panel::PROMPT_WIDTH, rows)];
     s.parts.menu = Some(NEW_ROW.into());
     crate::look::sync_field(s);
     crate::look::give_field(s, tx);
@@ -771,7 +771,7 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
         }
         (CONFIRM, Taken::Chose(row)) if row == "keep" => close_menu(s, tx),
         (NEW, Taken::Submitted(_, words)) => {
-            let words = words.trim().to_string();
+            let words = crate::post::sanitize_single_line(&words).trim().to_string();
             if words.is_empty() {
                 return;
             }

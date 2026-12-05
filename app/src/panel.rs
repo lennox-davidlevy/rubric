@@ -24,6 +24,12 @@ pub const GAP: f32 = 6.0;
 pub const MARGIN: f32 = 8.0;
 /// The most rows a list shows at once, under its field or heading; the rest scroll.
 pub const LIST_ROWS: f32 = 12.0;
+/// A prompt's panel (what to change, what a new part is): wide enough for a sentence a line.
+pub const PROMPT_WIDTH: f32 = 340.0;
+/// A prompt's box: as tall as this many lines at the least, and at the most before it scrolls.
+pub const PROMPT_LINES: (f32, f32) = (3.0, 6.0);
+/// A prompt's box padding, left and right (`PROMPT_PAD.0`) and top and bottom (`.1`).
+pub const PROMPT_PAD: (f32, f32) = (9.0, 7.0);
 
 /// A key held with Cmd (Ctrl off the Mac), and Shift/Alt when set, or a bare key when `bare`,
 /// that chooses a row from anywhere in its panel.
@@ -208,8 +214,10 @@ pub enum Row {
         inc_key: Option<Chord>,
     },
     /// A line of text, typed in `State::field` while it has the focus; `value` is what it
-    /// shows otherwise, and what the field starts with.
-    Field { id: String, label: Option<String>, placeholder: String, value: String },
+    /// shows otherwise, and what the field starts with. A `prompt` (what a drafter is asked)
+    /// wraps in a box that grows with its words, `PROMPT_LINES` tall, and keeps `value` in step
+    /// with what is typed; any other field is one line.
+    Field { id: String, label: Option<String>, placeholder: String, value: String, prompt: bool },
     Title(String),
     Text(String),
     /// What is wrong with the row above, in the failed color, and its one fix, a button that
@@ -221,8 +229,33 @@ pub enum Row {
 pub fn row_height(r: &Row, width: f32) -> f32 {
     match r {
         Row::Text(t) => text_height(t, width),
+        Row::Field { prompt: true, value, .. } => prompt_height(value, width),
         _ => r.height(),
     }
+}
+
+/// A prompt's words' room in a panel `width` wide: the panel's padding and border, the row's
+/// 2 points a side, the box's border and padding, and a few points for the caret.
+pub fn prompt_room(width: f32) -> f32 {
+    (width - 2.0 * (PAD + BORDER) - 2.0 * 2.0 - 2.0 * BORDER - 2.0 * PROMPT_PAD.0 - 4.0).max(1.0)
+}
+
+/// How many lines a prompt's box shows for `words` in a panel `width` wide: as many as they
+/// wrap to, within `PROMPT_LINES`.
+pub fn prompt_lines(words: &str, width: f32) -> f32 {
+    let line = crate::fonts::ui(400.0).line_px();
+    let h = if words.is_empty() { line } else { rune::text::measure(words, &[], crate::fonts::ui(400.0), Some(prompt_room(width))).1 };
+    (h / line).round().clamp(PROMPT_LINES.0, PROMPT_LINES.1)
+}
+
+/// A prompt's box: its lines, padding and border.
+pub fn prompt_box(words: &str, width: f32) -> f32 {
+    prompt_lines(words, width) * crate::fonts::ui(400.0).line_px() + 2.0 * PROMPT_PAD.1 + 2.0 * BORDER
+}
+
+/// A prompt's row: its box and 3 points over and under it.
+pub fn prompt_height(words: &str, width: f32) -> f32 {
+    prompt_box(words, width) + 6.0
 }
 
 /// A text row's height in a panel `width` wide: one line, or as many as the words wrap to.
@@ -242,6 +275,7 @@ impl Row {
             Row::Head { .. } => HEAD,
             Row::Seg { .. } | Row::Icons { .. } => SEG,
             Row::Step { .. } => STEP,
+            Row::Field { prompt: true, value, .. } => prompt_height(value, PROMPT_WIDTH),
             Row::Field { .. } => FIELD,
             Row::Title(_) => TITLE,
             Row::Text(t) => text_height(t, 250.0),
@@ -413,6 +447,7 @@ pub fn key(stack: &mut Vec<Panel>, ev: &KeyEvent, text: &str, live: bool) -> Tak
     let depth = stack.len();
     let Some(panel) = stack.last_mut() else { return Taken::Passed };
     let in_field = live && matches!(panel.row(), Some(Row::Field { .. }));
+    let on_prompt = matches!(panel.row(), Some(Row::Field { prompt: true, .. }));
     if ev.mods.cmd {
         let chosen = panel.rows.iter().find_map(|r| match r {
             Row::Item(i) if !i.off && i.key.as_ref().is_some_and(|k| k.matches(ev)) => Some(Taken::Chose(i.id.clone())),
@@ -434,6 +469,8 @@ pub fn key(stack: &mut Vec<Panel>, ev: &KeyEvent, text: &str, live: bool) -> Tak
             stack.pop();
             if stack.is_empty() { Taken::Closed } else { Taken::Back }
         }
+        // In a prompt with the keys, Up and Down move between its lines.
+        Key::Up | Key::Down if in_field && on_prompt => Taken::Typing,
         Key::Up | Key::Down if !ev.mods.shift => {
             panel.step(ev.key == Key::Down);
             Taken::Moved
@@ -442,6 +479,8 @@ pub fn key(stack: &mut Vec<Panel>, ev: &KeyEvent, text: &str, live: bool) -> Tak
             panel.step(!ev.mods.shift);
             Taken::Moved
         }
+        // A field is one line: Shift+Return breaks none, and closes nothing.
+        Key::Enter if ev.mods.shift && matches!(panel.row(), Some(Row::Field { .. })) => Taken::Moved,
         Key::Enter if !ev.mods.shift => match panel.row().cloned() {
             Some(Row::Item(i)) => Taken::Chose(i.id),
             Some(Row::Warn { id, .. }) => Taken::Chose(id),
@@ -565,7 +604,7 @@ mod tests {
             Row::Sep,
             Row::Head { name: "Look".into(), note: String::new() },
             Row::Seg { id: "size".into(), label: "Size".into(), choices: vec!["Normal".into(), "Large".into()], on: 0 },
-            Row::Field { id: "words".into(), label: None, placeholder: "words".into(), value: String::new() },
+            Row::Field { id: "words".into(), label: None, placeholder: "words".into(), value: String::new(), prompt: false },
             Row::Item(Item::new("remove", "Remove").danger()),
         ])
     }
@@ -580,6 +619,35 @@ mod tests {
 
     fn active(s: &[Panel]) -> Option<String> {
         s.last().and_then(|p| p.active_id().map(str::to_string))
+    }
+
+    fn prompt(words: &str) -> Row {
+        Row::Field { id: "words".into(), label: None, placeholder: String::new(), value: words.into(), prompt: true }
+    }
+
+    #[test]
+    fn a_prompt_is_three_lines_at_the_least_and_six_at_the_most() {
+        let lines = |w: &str| prompt_lines(w, PROMPT_WIDTH);
+        assert_eq!(lines(""), 3.0);
+        let five = "a kitten that walks in and out of the picture, ".repeat(4);
+        assert!(lines(&five) > 3.0 && lines(&five) < 6.0, "{}", lines(&five));
+        assert_eq!(lines(&five.repeat(5)), 6.0);
+        assert!(row_height(&prompt(&five), PROMPT_WIDTH) > row_height(&prompt(""), PROMPT_WIDTH));
+    }
+
+    #[test]
+    fn shift_return_on_a_field_breaks_nothing_and_closes_nothing() {
+        let mut s = vec![Panel::new("p", "Change", PROMPT_WIDTH, vec![prompt("torn"), Row::Sep, Row::Item(Item::new("go", "Go"))])];
+        let shift_return = KeyEvent { key: Key::Enter, mods: Mods { shift: true, ..Mods::default() } };
+        for live in [false, true] {
+            assert_eq!(key(&mut s, &shift_return, "torn", live), Taken::Moved);
+            assert_eq!(s.len(), 1);
+        }
+        // In the prompt with the keys, Up and Down are its own; without them, they move.
+        assert_eq!(key(&mut s, &ev(Key::Down), "torn", true), Taken::Typing);
+        assert_eq!(active(&s).as_deref(), Some("words"));
+        key(&mut s, &ev(Key::Down), "torn", false);
+        assert_eq!(active(&s).as_deref(), Some("go"));
     }
 
     #[test]
@@ -740,7 +808,7 @@ mod tests {
     }
 
     fn long(n: usize) -> Panel {
-        let rows = std::iter::once(Row::Field { id: "find".into(), label: None, placeholder: String::new(), value: String::new() })
+        let rows = std::iter::once(Row::Field { id: "find".into(), label: None, placeholder: String::new(), value: String::new(), prompt: false })
             .chain((0..n).map(|i| Row::Item(Item::new(i.to_string(), "x"))));
         Panel::new("l", "Long", 250.0, rows.collect()).as_list()
     }

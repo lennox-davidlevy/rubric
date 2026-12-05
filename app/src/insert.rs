@@ -263,7 +263,7 @@ pub fn groups(parts: &[Entry]) -> Vec<(String, Vec<&Entry>)> {
 /// Insert part…'s rows: the field, then with no words each group with its count, which opens
 /// its parts beside; with words the parts in Jev's order; and Draft new part.
 pub fn list_rows(ins: &Insert) -> Vec<Row> {
-    let mut rows = vec![Row::Field { id: "find".into(), label: None, placeholder: "Search parts".into(), value: ins.words.clone() }, Row::Sep];
+    let mut rows = vec![Row::Field { id: "find".into(), label: None, placeholder: "Search parts".into(), value: ins.words.clone(), prompt: false }, Row::Sep];
     if ins.words.is_empty() {
         for (name, list) in groups(&ins.parts) {
             rows.push(Row::Item(Item::new(format!("group:{name}"), format!("{name} ({})", list.len())).more()));
@@ -377,9 +377,9 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
             }
             "new" => {
                 let rows = vec![
-                    Row::Field { id: "words".into(), label: None, placeholder: "What it is".into(), value: String::new() },
+                    Row::Field { id: "words".into(), label: None, placeholder: "What it is".into(), value: String::new(), prompt: true },
                 ];
-                draft::second(s, Panel::new(NEW, "New part", 280.0, rows), "new");
+                draft::second(s, Panel::new(NEW, "New part", crate::panel::PROMPT_WIDTH, rows), "new");
             }
             "cut" | "copy" | "paste" => {
                 close(s, false);
@@ -422,7 +422,7 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
             }
         }
         (NEW, Taken::Submitted(_, words)) => {
-            let words = words.trim().to_string();
+            let words = crate::post::sanitize_single_line(&words).trim().to_string();
             if words.is_empty() {
                 return;
             }

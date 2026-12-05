@@ -300,6 +300,18 @@ fn problems_scene(s: &mut State) {
     s.spans = state::spans(s);
 }
 
+/// For `--snap`: Change… open on a placed part's line, `words` typed in it.
+fn prompt_scene(s: &mut State, words: &str) {
+    ready_scene(s, true);
+    rubric_app::part::open_change(s, Some(words.to_string()));
+    rubric_app::look::sync_field(s);
+    s.field_live = true;
+    s.field.focused = true;
+    s.edit.focused = false;
+}
+
+const KITTEN: &str = "a kitten that walks in from outside of the picture, running, stopping, yawning, different cat colors, speeds, actions, and the ability to make the picture different sizes";
+
 /// For `--snap`: Vim keys on, the writing focused with the caret at `at`, then `keys` pressed.
 fn vim_scene(s: &mut State, body: &str, at: usize, keys: &str) {
     s.site_failed = false;
@@ -651,6 +663,9 @@ fn main() {
             ("problems", problems_scene),
             ("draft-ready", |s: &mut State| ready_scene(s, false)),
             ("part-ready", |s: &mut State| ready_scene(s, true)),
+            ("prompt-empty", |s: &mut State| prompt_scene(s, "")),
+            ("prompt-grown", |s: &mut State| prompt_scene(s, KITTEN)),
+            ("prompt-capped", |s: &mut State| prompt_scene(s, &[KITTEN; 3].join(" "))),
             // Sitting 4: Vim keys (the board `Inline-Problem`'s block caret and `Normal`).
             ("vim-normal", |s: &mut State| vim_scene(s, "The path climbs behind the church.\n\nWords on the page.\n", "The path climbs b".len(), "")),
             ("vim-normal-end", |s: &mut State| vim_scene(s, "The path climbs behind the church.\n\nWords on the page.\n", "The path climbs behind the church.\n".len(), "")),
