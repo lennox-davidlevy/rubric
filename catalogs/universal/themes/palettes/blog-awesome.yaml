@@ -10,7 +10,7 @@ heading: "#0d122b"
 link: "#003fff"
 accent: "#003fff"
 muted: "#6d6d6d"  # nudged from #6f6f6f, to read
-rule: "#ececec"
+rule: "#e5e5e5"  # nudged from #ececec, to show
 tint: "#f6f6f6"
 positive: "#1a7f37"
 warning: "#8a5c00"

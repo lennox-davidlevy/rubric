@@ -4,6 +4,7 @@
 description: the deep teal ground of Solarized with its precise blue and cyan
 
 scheme: dark
+twin: solarized-light
 
 paper: "#002b36"
 ink: "#93a1a1"

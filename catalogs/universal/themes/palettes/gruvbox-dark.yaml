@@ -4,6 +4,7 @@
 description: a warm retro dark brown with orange and yellow marks
 
 scheme: dark
+twin: gruvbox-light
 
 paper: "#282828"
 ink: "#d5c4a1"

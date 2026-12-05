@@ -4,9 +4,16 @@
 
 @font-face {
   font-family: "Roboto Flex";
-  src: url("../fonts/roboto-flex-normal.woff2") format("woff2");
+  src: url("../fonts/roboto-flex-slnt.woff2") format("woff2");
   font-weight: 100 1000;
   font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Roboto Flex";
+  src: url("../fonts/roboto-flex-slnt.woff2") format("woff2");
+  font-weight: 100 1000;
+  font-style: oblique 0deg 10deg;
   font-display: swap;
 }
 

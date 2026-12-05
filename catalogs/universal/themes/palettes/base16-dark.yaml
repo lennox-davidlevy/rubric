@@ -4,6 +4,7 @@
 description: a neutral near-black with the classic base16 rainbow of soft marks
 
 scheme: dark
+twin: base16-light
 
 paper: "#181818"
 ink: "#d8d8d8"

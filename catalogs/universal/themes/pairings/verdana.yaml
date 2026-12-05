@@ -1,12 +1,13 @@
 # Bear Blog's type (github.com/janraasch/hugo-bearblog, MIT), from
 # layouts/partials/style.html: Verdana, which most readers already have, and
-# a plain monospace for dates and code. Nothing to fetch.
+# a plain monospace for dates and code. Nothing to fetch. Where neither
+# Verdana nor DejaVu Sans is installed, Noto Sans is the nearest wide sans.
 description: Verdana for everything, wide and plain, the reader's own
 
 faces: []
 preload: []
 
-body: [Verdana, DejaVu Sans, Geneva, sans-serif]
+body: [Verdana, DejaVu Sans, Geneva, Noto Sans, sans-serif]
 display: body
 mono: [ui-monospace, Menlo, Consolas, monospace]
 

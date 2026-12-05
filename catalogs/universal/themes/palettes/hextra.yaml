@@ -7,12 +7,12 @@ scheme: light
 
 paper: "#ffffff"
 ink: "#111827"
-heading: "#111827"
+heading: "#0f172a"  # slate-900, its headings
 link: "#0069d0"  # nudged from #0080ff, to read
 accent: "#0069d0"  # nudged from #0080ff, to read
 muted: "#666c7a"  # nudged from #6b7280, to read
-rule: "#e5e7eb"
-tint: "#f3f4f6"
+rule: "#d1d5db"  # gray-300, its table lines; its gray-200 is too faint to rule with
+tint: "#f2f7fc"  # its code ground, primary-700 at 5% on white
 code-muted: "#666c7a"
 code-accent: "#0069d0"
 positive: "#166534"

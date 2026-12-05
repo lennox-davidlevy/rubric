@@ -1,11 +1,13 @@
 # XMin's type (github.com/yihui/hugo-xmin, MIT), from static/css/fonts.css: a
 # humanist list, Optima first, with Lucida Console for code. Nothing to fetch.
+# Arial gives way to Carlito and Noto Sans, the humanist faces Linux has; on
+# Linux, Arial is Liberation Sans, a grotesk, and would come first.
 description: Optima or its nearest, a humanist sans with some calligraphy in it, the reader's own
 
 faces: []
 preload: []
 
-body: [Optima, Candara, Calibri, Arial, sans-serif]
+body: [Optima, Candara, Calibri, Carlito, Noto Sans, sans-serif]
 display: body
 mono: [Lucida Console, Monaco, monospace]
 

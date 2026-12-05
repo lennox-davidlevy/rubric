@@ -11,7 +11,7 @@ heading: "#0f172a"  # neutral-900
 link: "#1d4ed8"     # primary-700; its 600 is too faint on the pale blue of a callout
 accent: "#1d4ed8"   # primary-700: marks, buttons, labels on the pale blue
 muted: "#5b6a7f"  # nudged from #5b6b80, to read
-rule: "#e2e8f0"     # neutral-200
+rule: "#e0e6ee"     # neutral-200, nudged from #e2e8f0, to show
 tint: "#f1f5f9"     # neutral-100
 raised: "#ffffff"
 accent-tint: "#dbeafe"  # primary-100, behind an alert

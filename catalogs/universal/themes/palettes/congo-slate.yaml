@@ -11,7 +11,7 @@ heading: "#1f2937"
 link: "#334155"
 accent: "#334155"
 muted: "#666c7a"  # nudged from #6b7280, to read
-rule: "#e5e7eb"
+rule: "#e3e5e9"  # nudged from #e5e7eb, to show
 tint: "#f3f4f6"
 code-paper: "#f9fafb"
 code-muted: "#696e77"

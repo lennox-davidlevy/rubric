@@ -14,7 +14,7 @@
   --space-3: 1.5rem;
   --space-4: clamp(1.75rem, 1.648rem + 0.455vw, 2rem);
   --space-5: clamp(2.5rem, 2.295rem + 0.909vw, 3rem);
-  --measure: 54rem;
+  --measure: 48rem;
   --wide: 64rem;
   --radius: 0px;
   --border: 1px;

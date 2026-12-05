@@ -285,14 +285,14 @@ material:
   skin: risotto
 
 papercolor-dark:
-  description: a true dark with bright pink and blue marks, in plain monospace with every heading the size of the writing, like a text file; after Risotto
+  description: a true dark with pale pink links, cyan marks and a magenta band, in plain monospace with every heading the size of the writing, like a text file; after Risotto
   palette: papercolor-dark
   pairing: system-mono
   scale: flat
   skin: risotto
 
 papercolor-light:
-  description: a printed-paper light gray with magenta and blue marks, in plain monospace with every heading the size of the writing, like a text file; after Risotto
+  description: a printed-paper light gray with orange links and blue marks, in plain monospace with every heading the size of the writing, like a text file; after Risotto
   palette: papercolor-light
   pairing: system-mono
   scale: flat
@@ -384,7 +384,7 @@ congo-fire:
 
 congo-ocean:
   description: white and neutral gray with ocean blue, extra-bold titles in the reader's own sans, soft alerts with an icon; after Congo
-  palette: congo-ocean
+  palette: blowfish
   pairing: congo-sans
   scale: congo
   skin: congo

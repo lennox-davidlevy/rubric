@@ -11,7 +11,7 @@ heading: "#1e1e1e"  # --primary
 link: "#1e1e1e"     # --primary, underlined
 accent: "#1e1e1e"   # PaperMod has none; marks and rules use --primary
 muted: "#6b6b6b"  # nudged from #6c6c6c, to read
-rule: "#eeeeee"     # --border
+rule: "#d6d6d6"     # --tertiary; its --border is too faint to rule with
 tint: "#f5f5f5"     # --code-bg, behind inline code, tags, the contents box
 raised: "#ffffff"   # --entry, a post card
 

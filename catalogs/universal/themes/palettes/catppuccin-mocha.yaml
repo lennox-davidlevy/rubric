@@ -4,14 +4,15 @@
 description: a deep violet-black with soft pastel marks
 
 scheme: dark
+twin: catppuccin-latte
 
-paper: "#292938"  # nudged from #1e1e2e, to read
+paper: "#1e1e2e"  # base
 ink: "#cdd6f4"
 heading: "#f5e0dc"
 link: "#89b4fa"
 accent: "#cba6f7"
 muted: "#a0a2ae"  # nudged from #585b70, to read
-rule: "#3b3c4d"  # nudged from #313244, to read
+rule: "#313244"  # surface0
 tint: "#181825"
 code-muted: "#848696"
 positive: "#a6e3a1"
@@ -19,7 +20,7 @@ warning: "#f9e2af"
 danger: "#f38ba8"
 
 dark:
-  paper: "#181825"
+  paper: "#11111b"  # crust, so its band stands off the base
   ink: "#cdd6f4"
   heading: "#f5e0dc"
   link: "#89b4fa"

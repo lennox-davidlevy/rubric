@@ -4,6 +4,7 @@
 description: soft black with a calm blue and a charcoal menu
 
 scheme: dark
+twin: zen-light
 
 paper: "#363636"  # nudged from #202020, to read
 ink: "#d2d2d2"

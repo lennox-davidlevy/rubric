@@ -10,12 +10,12 @@ ink: "#515151"
 band: "#252c31"
 band-ink: "#ffffff"
 heading: "#222222"
-link: "#1770bc"  # nudged from #1c90f3, to read
-accent: "#1770bc"  # nudged from #1c90f3, to read
+link: "#0a6cc9"  # nudged from #1c90f3 at its own hue, to read
+accent: "#0a6cc9"  # nudged from #1c90f3 at its own hue, to read
 muted: "#6b6b6b"
 rule: "#d0d0d0"
 tint: "#f8f8f8"
-code-accent: "#1770bc"
+code-accent: "#0a6cc9"
 positive: "#2e7d32"
 warning: "#ab4f09"  # nudged from #b45309, to read
 danger: "#c62828"
