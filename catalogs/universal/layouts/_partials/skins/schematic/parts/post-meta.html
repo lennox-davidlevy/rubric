@@ -4,5 +4,6 @@
 <p class="part part-post-meta byline">
 <time datetime="{{ .page.Date.Format "2006-01-02" }}">{{ .page.Date.Format "Jan 2, 2006" }}</time>
 {{- if ne .s.shows "date" }} <span class="part-post-meta-bar" aria-hidden="true">|</span> {{ .page.WordCount }} words{{ end }}
+{{- if and (eq .s.shows "updated") (gt (.page.Lastmod.Format "2006-01-02") (.page.Date.Format "2006-01-02")) }} <span class="part-post-meta-bar" aria-hidden="true">|</span> Updated <time datetime="{{ .page.Lastmod.Format "2006-01-02" }}">{{ .page.Lastmod.Format "Jan 2, 2006" }}</time>{{ end }}
 {{- if eq .s.shows "everything" }}{{ with .page.Params.author | default site.Params.author }} <span class="part-post-meta-bar" aria-hidden="true">|</span> {{ . }}{{ end }}{{ end }}
 </p>

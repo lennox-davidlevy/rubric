@@ -15,7 +15,10 @@
     {{- range .TBody }}
     <tr>
       {{- range . }}
-      <td{{ with .Alignment }} style="text-align: {{ . }}"{{ end }}>{{ .Text }}</td>
+      {{- /* A cell of only a check or a cross, as in a comparison, is drawn as one. */}}
+      {{- $mark := trim (string .Text) " " }}
+      {{- $class := cond (in (slice "✓" "✔" "✅") $mark) "is-check" (cond (in (slice "✗" "✘" "×" "❌") $mark) "is-cross" "") }}
+      <td{{ with $class }} class="{{ . }}"{{ end }}{{ with .Alignment }} style="text-align: {{ . }}"{{ end }}>{{ .Text }}</td>
       {{- end }}
     </tr>
     {{- end }}

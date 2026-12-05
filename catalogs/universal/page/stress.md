@@ -199,4 +199,92 @@ A caption under a full-width picture, long enough to wrap onto a second line.
 {{< posts style="dated" >}}
 {{< /posts >}}
 
+{{< posts style="by-year" >}}
+{{< /posts >}}
+
+A table with too many columns for a phone, which has to scroll:
+
+| Date | Route | Start | End | Miles | Minutes | Weather | Wind | Notes |
+|------|-------|-------|-----|------:|--------:|---------|------|-------|
+| Jan 2 | Reservoir | The last bus stop | The lock | 2.1 | 48 | Rain | South | The lower path flooded |
+| Feb 14 | Canal | The gasworks | The lock | 1.4 | 30 | Clear | None | Herons |
+
+```diff
+ func walk(miles int) string {
+-	return fmt.Sprint(miles)
++	return fmt.Sprintf("%d miles", miles)
+ }
+```
+
+{{< code style="terminal" >}}
+```
+rubric new field-notes
+rubric
+```
+{{< /code >}}
+
+Grids inside parts, which fold to the room they are in:
+
+{{< columns >}}
+{{< cards >}}
+### One
+
+A card in a column.
+
+### Two
+
+Another.
+
+### Three
+
+And a third.
+{{< /cards >}}
+
+---
+
+{{< people >}}
+- ![Ruth Okafor](/images/gallery/sample-1.jpg) **Ruth Okafor**, editor
+- ![Sam Lee](/images/gallery/sample-2.jpg) **Sam Lee**, designer
+- ![Ana Ruiz](/images/gallery/sample-3.jpg) **Ana Ruiz**, writer
+{{< /people >}}
+{{< /columns >}}
+
+{{< section >}}
+{{< stats >}}
+- **412** miles walked
+- **36** posts
+- **1,280** readers
+{{< /stats >}}
+{{< /section >}}
+
+{{< tabs >}}
+## Plans
+
+{{< pricing >}}
+### Reader
+
+**Free**
+
+- Every post
+
+[Start reading](#)
+
+### Supporter
+
+**$5 a month**
+
+- Early drafts
+
+[Become a supporter](#)
+{{< /pricing >}}
+
+## Logos
+
+{{< logos >}}
+![North](/images/logos/north.svg)
+![Harbor](/images/logos/harbor.svg)
+![Fieldwork](/images/logos/fieldwork.svg)
+{{< /logos >}}
+{{< /tabs >}}
+
 [^note]: A footnote, smaller, with a [link](#) back.

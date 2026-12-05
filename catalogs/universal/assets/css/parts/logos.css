@@ -1,3 +1,8 @@
 /* logos: a quiet row of marks. */
-.part-logos > p { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--space-3) var(--space-4); margin: 0; }
+.part-logos-row { container-type: inline-size; }
+.part-logos-row > p { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--space-3) var(--space-4); margin: 0; }
 .part-logos img { height: 2.5rem; width: auto; max-width: 9rem; object-fit: contain; filter: grayscale(1); opacity: 0.7; border-radius: 0; }
+@container (max-width: 24rem) {
+  .part-logos-row > p { gap: var(--space-2) var(--space-3); }
+  .part-logos img { height: 2rem; max-width: 7rem; }
+}

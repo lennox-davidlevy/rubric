@@ -9,8 +9,6 @@ section:
     ## A few words set apart
 
     A run of writing that belongs together and wants a little room of its own. It reads like the rest of the page, with [a link](#) in it, until the setting says otherwise.
-  pair:
-    width: { tone: tint }
   extra:
     - { tone: dark, width: full }
 
@@ -46,7 +44,6 @@ gallery:
     ![A heron, too far away](/images/gallery/sample-5.jpg)
     ![The last bus stop](/images/gallery/sample-6.jpg)
 
-posts: {}
 
 buttons:
   md: |
@@ -104,6 +101,13 @@ audio:
     /audio/sample.wav
 
     Episode 12: the walk home, read aloud.
+  extra:
+    - md: |
+        The first three episodes, read aloud.
+
+        1. [The reservoir in rain](/audio/sample.wav)
+        2. [Gasworks to the lock](/audio/sample.wav)
+        3. [The long way home](/audio/sample.wav)
 
 embed:
   md: |
@@ -147,6 +151,24 @@ code:
     }
     ```
   settings: { file: walk.go }
+  pair:
+    style:
+      file: ""
+      md: |
+        ```
+        $ rubric new field-notes
+        Made field-notes/ with rubric.md and pages/
+        $ cd field-notes && rubric
+        Serving at http://127.0.0.1:1415
+        ```
+  extra:
+    - md: |
+        ```diff
+         func walk(miles int) string {
+        -	return fmt.Sprint(miles)
+        +	return fmt.Sprintf("%d miles", miles)
+         }
+        ```
 
 math:
   md: |
@@ -159,6 +181,14 @@ table:
     | Reservoir | 2.1 | Rain |
     | Canal | 1.4 | Clear |
     | The long way | 3.6 | Wind |
+  extra:
+    - md: |
+        | | Reservoir | Canal | The long way |
+        |-|:-:|:-:|:-:|
+        | Lit after dark | ✗ | ✓ | ✗ |
+        | Dogs on a lead | ✓ | ✓ | ✓ |
+        | Step-free | ✓ | ✗ | ✗ |
+        | Water to refill a bottle | ✗ | ✓ | ✓ |
 
 people:
   md: |
@@ -180,9 +210,6 @@ download:
 
 contact-form:
   settings: { to: "https://example.com/form" }
-
-subscribe:
-  settings: { to: "https://example.com/subscribe" }
 
 pricing:
   md: |
@@ -273,6 +300,8 @@ social:
 header:
   md: |
     - [Posts](/posts/)
+    - [Walks](/walks/)
+    - [Reading](/reading/)
     - [About](/about/)
 
 sidebar:
@@ -302,3 +331,129 @@ footer:
 lead:
   md: |
     I kept a list of every book I finished for a year. The list was less interesting than what it left out.
+
+banner:
+  md: |
+    The canal path is closed past the lock until March. [The detour](#)
+
+call-to-action:
+  md: |
+    ## Walk with us on Sunday
+
+    Eight miles along the canal, at an easy pace, with a stop for lunch at the lock.
+
+    [Save a place](#)
+
+subscribe:
+  md: |
+    A new walk every other Sunday, by email.
+  settings: { to: "https://example.com/subscribe" }
+
+cards:
+  md: |
+    ### The reservoir loop
+
+    ![Reeds after rain](/images/gallery/sample-3.jpg)
+
+    Two miles of flat path, with herons in spring. [The route](#)
+
+    ### Canal to the gasworks
+
+    ![The canal at first light](/images/gallery/sample-1.jpg)
+
+    Lit as far as the gasworks, so it is good after dark. [The route](#)
+
+    ### The long way
+
+    ![The old pumping station](/images/gallery/sample-4.jpg)
+
+    Three and a half miles past the pumping station and back. [The route](#)
+  extra:
+    - md: |
+        ### ![](/images/icons/path.svg) Walks
+
+        Routes around the city, each with its distance and where to start.
+
+        ### ![](/images/icons/book.svg) Reading
+
+        What I read on the bus home, and what was worth it.
+
+        ### ![](/images/icons/lamp.svg) Notes
+
+        Short pieces on paying attention, written the same evening.
+
+columns:
+  md: |
+    ### On foot
+
+    Slower, and the only way to see the herons. Two hours there and back, with time to stop.
+
+    ---
+
+    ### By bus
+
+    Twenty minutes, but the last bus leaves the reservoir at six, and none run on Sundays.
+
+stats:
+  md: |
+    - **412** miles walked this year
+    - **36** posts written
+    - **1,280** readers each week
+
+steps:
+  md: |
+    ### Take the 38 to the last stop
+
+    Sit on the left for the first view of the water.
+
+    ### Follow the fence to the gate
+
+    It looks locked; it is not. Lift the latch and push.
+
+    ### Keep the reservoir on your right
+
+    The path turns to gravel after the pumping station and comes back to the road by the lock.
+
+tabs:
+  md: |
+    ## In spring
+
+    The reeds are green, the herons nest on the far bank, and the path is muddy after rain.
+
+    ## In winter
+
+    The water freezes at the edges, the light goes by four, and the canal path is the only lit way home.
+
+timeline:
+  md: |
+    ### June 2026 — Search
+
+    - A search box in the header finds posts as you type.
+    - Tags link to every post that has them.
+
+    ### April 2026 — A dark side
+
+    - The site follows a reader's light or dark setting.
+
+    ### January 2026 — First post
+
+    - The blog starts with the walk around the reservoir.
+  extra:
+    - md: |
+        ### 2022 to now — Editor, Northfield Press
+
+        Edits the walking series and the city guides.
+
+        ### 2018 to 2022 — Writer, The Weekly Paper
+
+        A column on the city's paths and canals, every Saturday.
+
+        ### 2014 to 2018 — Bookseller, Lock Street Books
+
+        Ran the travel shelf and the Thursday readings.
+
+related:
+  settings: { count: 3 }
+
+posts:
+  settings: { count: 5 }

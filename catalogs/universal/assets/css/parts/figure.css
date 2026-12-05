@@ -1,6 +1,7 @@
 /* figure: one picture and its caption, at the column, wide, or edge to edge. */
 .part-figure > p { margin: 0; }
 .part-figure img { width: 100%; border-radius: var(--radius); }
+.part-figure-zoom { display: block; cursor: zoom-in; }
 .part-figure > p:not(:has(img)) {
   margin-top: var(--space-2);
   font-size: var(--step--1);

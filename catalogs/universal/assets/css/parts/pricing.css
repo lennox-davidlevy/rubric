@@ -1,5 +1,7 @@
-/* pricing: plans side by side; one may stand out as the one to choose. */
-.part-pricing { --count: 3; display: grid; gap: var(--space-2); align-items: stretch; }
+/* pricing: plans side by side when the room they are in holds them; one may
+   stand out as the one to choose. */
+.part-pricing-plans { container-type: inline-size; display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.part-pricing-plans > * { flex: 1 1 100%; min-width: 0; }
 .part-pricing-plan {
   display: flex;
   flex-direction: column;
@@ -34,8 +36,8 @@
 }
 .part-pricing-plan.is-featured { border-color: var(--accent); box-shadow: var(--shadow-deep); }
 .part-pricing-plan.is-featured .stack > p:last-child > a:only-child { background: var(--ink); color: var(--paper); }
-@media (min-width: 40rem) {
-  .part-pricing { grid-template-columns: repeat(var(--count), minmax(0, 1fr)); }
+@container (min-width: 36rem) {
+  .part-pricing-plans > * { flex: 1 1 0; }
 }
 @media (min-width: 56rem) {
   .flow > .part-pricing { grid-column: wide; }

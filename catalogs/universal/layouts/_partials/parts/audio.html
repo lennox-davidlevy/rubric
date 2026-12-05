@@ -1,8 +1,29 @@
-{{- /* The address is the block's first link or path; the rest is a caption. */ -}}
+{{- /* The address is the block's first link or path; the rest is a caption.
+     A block holding a list of several addresses is a playlist: a player for
+     each, titled by its link's words or the rest of its line, under the
+     writing before the list. */ -}}
 {{- $html := string .inner -}}
-{{- $url := index (findRE `(?:https?://|/)[^"<\s]+` (replaceRE `(?s)^.*?<p>` "" $html) 1) 0 | default "" | htmlUnescape -}}
+{{- $find := `(?:https?://|/)[^"<\s]+` -}}
+{{- $rows := slice -}}
+{{- range findRE `(?s)<li>.*?</li>` $html }}{{ if findRE $find . }}{{ $rows = $rows | append . }}{{ end }}{{ end -}}
+{{- if gt (len $rows) 1 }}
+{{- $caption := replaceRE `(?s)<(ul|ol)>.*$` "" $html }}
+<figure class="part part-audio has-list">
+{{- with trim $caption " \n" }}
+<figcaption class="stack">{{ . | safeHTML }}</figcaption>
+{{- end }}
+<ol class="part-audio-list">
+{{- range $rows }}
+{{- $url := index (findRE $find . 1) 0 | default "" | htmlUnescape }}
+{{- $title := trim (replace (plainify .) $url "") " \n—–-:" | htmlUnescape }}
+{{- if not $title }}{{ $title = path.Base $url }}{{ end }}
+<li><span class="part-audio-title">{{ $title }}</span><audio src="{{ $url }}" controls preload="none"></audio></li>
+{{- end }}
+</ol>
+</figure>
+{{- else }}
+{{- $url := index (findRE $find (replaceRE `(?s)^.*?<p>` "" $html) 1) 0 | default "" | htmlUnescape -}}
 {{- $caption := replaceRE `(?s)^\s*<p>.*?</p>` "" $html -}}
-
 <figure class="part part-audio">
 {{- with trim $caption " \n" }}
 <figcaption class="stack">{{ . | safeHTML }}</figcaption>
@@ -11,3 +32,4 @@
 <audio src="{{ $url }}" controls preload="none"></audio>
 {{- end }}
 </figure>
+{{- end }}

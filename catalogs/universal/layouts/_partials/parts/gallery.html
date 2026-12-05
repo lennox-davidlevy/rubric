@@ -6,6 +6,7 @@
 */ -}}
 {{- $imgs := findRE `<img[^>]*>` .inner -}}
 <div class="part part-gallery layout-{{ .s.layout }} columns-{{ .s.columns }} motion-{{ .s.motion }}" data-motion="{{ .s.motion }}">
+<div class="part-gallery-grid">
 <ul>
 {{- range $imgs }}
 {{- $src := replaceRE `(?s).*\ssrc="([^"]*)".*` "$1" . }}
@@ -14,4 +15,5 @@
 <li><a href="{{ $src | safeURL }}"><img src="{{ $src | safeURL }}" alt="{{ $alt | htmlUnescape }}" loading="lazy" decoding="async"></a></li>
 {{- end }}
 </ul>
+</div>
 </div>

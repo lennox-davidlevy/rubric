@@ -1,11 +1,19 @@
 {{- /* The site's name, its links (the block's list) and any tools the frame
-     has: search, the light and dark switch, other languages. */ -}}
+     has: search, the light and dark switch, other languages. With more than
+     two links, a narrow screen shows them under a menu button instead, from
+     a second copy of the list in a <details>, so no script is needed. */ -}}
 {{- $here := printf `href="%s"` .page.RelPermalink -}}
 <header class="part part-header layout-{{ .s.layout }} sticky-{{ .s.sticky }}">
 <div class="part-header-inner">
 <a class="part-header-title" href="{{ "/" | relURL }}"{{ if .page.IsHome }} aria-current="page"{{ end }}>{{ site.Title }}</a>
 {{- with .inner }}
-<nav class="part-header-nav" aria-label="Site">{{ replace (string .) $here (printf `%s aria-current="page"` $here) | safeHTML }}</nav>
+{{- $links := replace (string .) $here (printf `%s aria-current="page"` $here) | safeHTML }}
+{{- $menu := gt (len (findRE `<li[\s>]` (string .))) 2 }}
+<nav class="part-header-nav{{ if $menu }} has-menu{{ end }}" aria-label="Site">{{ $links }}
+{{- if $menu }}
+<details class="part-header-menu"><summary aria-label="Menu"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg></summary>{{ $links }}</details>
+{{- end }}
+</nav>
 {{- end }}
 <div class="part-header-tools">{{ partial "rubric/frame.html" (dict "page" .page "slot" "tools") }}</div>
 </div>

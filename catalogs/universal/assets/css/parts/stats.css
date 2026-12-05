@@ -11,3 +11,8 @@
   font-variant-numeric: lining-nums;
   color: var(--heading);
 }
+/* In a narrow room (a column, beside a sidebar) the numbers come down a step. */
+.part-stats-grid { container-type: inline-size; }
+@container (max-width: 24rem) {
+  .part-stats li strong { font-size: var(--step-3); }
+}

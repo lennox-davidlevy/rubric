@@ -1,6 +1,7 @@
 ---
 title: What a reading year looks like
 date: 2026-07-02
+lastmod: 2026-09-14
 tags: [reading]
 cover: /images/sample.jpg
 ---
