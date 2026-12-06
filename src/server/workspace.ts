@@ -663,6 +663,8 @@ export class Workspace {
         await this.#render(file);
       }
     }
+    // And the site opened again in a theme the line changed to.
+    while (this.#retheming) await this.#retheming;
   }
 
   // Ghost text for a words line: the plain form each candidate would pin,
@@ -2328,7 +2330,7 @@ export class Workspace {
     await Promise.all(writes);
     if (output.theme?.name !== this.lineTheme) {
       this.lineTheme = output.theme?.name;
-      const wanted = this.lineTheme ?? (typeof this.site.params.theme === "string" ? this.site.params.theme : "paper");
+      const wanted = this.lineTheme ?? this.site.fallback.name;
       if (wanted !== this.site.theme) void this.#retheme();
     }
     return output;
@@ -2355,7 +2357,7 @@ export class Workspace {
       this.#retheming = undefined;
     }
     // The line may have changed again while the site was opened.
-    const wanted = this.lineTheme ?? (typeof this.site.params.theme === "string" ? this.site.params.theme : "paper");
+    const wanted = this.lineTheme ?? this.site.fallback.name;
     if (wanted !== this.site.theme) await this.#retheme();
   }
 
@@ -2395,13 +2397,15 @@ export class Workspace {
   async siteThemes(words?: string, rank?: ThemeRanker): Promise<SiteThemeList> {
     const text = this.#docs.get(this.#rubric)?.text ?? (await readFile(this.#rubric, "utf8").catch(() => ""));
     const line = scan(text, this.site.catalog).directives.find((d) => d.kind === "theme")?.theme?.choice;
-    const own = typeof this.site.params.theme === "string" ? this.site.params.theme : "paper";
     const list = await this.#ordered(themeList(this.site), words?.trim() || undefined, rank);
     const post = await this.#hasPost();
     // Drawn on every request, so one a crashed server left is made current.
     await this.#sampleWrite;
     await (this.#sampleWrite = writeSample(this.site, this.#docs.keys()));
-    return { ...list, current: { ...line, name: line?.name ?? own }, post, sample: SAMPLE_URL };
+    // A line that names a theme takes nothing from hugo.toml; one that only
+    // swaps a piece swaps it on hugo.toml's theme, swaps and all.
+    const current = line?.name ? line : { ...this.site.fallback, ...line };
+    return { ...list, current, post, sample: SAMPLE_URL };
   }
 
   // Whether the site has a post: a page under pages/posts/, on disk or open.

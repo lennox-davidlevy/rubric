@@ -1,0 +1,67 @@
+/* Launch's layer, Rubric's own: a product's page. A bar that stays with a
+   filled button at its end, a big centered headline, features in rounded
+   boxes, bands down the page, and a navy foot. Slots only. */
+
+/* The bar: frosted, a hairline under it, its last link a filled button. */
+.part-header { border-bottom: var(--border) solid var(--rule); background: color-mix(in srgb, var(--paper) 90%, transparent); backdrop-filter: blur(8px); }
+.part-header-title { font-weight: var(--weight-display); color: var(--heading); }
+.part-header-nav a { color: var(--ink); }
+.part-header-nav a:hover, .part-header-nav a[aria-current] { color: var(--accent); }
+.part-header-nav li:last-child > a { padding: 0.35em 0.9em; border-radius: var(--control-radius); background: var(--accent); color: var(--paper); text-decoration: none; }
+.part-header-nav li:last-child > a:hover { background: color-mix(in srgb, var(--accent) 85%, var(--ink)); color: var(--paper); }
+
+.page-header h1 { font-weight: var(--weight-display); }
+:where(.flow, .prose) > blockquote { padding: var(--space-2) var(--space-3); border-left: 0; border-radius: var(--radius); background: var(--tint); }
+
+/* The headline centered and large, its picture lifted. */
+.part-hero { text-align: center; }
+.part-hero-text > * { margin-inline: auto; }
+.part-hero-text > :is(h1, h2):first-child { font-size: calc(var(--step-4) * 1.4); font-weight: var(--weight-display); }
+.part-hero-image { box-shadow: var(--shadow-deep); }
+.part-hero .part-buttons > :is(p, ul) { justify-content: center; }
+
+/* Filled and outlined buttons with rounded corners. */
+.part-buttons a { border-radius: var(--control-radius); font-weight: var(--weight-strong); }
+.part-buttons :is(p > a:first-child, li:first-child > a) { border-color: var(--accent); background: var(--accent); color: var(--paper); }
+.part-buttons :is(p > a:first-child, li:first-child > a):hover { background: color-mix(in srgb, var(--accent) 85%, var(--ink)); color: var(--paper); }
+
+/* Quotes as cards. */
+.part-quote blockquote { padding: var(--space-3); border-left: 0; border-radius: var(--radius); background: var(--tint); }
+.part-testimonial { padding: var(--space-3); border: var(--border) solid var(--rule); border-radius: var(--radius); background: var(--raised); box-shadow: var(--shadow-soft); }
+.part-testimonial blockquote { padding: 0; border: 0; background: none; }
+
+/* A rounded tinted note. */
+.part-callout { border: 0; border-radius: var(--radius); background: var(--accent-tint); }
+
+/* Features: rounded boxes, an icon on its own tinted square. */
+.part-cards li { border: var(--border) solid var(--rule); background: var(--raised); }
+.part-cards.edge-flat li { border: 0; background: none; }
+.part-cards li > h3 img { box-sizing: content-box; height: 1.75rem; padding: 0.55rem; border-radius: var(--control-radius); background: var(--accent-tint); }
+.part-cards li:hover { box-shadow: var(--shadow-soft); }
+
+/* Bands, the call to act, plans and numbers. */
+.part-call-to-action { border-radius: var(--radius); text-align: center; }
+.part-call-to-action .stack > * { margin-inline: auto; }
+.part-call-to-action .stack > p:last-child > a { border-radius: var(--control-radius); }
+.part-pricing-plan { border-radius: var(--radius); }
+.part-pricing-plan.is-featured { box-shadow: var(--shadow-deep); }
+.part-stats li strong { color: var(--accent); font-weight: var(--weight-display); }
+.part-logos img { filter: grayscale(1); opacity: 0.7; }
+.part-review-score { color: var(--accent); font-weight: var(--weight-display); }
+.part-to-top { border: 0; background: var(--accent); color: var(--paper); }
+.part-to-top:hover { color: var(--paper); }
+
+/* The foot: a navy band, the slots redefined for writing on it, with a
+   hairline over it so it stays apart from a dark page. */
+.part-footer {
+  --paper: var(--band);
+  --ink: var(--band-ink);
+  --heading: var(--band-ink);
+  --link: var(--band-ink);
+  --accent: var(--band-ink);
+  --muted: color-mix(in srgb, var(--band-ink) 72%, var(--band));
+  --rule: color-mix(in srgb, var(--band-ink) 18%, var(--band));
+  border-top: var(--border) solid var(--rule);
+  background: var(--band);
+  color: var(--muted);
+}

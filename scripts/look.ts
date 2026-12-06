@@ -200,7 +200,7 @@ export async function previews(catalog: string, themes: string[]): Promise<strin
       const raw = join(built, `${theme}.png`);
       await page.screenshot({ path: raw });
       const out = join(dir, `${theme}.png`);
-      // Fewer colors keep each picture small enough to commit 71 of them.
+      // Fewer colors keep each picture small enough to commit.
       const shrink = Bun.spawnSync(["magick", raw, "-resize", PREVIEW.out, "-strip", "-colors", "192", `PNG8:${out}`], { stderr: "pipe" });
       if (shrink.exitCode !== 0) throw new Error(`magick failed for ${theme}: ${shrink.stderr.toString()}`);
       made.push(out);

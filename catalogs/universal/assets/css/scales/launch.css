@@ -1,0 +1,23 @@
+/* launch: 17 to 19px writing, a large headline, wide bands and rounded corners. Body 17px to 19px, ratio 1.25 to 1.414, from a 360px to a 1280px screen.
+   Made by `bun scripts/theme.ts build` from themes/scales/launch.yaml.
+   Edit that file, not this one. */
+
+:root {
+  --step--1: clamp(0.85rem, 0.854rem + -0.018vw, 0.8398rem);
+  --step-0: clamp(1.0625rem, 1.014rem + 0.217vw, 1.1875rem);
+  --step-1: clamp(1.3281rem, 1.191rem + 0.61vw, 1.6791rem);
+  --step-2: clamp(1.6602rem, 1.381rem + 1.242vw, 2.3743rem);
+  --step-3: clamp(2.0752rem, 1.574rem + 2.23vw, 3.3572rem);
+  --step-4: clamp(2.594rem, 1.751rem + 3.745vw, 4.7471rem);
+  --space-1: 0.5rem;
+  --space-2: 1rem;
+  --space-3: 1.5rem;
+  --space-4: clamp(2rem, 1.609rem + 1.739vw, 3rem);
+  --space-5: clamp(3rem, 1.826rem + 5.217vw, 6rem);
+  --measure: 38rem;
+  --wide: 76rem;
+  --radius: 10px;
+  --border: 1px;
+  --control-radius: 8px;
+  --rule-style: solid;
+}

@@ -21,10 +21,15 @@ const hugo = hugoPath();
 const tmp = mkdtempSync(join(tmpdir(), "rubric-site-themes-"));
 const open: Workspace[] = [];
 
-async function workspace(name: string, post = true) {
+async function workspace(name: string, post = true, rubricParams = "") {
   const root = join(tmp, name);
   newSite(root);
   if (!post) unlinkSync(join(root, "pages/posts/first.md"));
+  // hugo.toml's theme, and a rubric.md that names none, so it is drawn.
+  if (rubricParams) {
+    writeFileSync(join(root, "hugo.toml"), `${readFileSync(join(root, "hugo.toml"), "utf8")}\n[params.rubric]\n${rubricParams}`);
+    writeFileSync(join(root, "rubric.md"), readFileSync(join(root, "rubric.md"), "utf8").replace(/^::: theme .*\n/m, ""));
+  }
   const site = await openSite(root);
   const stubs = { site: stubResolver(atPlace(site.catalog, "site"), 5), writing: stubResolver(atPlace(site.catalog, "writing"), 5) };
   const resolver = (d: string, p: PageKind) => stubs[p === "site" ? "site" : "writing"](d, p);
@@ -60,19 +65,45 @@ test("with no document open, the list has every theme and the site's theme as dr
   expect(list).toMatchObject({ post: true, sample: "/posts/rubric-sample/" });
   writeFileSync(join(root, "rubric.md"), "::: header\n- [Posts](/posts/)\n:::\n\n::: theme hyde-red palette=dracula\n");
   list = await ws.siteThemes();
-  expect(list.current).toEqual({ name: "hyde-red", palette: "dracula" });
+  expect(list.current).toEqual({ name: "hyde", palette: "dracula" });
   // The palettes, and the one each theme starts with.
   expect(list.palette.find((p) => p.name === "dracula")?.colors?.accent).toMatch(/^#[0-9a-f]{6}$/);
-  const own = list.themes.find((t) => t.name === "hyde-red")!.palette;
+  const own = list.themes.find((t) => t.name === "hyde")!.palette;
   expect(list.palette.some((p) => p.name === own)).toBe(true);
+});
+
+test("an old name in hugo.toml is its theme and palette, settles, and gives way to the line", async () => {
+  const { root, ws } = await workspace("old-name", true, 'theme = "hyde-red"\n');
+  // The theme it falls back to is the theme's name, never the old one, so
+  // the site is not opened again and again to reach a name it never has.
+  const rubric = join(root, "rubric.md");
+  await ws.change(rubric, "::: theme paper\n");
+  await ws.settle();
+  expect(ws.site.theme).toBe("paper");
+  await ws.change(rubric, "::: header\n- [Posts](/posts/)\n:::\n");
+  await ws.settle();
+  expect(ws.site.fallback).toEqual({ name: "hyde", palette: "hyde-red" });
+  expect(ws.site.theme).toBe("hyde");
+  expect((await ws.siteThemes()).current).toEqual({ name: "hyde", palette: "hyde-red" });
+  // A line that only swaps a piece swaps it on hugo.toml's theme.
+  await ws.change(rubric, "::: theme palette=dracula\n");
+  expect((await ws.siteThemes()).current).toEqual({ name: "hyde", palette: "dracula" });
+  // A line that names a theme takes nothing from hugo.toml.
+  await ws.change(rubric, "::: theme paper\n");
+  expect((await ws.siteThemes()).current).toEqual({ name: "paper" });
+});
+
+test("hugo.toml's own palette wins over its old name's", async () => {
+  const { ws } = await workspace("old-name-swap", true, 'theme = "hyde-red"\npalette = "dracula"\n');
+  expect((await ws.siteThemes()).current).toEqual({ name: "hyde", palette: "dracula" });
 });
 
 test("words order the whole list; an order that fails leaves it whole and says why", async () => {
   const { ws } = listed;
   const all = ws.site.catalog.themes!.themes.length;
-  const ranked = await ws.siteThemes("solarized cream", stubThemeRanker);
-  expect(ranked.ranked).toBe("solarized cream");
-  expect(ranked.themes[0]!.name).toBe("solarized-light");
+  const ranked = await ws.siteThemes("monospace text file", stubThemeRanker);
+  expect(ranked.ranked).toBe("monospace text file");
+  expect(ranked.themes[0]!.name).toBe("risotto");
   expect(ranked.themes.length).toBe(all);
   const failed = await ws.siteThemes("warm and bookish", async () => {
     throw new Error("no answer");
@@ -93,14 +124,14 @@ test("a theme line written on disk restyles the site, and closing the list after
   expect(ws.site.theme).toBe("bear");
   // The app looks at one, writes it, and closes the list before the watcher
   // passes the file on.
-  await ws.previewTheme({ name: "dracula", palette: "gruvbox-dark" });
-  writeFileSync(rubric, "::: theme dracula palette=gruvbox-dark\n");
+  await ws.previewTheme({ name: "risotto", palette: "gruvbox-dark" });
+  writeFileSync(rubric, "::: theme risotto palette=gruvbox-dark\n");
   await ws.previewTheme(undefined);
-  expect(frameTheme(root)).toEqual({ name: "dracula", palette: "gruvbox-dark" });
+  expect(frameTheme(root)).toEqual({ name: "risotto", palette: "gruvbox-dark" });
   // Closed with nothing written, the line's theme is back.
   await ws.previewTheme({ name: "paper" });
   await ws.previewTheme(undefined);
-  expect(frameTheme(root)).toEqual({ name: "dracula", palette: "gruvbox-dark" });
+  expect(frameTheme(root)).toEqual({ name: "risotto", palette: "gruvbox-dark" });
 });
 
 // Every file under a folder, as one text, to look for a trace of the sample.

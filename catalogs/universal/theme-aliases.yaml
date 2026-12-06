@@ -1,0 +1,60 @@
+# Old theme names, each a design in one of its palettes before every design
+# became one theme (catalog sitting 5). A site that names one is drawn as
+# before: `::: theme hyde-red` is Hyde in the hyde-red palette, and a palette
+# given beside it still wins. An alias with no palette is its theme's own.
+# Never listed as a theme; read by src/theme.ts, the Hugo partial
+# rubric/theme.html and the app's site tiles.
+
+cactus-dark: { theme: cactus, palette: cactus-dark }
+cactus-classic: { theme: cactus, palette: cactus-classic }
+cactus-light: { theme: cactus, palette: cactus-light }
+cactus-white: { theme: cactus }
+
+hyde-red: { theme: hyde, palette: hyde-red }
+hyde-orange: { theme: hyde, palette: hyde-orange }
+hyde-yellow: { theme: hyde, palette: hyde-yellow }
+hyde-green: { theme: hyde, palette: hyde-green }
+hyde-teal: { theme: hyde, palette: hyde-teal }
+hyde-blue: { theme: hyde, palette: hyde-blue }
+hyde-purple: { theme: hyde, palette: hyde-purple }
+hyde-brown: { theme: hyde, palette: hyde-brown }
+
+apprentice: { theme: risotto, palette: apprentice }
+base16-dark: { theme: risotto }
+base16-light: { theme: risotto, palette: base16-light }
+catppuccin-frappe: { theme: risotto, palette: catppuccin-frappe }
+catppuccin-latte: { theme: risotto, palette: catppuccin-latte }
+catppuccin-macchiato: { theme: risotto, palette: catppuccin-macchiato }
+catppuccin-mocha: { theme: risotto, palette: catppuccin-mocha }
+dracula: { theme: risotto, palette: dracula }
+gruvbox-dark: { theme: risotto, palette: gruvbox-dark }
+gruvbox-light: { theme: risotto, palette: gruvbox-light }
+material: { theme: risotto, palette: material }
+papercolor-dark: { theme: risotto, palette: papercolor-dark }
+papercolor-light: { theme: risotto, palette: papercolor-light }
+solarized-dark: { theme: risotto, palette: solarized-dark }
+solarized-light: { theme: risotto, palette: solarized-light }
+tender: { theme: risotto, palette: tender }
+tokyo-night-dark: { theme: risotto, palette: tokyo-night-dark }
+tokyo-night-light: { theme: risotto, palette: tokyo-night-light }
+windows-95-light: { theme: risotto, palette: windows-95-light }
+windows-95: { theme: risotto, palette: windows-95 }
+
+congo-avocado: { theme: congo, palette: congo-avocado }
+congo-cherry: { theme: congo, palette: congo-cherry }
+congo-fire: { theme: congo, palette: congo-fire }
+congo-ocean: { theme: congo, palette: blowfish }
+congo-sapphire: { theme: congo, palette: congo-sapphire }
+congo-slate: { theme: congo, palette: congo-slate }
+
+relearn-dark: { theme: relearn, palette: relearn-dark }
+relearn-bright: { theme: relearn, palette: relearn-bright }
+relearn-learn: { theme: relearn, palette: relearn-learn }
+relearn-blue: { theme: relearn, palette: relearn-blue }
+relearn-green: { theme: relearn, palette: relearn-green }
+relearn-red: { theme: relearn, palette: relearn-red }
+relearn-neon: { theme: relearn, palette: relearn-neon }
+zen-light: { theme: relearn, palette: zen-light }
+zen-dark: { theme: relearn, palette: zen-dark }
+tome-light: { theme: relearn, palette: tome-light }
+tome-dark: { theme: relearn, palette: tome-dark }

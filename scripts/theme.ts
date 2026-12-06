@@ -6,6 +6,9 @@
 //                                           and stress pages in a browser, at
 //                                           three widths, and check what is drawn;
 //                                           then make their pictures, as previews
+//   bun scripts/theme.ts look --all         the same, and each old name in
+//                                           theme-aliases.yaml drawn too (no
+//                                           picture: those are themes' only)
 //   bun scripts/theme.ts previews [theme…]  the picture of each theme in the
 //                                           editor's theme list: previews/<theme>.png
 //   bun scripts/theme.ts new palette <name> [--from <name>]
@@ -60,6 +63,7 @@ function newPiece(kind: Kind, name: string, from: string) {
 function newTheme(name: string, palette: string, pairing: string, scale: string) {
   const cat = load(dir);
   if (cat.themes[name]) throw new ThemeError(`themes.yaml already has "${name}"`);
+  if (cat.aliases[name]) throw new ThemeError(`"${name}" is an old name in theme-aliases.yaml`);
   for (const [kind, piece] of [["palettes", palette], ["pairings", pairing], ["scales", scale]] as const) {
     if (!cat[kind][piece]) throw new ThemeError(`no ${kind.slice(0, -1)} "${piece}"; make one with: new ${kind.slice(0, -1)} ${piece}`);
   }
@@ -78,10 +82,12 @@ try {
   } else if (command === "look") {
     build();
     const ok = report(check(load(dir)));
-    const themes = args.length ? args : Object.keys(load(dir).themes);
-    const drawn = await look(dir, themes);
+    const cat = load(dir);
+    const all = args.includes("--all"), named = args.filter((a) => a !== "--all");
+    const themes = named.length ? named : Object.keys(cat.themes);
+    const drawn = await look(dir, all ? [...themes, ...Object.keys(cat.aliases)] : themes);
     const fine = report(drawn);
-    await previews(dir, themes);
+    await previews(dir, themes.filter((t) => cat.themes[t]));
     process.exit(ok && fine ? 0 : 1);
   } else if (command === "previews") {
     build();

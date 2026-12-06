@@ -1,7 +1,8 @@
 {{- /* One catalog page, one stress page and one sample post for each theme
      in themes.yaml, so a new theme has all three as soon as it is added. The
      sample post's first screen is the theme's picture in the editor's theme
-     list (`bun scripts/theme.ts previews`). */}}
+     list (`bun scripts/theme.ts previews`). An old name in theme-aliases.yaml
+     gets a catalog and a stress page too, for `theme.ts look --all`. */}}
 {{- $stress := os.ReadFile "stress.md" }}
 {{- $sample := os.ReadFile "sample.md" }}
 {{- range $name, $t := hugo.Data.themes }}
@@ -24,4 +25,18 @@
       "dates" (dict "date" (time.AsTime "2026-09-14"))
       "params" (dict "rubric" (dict "theme" $name) "tags" (slice "walking" "notes"))
       "content" (dict "mediaType" "text/markdown" "value" $sample)) }}
+{{- end }}
+{{- range $name, $_ := index hugo.Data "theme-aliases" | default dict }}
+  {{- $.AddPage (dict
+      "path" $name
+      "title" $name
+      "kind" "page"
+      "layout" "catalog"
+      "params" (dict "rubric" (dict "theme" $name "catalog" true))) }}
+  {{- $.AddPage (dict
+      "path" (printf "stress/%s" $name)
+      "title" (printf "A page title long enough to wrap, in %s" $name)
+      "kind" "page"
+      "params" (dict "rubric" (dict "theme" $name))
+      "content" (dict "mediaType" "text/markdown" "value" $stress)) }}
 {{- end }}

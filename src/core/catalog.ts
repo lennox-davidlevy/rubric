@@ -102,9 +102,18 @@ export interface Catalog {
 
 export interface ThemeNames {
   themes: string[];
+  // Old names (theme-aliases.yaml), each a theme in a palette: never listed,
+  // but read as that theme and palette wherever a theme is named.
+  aliases?: Record<string, ThemeAlias>;
   palette: string[];
   pairing: string[];
   scale: string[];
+}
+
+export interface ThemeAlias {
+  theme: string;
+  // Left out, the theme's own.
+  palette?: string;
 }
 
 // What a skin adds to the catalog: settings on the catalog's own parts, and

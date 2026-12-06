@@ -1,7 +1,7 @@
 # Hyde's colors (github.com/spf13/hyde, MIT), from assets/css/hyde.css and
 # poole.css. Its sidebar is the band, kept in its own color; the writing on it
-# turns dark where white would not read. Its dark band is a plain near-black. Its default is a near-black sidebar.
-description: white, soft gray writing and a clear blue, with a sidebar in the same color
+# turns dark where white would not read. Its dark band is a plain near-black.
+description: white, soft gray writing and a clear blue, with a near-black sidebar
 
 scheme: light
 

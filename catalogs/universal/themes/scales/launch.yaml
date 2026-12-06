@@ -1,0 +1,15 @@
+# Launch's sizes, Rubric's own: a large headline, wide bands of features,
+# and rounded boxes and buttons.
+description: 17 to 19px writing, a large headline, wide bands and rounded corners
+
+screen: [360, 1280]
+body: [17, 19]
+ratio: [1.25, 1.414]
+steps: [-1, 4]
+space: [0.5, 1, 1.5, [2, 3], [3, 6]]
+
+measure: 38rem
+wide: 76rem
+radius: 10px
+border: 1px
+controls: 8px
