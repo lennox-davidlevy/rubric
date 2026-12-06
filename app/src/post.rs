@@ -1187,7 +1187,7 @@ pub fn outgoing_to_file(method: &str, mut params: Value, shift: u32) -> Value {
         return params;
     }
     match method {
-        "rubric/cursor" | "rubric/peek" | "rubric/part" | "rubric/draft" => {
+        "rubric/cursor" | "rubric/peek" | "rubric/part" | "rubric/draft" | "rubric/choose" => {
             if let Some(line) = params.get("line").and_then(Value::as_u64) {
                 params["line"] = Value::from(to_file_line(shift, line as u32));
             }
@@ -2250,6 +2250,8 @@ mod tests {
         assert_eq!(cur["line"], 8);
         let ic = outgoing_to_file("textDocument/inlineCompletion", json!({ "position": { "line": 2, "character": 9 } }), shift);
         assert_eq!(ic["position"]["line"], 7);
+        let choose = outgoing_to_file("rubric/choose", json!({ "uri": "file:///a.md", "line": 2, "index": 1 }), shift);
+        assert_eq!((choose["line"].as_u64(), choose["index"].as_u64()), (Some(7), Some(1)));
 
         let diags = incoming_notification_from_file(
             "textDocument/publishDiagnostics",

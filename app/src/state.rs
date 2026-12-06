@@ -1113,7 +1113,7 @@ pub fn line_shift(s: &State) -> u32 {
 /// is the `vimrc`.
 fn for_document(s: &State, method: &str) -> bool {
     s.post.is_vimrc()
-        && (method.starts_with("textDocument/") || matches!(method, "rubric/cursor" | "rubric/part" | "rubric/parts" | "rubric/draft" | "rubric/peek"))
+        && (method.starts_with("textDocument/") || matches!(method, "rubric/cursor" | "rubric/part" | "rubric/parts" | "rubric/draft" | "rubric/peek" | "rubric/choose"))
 }
 
 /// Tells the site server the open document is closed (never the `vimrc`, which it never had).
@@ -1485,7 +1485,7 @@ pub fn open_unsaved_kept(s: &mut State, tx: &mut Tx) -> bool {
     s.save_error = None;
     s.version += 1;
     s.last_range = s.edit.range();
-    s.ghost = None;
+    drop_ghost(s);
     s.asked = None;
     s.spans = spans(s);
     s.draft_marks = draft::marks(s);
@@ -1553,7 +1553,7 @@ fn apply_disk_text(s: &mut State, text: String, stamp: Option<DiskStamp>, keep_l
     s.save_due = None;
     s.version += 1;
     s.last_range = s.edit.range();
-    s.ghost = None;
+    drop_ghost(s);
     s.asked = None;
     s.spans = spans(s);
     s.draft_marks = draft::marks(s);
@@ -1957,7 +1957,7 @@ pub fn details_changed(s: &mut State, tx: &mut Tx) {
 /// `details_changed` without a transaction: autosave is armed and the next frame's `poll` times it.
 pub fn details_changed_quiet(s: &mut State) {
     s.version += 1;
-    s.ghost = None;
+    drop_ghost(s);
     s.title = display_title(s);
     if !s.waiting_for_page {
         if s.disk_conflict || (clean(s) && s.save_error.is_none()) {
@@ -1993,7 +1993,7 @@ pub fn notify_full_text(s: &State) {
 
 fn sent(s: &mut State) {
     s.version += 1;
-    s.ghost = None;
+    drop_ghost(s);
     crate::problems::on_edit(s);
     crate::spell::on_edit(s);
     s.spans = spans(s);
@@ -2234,7 +2234,7 @@ pub fn moved(s: &mut State) -> bool {
     }
     // The caret left the pick's line, or the end of it.
     if s.ghost.as_ref().is_some_and(|g| ghost::wants(&s.edit.text, s.edit.focus) != Some(g.line)) {
-        s.ghost = None;
+        drop_ghost(s);
     }
     ask(s);
     crate::inline::sync(s);
@@ -2263,6 +2263,24 @@ fn ask(s: &mut State) {
         return;
     };
     s.asked = Some((id, s.version, line));
+}
+
+/// The ghost goes; a page showing another pick than the first goes back to the first.
+pub fn drop_ghost(s: &mut State) {
+    if let Some(g) = s.ghost.take()
+        && g.chose
+    {
+        notify(s, "rubric/choose", json!({ "uri": s.uri, "line": g.line }));
+    }
+}
+
+/// Shows pick `at` of the ghost on its line and in the page.
+pub fn choose(s: &mut State, at: usize) {
+    let Some(g) = s.ghost.as_mut().filter(|g| at < g.picks.len() && g.at != at) else { return };
+    g.at = at;
+    g.chose = true;
+    let line = g.line;
+    notify(s, "rubric/choose", json!({ "uri": s.uri, "line": line, "index": at }));
 }
 
 /// The ghost to draw: set, and the caret still at the end of its line.
@@ -2588,9 +2606,14 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
             if version != s.version || ghost::wants(&s.edit.text, s.edit.focus) != Some(line) {
                 return false;
             }
+            // The server shows the first pick again with every answer.
             s.ghost = result.ok()
                 .map(|r| crate::post::incoming_completion_from_file(r, shift))
                 .and_then(|r| ghost::parse(&r, line, version));
+            // More than one pick opens the list of them; one pick changes no panel.
+            if s.ghost.as_ref().is_some_and(|g| g.picks.len() > 1) || s.panels.iter().any(|p| p.id == crate::inline::PICKS) {
+                crate::inline::changed(s);
+            }
             true
         }
         Incoming::Notification { method, params } if method == "rubric/serving" => {
@@ -2836,8 +2859,8 @@ pub fn shut(s: &mut State) {
 /// part's, on a line of words for theirs, and on an empty line it offers to put a part there.
 /// Always consumed.
 pub fn tab(s: &mut State, tx: &mut Tx) {
-    if let Some(g) = showing(s).filter(|g| g.pick.pin.is_some()).cloned() {
-        let pin = g.pick.pin.clone().unwrap();
+    if let Some(g) = showing(s).filter(|g| g.active().pin.is_some()).cloned() {
+        let pin = g.active().pin.clone().unwrap();
         // Words after a part's ":" that set nothing: its Change….
         if pin.change {
             crate::part::tab(s, true, tx);

@@ -737,6 +737,21 @@ fn main() {
                 rubric_app::spell::check_now(s);
                 rubric_app::spell::suggest_now(s);
             }),
+            ("inline-picks", |s: &mut State| {
+                use rubric_app::ghost::{Ghost, Pick, Pin};
+                s.site_failed = false;
+                let line = "::: a warning about the tide";
+                let body = format!("The path climbs behind the church.\n\n{line}\nThe causeway floods by four.\n:::\n");
+                s.edit = rune::TextEdit::new(&body);
+                s.edit.set_caret("The path climbs behind the church.\n\n".len() + line.len());
+                s.edit.focused = true;
+                s.last_range = s.edit.range();
+                s.spans = state::spans(s);
+                let pick = |plain: &str| Pick { show: format!(" → {plain}"), at: (2, line.len() as u32), pin: Some(Pin { line: 2, text: format!("::: {plain}"), acts: true, build: false, change: false, drop: None }) };
+                let picks = vec![pick("callout kind=warning"), pick("note"), pick("quote")];
+                s.ghost = Some(Ghost { line: 2, version: s.version, picks, at: 1, chose: true });
+                rubric_app::inline::changed(s);
+            }),
             ("inline-complete", |s: &mut State| {
                 s.site_failed = false;
                 s.edit = rune::TextEdit::new("The path climbs behind the church.\n\n::: quote size=large \nNot all those who wander are lost.\n:::\n");

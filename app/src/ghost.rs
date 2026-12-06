@@ -1,5 +1,5 @@
-//! The server's pick for a `:::` line, shown dimmed after the caret, and Tab taking it, as
-//! Neovim's accept and `rubric.pin` do (`editors/nvim/lua/rubric/init.lua`).
+//! The server's picks for a `:::` line, the one chosen shown dimmed after the caret, and Tab
+//! taking it, as Neovim's accept, select and `rubric.pin` do (`editors/nvim/lua/rubric/init.lua`).
 
 use rune::TextEdit;
 use serde_json::Value;
@@ -33,8 +33,31 @@ pub struct Pin {
 pub struct Ghost {
     pub line: u32,
     pub version: i32,
-    /// The first item only.
-    pub pick: Pick,
+    /// Every item, best first.
+    pub picks: Vec<Pick>,
+    /// The pick shown and taken.
+    pub at: usize,
+    /// The page was told to show a pick other than the first (`rubric/choose` with an index), so
+    /// it is told to stop when the ghost goes.
+    pub chose: bool,
+}
+
+impl Ghost {
+    pub fn active(&self) -> &Pick {
+        &self.picks[self.at.min(self.picks.len() - 1)]
+    }
+
+    /// Moves to the next pick, or the one before, wrapping round.
+    pub fn step(&mut self, down: bool) {
+        let n = self.picks.len();
+        self.at = if down { (self.at + 1) % n } else { (self.at + n - 1) % n };
+    }
+}
+
+/// A pick's name for a list: its first line without the arrow, as `quote`, `callout kind=warning`
+/// or `draft a new part`.
+pub fn label(pick: &Pick) -> &str {
+    line(&pick.show).trim_start().trim_start_matches('→').trim()
 }
 
 /// What the ghost draws: the first line of `show`, so a part's starter body does not lie over the
@@ -54,10 +77,14 @@ pub fn wants(text: &str, caret: usize) -> Option<u32> {
     (caret == r.end && words).then_some(line)
 }
 
-/// The first item of an `inlineCompletion` result (a list, or `{ items }`).
+/// Every item of an `inlineCompletion` result (a list, or `{ items }`); none when it has none.
 pub fn parse(result: &Value, line: u32, version: i32) -> Option<Ghost> {
     let items = result.get("items").unwrap_or(result).as_array()?;
-    let item = items.first()?;
+    let picks: Vec<Pick> = items.iter().filter_map(|i| pick(i, line)).collect();
+    (!picks.is_empty()).then_some(Ghost { line, version, picks, at: 0, chose: false })
+}
+
+fn pick(item: &Value, line: u32) -> Option<Pick> {
     let show = item.get("insertText")?.as_str()?.to_string();
     let start = item.get("range").and_then(|r| r.get("start"));
     let num = |v: Option<&Value>, k: &str| v.and_then(|v| v.get(k)).and_then(Value::as_u64).map(|n| n as u32);
@@ -75,20 +102,21 @@ pub fn parse(result: &Value, line: u32, version: i32) -> Option<Ghost> {
                 drop: a.get("drop").and_then(Value::as_u64).map(|n| n as u32),
             })
         });
-    Some(Ghost { line, version, pick: Pick { show, at, pin } })
+    Some(Pick { show, at, pin })
 }
 
-/// Inserts `show` at `at`, then carries out the pin: the whole line becomes its text, and with
+/// Inserts the active pick's `show` at its `at`, then carries out the pin: the whole line becomes its text, and with
 /// `drop`, a closer below goes, with the empty lines inside the block. One undo step, built
 /// from `set_selection` and `insert`, so one undo brings the words back. The caret ends at the
 /// end of the line, or at the end of a starter body the pick brought.
 pub fn accept(edit: &mut TextEdit, ghost: &Ghost) {
-    let Some(pin) = &ghost.pick.pin else { return };
+    let pick = ghost.active();
+    let Some(pin) = &pick.pin else { return };
     edit.undo_group(|e| {
-        let at = position::byte_at(&e.text, ghost.pick.at.0, ghost.pick.at.1);
+        let at = position::byte_at(&e.text, pick.at.0, pick.at.1);
         e.set_selection(at, at);
-        e.insert(&ghost.pick.show);
-        let mut caret = at + ghost.pick.show.len();
+        e.insert(&pick.show);
+        let mut caret = at + pick.show.len();
 
         let r = position::line_range(&e.text, pin.line);
         let caret_line = position::line_char(&e.text, caret).0;
@@ -143,24 +171,24 @@ mod tests {
     #[test]
     fn parse_reads_the_pin_or_none() {
         let g = parse(&item(" quote", 1, 11, json!({ "line": 1, "text": "::: quote" })), 1, 3).unwrap();
-        assert_eq!(g.pick.show, " quote");
-        assert_eq!(g.pick.at, (1, 11));
-        assert_eq!(g.pick.pin, Some(Pin { line: 1, text: "::: quote".into(), acts: true, build: false, change: false, drop: None }));
+        assert_eq!(g.active().show, " quote");
+        assert_eq!(g.active().at, (1, 11));
+        assert_eq!(g.active().pin, Some(Pin { line: 1, text: "::: quote".into(), acts: true, build: false, change: false, drop: None }));
         assert_eq!(g.version, 3);
 
         let built = parse(&item(" draft a new part", 1, 11, json!({ "line": 1, "text": "::: new: x", "build": true })), 1, 3).unwrap();
-        let pin = built.pick.pin.unwrap();
+        let pin = built.active().pin.clone().unwrap();
         assert!(!pin.acts && pin.build);
 
         let bare = parse(&json!([{ "insertText": " x", "range": { "start": { "line": 0, "character": 3 } } }]), 0, 1).unwrap();
-        assert_eq!(bare.pick.pin, None);
+        assert_eq!(bare.active().pin, None);
 
         assert_eq!(parse(&json!([]), 0, 1), None);
         assert_eq!(parse(&json!({ "items": [] }), 0, 1), None);
     }
 
     fn ghost(show: &str, at: (u32, u32), line: u32, text: &str, drop: Option<u32>) -> Ghost {
-        Ghost { line, version: 1, pick: Pick { show: show.into(), at, pin: Some(Pin { line, text: text.into(), acts: true, build: false, change: false, drop }) } }
+        Ghost { line, version: 1, picks: vec![Pick { show: show.into(), at, pin: Some(Pin { line, text: text.into(), acts: true, build: false, change: false, drop }) }], at: 0, chose: false }
     }
 
     fn at_end(text: &str, line: u32) -> TextEdit {
@@ -204,6 +232,46 @@ mod tests {
         let mut e = at_end("::: a divider\n\ntext", 0);
         accept(&mut e, &ghost(" divider", (0, 13), 0, "::: divider", Some(2)));
         assert_eq!(e.text, "::: divider\n\ntext");
+    }
+
+    fn items(list: &[(&str, &str)]) -> Value {
+        Value::Array(list.iter().map(|(show, text)| item(show, 0, 11, json!({ "line": 0, "text": text }))[0].clone()).collect())
+    }
+
+    #[test]
+    fn parse_keeps_every_item_in_order_and_skips_broken_ones() {
+        let mut list = items(&[(" → quote", "::: quote"), (" → testimonial", "::: testimonial")]);
+        list.as_array_mut().unwrap().insert(1, json!({ "range": {} }));
+        let g = parse(&json!({ "items": list }), 0, 2).unwrap();
+        assert_eq!(g.picks.len(), 2);
+        assert_eq!(g.at, 0);
+        assert_eq!(g.picks[1].pin.as_ref().unwrap().text, "::: testimonial");
+    }
+
+    #[test]
+    fn accept_takes_the_active_pick() {
+        let mut g = parse(&items(&[(" → quote", "::: quote"), (" → callout kind=warning", "::: callout kind=warning")]), 0, 1).unwrap();
+        g.step(true);
+        let mut e = at_end("::: a warning\n:::", 0);
+        accept(&mut e, &g);
+        assert_eq!(e.text, "::: callout kind=warning\n:::");
+    }
+
+    #[test]
+    fn step_wraps_both_ways() {
+        let mut g = parse(&items(&[(" a", "::: a"), (" b", "::: b"), (" c", "::: c")]), 0, 1).unwrap();
+        g.step(false);
+        assert_eq!(g.at, 2);
+        g.step(true);
+        assert_eq!(g.at, 0);
+    }
+
+    #[test]
+    fn a_label_is_the_picks_first_line_without_its_arrow() {
+        let p = |show: &str| Pick { show: show.into(), at: (0, 0), pin: None };
+        assert_eq!(label(&p(" → callout kind=warning")), "callout kind=warning");
+        assert_eq!(label(&p("→ steps\n### The first step")), "steps");
+        assert_eq!(label(&p(" draft a new part")), "draft a new part");
     }
 
     #[test]

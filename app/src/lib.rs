@@ -334,7 +334,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         && let Some([x, y, w, _]) = cx.caret("editor")
     {
         window = window.child(
-            text(ghost::line(&g.pick.show).to_string()).key("ghost").font(fonts::writing_at(wz)).color(p.ink3).absolute(x + w, y),
+            text(ghost::line(&g.active().show).to_string()).key("ghost").font(fonts::writing_at(wz)).color(p.ink3).absolute(x + w, y),
         );
     }
     // An empty block's starter, faded, laid over the lines under its opening line while the
@@ -469,11 +469,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         let from_list = crate::rubric::panel_anchor(s);
         // A problem's or a misspelled word's tip hangs under its word, and stays there for a
         // frame with no caret (a press on one of its rows takes the writing's focus).
-        let tip = matches!(s.panels[0].id.as_str(), crate::inline::PROBLEM | crate::inline::SPELL);
+        // The picks hang under the caret, where their ghost starts.
+        let picks = s.panels[0].id == crate::inline::PICKS;
+        let tip = picks || matches!(s.panels[0].id.as_str(), crate::inline::PROBLEM | crate::inline::SPELL);
         let at_word = (s.version, s.edit.focus);
         let word = match tip.then(|| cx.caret("editor")) {
             Some(Some(c)) => {
-                let r = [crate::inline::word_x(s, c[0]).max(ed[0]), c[1], 1.0, c[3]];
+                let x = if picks { c[0] + c[2] } else { crate::inline::word_x(s, c[0]) };
+                let r = [x.max(ed[0]), c[1], 1.0, c[3]];
                 s.inline.word_at.set(Some((at_word, r)));
                 Some(r)
             }

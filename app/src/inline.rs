@@ -1,8 +1,9 @@
 //! Panels that open by themselves at the caret (the design's `Inline-Problem` and
 //! `Inline-Complete`): a problem's message and fix under its word, a misspelled word's
-//! suggestions under it, and a part's settings and values after a space on its `:::` line. Neither takes a key it does not need: the tip only
-//! Tab and Esc; the settings Up, Down, Right, Return, Tab and Esc, while typing and Backspace go
-//! to the writing and narrow the list.
+//! suggestions under it, a part's settings and values after a space on its `:::` line, and the
+//! server's picks for a `:::` line of words when it has more than one. None takes a key it does
+//! not need: the tip only Tab and Esc; the settings Up, Down, Right, Return, Tab and Esc; the
+//! picks Up, Down, Ctrl+J, Ctrl+K, Tab, Return and Esc; typing and Backspace go to the writing.
 //!
 //! The settings come from one `rubric/part` per part name, variant and document, kept and
 //! filtered here as the writer types; the values on the line are read from the line itself.
@@ -24,14 +25,16 @@ pub const PROBLEM: &str = "problem";
 pub const SPELL: &str = "spell";
 pub const COMPLETE: &str = "complete";
 pub const VALUES: &str = "complete-values";
+pub const PICKS: &str = "picks";
 
 const TIP_WIDTH: f32 = 250.0;
 const SPELL_WIDTH: f32 = 200.0;
 const SETTINGS_WIDTH: f32 = 220.0;
 const VALUES_WIDTH: f32 = 170.0;
+const PICKS_WIDTH: f32 = 220.0;
 
 pub fn owns(id: &str) -> bool {
-    matches!(id, PROBLEM | SPELL | COMPLETE | VALUES)
+    matches!(id, PROBLEM | SPELL | COMPLETE | VALUES | PICKS)
 }
 
 /// What the inline panels keep between keys.
@@ -217,6 +220,11 @@ pub fn sync(s: &mut State) {
     if a != caret || s.inline.dismissed == Some((s.version, caret)) {
         return clear(s);
     }
+    // The caret ends a line of words the server has more than one pick for.
+    if let Some(p) = picks(s) {
+        s.panels = vec![p];
+        return;
+    }
     // A setting being typed comes before a problem over it: the server marks `size=` or
     // `size=l` as unfinished or not allowed while it is still being typed.
     if let Some(t) = typing(&s.edit.text, caret) {
@@ -247,6 +255,31 @@ pub fn sync(s: &mut State) {
         Some(p) => s.panels = vec![p],
         None => clear(s),
     }
+}
+
+/// The ghost's picks, the one shown lit; none for one pick.
+fn picks(s: &State) -> Option<Panel> {
+    let g = crate::state::showing(s).filter(|g| g.picks.len() > 1)?;
+    let rows = g.picks.iter().enumerate().map(|(i, p)| Row::Item(Item::new(format!("pick:{i}"), crate::ghost::label(p)))).collect();
+    let mut p = Panel::new(PICKS, "Picks", PICKS_WIDTH, rows);
+    p.wraps = true;
+    p.active = g.at;
+    Some(p)
+}
+
+/// Pick `at` shown on the line, in the page, and lit in the panel.
+fn choose(s: &mut State, at: usize) {
+    crate::state::choose(s, at);
+    if let Some(p) = s.panels.last_mut().filter(|p| p.id == PICKS) {
+        p.active = at;
+    }
+}
+
+/// The pick lit in the panel after `down` (or Up).
+fn step_pick(s: &mut State, down: bool) {
+    let Some(mut g) = s.ghost.clone() else { return };
+    g.step(down);
+    choose(s, g.at);
 }
 
 /// The misspelled word under the caret: its suggestions, then `Add word`. None until its
@@ -384,9 +417,13 @@ fn values_panel(x: &crate::part::Setting, values: &[&String], now: Option<&str>)
     p
 }
 
-/// Esc: the panel closes and stays closed until the caret or the text moves on.
+/// Esc: the panel closes and stays closed until the caret or the text moves on. The picks go
+/// with their ghost.
 fn dismiss(s: &mut State) {
     s.inline.dismissed = Some((s.version, s.edit.range().1));
+    if s.panels.iter().any(|p| p.id == PICKS) {
+        crate::state::drop_ghost(s);
+    }
     s.panels.clear();
 }
 
@@ -394,6 +431,9 @@ fn dismiss(s: &mut State) {
 /// writing, which builds the panel again for where the caret is after it.
 pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> Taken {
     let Some(top) = s.panels.last().map(|p| p.id.clone()) else { return Taken::Passed };
+    if top == PICKS {
+        return pick_key(s, ev, tx);
+    }
     if top == SPELL {
         // Ctrl+J and Ctrl+K step through the rows as Tab and Shift+Tab do.
         let ctrl = ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift;
@@ -480,6 +520,55 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> Taken {
     }
 }
 
+/// A key while the picks are open: Up, Down, Ctrl+J and Ctrl+K step through them (in Vim's Insert
+/// too), Tab and Return take the one shown, Esc closes them (in Vim's Insert, leaves Insert).
+fn pick_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> Taken {
+    let ctrl = ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift;
+    let plain = !ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift && !ev.mods.cmd;
+    let step = match &ev.key {
+        Key::Command('j') if ctrl => Some(true),
+        Key::Command('k') if ctrl => Some(false),
+        Key::Text(t) if ctrl && t == "j" => Some(true),
+        Key::Text(t) if ctrl && t == "k" => Some(false),
+        Key::Down if plain => Some(true),
+        Key::Up if plain => Some(false),
+        _ => None,
+    };
+    if let Some(down) = step {
+        step_pick(s, down);
+        return Taken::Moved;
+    }
+    match ev.key {
+        Key::Tab | Key::Enter if plain => {
+            take(s, tx);
+            Taken::Closed
+        }
+        Key::Escape if s.vim_on && s.vim.inserting() => Taken::Passed,
+        Key::Escape => {
+            dismiss(s);
+            Taken::Closed
+        }
+        _ => Taken::Passed,
+    }
+}
+
+/// The pick shown taken, as Tab takes a single one.
+fn take(s: &mut State, tx: &mut Tx) {
+    s.panels.clear();
+    crate::state::tab(s, tx);
+}
+
+/// The pointer moved onto a row of an inline panel.
+pub fn moved(s: &mut State, id: &str) {
+    if id != PICKS {
+        return;
+    }
+    let at = s.panels.last().and_then(|p| p.active_id()).and_then(|r| r.strip_prefix("pick:")).and_then(|n| n.parse().ok());
+    if let Some(at) = at {
+        choose(s, at);
+    }
+}
+
 /// What an inline panel answered, by key or by a press.
 pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
     let Taken::Chose(row) = taken else { return };
@@ -512,6 +601,13 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
                 return;
             }
             open_values(s, &t, &x, &row);
+        }
+        PICKS => {
+            if let Some(n) = row.strip_prefix("pick:").and_then(|n| n.parse().ok()) {
+                choose(s, n);
+                take(s, tx);
+                crate::state::schedule_save(s, tx);
+            }
         }
         VALUES => {
             let Some(name) = s.panels.first().and_then(|f| f.active_id()).and_then(|r| r.strip_prefix("set:")).map(str::to_string) else { return };

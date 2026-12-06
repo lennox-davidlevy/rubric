@@ -314,6 +314,8 @@ fn moved(s: &mut State, id: &str) {
         if let Some(name) = s.panels.last().and_then(|p| p.active_id()).filter(|n| *n != MODE).map(str::to_string) {
             state::show_theme(s, &name);
         }
+    } else if crate::inline::owns(id) {
+        crate::inline::moved(s, id);
     } else {
         crate::draft::moved(s, id);
     }
