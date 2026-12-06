@@ -17,12 +17,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import random
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+import requests
 import torch
 import yaml
 from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -79,6 +82,13 @@ CONFUSABLE_PAIRS: list[tuple[str, str, str]] = [
     ("review", "stats", "writing"),
     ("review", "testimonial", "writing"),
     ("review", "pricing", "writing"),
+    ("review", "columns", "writing"),
+    ("chart", "stats", "writing"),
+    ("section", "quote", "writing"),
+    ("section", "posts", "writing"),
+    ("section", "table", "writing"),
+    ("section", "contact-form", "writing"),
+    ("section", "figure", "writing"),
     ("compare", "gallery", "writing"),
     ("compare", "columns", "writing"),
     ("compare", "figure", "writing"),
@@ -295,6 +305,235 @@ class LocalTeacher:
             if ((i // batch_size) + 1) % 25 == 0 or i + batch_size >= n:
                 done = min(i + batch_size, n)
                 print(f"    verified {done}/{n} checks ({time.perf_counter() - t0:.1f}s)", flush=True)
+        return probs
+
+
+class LlamaServerTeacher:
+    """Concurrent local llama-server teacher (e.g. Qwen4-35B-A3B on RTX 5090).
+
+    Uses `/v1/chat/completions` with `chat_template_kwargs: {"enable_thinking": false}`
+    for phrasing generation and `/completion` with `n_predict: 1, n_probs: 16` for exact
+    single-token Yes/No probability extraction.
+    """
+
+    def __init__(self, base_url: str, *, gen_workers: int = 10, yn_workers: int = 16) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.gen_workers = max(1, gen_workers)
+        self.yn_workers = max(1, yn_workers)
+        self.sess = requests.Session()
+        pool = max(self.gen_workers, self.yn_workers) * 2
+        adapter = requests.adapters.HTTPAdapter(pool_connections=pool, pool_maxsize=pool)
+        self.sess.mount("http://", adapter)
+        self.sess.mount("https://", adapter)
+
+        # Verify server health
+        h = self.sess.get(f"{self.base_url}/health", timeout=10)
+        h.raise_for_status()
+        if h.json().get("status") != "ok":
+            raise RuntimeError(f"llama-server not healthy: {h.text}")
+
+        # Probe exact native no-think template via /apply-template once
+        self._sys_ph = "__RUBRIC_SYS_PH__"
+        self._usr_ph = "__RUBRIC_USR_PH__"
+        self._raw_template = (
+            "<|im_start|>system\nReasoning effort is set to off.<|im_end|>\n"
+            f"<|im_start|>system\n{self._sys_ph}<|im_end|>\n"
+            f"<|im_start|>user\n{self._usr_ph}<|im_end|>\n"
+            "<|im_start|>assistant\n<think></think>"
+        )
+        try:
+            rt = self.sess.post(
+                f"{self.base_url}/apply-template",
+                json={
+                    "messages": [
+                        {"role": "system", "content": self._sys_ph},
+                        {"role": "user", "content": self._usr_ph},
+                    ],
+                    "chat_template_kwargs": {"enable_thinking": False},
+                },
+                timeout=10,
+            )
+            if rt.status_code == 200:
+                tpl = rt.json().get("prompt")
+                if isinstance(tpl, str) and self._sys_ph in tpl and self._usr_ph in tpl:
+                    self._raw_template = tpl
+        except Exception:
+            pass
+
+        # Cumulative telemetry for reporting
+        self.stats = {
+            "gen_prompts": 0,
+            "gen_tokens": 0,
+            "gen_sec": 0.0,
+            "yn_checks": 0,
+            "yn_sec": 0.0,
+        }
+        print(
+            f"Connected to llama-server teacher at {self.base_url} "
+            f"(gen_workers={self.gen_workers}, yn_workers={self.yn_workers}).",
+            flush=True,
+        )
+
+    def format_prompt(self, system: str, user: str) -> str:
+        return self._raw_template.replace(self._sys_ph, system).replace(self._usr_ph, user)
+
+    def _post_with_retry(self, path: str, payload: dict[str, Any], timeout: float = 120.0) -> dict[str, Any]:
+        last_err: Exception | None = None
+        for attempt in range(4):
+            try:
+                r = self.sess.post(f"{self.base_url}{path}", json=payload, timeout=timeout)
+                r.raise_for_status()
+                return r.json()
+            except Exception as e:
+                last_err = e
+                time.sleep(0.4 * (attempt + 1))
+        raise RuntimeError(f"llama-server {path} failed after retries: {last_err}")
+
+    def generate_batch(
+        self,
+        prompts: list[tuple[str, str]],
+        *,
+        max_new_tokens: int = 320,
+        temperature: float = 0.92,
+        top_p: float = 0.95,
+    ) -> list[str]:
+        if not prompts:
+            return []
+        n = len(prompts)
+        t0 = time.perf_counter()
+        toks_sum = 0
+
+        def run_one(item: tuple[str, str]) -> tuple[str, int]:
+            sys_msg, user_msg = item
+            data = self._post_with_retry(
+                "/v1/chat/completions",
+                {
+                    "messages": [
+                        {"role": "system", "content": sys_msg},
+                        {"role": "user", "content": user_msg},
+                    ],
+                    "max_tokens": max_new_tokens,
+                    "temperature": temperature,
+                    "top_p": top_p,
+                    "top_k": 20,
+                    "min_p": 0.0,
+                    "chat_template_kwargs": {"enable_thinking": False},
+                },
+            )
+            content = str((data["choices"][0]["message"].get("content") or "")).strip()
+            # Defensive strip if a stray think block ever appears
+            content = re.sub(r"<think>.*?</think>\s*", "", content, flags=re.DOTALL).strip()
+            c_toks = int((data.get("usage") or {}).get("completion_tokens") or 0)
+            return content, c_toks
+
+        outputs: list[str] = [""] * n
+        done = 0
+        with ThreadPoolExecutor(max_workers=self.gen_workers) as ex:
+            for idx, (text, c_toks) in enumerate(ex.map(run_one, prompts)):
+                outputs[idx] = text
+                toks_sum += c_toks
+                done += 1
+                if done % 64 == 0 or done == n:
+                    dt = max(1e-6, time.perf_counter() - t0)
+                    print(
+                        f"    generated {done}/{n} prompts ({dt:.1f}s, {toks_sum/dt:.1f} tok/s)",
+                        flush=True,
+                    )
+        dt_total = time.perf_counter() - t0
+        self.stats["gen_prompts"] += n
+        self.stats["gen_tokens"] += toks_sum
+        self.stats["gen_sec"] += dt_total
+        return outputs
+
+    @staticmethod
+    def _extract_yes_no_prob(entries: list[dict[str, Any]]) -> float:
+        lp_yes: float | None = None
+        lp_no: float | None = None
+        for e in entries:
+            tok = str(e.get("token") or e.get("tok_str") or "").strip().lower()
+            if "logprob" in e:
+                lp = float(e["logprob"])
+            elif "prob" in e:
+                lp = math.log(max(float(e["prob"]), 1e-12))
+            else:
+                continue
+            if tok == "yes":
+                lp_yes = lp if lp_yes is None else max(lp_yes, lp)
+            elif tok == "no":
+                lp_no = lp if lp_no is None else max(lp_no, lp)
+        if lp_yes is None and lp_no is None:
+            return 0.5
+        if lp_yes is None:
+            lp_yes = -20.0
+        if lp_no is None:
+            lp_no = -20.0
+        diff = max(-30.0, min(30.0, lp_yes - lp_no))
+        return 1.0 / (1.0 + math.exp(-diff))
+
+    def score_yes_no_batch(
+        self,
+        prompts: list[tuple[str, str]],
+        *,
+        batch_size: int = 96,
+    ) -> list[float]:
+        """Exact single-token Yes/No probability verifier via llama-server `/completion`."""
+        if not prompts:
+            return []
+        n = len(prompts)
+        t0 = time.perf_counter()
+
+        def run_one(item: tuple[str, str]) -> float:
+            sys_msg, user_msg = item
+            raw_prompt = self.format_prompt(sys_msg, user_msg)
+            data = self._post_with_retry(
+                "/completion",
+                {
+                    "prompt": raw_prompt,
+                    "n_predict": 1,
+                    "temperature": 0.0,
+                    "n_probs": 16,
+                    "cache_prompt": True,
+                },
+            )
+            cprobs = data.get("completion_probabilities") or []
+            if cprobs:
+                first = cprobs[0]
+                entries = first.get("top_logprobs") or first.get("top_probs") or first.get("probs") or []
+                if entries:
+                    return self._extract_yes_no_prob(entries)
+            # Fallback to /v1/chat/completions logprobs
+            data2 = self._post_with_retry(
+                "/v1/chat/completions",
+                {
+                    "messages": [
+                        {"role": "system", "content": sys_msg},
+                        {"role": "user", "content": user_msg},
+                    ],
+                    "max_tokens": 1,
+                    "temperature": 0.0,
+                    "logprobs": True,
+                    "top_logprobs": 16,
+                    "chat_template_kwargs": {"enable_thinking": False},
+                },
+            )
+            lp_content = ((data2["choices"][0].get("logprobs") or {}).get("content") or [])
+            entries2 = lp_content[0].get("top_logprobs", []) if lp_content else []
+            return self._extract_yes_no_prob(entries2)
+
+        probs: list[float] = [0.5] * n
+        done = 0
+        with ThreadPoolExecutor(max_workers=self.yn_workers) as ex:
+            for idx, p in enumerate(ex.map(run_one, prompts)):
+                probs[idx] = float(p)
+                done += 1
+                if done % 500 == 0 or done == n:
+                    dt = max(1e-6, time.perf_counter() - t0)
+                    print(
+                        f"    verified {done}/{n} checks ({dt:.1f}s, {done/dt:.1f} checks/s)",
+                        flush=True,
+                    )
+        self.stats["yn_checks"] += n
+        self.stats["yn_sec"] += time.perf_counter() - t0
         return probs
 
 
@@ -3799,9 +4038,1092 @@ def gen_r5_contrasts_and_short_v5(
     return rows
 
 
+# ── Round 6 (Data v6): Qwen4-35B-A3B Contrasts, Short 2–6 Word Recall, Rich 29-Theme & 10-Trait ─
+
+
+def verify_ask_part_vs_siblings(
+    teacher: Any,
+    rows: list[dict[str, Any]],
+    univ: dict[str, Any],
+    *,
+    thresh: float = 0.68,
+    check_default_clean: bool = False,
+) -> list[dict[str, Any]]:
+    """Discriminative Yes/No part verification showing BOTH target part and its closest competing siblings.
+
+    Optionally also rejects default-only rows whose prose asks for non-default styling.
+    """
+    if not rows:
+        return []
+    sys_v = "You are a strict catalog label auditor. Answer strictly with one word: Yes or No."
+    checks: list[tuple[str, str]] = []
+    for r in rows:
+        pn = r["eval_part"]
+        pdef = univ["parts"][pn]
+        place = r.get("place", "writing")
+        sibs = [
+            s for s in (list(r.get("neg_parts") or []) + list(CONFUSABLE_MAP.get(pn, [])))
+            if s in univ["parts"] and s != pn and univ["parts"][s].get("place", "writing") == place
+        ]
+        seen_s: list[str] = []
+        for s in sibs:
+            if s not in seen_s:
+                seen_s.append(s)
+        comp_lines = "\n".join(
+            f"- Competing `{s}`: {univ['parts'][s]['description']}" for s in seen_s[:3]
+        )
+        default_clause = ""
+        if check_default_clean and not (r.get("settings") or {}) and not (r.get("look") or {}):
+            default_clause = " AND without asking for non-default colors, shadows, borders, sizes, or alternate styles"
+        u = (
+            f"Target `{pn}` ({place}): {pdef['description']}\n"
+            f"{comp_lines}\n"
+            f"Directive: \"{r['directive']}\"\n"
+            f"Is `{pn}` clearly the single best-matching component for this directive (rather than any competing component above or a bespoke custom design{default_clause})?\n"
+            "Answer Yes or No."
+        )
+        checks.append((sys_v, u))
+    probs = teacher.score_yes_no_batch(checks)
+    kept = [r for r, p in zip(rows, probs) if p >= thresh]
+    print(f"  -> Discriminative part check kept {len(kept)}/{len(rows)} rows (thresh={thresh:.2f}).", flush=True)
+    return kept
+
+
+def migrate_and_scrub_v5_raw(
+    src_dir: Path,
+    out_dir: Path,
+    univ: dict[str, Any],
+    themes_map: dict[str, str],
+    teacher: Any,
+) -> dict[str, dict[str, Any]]:
+    """Copy Data v5 raw files into Data v6 (replacing rank_themes and traits fresh with Qwen4-35B-A3B)
+    and scrub borderline/mislabeled legacy rows on Round 5's 4 conflict pairs using Qwen4-35B-A3B."""
+    print("\n[Data v6] Migrating Data v5 raw files and auditing borderline conflict-pair rows...", flush=True)
+    catalogs_reg: dict[str, dict[str, Any]] = json.loads((src_dir / "catalogs.json").read_text(encoding="utf-8"))
+    catalogs_reg["universal"] = univ
+    (out_dir / "catalogs.json").write_text(json.dumps(catalogs_reg, indent=2) + "\n", encoding="utf-8")
+    (out_dir / "themes.json").write_text(json.dumps({"universal_themes": themes_map}, indent=2) + "\n", encoding="utf-8")
+
+    # Replace human_seed (already written), rank_themes (regenerated richer), and traits_v4 (regenerated unified Qwen4)
+    skip_files = {"human_seed.jsonl", "rank_themes.jsonl", "traits_v4.jsonl", "catalogs.json", "themes.json"}
+
+    # Borderline cross-pair triggers to re-audit with Qwen4-35B-A3B
+    wrapper_cue_re = re.compile(r"\b(?:background|backdrop|band|box|panel|wrapper|wrap|behind|around|shaded|tinted|pale|dark|black)\b", re.I)
+    col_cue_re = re.compile(r"\b(?:column|columns|left|right|side by side|two-column|equal width|pros|cons)\b", re.I)
+    rev_cue_re = re.compile(r"\b(?:review|verdict|rating|score|stars|pros|cons|out of)\b", re.I)
+    chart_cue_re = re.compile(r"\b(?:bar|bars|line|pie|chart|graph|plot|plotted|series|trend|axis|vertical|horizontal)\b", re.I)
+    btn_cue_re = re.compile(r"\b(?:button|buttons|cta|call to action|pitch|banner|sign up|get started|buy|join|try)\b", re.I)
+
+    audit_queue: list[tuple[str, int, dict[str, Any], list[str]]] = []
+    file_rows_map: dict[str, list[dict[str, Any]]] = {}
+
+    for src_f in sorted(src_dir.glob("*.jsonl")):
+        if src_f.name in skip_files:
+            continue
+        rows = [json.loads(l) for l in src_f.read_text(encoding="utf-8").splitlines() if l.strip()]
+        file_rows_map[src_f.name] = rows
+        for idx, r in enumerate(rows):
+            if (
+                r.get("task") != "ask"
+                or r.get("catalog_id") != "universal"
+                or float(r.get("fits", 0.0)) < 0.7
+                or r.get("stratum") in ("human_seed", "ambiguous")
+            ):
+                continue
+            ep = r.get("eval_part", "")
+            d = str(r.get("directive", ""))
+            comp: list[str] = []
+            if ep in ("posts", "quote", "table", "contact-form", "figure", "callout", "cards", "steps") and wrapper_cue_re.search(d):
+                comp = ["section"]
+            elif ep == "section":
+                comp = ["quote", "posts", "callout"]
+            elif ep == "review" and col_cue_re.search(d):
+                comp = ["columns"]
+            elif ep == "columns" and rev_cue_re.search(d):
+                comp = ["review"]
+            elif ep == "stats" and chart_cue_re.search(d):
+                comp = ["chart"]
+            elif ep == "chart":
+                comp = ["stats", "diagram"]
+            elif ep in ("buttons", "call-to-action") and btn_cue_re.search(d):
+                comp = ["call-to-action"] if ep == "buttons" else ["buttons"]
+            if comp:
+                audit_queue.append((src_f.name, idx, r, comp))
+
+    print(f"  -> Auditing {len(audit_queue)} borderline conflict-pair rows from Data v5 with Qwen4-35B-A3B...", flush=True)
+    dropped = 0
+    if audit_queue:
+        sys_v = "You are a strict catalog label auditor. Answer strictly with one word: Yes or No."
+        checks: list[tuple[str, str]] = []
+        for _, _, r, comp in audit_queue:
+            ep = r["eval_part"]
+            pdef = univ["parts"][ep]
+            comp_str = "\n".join(f"- Competing `{c}`: {univ['parts'][c]['description']}" for c in comp if c in univ["parts"])
+            u = (
+                f"Labeled `{ep}`: {pdef['description']}\n"
+                f"{comp_str}\n"
+                f"Directive: \"{r['directive']}\"\n"
+                f"Is `{ep}` clearly the RIGHT component for this directive rather than the competing component(s) above?\n"
+                "Answer Yes or No."
+            )
+            checks.append((sys_v, u))
+        probs = teacher.score_yes_no_batch(checks)
+        drop_map: dict[str, set[int]] = {}
+        for (fname, idx, _, _), p in zip(audit_queue, probs):
+            if p < 0.55:
+                drop_map.setdefault(fname, set()).add(idx)
+                dropped += 1
+        for fname, idxs in drop_map.items():
+            file_rows_map[fname] = [r for i, r in enumerate(file_rows_map[fname]) if i not in idxs]
+
+    for fname, rows in file_rows_map.items():
+        write_jsonl(out_dir / fname, rows)
+
+    print(
+        f"  -> Migrated {len(file_rows_map)} Data v5 raw files; scrubbed {dropped}/{len(audit_queue)} noisy conflict-pair rows.",
+        flush=True,
+    )
+    return catalogs_reg
+
+
+def gen_r6_contrasts_v6(
+    teacher: Any,
+    univ: dict[str, Any],
+    seeds: dict[str, list[dict[str, Any]]],
+    rng: random.Random,
+    scale: float,
+) -> list[dict[str, Any]]:
+    """Generate & Qwen4-35B-A3B-verify sharp minimal-pair contrasts for ALL 4 Round 5 non-stale wrong-placement clusters:
+      1. `section` wrapper (box/band/background wrapping or behind a list, quote, table, form, photo, or heading) vs standalone inner part
+      2. `columns` (side-by-side pros/cons or two-column layout without a score/verdict) vs `review` (scored verdict with good/bad)
+      3. `chart` (plotted bars/lines/pie/series/trends) vs `stats` (big headline KPI numbers)
+      4. `buttons` (standalone button or row of buttons, even with action/signup text) vs `call-to-action` (pitch + heading + button)
+    """
+    print("\n[Data v6] Generating & verifying Round 6 minimal-pair contrasts (4 conflict clusters)...", flush=True)
+    sys_ab = (
+        "You write pairs of natural, realistic website directives a writer types after `:::` in Markdown. "
+        "Each pair (A and B) uses overlapping everyday vocabulary, differing by ONE clear functional cue so A unambiguously asks for Part A and B unambiguously asks for Part B. "
+        "Output strictly alternating `A: ...` and `B: ...` lines (3–15 words each, natural lowercase English, no quotes, no key=value syntax)."
+    )
+
+    # Specs: (pa, pb, place, settings_a, settings_b, negs_a, negs_b, rule, angles, reps_per_angle)
+    cluster_specs: list[tuple[str, str, str, dict[str, str], dict[str, str], list[str], list[str], str, list[str], int]] = [
+        # ── Cluster 1: section wrapper vs inner-content noun ──
+        (
+            "section", "posts", "writing", {}, {},
+            ["posts", "cards", "callout"], ["section", "cards", "timeline"],
+            "A = a light/pale/tinted/gray background, shaded box, or band WRAPPING or BEHIND a list, bullets, or notes (default section tone=tint -> empty settings); "
+            "B = a standalone list of blog posts or articles from this site (NO background box/band requested).",
+            [
+                "phrases mentioning 'list', 'bullets', 'items', or 'notes' (A = pale/tinted/light-gray background or shaded box behind/wrapping this list; B = standalone list of recent posts/articles from this site)",
+                "short 4–9 word everyday phrasing (A = soft background/band behind a list or bullet points; B = list of latest essays or blog posts)",
+                "wrapping existing prose/lists in a container panel (A = tinted box/section holding this list apart from the page; B = feed of recent site articles)",
+            ],
+            7,
+        ),
+        (
+            "section", "quote", "writing", {"tone": "dark"}, {},
+            ["quote", "callout", "testimonial"], ["section", "testimonial", "lead"],
+            "A = a DARK/BLACK/charcoal/inverted band, box, or backdrop WRAPPING or HOLDING a quote/passage inside it (section tone=dark); "
+            "B = a standalone quotation of words someone said or wrote (NO dark band/box wrapper requested).",
+            [
+                "phrases explicitly containing the word 'quote' (A = a black/dark band or dark box with a quote inside it; B = a standalone quotation from a speaker/book)",
+                "short 4–9 word phrasing (A = dark backdrop/strip holding this quote; B = plain quote or cited remark)",
+                "inverted high-contrast wrapper vs plain quote (A = dark section band wrapping a quotation; B = standard quotation block)",
+            ],
+            7,
+        ),
+        (
+            "section", "quote", "writing", {}, {},
+            ["quote", "callout", "lead"], ["section", "testimonial", "lead"],
+            "A = a light/pale/tinted/gray background band or shaded box WRAPPING or BEHIND a quote or passage (default section tone=tint -> empty settings); "
+            "B = a standalone quotation of words someone said or wrote (NO shaded background box/band).",
+            [
+                "phrases mentioning 'quote' or 'passage' (A = pale/tinted/shaded box or light background behind this quote; B = plain standalone quote)",
+                "short 4–9 word phrasing (A = soft gray band around the quote; B = quotation from an author or interview)",
+            ],
+            5,
+        ),
+        (
+            "section", "table", "writing", {}, {},
+            ["table", "cards", "callout"], ["section", "cards", "pricing"],
+            "A = a tinted/shaded/light-gray box or band WRAPPING or BEHIND a table or schedule (default section tone=tint -> empty settings); "
+            "B = a standalone data table of rows and columns (NO wrapper box/band).",
+            [
+                "phrases mentioning 'table', 'schedule', or 'rows' (A = pale/shaded section band behind this table; B = plain data table)",
+                "short 4–9 word phrasing (A = light background panel wrapping the table; B = table of specs or numbers)",
+            ],
+            4,
+        ),
+        (
+            "section", "table", "writing", {"tone": "dark"}, {},
+            ["table", "cards", "callout"], ["section", "cards", "pricing"],
+            "A = a DARK/BLACK band or panel WRAPPING a table or comparison grid (section tone=dark); "
+            "B = a standalone data table (NO dark wrapper band).",
+            [
+                "phrases mentioning 'table' or 'chart/data' (A = dark band with the table inside; B = standalone table of rows and columns)",
+            ],
+            4,
+        ),
+        (
+            "section", "contact-form", "writing", {}, {},
+            ["contact-form", "subscribe", "callout"], ["section", "subscribe", "comments"],
+            "A = a tinted/shaded box or background band WRAPPING or BEHIND a form or inquiry section (default section tone=tint -> empty settings); "
+            "B = a standalone contact form for readers to send a message (NO wrapper section/background).",
+            [
+                "phrases mentioning 'form' (A = pale/tinted background band behind this form; B = plain contact form with name, email, and message)",
+                "short 4–9 word phrasing (A = shaded box around the contact form; B = message form to reach out)",
+            ],
+            4,
+        ),
+        (
+            "section", "figure", "writing", {}, {},
+            ["figure", "gallery", "cards"], ["section", "gallery", "compare"],
+            "A = a tinted/shaded/pale background band or box BEHIND or WRAPPING a photo/image and text (default section tone=tint -> empty settings); "
+            "B = a standalone single photo/picture with optional caption (NO wrapper background band).",
+            [
+                "phrases mentioning 'photo', 'picture', or 'image' (A = soft shaded band behind this photo and notes; B = standalone photo with caption)",
+                "short 4–9 word phrasing (A = pale gray panel wrapping the picture; B = a photo with a short caption)",
+            ],
+            4,
+        ),
+        (
+            "section", "figure", "writing", {"tone": "dark"}, {},
+            ["figure", "gallery", "hero"], ["section", "gallery", "compare"],
+            "A = a DARK/BLACK band or panel WRAPPING a photo or heading (section tone=dark); "
+            "B = a standalone photo/picture with caption (NO dark background band).",
+            [
+                "phrases mentioning 'photo', 'picture', or 'heading' (A = black band holding this photo / dark strip around the heading; B = standalone captioned photo)",
+            ],
+            4,
+        ),
+        (
+            "section", "lead", "writing", {}, {},
+            ["lead", "callout", "hero"], ["section", "hero", "quote"],
+            "A = a shaded/tinted/pale band or box WRAPPING a heading, intro, or paragraphs to set them apart (default section tone=tint -> empty settings); "
+            "B = a standalone larger opening intro paragraph (NO background box/band).",
+            [
+                "phrases mentioning 'heading', 'intro', or 'paragraphs' (A = pale background box wrapping this heading and intro; B = larger opening paragraph leading into the post)",
+                "short 4–9 word phrasing (A = light tinted band behind the intro; B = big lead-in paragraph at the top)",
+            ],
+            4,
+        ),
+        (
+            "section", "callout", "writing", {}, {},
+            ["callout", "cards", "divider"], ["section", "sidenote", "quote"],
+            "A = a shaded/tinted background band or container box WRAPPING a larger chunk of writing, a list, or multiple paragraphs (default section tone=tint); "
+            "B = a compact inline tip, note, or warning callout box for the reader.",
+            [
+                "wrapper band for a section of writing vs short tip/warning callout (A = tinted band behind these paragraphs / pale container box for this part; B = quick tip or warning note for the reader)",
+            ],
+            4,
+        ),
+
+        # ── Cluster 2: columns vs review ──
+        (
+            "columns", "review", "writing", {}, {},
+            ["review", "cards", "table"], ["columns", "stats", "testimonial"],
+            "A = plain side-by-side COLUMNS laying out pros on the left and cons on the right (or two sides/options/ideas side by side in equal columns, NO rating, NO score, NO overall verdict); "
+            "B = a REVIEW verdict block with a numeric score/rating AND what is good and what is bad about a book, product, film, or place.",
+            [
+                "phrases explicitly using 'pros' and 'cons' or 'good' and 'bad' (A = lay out pros on the left and cons on the right in two plain equal columns, NO score/rating; B = a review verdict box with a score/rating plus pros and cons)",
+                "side-by-side comparison text vs scored review (A = put advantages on one side and drawbacks on the other, side by side, equal width; B = book/gadget/restaurant review with a rating out of 5 or 10 and good/bad points)",
+                "short 4–10 word casual phrasing (A = two equal columns for pros and cons / for and against side by side; B = product review with score and verdict)",
+                "for/against, trade-offs, and left/right layouts (A = split the trade-offs into two side-by-side columns; B = final review scorecard with rating, highlights, and downsides)",
+            ],
+            8,
+        ),
+        (
+            "columns", "review", "writing", {"split": "wide-first"}, {},
+            ["review", "cards", "table"], ["columns", "stats", "testimonial"],
+            "A = two side-by-side columns where the LEFT/FIRST column is wider than the right column (columns split=wide-first); "
+            "B = a scored review verdict with rating, pros, and cons (review, default settings).",
+            [
+                "asymmetric columns vs review verdict (A = two columns with pros/main text in the wider left column and notes on the right; B = scored review of an app or book with good and bad points)",
+            ],
+            4,
+        ),
+
+        # ── Cluster 3: chart vs stats ──
+        (
+            "chart", "stats", "writing", {}, {},
+            ["stats", "progress", "table"], ["chart", "progress", "review"],
+            "A = a visual DATA CHART plotting numbers as vertical/horizontal BARS or columns (default chart kind=bar -> empty settings; e.g. monthly revenue as vertical bars, bar graph of sales by quarter); "
+            "B = a row of a few big headline KPI NUMBERS/FIGURES side by side with short labels (stats; NO bars, NO axes, NO plotted graph).",
+            [
+                "monthly/quarterly revenue, sales, users, or metrics WITH vs WITHOUT bars/graph (A = compare monthly revenue/traffic/sales as vertical bars or a bar chart; B = show three or four big headline revenue/user KPI numbers side by side)",
+                "zero-part-name loose functional phrasing (A = plot our monthly totals as vertical bars / show yearly growth as bars; B = highlight our three biggest headline numbers with short labels)",
+                "short 3–9 word everyday directives (A = vertical bar plot of monthly revenue / bar graph of signups; B = key metrics row / big headline numbers)",
+                "comparisons across time periods or categories (A = compare quarterly figures as bars side by side; B = four big summary figures across the top)",
+            ],
+            8,
+        ),
+        (
+            "chart", "stats", "writing", {"kind": "line"}, {},
+            ["stats", "diagram", "progress"], ["chart", "progress", "timeline"],
+            "A = a LINE CHART / trend line plotting numbers over time (chart kind=line); "
+            "B = big headline summary KPI numbers side by side (stats, default settings).",
+            [
+                "trend over months/years vs static headline numbers (A = line graph showing monthly revenue trend over the year; B = big headline numbers for total users, uptime, and countries)",
+                "short 3–8 word directives (A = line chart of daily visits; B = three big numbers showing growth)",
+            ],
+            5,
+        ),
+        (
+            "chart", "stats", "writing", {"kind": "pie"}, {},
+            ["stats", "progress", "table"], ["chart", "progress", "pricing"],
+            "A = a PIE CHART showing percentage slices/shares of a whole (chart kind=pie); "
+            "B = big headline numbers side by side (stats, default settings).",
+            [
+                "budget/share slices vs headline numbers (A = pie chart breaking down budget shares; B = four big headline metrics across the page)",
+            ],
+            4,
+        ),
+
+        # ── Cluster 4: buttons vs call-to-action ──
+        (
+            "buttons", "call-to-action", "writing", {}, {},
+            ["call-to-action", "download", "pdf"], ["buttons", "callout", "hero"],
+            "A = JUST one standalone link BUTTON or a simple row of buttons with NOTHING else around them — EVEN when the button label is action text like 'get started', 'sign up', 'buy now', 'join', 'try it', or 'learn more' (buttons, default align=left); "
+            "B = a full promotional CALL-TO-ACTION PITCH BLOCK with a heading, persuasive pitch sentence, and a button urging the reader to sign up or buy (call-to-action, default tone=tint).",
+            [
+                "single button with action/signup text vs full pitch block (A = a button that says get started / a button labeled sign up / a single start-free-trial button; B = a full pitch box with a heading, persuasive pitch, and signup button)",
+                "short 3–8 word directives with CTA verbs (A = a button saying join now / a buy now button / two buttons for demo and pricing; B = highlighted signup pitch block with headline and button)",
+                "button linking to a page/action vs promotional banner box (A = just a button linking to the signup page / a lone button to book a call; B = promotional call-to-action box pitching the product with a heading and button)",
+                "row of buttons vs call-to-action box (A = two link buttons side by side with nothing around them; B = tinted call-to-action block urging readers to subscribe with heading and button)",
+            ],
+            8,
+        ),
+        (
+            "buttons", "call-to-action", "writing", {"align": "center"}, {"tone": "accent"},
+            ["call-to-action", "download", "pdf"], ["buttons", "hero", "callout"],
+            "A = a CENTERED standalone button or row of buttons with nothing else around them (buttons align=center); "
+            "B = an ACCENT-COLORED promotional pitch block with heading, pitch, and button (call-to-action tone=accent).",
+            [
+                "centered action button vs accent-colored pitch box (A = a centered button saying get started / centered row of two buttons; B = accent-colored promotional pitch box with heading and signup button)",
+            ],
+            5,
+        ),
+    ]
+
+    gen_prompts: list[tuple[tuple[str, str], dict[str, Any]]] = []
+    for pa, pb, place, sa, sb, na, nb, rule, angles, reps in cluster_specs:
+        da = univ["parts"][pa]["description"]
+        db = univ["parts"][pb]["description"]
+        for angle in angles:
+            n_r = max(2, round(reps * scale))
+            for _ in range(n_r):
+                voice = rng.choice(VOICES)
+                u = (
+                    f"Part A (`{pa}`, {place}): {da}\n"
+                    f"Part B (`{pb}`, {place}): {db}\n"
+                    f"Distinction: {rule}\n"
+                    f"Focus angle: {angle}\n"
+                    f"Write 10 sharp, diverse minimal pairs (20 alternating `A: ...` / `B: ...` lines, voice: {voice}). "
+                    "Never repeat the exact same sentence structure across pairs. Keep them sounding like real human writer notes."
+                )
+                gen_prompts.append((
+                    (sys_ab, u),
+                    {"pa": pa, "pb": pb, "place": place, "sa": sa, "sb": sb, "na": na, "nb": nb},
+                ))
+
+    outputs = teacher.generate_batch([p[0] for p in gen_prompts], max_new_tokens=440)
+    cand_rows: list[dict[str, Any]] = []
+    seen_pairs: set[tuple[str, str]] = set()
+    for (_, meta), text in zip(gen_prompts, outputs):
+        for txt_a, txt_b in parse_minimal_pairs(text):
+            ka = (meta["pa"], txt_a.lower())
+            if ka not in seen_pairs:
+                seen_pairs.add(ka)
+                cand_rows.append({
+                    "task": "ask", "stratum": "in_catalog", "catalog_id": "universal",
+                    "place": meta["place"], "page": pick_page(meta["place"], rng),
+                    "directive": txt_a, "part_targets": {meta["pa"]: 1.0}, "eval_part": meta["pa"],
+                    "fits": 1.0, "settings": dict(meta["sa"]), "look": {},
+                    "neg_parts": list(meta["na"]), "weight": 1.9,
+                    "_exp_set": dict(meta["sa"]),
+                })
+            kb = (meta["pb"], txt_b.lower())
+            if kb not in seen_pairs:
+                seen_pairs.add(kb)
+                cand_rows.append({
+                    "task": "ask", "stratum": "in_catalog", "catalog_id": "universal",
+                    "place": meta["place"], "page": pick_page(meta["place"], rng),
+                    "directive": txt_b, "part_targets": {meta["pb"]: 1.0}, "eval_part": meta["pb"],
+                    "fits": 1.0, "settings": dict(meta["sb"]), "look": {},
+                    "neg_parts": list(meta["nb"]), "weight": 1.9,
+                    "_exp_set": dict(meta["sb"]),
+                })
+
+    print(f"  -> Generated {len(cand_rows)} raw contrast candidates. Verifying part + settings with Qwen4-35B-A3B...", flush=True)
+    # 1. Verify discriminative part fit against competing siblings
+    verified = verify_ask_part_vs_siblings(teacher, cand_rows, univ, thresh=0.65)
+    # 2. Verify non-default settings (drop rows where an expected non-default setting failed to appear!)
+    with_set = [r for r in verified if r.get("_exp_set")]
+    no_set = [r for r in verified if not r.get("_exp_set")]
+    if with_set:
+        with_set = verify_ask_settings(teacher, with_set, {"universal": univ}, thresh=0.60)
+        with_set = [r for r in with_set if r["settings"] == r.get("_exp_set")]
+    out_rows = no_set + with_set
+    for r in out_rows:
+        r.pop("_exp_set", None)
+
+    by_part: dict[str, int] = {}
+    for r in out_rows:
+        by_part[r["eval_part"]] = by_part.get(r["eval_part"], 0) + 1
+    print(f"  -> Round 6 contrasts kept {len(out_rows)}/{len(cand_rows)} verified rows: {by_part}", flush=True)
+    return out_rows
+
+
+def gen_r6_short_directives_v6(
+    teacher: Any,
+    univ: dict[str, Any],
+    seeds: dict[str, list[dict[str, Any]]],
+    rng: random.Random,
+    scale: float,
+) -> list[dict[str, Any]]:
+    """Generate & Qwen4-35B-A3B-verify crisp 2–6 word everyday directives across ALL 66 universal parts:
+      1. Default-setting direct shorthand (all 66 parts)
+      2. Zero-part-name concise loose-functional phrases (all 66 parts)
+      3. Concise 1-setting directives covering EVERY non-default choice/level/flag value across all parts
+      4. Concise writing `look` directives (`shadow`, `border`, `corners`, `text`) respecting `already`
+    """
+    print("\n[Data v6] Generating & verifying short 2–6 word everyday directives across all 66 parts...", flush=True)
+    sys_short = (
+        "You write short, natural everyday website directives (STRICTLY 2 to 6 words) that a writer quickly types after `:::` in Markdown. "
+        "Plain lowercase English, no trailing period, no key=value syntax, no quotes, no numbering. Output ONLY the directives, one per line."
+    )
+    sys_loose = (
+        "You write short, natural everyday website directives (STRICTLY 2 to 6 words) describing what the writer wants for the reader "
+        "WITHOUT using the component's name or technical UI jargon. Plain lowercase English, no quotes, no numbering. Output ONLY the directives, one per line."
+    )
+
+    look_defs = {k: v for k, v in (univ.get("look") or {}).items() if v.get("type") == "choice"}
+    specs_direct: list[tuple[tuple[str, str], dict[str, Any]]] = []
+    specs_loose: list[tuple[tuple[str, str], dict[str, Any]]] = []
+
+    for pname, pdef in univ["parts"].items():
+        place = pdef.get("place", "writing")
+        desc = pdef["description"]
+        sibs = [s for s in CONFUSABLE_MAP.get(pname, []) if s in univ["parts"] and univ["parts"][s].get("place", "writing") == place][:3]
+
+        # 1) Default-only short directives (2–6 words) across ALL 66 parts
+        n_def = max(1, round(3 * scale))
+        for _ in range(n_def):
+            voice = rng.choice(VOICES)
+            style_ex = sample_seed_style(seeds, "parts", rng, k=3)
+            u = (
+                f"Part: `{pname}` ({place}) — {desc}\n"
+                f"Tone reference (never copy): \n{style_ex}\n"
+                f"Write 10 distinct ultra-short everyday directives (STRICTLY 2–6 words, voice: {voice}) clearly asking for `{pname}` "
+                "with DEFAULT settings ONLY (no dark/tinted colors, no shadows, no borders, no special widths or alignment unless intrinsic to the part)."
+            )
+            specs_direct.append(((sys_short, u), {"part": pname, "place": place, "settings": {}, "look": {}, "sibs": sibs, "stratum": "in_catalog"}))
+
+        # 2) Zero-part-name concise loose-functional directives (2–6 words) across ALL 66 parts
+        banned = [w for w in pname.split("-") if len(w) >= 3]
+        n_loo = max(1, round(2 * scale))
+        for _ in range(n_loo):
+            voice = rng.choice(VOICES)
+            style_ex = sample_seed_style(seeds, "loose", rng, k=3)
+            u = (
+                f"Target part: `{pname}` ({place}) — {desc}\n"
+                f"FORBIDDEN words (never use): {', '.join(banned) or pname}.\n"
+                f"Tone reference (never copy):\n{style_ex}\n"
+                f"Write 10 distinct short everyday phrases (STRICTLY 2–6 words, voice: {voice}) clearly asking for `{pname}` "
+                "using plain reader-goal language and ZERO forbidden words. Default settings only."
+            )
+            specs_loose.append(((sys_loose, u), {"part": pname, "place": place, "sibs": sibs, "banned": banned}))
+
+        # 3) Concise 1-setting directives covering EVERY non-default choice/level/flag value
+        for sk, sd in asked_settings(pdef):
+            if sd["type"] == "flag":
+                nv = "false" if sd.get("default", False) else "true"
+                vdesc = sd.get(nv) or f"{sk}={nv}"
+                non_defs = [(nv, vdesc)]
+            else:
+                vals = sd["values"] if sd["type"] == "choice" else sd["levels"]
+                non_defs = [(vk, vd) for vk, vd in vals.items() if vk != sd["default"]]
+            for vk, vdesc in non_defs:
+                voice = rng.choice(VOICES)
+                u = (
+                    f"Part: `{pname}` ({place}) — {desc}\n"
+                    f"REQUIRED non-default setting: `{sk}` = `{vk}` ({vdesc}).\n"
+                    f"Write 8 crisp short directives (STRICTLY 2–7 words, voice: {voice}) clearly asking for `{pname}` with `{sk}`=`{vk}` in natural plain English. "
+                    "Do NOT add any other styling or settings."
+                )
+                specs_direct.append(((sys_short, u), {
+                    "part": pname, "place": place, "settings": {sk: vk}, "look": {}, "sibs": sibs,
+                    "stratum": "in_catalog", "check_set": True,
+                }))
+
+    # 4) Concise writing `look` directives respecting `already`
+    writing_parts = [(k, v) for k, v in univ["parts"].items() if v.get("place", "writing") == "writing"]
+    for lk, ld in look_defs.items():
+        for lv, ldesc in ld["values"].items():
+            if lv == ld["default"]:
+                continue
+            sampled_p = rng.sample(writing_parts, min(12, len(writing_parts)))
+            for pname, pdef in sampled_p:
+                if (pdef.get("already") or {}).get(lk) == lv:
+                    continue
+                sibs = [s for s in CONFUSABLE_MAP.get(pname, []) if s in univ["parts"] and univ["parts"][s].get("place", "writing") == "writing"][:3]
+                voice = rng.choice(VOICES)
+                u = (
+                    f"Part: `{pname}` (writing) — {pdef['description']}\n"
+                    f"REQUIRED visual look: `{lk}` = `{lv}` ({ldesc}).\n"
+                    f"Write 6 crisp short directives (STRICTLY 3–7 words, voice: {voice}) asking for `{pname}` with that `{lk}` look in plain English."
+                )
+                specs_direct.append(((sys_short, u), {
+                    "part": pname, "place": "writing", "settings": {}, "look": {lk: lv}, "sibs": sibs,
+                    "stratum": "in_catalog", "check_set": True,
+                }))
+
+    out_direct = teacher.generate_batch([s[0] for s in specs_direct], max_new_tokens=180)
+    out_loose = teacher.generate_batch([s[0] for s in specs_loose], max_new_tokens=180)
+
+    cands_default: list[dict[str, Any]] = []
+    cands_setting: list[dict[str, Any]] = []
+    seen_d: set[tuple[str, str]] = set()
+
+    for (_, meta), text in zip(specs_direct, out_direct):
+        pname = meta["part"]
+        for d in parse_lines(text, min_len=5, max_len=65, allow_single_word=False):
+            wc = len(d.split())
+            if not (2 <= wc <= 7):
+                continue
+            k = (pname, d.lower())
+            if k in seen_d:
+                continue
+            seen_d.add(k)
+            rec = {
+                "task": "ask", "stratum": meta["stratum"], "catalog_id": "universal",
+                "place": meta["place"], "page": pick_page(meta["place"], rng),
+                "directive": d, "part_targets": {pname: 1.0}, "eval_part": pname,
+                "fits": 1.0, "settings": dict(meta["settings"]), "look": dict(meta["look"]),
+                "neg_parts": list(meta["sibs"]), "weight": 1.6,
+            }
+            if meta.get("check_set"):
+                rec["_exp_s"] = dict(meta["settings"])
+                rec["_exp_l"] = dict(meta["look"])
+                cands_setting.append(rec)
+            else:
+                cands_default.append(rec)
+
+    for (_, meta), text in zip(specs_loose, out_loose):
+        pname = meta["part"]
+        banned = [b.lower() for b in meta["banned"]]
+        for d in parse_lines(text, min_len=5, max_len=65, allow_single_word=False):
+            wc = len(d.split())
+            if not (2 <= wc <= 7):
+                continue
+            low = d.lower()
+            if any(re.search(rf"\b{re.escape(b)}s?\b", low) for b in banned):
+                continue
+            k = (pname, low)
+            if k in seen_d:
+                continue
+            seen_d.add(k)
+            cands_default.append({
+                "task": "ask", "stratum": "loose_functional", "catalog_id": "universal",
+                "place": meta["place"], "page": pick_page(meta["place"], rng),
+                "directive": d, "part_targets": {pname: 1.0}, "eval_part": pname,
+                "fits": 1.0, "settings": {}, "look": {},
+                "neg_parts": list(meta["sibs"]), "weight": 1.7,
+            })
+
+    print(
+        f"  -> Generated {len(cands_default)} default/loose + {len(cands_setting)} setting short candidates. "
+        "Verifying with Qwen4-35B-A3B...",
+        flush=True,
+    )
+    kept_default = verify_ask_part_vs_siblings(teacher, cands_default, univ, thresh=0.68, check_default_clean=True)
+    kept_setting_part = verify_ask_part_vs_siblings(teacher, cands_setting, univ, thresh=0.65, check_default_clean=False)
+    kept_setting_final: list[dict[str, Any]] = []
+    if kept_setting_part:
+        verified_s = verify_ask_settings(teacher, kept_setting_part, {"universal": univ}, thresh=0.65)
+        for r in verified_s:
+            es = r.pop("_exp_s", {})
+            el = r.pop("_exp_l", {})
+            if r["settings"] == es and r["look"] == el:
+                kept_setting_final.append(r)
+
+    all_rows = kept_default + kept_setting_final
+    print(
+        f"  -> Short directives v6 kept {len(all_rows)} rows "
+        f"(default/loose={len(kept_default)}/{len(cands_default)}, setting/look={len(kept_setting_final)}/{len(cands_setting)}).",
+        flush=True,
+    )
+    return all_rows
+
+
+def gen_rank_themes_v6(
+    teacher: Any,
+    themes_map: dict[str, str],
+    rng: random.Random,
+    scale: float,
+) -> list[dict[str, Any]]:
+    """Generate rich, diverse 29-theme queries across 6 real-writer dimensions using Qwen4-35B-A3B."""
+    print("\n[Data v6] Generating rich 6-angle 29-theme rankThemes dataset...", flush=True)
+    sys_msg = (
+        "You write natural, realistic theme descriptions a writer types after `::: theme` to pick a visual design "
+        "for their website. Plain lowercase or natural English, NO theme slug names copied verbatim, NO numbering, NO quotes. "
+        "Output ONLY the lines, one per line, American English."
+    )
+    theme_angles = [
+        ("mood & aesthetic feel", "Focus on the overall vibe, mood, personality, and visual atmosphere (5–14 words)."),
+        ("site type & industry", "Focus on what kind of site or publication it fits — e.g. tech docs, daily newspaper, photo portfolio, literary essays, SaaS product launch, developer blog, personal journal (4–14 words)."),
+        ("typography & font feel", "Focus on the type style, serif vs sans vs monospace, heading weight, margins, or reading rhythm (4–14 words)."),
+        ("color palette & contrast", "Focus on background color, ink color, dark vs light mode, and accent hues described in everyday words (4–14 words)."),
+        ("layout & structure", "Focus on visual structure — sidebars, top bars, ruled columns, lifted cards, hairline borders, flat plain-text look, or edge-to-edge photos (4–14 words)."),
+        ("ultra-short casual prompt", "Write very short, quick 2–5 word casual vibes a writer would type fast (STRICTLY 2–5 words)."),
+    ]
+    specs: list[tuple[tuple[str, str], str]] = []
+    n_rep = max(1, round(2 * scale))
+    for tname, tdesc in themes_map.items():
+        for angle_name, angle_instr in theme_angles:
+            for _ in range(n_rep):
+                voice = rng.choice(VOICES)
+                u = (
+                    f"Target theme `{tname}`: {tdesc}\n"
+                    f"Query dimension: {angle_name} — {angle_instr}\n"
+                    f"Write 14 distinct natural writer queries (voice: {voice}) that uniquely match this theme's look "
+                    f"without literally writing `{tname}`. Stay strictly faithful to every visual detail in the description."
+                )
+                specs.append(((sys_msg, u), tname))
+
+    outputs = teacher.generate_batch([s[0] for s in specs], max_new_tokens=280)
+    rows: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for (_, tname), text in zip(specs, outputs):
+        for w in parse_lines(text, min_len=5, max_len=140, allow_single_word=False):
+            k = (tname, w.lower())
+            if k in seen:
+                continue
+            seen.add(k)
+            rows.append({
+                "task": "theme",
+                "stratum": "rank_themes",
+                "themes_id": "universal_themes",
+                "words": w,
+                "theme_targets": {tname: 1.0},
+                "weight": 1.15,
+            })
+    per_t: dict[str, int] = {}
+    for r in rows:
+        tn = next(iter(r["theme_targets"]))
+        per_t[tn] = per_t.get(tn, 0) + 1
+    print(
+        f"  -> rankThemes v6 produced {len(rows)} unique rows across {len(per_t)}/{len(themes_map)} themes "
+        f"(min={min(per_t.values()) if per_t else 0}, max={max(per_t.values()) if per_t else 0}).",
+        flush=True,
+    )
+    return rows
+
+
+def gen_traits_v6(
+    teacher: Any,
+    seeds: dict[str, list[dict[str, Any]]],
+    rng: random.Random,
+    scale: float,
+) -> list[dict[str, Any]]:
+    """Generate & 10-trait Qwen4-35B-A3B-verify a unified, crisp `traits` dataset (~3,000+ rows).
+
+    Boosts weaker Round 5 traits (`typographic`, `moves`, `interactive`, `ornament`, `surface`)
+    and labels EVERY candidate consistently with Qwen4-35B-A3B's single-token Yes/No probabilities.
+    """
+    print("\n[Data v6] Generating & 10-trait-verifying unified Qwen4-35B-A3B `traits` dataset...", flush=True)
+    sys_msg = (
+        "You write natural custom-component requests that a writer types after `::: new:` in a Markdown editor when "
+        "asking an AI designer to draft a bespoke web component. "
+        "Output ONLY the plain-English request phrases (NEVER include `:::` or `new:`), one per line, no numbering, no bullets, no quotes, American English (4–22 words)."
+    )
+    extra_specs: list[tuple[list[str], str, str, int]] = [
+        (["typographic"], "straightforward/casual", "pure editorial typography with zero heavy box or card chrome (oversized drop cap opening, hairline-ruled pull quote, quiet italic marginalia gloss, crisp small-caps epigraph, numbered literary footnote in the margin)", 6),
+        (["typographic"], "poetic", "delicate typographic emphasis or literary marginalia with fine rules and NO boxed container (quiet book-margin note, whisper-thin italic pull quote, classical chapter drop cap)", 5),
+        (["moves"], "straightforward/casual", "explicit CSS motion, smooth transition, or subtle animation (slowly floating badge, gentle hover shimmer, continuous scrolling ticker strip, softly pulsing status dot, smooth marquee ribbon)", 5),
+        (["interactive"], "straightforward/casual", "an interactive widget where the reader clicks, toggles, flips, switches, filters, or reveals content in place (clickable spoiler box, flip-card definition, interactive toggle comparison, expandable clue panel)", 5),
+        (["ornament"], "straightforward/casual", "a purely decorative empty horizontal divider, printer's fleuron, asterism, or section break mark with NO words or body text inside", 5),
+    ]
+    all_specs = list(TRAIT_GEN_SPECS) + extra_specs
+
+    gen_specs: list[tuple[tuple[str, str], dict[str, Any]]] = []
+    for target_traits, style, desc, base_reps in all_specs:
+        # Target ~3,400 unique candidates -> ~34,000 checks (~10-12 min at ~50 checks/s)
+        n_rep = max(1, round(base_reps * 0.72 * scale))
+        for _ in range(n_rep):
+            voice = rng.choice(VOICES)
+            poetic_ref = sample_seed_style(seeds, "poetic_traps", rng, k=2) if "poetic" in style else ""
+            ref_block = f"Poetic voice reference (match mood quality, never copy):\n{poetic_ref}\n" if poetic_ref else ""
+            u = (
+                f"Style: {style} (voice: {voice}).\n"
+                f"Request pattern: {desc}.\n"
+                f"{ref_block}"
+                "Write 12 distinct, natural plain-English component requests (NEVER write `:::` or `new:`) matching this exact pattern. "
+                "Keep each request vivid, concrete to the pattern, and 4–22 words long."
+            )
+            gen_specs.append(((sys_msg, u), {"intended": list(target_traits)}))
+
+    outputs = teacher.generate_batch([s[0] for s in gen_specs], max_new_tokens=340)
+    raw_candidates: list[tuple[str, list[str]]] = []
+    seen_low: set[str] = set()
+    for (_, meta), text in zip(gen_specs, outputs):
+        cleaned = "\n".join(re.sub(r"^(?::::\s*)?(?:new\s*:\s*)", "", ln.strip(), flags=re.IGNORECASE) for ln in text.splitlines())
+        for line in parse_lines(cleaned, min_len=8, max_len=180, allow_single_word=False):
+            low = line.lower()
+            if low in seen_low:
+                continue
+            seen_low.add(low)
+            raw_candidates.append((line, meta["intended"]))
+
+    # Cap at 3,600 stratified candidates if generation over-produced so verification stays snappy
+    if len(raw_candidates) > 3600:
+        rng.shuffle(raw_candidates)
+        raw_candidates = raw_candidates[:3600]
+
+    print(
+        f"  -> Generated {len(raw_candidates)} unique raw `traits` candidates. "
+        f"Running full 10-trait Qwen4-35B-A3B verification ({len(raw_candidates)*10} checks)...",
+        flush=True,
+    )
+    trait_ids = list(P.TRAITS.keys())
+    sys_v = (
+        "You are a precise component-trait classifier for a web page drafter. "
+        "Read the writer's request and the trait question carefully, then answer strictly with one word: Yes or No."
+    )
+    checks: list[tuple[str, str]] = []
+    for req_txt, _ in raw_candidates:
+        for tid in trait_ids:
+            u = (
+                f"Request: \"{req_txt}\"\n"
+                f"Trait `{tid}`: {P.TRAITS[tid]}\n"
+                f"Guidance: {TRAIT_RUBRIC_HINTS[tid]}\n"
+                "Answer Yes or No."
+            )
+            checks.append((sys_v, u))
+
+    probs = teacher.score_yes_no_batch(checks)
+    n_traits = len(trait_ids)
+    kept_rows: list[dict[str, Any]] = []
+    dropped_intended = 0
+    dropped_ambig = 0
+
+    for idx, (req_txt, intended) in enumerate(raw_candidates):
+        p_map = {trait_ids[j]: float(probs[idx * n_traits + j]) for j in range(n_traits)}
+        if intended:
+            if any(p_map[t] < 0.58 for t in intended):
+                dropped_intended += 1
+                continue
+        else:
+            if max(p_map.values()) > 0.42:
+                dropped_intended += 1
+                continue
+        n_border = sum(1 for v in p_map.values() if 0.35 < v < 0.65)
+        if n_border > 1:
+            dropped_ambig += 1
+            continue
+        labels = {tid: (1 if p_map[tid] >= 0.5 else 0) for tid in trait_ids}
+        kept_rows.append({
+            "task": "traits",
+            "stratum": "traits",
+            "words": req_txt,
+            "traits": labels,
+            "weight": 1.35,
+        })
+
+    counts = {tid: sum(r["traits"][tid] for r in kept_rows) for tid in trait_ids}
+    zero_cnt = sum(1 for r in kept_rows if sum(r["traits"].values()) == 0)
+    print(
+        f"  -> Verified `traits` v6: kept {len(kept_rows)}/{len(raw_candidates)} "
+        f"(dropped {dropped_intended} intent-mismatch, {dropped_ambig} ambiguous; zero-trait={zero_cnt}).",
+        flush=True,
+    )
+    print("  -> Trait positive counts:", counts, flush=True)
+    return kept_rows
+
+
+def gen_r6_wrapper_and_polish_v6(
+    teacher: Any,
+    univ: dict[str, Any],
+    seeds: dict[str, list[dict[str, Any]]],
+    rng: random.Random,
+    scale: float,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Rubric-rule-aware top-up for:
+      1) `section` wrapper directives (pale/tinted/light/dark/black box/band/background wrapping a list, quote, table, form, photo, or heading)
+      2) standalone `buttons` directives (including action/CTA button text without a pitch block)
+      3) short 2–7 word single-setting everyday directives across key catalog parts
+      4) clean zero-trait `traits` rows for calibrated base rates
+    """
+    print("\n[Data v6] Running Rubric-rule-aware polish (section wrappers, standalone buttons, short 1-setting, zero-trait)...", flush=True)
+    sys_dir = (
+        "You write natural, concise everyday website directives (3 to 12 words) a writer types after `:::` in Markdown. "
+        "Lowercase plain English, NO key=value syntax, NO quotes, NO numbering, NO trailing periods. Output ONLY the directives, one per line."
+    )
+
+    # 1. `section` wrapper directives (default tone=tint AND tone=dark)
+    sec_specs: list[tuple[tuple[str, str], dict[str, Any]]] = []
+    wrapper_targets = [
+        ("list / bullet items / notes", ["posts", "cards", "callout"]),
+        ("a quote / passage / remark", ["quote", "callout", "testimonial"]),
+        ("a table / schedule / comparison grid", ["table", "cards", "pricing"]),
+        ("a form / signup / inquiry block", ["contact-form", "subscribe", "callout"]),
+        ("a photo / picture / image with notes", ["figure", "gallery", "cards"]),
+        ("a heading / intro / group of paragraphs", ["lead", "hero", "callout"]),
+    ]
+    for inner_desc, negs in wrapper_targets:
+        # Default tone=tint (pale, tinted, light gray, soft shaded background/box/band)
+        for _ in range(max(2, round(6 * scale))):
+            voice = rng.choice(VOICES)
+            u = (
+                f"Target: `section` (default `tone=tint`: pale/light/tinted/soft gray background box or band wrapping content).\n"
+                f"Inner content being wrapped: {inner_desc}.\n"
+                f"Write 12 natural casual directives (4–11 words, voice: {voice}) asking for a pale, tinted, shaded, or light-gray background/band/box "
+                f"BEHIND or WRAPPING {inner_desc} (e.g. 'a pale background behind this ...', 'a soft gray box around ...', 'a tinted band holding ...'). "
+                "Do NOT ask for dark/black backgrounds, shadows, borders, or full-width."
+            )
+            sec_specs.append(((sys_dir, u), {"settings": {}, "negs": negs, "tone": "tint"}))
+        # Explicit tone=dark (black/dark/charcoal band/box/backdrop)
+        for _ in range(max(2, round(5 * scale))):
+            voice = rng.choice(VOICES)
+            u = (
+                f"Target: `section` with `tone=dark` (a black/dark/charcoal/inverted background band or box with light text wrapping content).\n"
+                f"Inner content being wrapped: {inner_desc}.\n"
+                f"Write 12 natural casual directives (4–11 words, voice: {voice}) asking for a dark or black band/box/backdrop "
+                f"WRAPPING or HOLDING {inner_desc} inside it (e.g. 'a black band with the ... in it', 'a dark box around ...', 'a charcoal panel behind ...'). "
+                "Do NOT ask for shadows, borders, or full-width unless omitted."
+            )
+            sec_specs.append(((sys_dir, u), {"settings": {"tone": "dark"}, "negs": negs, "tone": "dark"}))
+
+    # 2. Standalone `buttons` (including CTA-like labels, default left + center)
+    btn_specs: list[tuple[tuple[str, str], dict[str, Any]]] = []
+    btn_angles = [
+        ("default", {}, "a SINGLE standalone link button with action/signup/start/buy/join/learn-more text and NOTHING else around it (e.g. 'a button saying sign up', 'a button to start a trial', 'one button labeled buy now', 'a button linking to pricing')"),
+        ("default", {}, "a plain row of TWO or THREE clickable link buttons side by side with NOTHING else around them (e.g. 'two buttons for docs and download', 'a row of buttons for demo and pricing')"),
+        ("center", {"align": "center"}, "a CENTERED single button or centered row of buttons with action labels and nothing else around them (e.g. 'a centered button saying join now', 'two centered buttons for sign up and learn more')"),
+    ]
+    for kind, sdict, angle_desc in btn_angles:
+        for _ in range(max(3, round(10 * scale))):
+            voice = rng.choice(VOICES)
+            u = (
+                f"Target: `buttons` — One or more links shown as buttons, with nothing else around them.\n"
+                f"Focus: {angle_desc}.\n"
+                f"Write 12 short, natural everyday directives (3–9 words, voice: {voice}). "
+                "CRITICAL: Do NOT mention a heading, pitch, banner, card, or promotional box — ONLY the button(s) themselves."
+            )
+            btn_specs.append(((sys_dir, u), {"settings": sdict, "kind": kind}))
+
+    # 3. High-signal short 2–7 word single-setting everyday directives across key catalog parts
+    short_set_specs: list[tuple[tuple[str, str], dict[str, Any]]] = []
+    key_settings: list[tuple[str, str, str, str, str]] = [
+        ("quote", "writing", "size", "large", "big / oversized pull quote"),
+        ("quote", "writing", "align", "center", "centered quote"),
+        ("figure", "writing", "width", "wide", "wide photo / picture wider than the prose"),
+        ("figure", "writing", "width", "full", "full-width edge-to-edge photo"),
+        ("section", "writing", "width", "full", "full-width tinted section band across the screen"),
+        ("section", "writing", "edge", "outlined", "outlined section box with a thin border"),
+        ("section", "writing", "edge", "raised", "raised section box lifted with a shadow"),
+        ("cards", "writing", "columns", "two", "two cards across / 2-column card grid"),
+        ("cards", "writing", "columns", "four", "four cards across / 4-column card grid"),
+        ("cards", "writing", "edge", "raised", "lifted/raised cards with soft shadows"),
+        ("gallery", "writing", "layout", "slideshow", "photo slideshow / carousel"),
+        ("gallery", "writing", "layout", "strip", "horizontal scrolling strip of photos"),
+        ("callout", "writing", "kind", "tip", "tip callout box / helpful tip"),
+        ("callout", "writing", "kind", "warning", "warning callout box / heads-up warning"),
+        ("callout", "writing", "kind", "danger", "danger / critical alert box"),
+        ("table", "writing", "lines", "striped", "striped / zebra-shaded data table"),
+        ("hero", "writing", "size", "tall", "tall full-height hero at the top"),
+        ("hero", "writing", "align", "center", "centered hero headline at the top"),
+        ("divider", "writing", "style", "ornament", "ornamental / decorative divider mark"),
+        ("divider", "writing", "style", "space", "blank space divider between paragraphs"),
+        ("chart", "writing", "kind", "line", "line chart / line graph of numbers"),
+        ("chart", "writing", "kind", "pie", "pie chart of shares / percentages"),
+        ("columns", "writing", "split", "wide-first", "two columns with the left column wider"),
+        ("columns", "writing", "split", "wide-last", "two columns with the right column wider"),
+        ("call-to-action", "writing", "tone", "dark", "dark call-to-action pitch box"),
+        ("call-to-action", "writing", "tone", "accent", "accent-colored call-to-action pitch box"),
+        ("posts", "writing", "style", "cards", "recent posts shown as cards"),
+        ("posts", "writing", "style", "titles", "just the titles of recent posts"),
+        ("posts", "writing", "style", "by-year", "posts archive grouped by year"),
+        ("code", "writing", "style", "terminal", "dark terminal command snippet"),
+        ("header", "site", "sticky", "stays", "sticky top header that stays visible while scrolling"),
+        ("sidebar", "site", "side", "left", "left-side site sidebar"),
+        ("reading-progress", "site", "style", "ruler", "vertical ruler ticks showing reading progress"),
+    ]
+    for pn, place, sk, sv, hint in key_settings:
+        sibs = [s for s in CONFUSABLE_MAP.get(pn, []) if s in univ["parts"] and univ["parts"][s].get("place", "writing") == place][:3]
+        for _ in range(max(1, round(2 * scale))):
+            voice = rng.choice(VOICES)
+            u = (
+                f"Part: `{pn}` ({place}) — {univ['parts'][pn]['description']}\n"
+                f"REQUIRED single setting: `{sk}`=`{sv}` ({hint}).\n"
+                f"Write 10 very short, natural everyday directives (STRICTLY 2–6 words, voice: {voice}) clearly asking for `{pn}` with `{sk}`=`{sv}` and NO other extra settings."
+            )
+            short_set_specs.append(((sys_dir, u), {"part": pn, "place": place, "settings": {sk: sv}, "sibs": sibs}))
+
+    # 4. Clean zero-trait `traits` top-up
+    sys_tr = (
+        "You write short plain-English custom-component requests typed after `::: new:` in Markdown. "
+        "Output ONLY plain-English phrases (NEVER write `:::` or `new:`), one per line, no numbering, no quotes (5–16 words)."
+    )
+    zero_prompts = [
+        (sys_tr, "Write 14 plain, static, non-interactive custom prose block requests with NO animation, NO physical object/card/paper metaphor, NO list of multiple items, NO numbers/data/progress, NO photos/images, NO poetic emotion/mood, NO clicking/interactivity, NO pull-quote/marginalia focus, NO empty divider/ornament, and NO dark/full-width banner (e.g. a plain author colophon paragraph, a static legal copyright notice, a simple dedication block, a plain translation note, a minimal sponsor acknowledgement paragraph, a plain book edition note)."),
+        (sys_tr, "Write 14 simple static single-paragraph editorial utility blocks for an article with NO motion, NO card/ticket/paper surface, NO multi-item list, NO counts/metrics, NO photos, NO emotional vibe, NO interactive clicks, NO pull quote or margin note, NO empty rule/ornament, and NO dark full-bleed band (e.g. a plain errata notice paragraph, a static content advisory note, a plain archival provenance statement, a simple licensing paragraph, a plain acknowledgements paragraph)."),
+    ] * max(4, round(6 * scale))
+
+    out_sec = teacher.generate_batch([s[0] for s in sec_specs], max_new_tokens=280)
+    out_btn = teacher.generate_batch([s[0] for s in btn_specs], max_new_tokens=260)
+    out_ss = teacher.generate_batch([s[0] for s in short_set_specs], max_new_tokens=180)
+    out_zero = teacher.generate_batch(zero_prompts, max_new_tokens=300)
+
+    # Collect & verify `section` wrapper rows with Rubric's explicit wrapper-precedence rule
+    sec_cands: list[dict[str, Any]] = []
+    seen_s: set[str] = set()
+    for (_, meta), text in zip(sec_specs, out_sec):
+        for d in parse_lines(text, min_len=8, max_len=130, allow_single_word=False):
+            low = d.lower()
+            if low in seen_s:
+                continue
+            seen_s.add(low)
+            sec_cands.append({
+                "task": "ask", "stratum": "in_catalog", "catalog_id": "universal",
+                "place": "writing", "page": pick_page("writing", rng),
+                "directive": d, "part_targets": {"section": 1.0}, "eval_part": "section",
+                "fits": 1.0, "settings": dict(meta["settings"]), "look": {},
+                "neg_parts": list(meta["negs"]), "weight": 2.0,
+                "_tone": meta["tone"],
+            })
+
+    sys_v = "You are a strict Rubric catalog auditor. Answer strictly with one word: Yes or No."
+    sec_checks: list[tuple[str, str]] = []
+    for r in sec_cands:
+        tone_rule = (
+            "AND explicitly asks for a dark/black/charcoal background (NOT light/pale/gray)"
+            if r["_tone"] == "dark"
+            else "AND asks for a pale/light/tinted/gray/soft background (NOT dark/black, NOT shadow, NOT full-width)"
+        )
+        u = (
+            "Rubric rule: Whenever a writer asks for a box, band, panel, backdrop, or background WRAPPING or BEHIND "
+            "another element (like a list, quote, table, form, photo, or heading), Rubric ALWAYS uses `section` as the wrapper.\n"
+            f"Directive: \"{r['directive']}\"\n"
+            f"Does this directive clearly ask for a `section` wrapper box/band/background {tone_rule}?\n"
+            "Answer Yes or No."
+        )
+        sec_checks.append((sys_v, u))
+    sec_probs = teacher.score_yes_no_batch(sec_checks)
+    kept_sec: list[dict[str, Any]] = []
+    for r, p in zip(sec_cands, sec_probs):
+        r.pop("_tone", None)
+        if p >= 0.65:
+            kept_sec.append(r)
+
+    # Collect & verify standalone `buttons` with Rubric's explicit buttons-vs-CTA rule
+    btn_cands: list[dict[str, Any]] = []
+    seen_b: set[str] = set()
+    for (_, meta), text in zip(btn_specs, out_btn):
+        for d in parse_lines(text, min_len=6, max_len=110, allow_single_word=False):
+            low = d.lower()
+            if low in seen_b:
+                continue
+            seen_b.add(low)
+            btn_cands.append({
+                "task": "ask", "stratum": "in_catalog", "catalog_id": "universal",
+                "place": "writing", "page": pick_page("writing", rng),
+                "directive": d, "part_targets": {"buttons": 1.0}, "eval_part": "buttons",
+                "fits": 1.0, "settings": dict(meta["settings"]), "look": {},
+                "neg_parts": ["call-to-action", "download", "pdf"], "weight": 2.0,
+                "_kind": meta["kind"],
+            })
+    btn_checks: list[tuple[str, str]] = []
+    for r in btn_cands:
+        extra = " AND explicitly asks for the button(s) to be centered" if r["_kind"] == "center" else " AND does NOT ask for centering"
+        u = (
+            "Rubric rule: A single standalone button or row of buttons — even with action copy like 'get started', 'sign up', "
+            "'buy now', 'join', or 'learn more' — uses `buttons` (NOT `call-to-action`) whenever there is NO heading, pitch paragraph, or promotional box around it.\n"
+            f"Directive: \"{r['directive']}\"\n"
+            f"Does this directive clearly ask for standalone `buttons` (with no pitch/heading/banner box){extra}?\n"
+            "Answer Yes or No."
+        )
+        btn_checks.append((sys_v, u))
+    btn_probs = teacher.score_yes_no_batch(btn_checks)
+    kept_btn: list[dict[str, Any]] = []
+    for r, p in zip(btn_cands, btn_probs):
+        r.pop("_kind", None)
+        if p >= 0.65:
+            kept_btn.append(r)
+
+    # Collect & verify short 1-setting directives strictly on setting presence
+    ss_cands: list[dict[str, Any]] = []
+    seen_ss: set[tuple[str, str]] = set()
+    for (_, meta), text in zip(short_set_specs, out_ss):
+        pn = meta["part"]
+        for d in parse_lines(text, min_len=5, max_len=65, allow_single_word=False):
+            if not (2 <= len(d.split()) <= 7):
+                continue
+            k = (pn, d.lower())
+            if k in seen_ss:
+                continue
+            seen_ss.add(k)
+            ss_cands.append({
+                "task": "ask", "stratum": "in_catalog", "catalog_id": "universal",
+                "place": meta["place"], "page": pick_page(meta["place"], rng),
+                "directive": d, "part_targets": {pn: 1.0}, "eval_part": pn,
+                "fits": 1.0, "settings": dict(meta["settings"]), "look": {},
+                "neg_parts": list(meta["sibs"]), "weight": 1.7,
+                "_exp": dict(meta["settings"]),
+            })
+    ss_verified = verify_ask_settings(teacher, ss_cands, {"universal": univ}, thresh=0.65)
+    kept_ss: list[dict[str, Any]] = []
+    for r in ss_verified:
+        exp = r.pop("_exp", {})
+        if r["settings"] == exp:
+            kept_ss.append(r)
+
+    # Verify zero-trait candidates across all 10 traits
+    zero_cands: list[str] = []
+    seen_z: set[str] = set()
+    for text in out_zero:
+        cleaned = "\n".join(re.sub(r"^(?::::\s*)?(?:new\s*:\s*)", "", ln.strip(), flags=re.IGNORECASE) for ln in text.splitlines())
+        for ln in parse_lines(cleaned, min_len=10, max_len=150, allow_single_word=False):
+            low = ln.lower()
+            if low not in seen_z:
+                seen_z.add(low)
+                zero_cands.append(ln)
+    trait_ids = list(P.TRAITS.keys())
+    sys_tv = (
+        "You are a precise component-trait classifier for a web page drafter. "
+        "Read the writer's request and the trait question carefully, then answer strictly with one word: Yes or No."
+    )
+    z_checks: list[tuple[str, str]] = []
+    for req_txt in zero_cands:
+        for tid in trait_ids:
+            z_checks.append((sys_tv, f"Request: \"{req_txt}\"\nTrait `{tid}`: {P.TRAITS[tid]}\nGuidance: {TRAIT_RUBRIC_HINTS[tid]}\nAnswer Yes or No."))
+    z_probs = teacher.score_yes_no_batch(z_checks)
+    kept_zero: list[dict[str, Any]] = []
+    n_tr = len(trait_ids)
+    for idx, req_txt in enumerate(zero_cands):
+        pm = {trait_ids[j]: float(z_probs[idx * n_tr + j]) for j in range(n_tr)}
+        if max(pm.values()) <= 0.45:
+            kept_zero.append({
+                "task": "traits", "stratum": "traits", "words": req_txt,
+                "traits": {tid: 0 for tid in trait_ids}, "weight": 1.35,
+            })
+
+    ask_rows = kept_sec + kept_btn + kept_ss
+    print(
+        f"  -> Polish v6 kept {len(ask_rows)} ask rows "
+        f"(section_wrapper={len(kept_sec)}/{len(sec_cands)}, buttons={len(kept_btn)}/{len(btn_cands)}, short_1set={len(kept_ss)}/{len(ss_cands)}) "
+        f"+ {len(kept_zero)}/{len(zero_cands)} zero-trait rows.",
+        flush=True,
+    )
+    return ask_rows, kept_zero
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Generate Sitting 2 / Round 2 / Round 3 / Round 4 / Round 5 synthetic dataset on RTX 5090")
+    ap = argparse.ArgumentParser(description="Generate Sitting 2 / Round 2–6 synthetic dataset on RTX 5090")
     ap.add_argument("--teacher", default=str(DEFAULT_TEACHER))
+    ap.add_argument("--teacher-url", help="OpenAI-compatible local llama-server URL (e.g. http://127.0.0.1:18089)")
+    ap.add_argument("--workers", type=int, default=12, help="Concurrent request workers for --teacher-url generation (Yes/No uses max(16, workers))")
     ap.add_argument("--out-dir", default=str(DEFAULT_OUT_DIR))
     ap.add_argument("--batch-size", type=int, default=32)
     ap.add_argument("--scale", type=float, default=1.0, help="Scale factor on prompt counts (e.g. 0.05 for quick smoke test)")
@@ -3811,6 +5133,7 @@ def main() -> int:
     ap.add_argument("--reuse-v2", help="Build Data v3 by copying verified Data v2 raw dir + rebuilding 82 human seeds + adding v3 minimal-pair/ambiguous/setting-rich/refine strata")
     ap.add_argument("--reuse-v3", help="Build Data v4 by copying verified Data v3 raw dir + adding verified 10-trait `traits`, targeted `page-contents`/`sidebar` & `posts`/personal-list contrasts, and concise 3–7 word everyday directives")
     ap.add_argument("--reuse-v4", help="Build Data v5 on catalog v17 (66 parts) + 29 themes by migrating/scrubbing Data v4 raw dir + adding 7 new parts, v15–v17 new settings, 29-theme rank_themes, and Round 5 contrasts")
+    ap.add_argument("--reuse-v5", help="Build Data v6 on catalog v17 (66 parts) + 29 themes by migrating/auditing Data v5 raw dir + adding Qwen4-35B-A3B verified Round 6 contrasts, short 2–6 word directives, 6-angle 29-theme rank_themes, and unified 10-trait `traits`")
     args = ap.parse_args()
 
     rng = random.Random(args.seed)
@@ -3836,7 +5159,48 @@ def main() -> int:
     write_jsonl(out_dir / "human_seed.jsonl", seed_rows)
     print(f"Wrote {len(seed_rows)} human seed records.", flush=True)
 
-    teacher = LocalTeacher(Path(args.teacher), batch_size=args.batch_size)
+    if args.teacher_url:
+        teacher: Any = LlamaServerTeacher(
+            args.teacher_url,
+            gen_workers=args.workers,
+            yn_workers=max(16, args.workers),
+        )
+    else:
+        teacher = LocalTeacher(Path(args.teacher), batch_size=args.batch_size)
+
+    if args.reuse_v5:
+        src_dir = Path(args.reuse_v5)
+        if want("migrate_v5"):
+            migrate_and_scrub_v5_raw(src_dir, out_dir, univ, themes_map, teacher)
+        if want("r6_contrasts"):
+            c6_rows = gen_r6_contrasts_v6(teacher, univ, seeds, rng, args.scale)
+            write_jsonl(out_dir / "r6_contrasts_v6.jsonl", c6_rows)
+        if want("r6_short"):
+            s6_rows = gen_r6_short_directives_v6(teacher, univ, seeds, rng, args.scale)
+            write_jsonl(out_dir / "r6_short_v6.jsonl", s6_rows)
+        if want("rank_themes_v6"):
+            t6_rows = gen_rank_themes_v6(teacher, themes_map, rng, args.scale)
+            write_jsonl(out_dir / "rank_themes.jsonl", t6_rows)
+        if want("traits_v6"):
+            tr6_rows = gen_traits_v6(teacher, seeds, rng, args.scale)
+            write_jsonl(out_dir / "traits_v6.jsonl", tr6_rows)
+        if want("r6_polish"):
+            pol_ask, pol_zero = gen_r6_wrapper_and_polish_v6(teacher, univ, seeds, rng, args.scale)
+            write_jsonl(out_dir / "r6_polish_v6.jsonl", pol_ask)
+            if pol_zero:
+                write_jsonl(out_dir / "traits_v6_zero.jsonl", pol_zero)
+        if isinstance(teacher, LlamaServerTeacher):
+            st = teacher.stats
+            gen_tps = st["gen_tokens"] / max(st["gen_sec"], 1e-6)
+            yn_cps = st["yn_checks"] / max(st["yn_sec"], 1e-6)
+            print(
+                f"\n[LlamaServerTeacher telemetry] gen={st['gen_prompts']} prompts / {st['gen_tokens']} toks in {st['gen_sec']:.1f}s ({gen_tps:.1f} tok/s) | "
+                f"verify={st['yn_checks']} checks in {st['yn_sec']:.1f}s ({yn_cps:.1f} checks/s)",
+                flush=True,
+            )
+            (out_dir / "teacher_stats.json").write_text(json.dumps(st, indent=2) + "\n", encoding="utf-8")
+        print(f"\nData v6 raw build complete in {(time.perf_counter() - t_start)/60.0:.2f} min.", flush=True)
+        return 0
 
     if args.reuse_v4:
         src_dir = Path(args.reuse_v4)

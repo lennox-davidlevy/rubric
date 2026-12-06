@@ -1021,9 +1021,9 @@ def optimize_gguf_safety_calibration(
     pareto_by_wrong: dict[int, tuple[float, tuple[float, float, float], dict[str, Any], dict[str, Any]]] = {}
     t_part_grid = sorted(set([round(x, 2) for x in np.linspace(0.95, max_t_part, 7)] + [round(init_tp, 4)]))
     t_fits_grid = sorted(set([round(x, 2) for x in np.linspace(0.85, 1.15, 7)]))
-    bf_lo = max(-1.0, round(biases["fits"] - 0.15, 2))
-    bf_hi = min(0.60, max(0.35, round(biases["fits"] + 0.65, 2)))
-    b_fits_grid = sorted(set([round(x, 2) for x in np.linspace(bf_lo, bf_hi, 13)] + [round(biases["fits"], 4)]))
+    bf_lo = max(-1.20, round(biases["fits"] - 0.50, 2))
+    bf_hi = min(0.50, max(0.25, round(biases["fits"] + 0.55, 2)))
+    b_fits_grid = sorted(set([round(x, 2) for x in np.linspace(bf_lo, bf_hi, 19)] + [round(biases["fits"], 4)]))
 
     for tp in t_part_grid:
         for tf in t_fits_grid:
@@ -1033,24 +1033,26 @@ def optimize_gguf_safety_calibration(
                     continue
                 if rv["trap_tot"] > 0 and rv["trap_nf"] / rv["trap_tot"] < 0.95:
                     continue
+                rc = simulate_ask(cal_ask, tp, tf, bf, t_said, b_said, t_set, t_flag, b_flag)
+                if rc["trap_placed"] > 0:
+                    continue
                 w = rv["wrong"]
                 # Score within same `wrong` bucket: maximize wanted, reward safe_unsettled, gently regularize drift
-                sc = rv["wanted"] + 0.20 * rv["safe_uns"] - 0.05 * rv["false_nf"] - 0.15 * ((tp - init_tp) ** 2 + (tf - temps["fits"]) ** 2 + 0.5 * (bf - biases["fits"]) ** 2)
+                sc = rv["wanted"] + 0.20 * rv["safe_uns"] - 0.05 * rv["false_nf"] - 0.30 * rc["wrong"] - 0.15 * ((tp - init_tp) ** 2 + (tf - temps["fits"]) ** 2 + 0.5 * (bf - biases["fits"]) ** 2)
                 if w not in pareto_by_wrong or sc > pareto_by_wrong[w][0]:
-                    rc = simulate_ask(cal_ask, tp, tf, bf, t_said, b_said, t_set, t_flag, b_flag)
                     pareto_by_wrong[w] = (sc, (tp, tf, bf), rv, rc)
 
-    print(f"\n=== Ask Safety Pareto Frontier on full val.jsonl (T_part<={max_t_part:.2f}, trap_placed=0, trap_nf>=95%) ===", flush=True)
-    for w in sorted(pareto_by_wrong.keys())[:20]:
+    print(f"\n=== Ask Safety Pareto Frontier on full val.jsonl (T_part<={max_t_part:.2f}, val&cal trap_placed=0, trap_nf>=95%) ===", flush=True)
+    for w in sorted(pareto_by_wrong.keys())[:25]:
         _, (tp, tf, bf), rv, rc = pareto_by_wrong[w]
         print(
             f"  val_wrong={w:2d} | val_want={rv['wanted']:4d}/{rv['total']} (part={rv['wanted_part']:4d}, uns={rv['safe_uns']:3d}, smiss={rv['setting_miss']:3d}, fnf={rv['false_nf']:3d}, ood_p={rv['ood_placed']:2d}, trap={rv['trap_nf']}/{rv['trap_tot']}) | "
-            f"cal_wrong={rc['wrong']:2d} cal_want={rc['wanted']:4d}/{rc['total']} | T_part={tp:.3f} T_fits={tf:.3f} b_fits={bf:+.3f}",
+            f"cal_wrong={rc['wrong']:2d} cal_want={rc['wanted']:4d}/{rc['total']} (cal_ood_p={rc['ood_placed']:2d}) | T_part={tp:.3f} T_fits={tf:.3f} b_fits={bf:+.3f}",
             flush=True,
         )
 
     # Pick minimum wrong <= max_val_wrong_budget that preserves strong recall (within 92% of unconstrained wanted),
-    # otherwise pick the best safety-weighted knee (penalizing wrong placements while preserving concise recall).
+    # otherwise pick the best safety-weighted knee (strongly penalizing wrong placements on both val and cal).
     base_rv = simulate_ask(val_ask, init_tp, temps["fits"], biases["fits"], t_said, b_said, t_set, t_flag, b_flag)
     max_wanted = max((v[2]["wanted"] for v in pareto_by_wrong.values()), default=base_rv["wanted"])
     chosen_w = None
@@ -1061,7 +1063,7 @@ def optimize_gguf_safety_calibration(
     if chosen_w is None:
         chosen_w = max(
             pareto_by_wrong.keys(),
-            key=lambda w: pareto_by_wrong[w][2]["wanted"] + 0.25 * pareto_by_wrong[w][2]["safe_uns"] - 10.0 * w - 3.5 * pareto_by_wrong[w][3]["wrong"],
+            key=lambda w: pareto_by_wrong[w][2]["wanted"] + 0.25 * pareto_by_wrong[w][2]["safe_uns"] - 18.0 * w - 6.0 * pareto_by_wrong[w][3]["wrong"],
         )
 
     _, (best_tp, best_tf, best_bf), best_rv, best_rc = pareto_by_wrong[chosen_w]

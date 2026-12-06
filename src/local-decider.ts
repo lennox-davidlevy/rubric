@@ -13,7 +13,7 @@ import {
   type Answer, type Answers, type Catalog, type PageKind, type Part, type Place, type Setting,
 } from "./core/index.ts";
 
-export const LOCAL_MODEL_ID = "rubric-local-qwen3-0.6b-v5";
+export const LOCAL_MODEL_ID = "rubric-local-qwen3-0.6b-v6";
 
 // 62 alphanumeric ASCII symbols verified as single tokens in Qwen3's tokenizer (matches ml/prompts.py).
 const OPTION_KEYS: readonly string[] = [
@@ -27,7 +27,7 @@ const NO_TOKEN = "No";
 
 const REPO_ROOT = join(import.meta.dir, "..");
 const DEFAULT_MODEL_PATH = join(
-  REPO_ROOT, "ml", "artifacts", "exported", "qwen3-lora-v5", "qwen3-0.6b-lora-v5-Q5_K_M.gguf",
+  REPO_ROOT, "ml", "artifacts", "exported", "qwen3-lora-v6", "qwen3-0.6b-lora-v6-Q5_K_M.gguf",
 );
 const DEFAULT_WORKER_PATH = join(REPO_ROOT, "ml", "artifacts", "llama_worker");
 
