@@ -510,6 +510,39 @@ test("Hugo is started after static/ exists, so cover images added while it runs 
   await leave(e);
 }, 20_000);
 
+test("Hugo is started after .rubric/hugo/ shortcodes are written, so site variants never miss its first scan", async () => {
+  const root = join(tmp, "shortcodes-first");
+  newSite(root);
+  const part = join(root, "parts/figure--spotlight");
+  mkdirSync(part, { recursive: true });
+  writeFileSync(join(part, "part.yaml"), [
+    "name: figure--spotlight",
+    "description: A framed figure.",
+    "children: true",
+    "settings:",
+    "  width:",
+    "    type: choice",
+    "    default: prose",
+    "    values:",
+    "      prose: prose",
+    "      wide: wide",
+    "      full: full",
+    "",
+  ].join("\n"));
+  writeFileSync(join(part, "part.html"), '<figure class="part part-figure--spotlight part-figure">{{ .inner }}</figure>\n');
+  writeFileSync(join(part, "part.css"), ".part-figure--spotlight {}\n");
+  rmSync(join(root, ".rubric/hugo"), { recursive: true, force: true });
+  const seen = join(tmp, "shortcode-seen");
+  const lookingHugo = join(tmp, "looking-shortcode-hugo");
+  writeFileSync(lookingHugo, `#!/bin/sh\nif [ -f .rubric/hugo/layouts/_shortcodes/figure--spotlight.html ]; then echo yes; else echo no; fi > ${JSON.stringify(seen)}\nexec sleep 600\n`);
+  chmodSync(lookingHugo, 0o755);
+  const e = await editor(root, ["--stub"], { RUBRIC_HUGO: lookingHugo });
+  pids.push(readServing(root)!.pid!);
+  expect(await until(() => existsSync(seen))).toBe(true);
+  expect(readFileSync(seen, "utf8").trim()).toBe("yes");
+  await leave(e);
+}, 20_000);
+
 // The stand-in Hugo noting its own pid, so a test can see it go.
 function pidHugo(name: string): { path: string; pids: string } {
   const path = join(tmp, `${name}-hugo`);

@@ -51,6 +51,9 @@ export interface SiteServerOptions {
 
 export interface SiteServer {
   workspace: Workspace;
+  // Resolves once the initial buildAll() has written .rubric/hugo/ and content/,
+  // so Hugo starts seeing every site shortcode and part from its very first scan.
+  ready: Promise<void>;
   // Serves one editor over a pair of streams; resolves when it leaves, with whether it said
   // `rubric/leave` first (it is done with the site, not just closing).
   attach(input: Readable, output: Writable): Promise<boolean>;
@@ -292,7 +295,7 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
     if (rel === "hugo.toml" || rel === "rubric.md" || /^(pages|parts|static)\//.test(rel)) schedulePublishStatus();
   });
 
-  void workspace.buildAll();
+  const ready = workspace.buildAll().catch(() => {});
   const config = watchConfig(workspace, (m) => toAll((c) => c.console.info(m)));
 
   function attach(input: Readable, output: Writable): Promise<boolean> {
@@ -794,6 +797,7 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
 
   return {
     workspace,
+    ready,
     attach,
     clients: () => clients.size,
     announce: () => {

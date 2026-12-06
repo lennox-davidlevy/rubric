@@ -316,6 +316,10 @@ export async function runSite(root: string, opts: SiteOptions): Promise<RunningS
         server.announce();
         return;
       }
+      // Wait for initial .rubric/hugo/ and content/ writes before spawning Hugo so new
+      // shortcodes never land in the gap between Hugo's initial scan and its file watcher.
+      await server.ready;
+      if (stopped) return;
       // Ensure `static/` exists before Hugo starts so Hugo watches it and immediately serves
       // cover images added to `static/images/` during the session.
       mkdirSync(join(root, "static"), { recursive: true });
