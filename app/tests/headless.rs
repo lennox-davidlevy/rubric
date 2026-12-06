@@ -285,6 +285,182 @@ fn an_answer_after_the_caret_left_the_line_is_dropped() {
     assert!(rt.state.ghost.is_none());
 }
 
+// More than one pick: the list of picks.
+
+const PICKED: [(&str, &str); 3] = [(" → quote", "::: quote"), (" → testimonial", "::: testimonial"), (" → callout kind=warning", "::: callout kind=warning")];
+
+/// The caret at the end of `line` of `text` (front matter and all), and the server's answer with
+/// one item a pick (`show`, pin text) in `picks`, in whole-file lines.
+fn with_picks_in(file: &str, line: u32, picks: &[(&str, &str)]) -> (Runtime<State>, std::sync::mpsc::Receiver<Value>) {
+    let mut rt = runtime(file, 0);
+    let shift = rubric_app::state::line_shift(&rt.state);
+    let end = rubric_app::position::line_range(&rt.state.edit.text, line).end;
+    let ch = rubric_app::position::line_char(&rt.state.edit.text, end).1;
+    let (client, sent) = rubric_app::lsp::Client::recording();
+    rubric_app::state::connected(&mut rt.state, client);
+    rt.update(|s, _| {
+        s.edit.set_caret(end);
+        rubric_app::state::moved(s);
+    });
+    let asked = std::iter::from_fn(|| sent.try_recv().ok()).find(|m| m["method"] == "textDocument/inlineCompletion").expect("asked");
+    let at = line + shift;
+    let items: Vec<Value> = picks.iter().map(|(show, pin)| json!({ "insertText": show, "range": { "start": { "line": at, "character": ch }, "end": { "line": at, "character": ch } },
+        "command": { "title": "Pin", "command": "rubric.pin", "arguments": [{ "line": at, "text": pin }] } })).collect();
+    tell(&mut rt, Incoming::Response { id: asked["id"].as_i64().unwrap(), result: Ok(Value::Array(items)) });
+    while sent.try_recv().is_ok() {}
+    (rt, sent)
+}
+
+fn with_picks() -> (Runtime<State>, std::sync::mpsc::Receiver<Value>) {
+    with_picks_in("a\n::: a warning\n:::", 1, &PICKED)
+}
+
+/// The `index` of each `rubric/choose` sent, `None` for one that clears it.
+fn chosen(sent: &std::sync::mpsc::Receiver<Value>) -> Vec<Option<u64>> {
+    sent_to(sent, "rubric/choose").iter().map(|m| m["params"]["index"].as_u64()).collect()
+}
+
+fn ghost_shows(rt: &Runtime<State>, at: usize) -> bool {
+    text_of(rt, "ghost").as_deref() == Some(rubric_app::ghost::line(PICKED[at].0)) && rt.state.ghost.as_ref().is_some_and(|g| g.at == at)
+}
+
+fn active_row(rt: &Runtime<State>) -> Option<String> {
+    rt.state.panels.last().and_then(|p| p.active_id()).map(str::to_string)
+}
+
+fn ctrl_key(rt: &mut Runtime<State>, c: char) {
+    rt.key(KeyEvent { key: Key::Command(c), mods: Mods { cmd: true, ctrl: true, ..Mods::default() } });
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn two_picks_or_more_open_their_list_and_one_opens_none() {
+    let (rt, _sent) = with_picks();
+    assert_eq!(top(&rt).as_deref(), Some(rubric_app::inline::PICKS));
+    assert_eq!(rows(&rt), ["pick:0", "pick:1", "pick:2"]);
+    assert_eq!(active_row(&rt).as_deref(), Some("pick:0"));
+    assert!(ghost_shows(&rt, 0));
+
+    let (rt, _sent) = with_ghost("a\n::: a quote\n:::", 1, json!({ "line": 1, "text": "::: quote" }));
+    assert!(rt.find("ghost").is_some());
+    assert!(rt.state.panels.is_empty());
+}
+
+#[test]
+fn down_up_and_ctrl_j_k_step_the_pick_on_the_line_and_in_the_page() {
+    let (mut rt, sent) = with_picks();
+    press(&mut rt, Key::Down);
+    assert!(ghost_shows(&rt, 1));
+    assert_eq!(active_row(&rt).as_deref(), Some("pick:1"));
+    press(&mut rt, Key::Up);
+    press(&mut rt, Key::Up);
+    assert!(ghost_shows(&rt, 2), "Up from the first wraps to the last");
+    ctrl_key(&mut rt, 'j');
+    assert!(ghost_shows(&rt, 0), "Down from the last wraps to the first");
+    ctrl_key(&mut rt, 'k');
+    assert!(ghost_shows(&rt, 2));
+    assert_eq!(chosen(&sent), [Some(1), Some(0), Some(2), Some(0), Some(2)]);
+    assert_eq!(rt.state.edit.text, "a\n::: a warning\n:::", "stepping changes no writing");
+    assert_eq!(rt.state.edit.range().1, 15, "the caret stays at the line's end");
+}
+
+#[test]
+fn ctrl_j_steps_the_picks_in_vims_insert() {
+    let (mut rt, sent) = with_picks();
+    rt.update(|s, _| rubric_app::state::set_vim(s, true));
+    press(&mut rt, Key::Text("a".into()));
+    assert_eq!(rt.state.vim.mode, rubric_app::vim::Mode::Insert);
+    rt.update(|s, _| rubric_app::inline::changed(s));
+    ctrl_key(&mut rt, 'j');
+    assert!(ghost_shows(&rt, 1));
+    assert_eq!(chosen(&sent), [Some(1)]);
+    press(&mut rt, Key::Escape);
+    assert_eq!(rt.state.vim.mode, rubric_app::vim::Mode::Normal, "Esc is Vim's in Insert");
+    assert!(rt.state.ghost.is_none() && rt.state.panels.is_empty());
+    assert_eq!(chosen(&sent), [None], "the page goes back to the first pick");
+}
+
+#[test]
+fn a_moved_pick_shifts_its_line_past_the_front_matter() {
+    let file = "---\ntitle: \"Coast walk\"\ndraft: true\n---\n\nLine zero.\n::: a warning\n:::\n";
+    let (mut rt, sent) = with_picks_in(file, 1, &PICKED);
+    let shift = rubric_app::state::line_shift(&rt.state);
+    assert!(shift > 0);
+    press(&mut rt, Key::Down);
+    let msg = sent_to(&sent, "rubric/choose");
+    assert_eq!((msg[0]["params"]["line"].as_u64(), msg[0]["params"]["index"].as_u64()), (Some(1 + shift as u64), Some(1)));
+    press(&mut rt, Key::Tab);
+    assert_eq!(rt.state.edit.text, "Line zero.\n::: testimonial\n:::\n");
+}
+
+#[test]
+fn tab_return_and_a_press_take_the_pick_shown() {
+    let (mut rt, sent) = with_picks();
+    press(&mut rt, Key::Down);
+    press(&mut rt, Key::Tab);
+    assert_eq!(rt.state.edit.text, "a\n::: testimonial\n:::");
+    assert!(rt.state.panels.is_empty() && rt.find("ghost").is_none());
+    let change = sent_to(&sent, "textDocument/didChange");
+    assert!(!change.is_empty(), "the change is sent");
+
+    let (mut rt, _sent) = with_picks();
+    press(&mut rt, Key::Down);
+    press(&mut rt, Key::Down);
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.state.edit.text, "a\n::: callout kind=warning\n:::", "Return takes the pick, no new line");
+
+    let (mut rt, _sent) = with_picks();
+    click(&mut rt, &rubric_app::look::row_key(rubric_app::inline::PICKS, "pick:1"));
+    assert_eq!(rt.state.edit.text, "a\n::: testimonial\n:::");
+    assert!(editor_focused(&rt));
+}
+
+#[test]
+fn hovering_a_pick_shows_it() {
+    let (mut rt, sent) = with_picks();
+    settle(&mut rt);
+    let (x, y) = rt.find(&rubric_app::look::row_key(rubric_app::inline::PICKS, "pick:2")).expect("row drawn");
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    assert!(ghost_shows(&rt, 2));
+    assert_eq!(chosen(&sent), [Some(2)]);
+    assert_eq!(rt.state.edit.text, "a\n::: a warning\n:::");
+}
+
+#[test]
+fn esc_closes_the_picks_and_the_page_goes_back_to_the_first() {
+    let (mut rt, sent) = with_picks();
+    press(&mut rt, Key::Down);
+    press(&mut rt, Key::Escape);
+    assert!(rt.state.panels.is_empty());
+    assert!(rt.find("ghost").is_none());
+    assert_eq!(rt.state.edit.text, "a\n::: a warning\n:::");
+    assert_eq!(chosen(&sent), [Some(1), None]);
+
+    // Never moved: the page shows the first already, and nothing is sent.
+    let (mut rt, sent) = with_picks();
+    press(&mut rt, Key::Escape);
+    assert!(rt.state.panels.is_empty());
+    assert!(chosen(&sent).is_empty());
+}
+
+#[test]
+fn typing_goes_to_the_writing_and_the_caret_leaving_clears_the_choice() {
+    let (mut rt, sent) = with_picks();
+    press(&mut rt, Key::Down);
+    rt.ime(Ime::Commit("s".into()));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.edit.text, "a\n::: a warnings\n:::");
+    assert!(rt.state.ghost.is_none());
+    assert_eq!(chosen(&sent), [Some(1), None]);
+
+    let (mut rt, sent) = with_picks();
+    press(&mut rt, Key::Down);
+    caret_to(&mut rt, 0);
+    assert!(rt.state.ghost.is_none() && rt.state.panels.is_empty());
+    assert_eq!(chosen(&sent), [Some(1), None]);
+}
+
 // The `new:` line's menu.
 
 use rubric_app::lsp::Incoming;

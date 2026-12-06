@@ -79,7 +79,7 @@ fn the_stub_server_writes_the_page_and_offers_a_pick_with_a_pin() {
         }
     };
     let ghost = rubric_app::ghost::parse(&result, line, 2).expect("a pick");
-    let pin = ghost.pick.pin.expect("the pick has a pin");
+    let pin = ghost.active().pin.clone().expect("the pick has a pin");
     assert!(pin.acts);
     assert_eq!(pin.line, line);
     assert!(pin.text.starts_with(":::") && pin.text.contains("quote"), "{}", pin.text);
@@ -575,7 +575,7 @@ fn a_pick_on_a_post_with_six_lines_of_front_matter_places_its_part_on_that_line(
     assert!(rubric_app::state::incoming(&mut s, Incoming::Response { id: asked_id, result }));
     let ghost = rubric_app::state::showing(&s).expect("pick showing on body line 2");
     assert_eq!(ghost.line, 2);
-    assert_eq!(ghost.pick.pin.as_ref().unwrap().line, 2);
+    assert_eq!(ghost.active().pin.as_ref().unwrap().line, 2);
 
     // Take the pick with Tab via Runtime so the full app path runs and notifies the server.
     s.width = 1000.0;
