@@ -1,5 +1,5 @@
 name: universal
-version: 16
+version: 17
 
 # Every component a website needs, as contracts only: what each part is,
 # its settings and what it expects inside. Nothing here is drawn yet. Drawn
@@ -96,7 +96,7 @@ parts:
 
   section:
     group: Layout
-    description: A box or a band that sets some writing apart from the rest of the page.
+    description: A box or a band across the page that sets writing apart from the rest.
     children: true
     body: |
       Writing set apart from the rest of the page.
@@ -193,7 +193,7 @@ parts:
 
   callout:
     group: Writing
-    description: A note in a box, set off from the prose, such as a tip or a warning.
+    description: A short note for the reader set off from prose, like a tip or warning.
     children: true
     body: |
       Something worth knowing before going on.
@@ -312,7 +312,7 @@ parts:
 
   embed:
     group: Media
-    description: A social media post, slides, a gist or a link card from another site.
+    description: A social media post, slides, a gist or a link card embedded in place.
     children: true
     body: |
       https://
@@ -548,6 +548,7 @@ parts:
     group: Data and code
     description: A few big numbers side by side, each with a short line saying what it counts.
     children: true
+    already: { text: bigger }
     body: |
       - **0** what it counts
       - **0** what it counts
@@ -719,7 +720,7 @@ parts:
 
   dialogue:
     group: Writing
-    description: A conversation or interview, each line with the name of who is speaking.
+    description: A written conversation, interview or text messages with speaker names.
     children: true
     body: |
       **A name:** What they said.

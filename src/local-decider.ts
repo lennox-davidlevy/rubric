@@ -13,14 +13,13 @@ import {
   type Answer, type Answers, type Catalog, type PageKind, type Part, type Place, type Setting,
 } from "./core/index.ts";
 
-export const LOCAL_MODEL_ID = "rubric-local-qwen3-0.6b-v4";
+export const LOCAL_MODEL_ID = "rubric-local-qwen3-0.6b-v5";
 
-// 85 ASCII symbols verified as single tokens in Qwen3's tokenizer (matches ml/prompts.py).
+// 62 alphanumeric ASCII symbols verified as single tokens in Qwen3's tokenizer (matches ml/prompts.py).
 const OPTION_KEYS: readonly string[] = [
   ...Array.from({ length: 26 }, (_, i) => String.fromCharCode(65 + i)),
   ...Array.from({ length: 26 }, (_, i) => String.fromCharCode(97 + i)),
   ...Array.from({ length: 10 }, (_, i) => String(i)),
-  ..."!#$%&*+/<=>?@^~|;,.()[]",
 ];
 
 const YES_TOKEN = "Yes";
@@ -28,7 +27,7 @@ const NO_TOKEN = "No";
 
 const REPO_ROOT = join(import.meta.dir, "..");
 const DEFAULT_MODEL_PATH = join(
-  REPO_ROOT, "ml", "artifacts", "exported", "qwen3-lora-v4", "qwen3-0.6b-lora-v4-Q5_K_M.gguf",
+  REPO_ROOT, "ml", "artifacts", "exported", "qwen3-lora-v5", "qwen3-0.6b-lora-v5-Q5_K_M.gguf",
 );
 const DEFAULT_WORKER_PATH = join(REPO_ROOT, "ml", "artifacts", "llama_worker");
 
@@ -81,7 +80,7 @@ interface CausalPrompt {
   segments: { text: string; spec?: ReadoutSpec }[];
 }
 
-// ── Exact Round 4 prompt serialization (1:1 with ml/prompts.py) ─────────────
+// ── Exact Round 5 prompt serialization (1:1 with ml/prompts.py) ─────────────
 
 function trimDesc(s: string, maxChars: number): string {
   const clean = s.replace(/\s+/g, " ").trim();

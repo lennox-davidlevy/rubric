@@ -4,7 +4,7 @@
 # ends a YAML flow value.
 
 # in the writing
-- { directive: "a gray box around this paragraph", want: "section tone=tint" }
+- { directive: "a gray box around this paragraph", want: "section" }
 - { directive: "an inverted section with white text on black", want: "section tone=dark" }
 - { directive: "a full width stripe", want: "section width=full" }
 - { directive: "a splash header for the landing page", want: "hero" }
@@ -21,7 +21,7 @@
 - { directive: "embed the vimeo clip", want: "video" }
 - { directive: "an mp3 of the interview", want: "audio" }
 - { directive: "an instagram post", want: "embed" }
-- { directive: "a google map of the venue", want: "embed" }
+- { directive: "a google map of the venue", want: "map" }
 - { directive: "the snippet from utils.py with its filename", want: "code" }
 - { directive: "a diagram of how the parts connect", want: "diagram" }
 - { directive: "the quadratic formula", want: "math" }

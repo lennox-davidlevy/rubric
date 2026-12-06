@@ -20,7 +20,7 @@
 - { directive: the interview as questions and answers between us, want: dialogue }
 - { directive: a conversation between two characters, want: dialogue }
 - { directive: our text messages as chat bubbles, want: dialogue style=bubbles }
-- { directive: a scene written like a play, want: dialogue style=script }
+- { directive: a scene written like a play, want: dialogue }
 
 # dialogue and quote
 - { directive: what she said to me on the bridge, want: quote }

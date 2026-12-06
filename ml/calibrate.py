@@ -1021,9 +1021,9 @@ def optimize_gguf_safety_calibration(
     pareto_by_wrong: dict[int, tuple[float, tuple[float, float, float], dict[str, Any], dict[str, Any]]] = {}
     t_part_grid = sorted(set([round(x, 2) for x in np.linspace(0.95, max_t_part, 7)] + [round(init_tp, 4)]))
     t_fits_grid = sorted(set([round(x, 2) for x in np.linspace(0.85, 1.15, 7)]))
-    bf_lo = max(-1.0, round(biases["fits"] - 0.10, 2))
-    bf_hi = min(0.5, round(biases["fits"] + 0.30, 2))
-    b_fits_grid = sorted(set([round(x, 2) for x in np.linspace(bf_lo, bf_hi, 9)] + [round(biases["fits"], 4)]))
+    bf_lo = max(-1.0, round(biases["fits"] - 0.15, 2))
+    bf_hi = min(0.60, max(0.35, round(biases["fits"] + 0.65, 2)))
+    b_fits_grid = sorted(set([round(x, 2) for x in np.linspace(bf_lo, bf_hi, 13)] + [round(biases["fits"], 4)]))
 
     for tp in t_part_grid:
         for tf in t_fits_grid:
@@ -1199,7 +1199,7 @@ def main() -> int:
 
     # Asymmetric safety weighting on fits (penalize fits=0 FP) and beyond (penalize beyond=1 FN)
     for head, fp_p, fn_p in [
-        ("fits", 2.5, 1.0),
+        ("fits", 1.5, 1.0),
         ("said", 1.0, 1.3),
         ("flag", 1.0, 1.0),
         ("told", 1.0, 1.3),

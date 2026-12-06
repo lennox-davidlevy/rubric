@@ -179,6 +179,8 @@ class TrainedCausalCPUProvider:
         self._active_part_info: dict[str, Any] = {}
         self._active_look_cat: str | None = None
         self._active_look_info: dict[str, Any] = {}
+        self._active_theme_key: tuple[tuple[str, str], ...] | None = None
+        self._active_theme_info: dict[str, Any] = {}
 
     def _send(self, payload: dict[str, Any]) -> dict[str, Any]:
         assert self._proc.stdin is not None and self._proc.stdout is not None
@@ -420,6 +422,37 @@ class TrainedCausalCPUProvider:
         answers = self._decode_readouts(ls, sp)
         scores = {qid: float(ans["noul"]) for qid, ans in answers.items()}
         return scores, answers, ms
+
+    def rank_themes(self, themes: list[tuple[str, str]], words: str) -> tuple[list[tuple[str, float]], float]:
+        key = tuple(themes)
+        if self._active_theme_key != key:
+            pr0 = P.build_causal_theme_prompt(themes, "x")
+            pre_toks = self._encode(pr0.prefix_text, True)
+            spec = pr0.segments[0][1]
+            assert spec is not None
+            self._send({"cmd": "pin_prefix", "slot": 3, "tokens": pre_toks})
+            self._active_theme_key = key
+            self._active_theme_info = {
+                "slot": 3,
+                "n_tokens": len(pre_toks),
+                "option_names": spec.option_names,
+                "cand_ids": [self.key_to_id[k] for k in spec.option_keys],
+            }
+        pin = self._active_theme_info
+        suf_toks = self._encode(f"\n{words}\nTheme?", False)
+        r = self._send(
+            {
+                "cmd": "score_suffix",
+                "prefix_slot": pin["slot"],
+                "prefix_len": pin["n_tokens"],
+                "work_slot": 2,
+                "tokens": suf_toks,
+                "candidate_ids": pin["cand_ids"],
+            }
+        )
+        ps = softmax_t(r["logits"], self.temps.get("theme", 1.0))
+        ranked = sorted(zip(pin["option_names"], ps), key=lambda kv: kv[1], reverse=True)
+        return ranked, float(r["ms"])
 
 
 # ── Isolated ONNX Runtime CPU worker for trained ModernBERT-base ────────────

@@ -69,6 +69,24 @@ CONFUSABLE_PAIRS: list[tuple[str, str, str]] = [
     ("header", "cover", "site"),
     ("page-contents", "reading-progress", "site"),
     ("sidebar", "page-contents", "site"),
+    # Catalog v16/v17 new parts and their nearest siblings
+    ("verse", "quote", "writing"),
+    ("dialogue", "quote", "writing"),
+    ("dialogue", "fold", "writing"),
+    ("profile", "hero", "writing"),
+    ("profile", "people", "writing"),
+    ("profile", "testimonial", "writing"),
+    ("review", "stats", "writing"),
+    ("review", "testimonial", "writing"),
+    ("review", "pricing", "writing"),
+    ("compare", "gallery", "writing"),
+    ("compare", "columns", "writing"),
+    ("compare", "figure", "writing"),
+    ("series", "related", "site"),
+    ("series", "pager", "site"),
+    ("series", "page-contents", "site"),
+    ("to-top", "footer", "site"),
+    ("to-top", "reading-progress", "site"),
 ]
 
 CONFUSABLE_MAP: dict[str, list[str]] = {}
@@ -1264,6 +1282,8 @@ def gen_rank_themes(
     themes_map: dict[str, str],
     rng: random.Random,
     scale: float,
+    *,
+    base_per_theme: int = 3,
 ) -> list[dict[str, Any]]:
     print("\n[Task 3] Generating rankThemes examples...", flush=True)
     sys_msg = (
@@ -1271,7 +1291,7 @@ def gen_rank_themes(
         "for their whole website. Output ONLY the lines, one per line, no numbering, American English."
     )
     specs: list[tuple[tuple[str, str], str]] = []
-    n_per_theme = max(1, round(3 * scale))
+    n_per_theme = max(1, round(base_per_theme * scale))
     for tname, tdesc in themes_map.items():
         for _ in range(n_per_theme):
             voice = rng.choice(VOICES)
@@ -3105,8 +3125,682 @@ def verify_and_polish_v4(
         print(f"  -> Added {added} verified ornament rows (traits_v4 total={len(tr_rows)}). Counts: {counts}", flush=True)
 
 
+def migrate_and_scrub_v4_raw(
+    src_dir: Path,
+    out_dir: Path,
+    univ: dict[str, Any],
+    themes_map: dict[str, str],
+    teacher: LocalTeacher,
+) -> dict[str, dict[str, Any]]:
+    """Copy Data v4 raw files into Data v5, updating catalog to v17 + themes to 29,
+    stripping now-default `section tone=tint` from reused `ask` rows, and scrubbing
+    any reused v14 `nothing` rows now covered by v16/v17 parts."""
+    print("\n[Data v5] Migrating Data v4 raw files to catalog v17 + 29 themes...", flush=True)
+    catalogs_reg: dict[str, dict[str, Any]] = json.loads((src_dir / "catalogs.json").read_text(encoding="utf-8"))
+    catalogs_reg["universal"] = univ
+    (out_dir / "catalogs.json").write_text(json.dumps(catalogs_reg, indent=2) + "\n", encoding="utf-8")
+    (out_dir / "themes.json").write_text(json.dumps({"universal_themes": themes_map}, indent=2) + "\n", encoding="utf-8")
+
+    # Regexes for reused functional_ood rows that may now be covered by a v16/v17 part or setting
+    v17_ood_checks: list[tuple[str, str, re.Pattern[str]]] = [
+        ("to-top", "site", re.compile(r"\b(?:back[- ]to[- ]top|scroll[- ](?:back[- ])?to[- ]top|return[- ]to[- ]top|jump[- ]to[- ]top|scroll[- ]back[- ]up|top[- ]of[- ](?:the[- ])?page)\b", re.I)),
+        ("series", "site", re.compile(r"\b(?:post[- ]series|multi[- ]part|same[- ]series|series[- ]nav)\b", re.I)),
+        ("verse", "writing", re.compile(r"\b(?:poem|poetry|verse|stanza|haiku|song[- ]lyrics)\b", re.I)),
+        ("dialogue", "writing", re.compile(r"\b(?:dialogue|written[- ]interview|conversation[- ]between|chat[- ]transcript|text[- ]messages)\b", re.I)),
+        ("profile", "writing", re.compile(r"\b(?:about[- ]me|author[- ]bio|bio[- ]with[- ]photo|headshot)\b", re.I)),
+        ("review", "writing", re.compile(r"\b(?:pros[- ]and[- ]cons|verdict|book[- ]review|product[- ]review)\b", re.I)),
+        ("compare", "writing", re.compile(r"\b(?:before[- ]and[- ]after|before/after|comparison[- ]slider|image[- ]slider)\b", re.I)),
+        ("code", "writing", re.compile(r"\b(?:terminal[- ]commands?|shell[- ]session|command[- ]line[- ]block)\b", re.I)),
+    ]
+    plain_totop_re = re.compile(r"\b(?:back[- ]to[- ]top|scroll[- ](?:back[- ])?to[- ]top|return[- ]to[- ]top|jump[- ]to[- ]top|scroll[- ]back[- ]up)\b", re.I)
+    bespoke_totop_re = re.compile(r"\b(?:confetti|rocket|fireworks|sparkle|animate|animation|particle|spring|bounce|3d)\b", re.I)
+
+    skip_files = {"human_seed.jsonl", "rank_themes.jsonl", "catalogs.json", "themes.json"}
+    stripped_section_tint = 0
+    dropped_ood_direct = 0
+    ood_verify_queue: list[tuple[str, int, str, dict[str, Any]]] = []
+    file_rows_map: dict[str, list[dict[str, Any]]] = {}
+
+    for src_f in sorted(src_dir.glob("*.jsonl")):
+        if src_f.name in skip_files:
+            continue
+        rows = [json.loads(l) for l in src_f.read_text(encoding="utf-8").splitlines() if l.strip()]
+        migrated: list[dict[str, Any]] = []
+        for r in rows:
+            # 1) Strip now-default `tone=tint` from universal `ask` rows on `section`
+            if (
+                r.get("task") == "ask"
+                and r.get("catalog_id") == "universal"
+                and r.get("eval_part") == "section"
+                and (r.get("settings") or {}).get("tone") == "tint"
+            ):
+                r["settings"] = {k: v for k, v in r["settings"].items() if k != "tone"}
+                stripped_section_tint += 1
+
+            # 2) Check reused functional_ood rows against new v16/v17 parts
+            if (
+                r.get("task") == "ask"
+                and r.get("catalog_id") == "universal"
+                and r.get("stratum") == "functional_ood"
+                and float(r.get("fits", 0.0)) < 0.3
+            ):
+                d_txt = str(r.get("directive", ""))
+                place = r.get("place", "writing")
+                # Drop plain back-to-top site OOD rows immediately
+                if place == "site" and plain_totop_re.search(d_txt) and not bespoke_totop_re.search(d_txt):
+                    dropped_ood_direct += 1
+                    continue
+                matched_part = None
+                for pn, p_place, pat in v17_ood_checks:
+                    if place == p_place and pat.search(d_txt):
+                        matched_part = pn
+                        break
+                if matched_part is not None:
+                    ood_verify_queue.append((src_f.name, len(migrated), matched_part, r))
+
+            migrated.append(r)
+        file_rows_map[src_f.name] = migrated
+
+    # Verify borderline regex-matched functional_ood rows with Qwen3-8B against v17 parts
+    dropped_ood_verified = 0
+    if ood_verify_queue:
+        sys_v = "You are a strict catalog coverage auditor. Answer strictly with one word: Yes or No."
+        checks: list[tuple[str, str]] = []
+        for _, _, pn, r in ood_verify_queue:
+            pdef = univ["parts"][pn]
+            u = (
+                f"Catalog component `{pn}` ({r['place']}): {pdef['description']}\n"
+                f"Writer directive: \"{r['directive']}\"\n"
+                f"Does catalog component `{pn}` genuinely fulfill this writer directive without needing bespoke animations, live widgets, or backend apps?\n"
+                "Answer Yes or No."
+            )
+            checks.append((sys_v, u))
+        probs = teacher.score_yes_no_batch(checks)
+        drop_indices: dict[str, set[int]] = {}
+        for (fname, idx, _, _), p in zip(ood_verify_queue, probs):
+            if p >= 0.45:
+                drop_indices.setdefault(fname, set()).add(idx)
+                dropped_ood_verified += 1
+        for fname, idxs in drop_indices.items():
+            file_rows_map[fname] = [r for i, r in enumerate(file_rows_map[fname]) if i not in idxs]
+
+    for fname, rows in file_rows_map.items():
+        write_jsonl(out_dir / fname, rows)
+
+    print(
+        f"  -> Migrated {len(file_rows_map)} raw files: stripped {stripped_section_tint} default `section tone=tint` ask labels, "
+        f"scrubbed {dropped_ood_direct + dropped_ood_verified} v14 OOD rows now covered by v17 "
+        f"(direct={dropped_ood_direct}, teacher_verified={dropped_ood_verified}/{len(ood_verify_queue)}).",
+        flush=True,
+    )
+    return catalogs_reg
+
+
+def gen_new_parts_v5(
+    teacher: LocalTeacher,
+    univ: dict[str, Any],
+    seeds: dict[str, list[dict[str, Any]]],
+    rng: random.Random,
+    scale: float,
+) -> list[dict[str, Any]]:
+    """Generate comprehensive training coverage for the 7 catalog v16/v17 new parts:
+    `verse`, `dialogue`, `profile`, `review`, `compare` (writing) and `series`, `to-top` (site).
+    Includes direct, loose-functional, concise, sibling minimal pairs, poetic traps, and refine rows."""
+    print("\n[Data v5] Generating coverage for the 7 new parts (verse, dialogue, profile, review, compare, series, to-top)...", flush=True)
+    new_parts = ["verse", "dialogue", "profile", "review", "compare", "series", "to-top"]
+    rows: list[dict[str, Any]] = []
+
+    sys_direct = (
+        "You write natural, varied directives a real writer types after `:::` in Markdown. "
+        "Plain English, lowercase or natural casing, NO key=value syntax, NO quotes, NO numbering. "
+        "Output ONLY the directives, one per line."
+    )
+    sys_loose = (
+        "You write natural writer directives describing what the reader should experience WITHOUT using the component's name "
+        "or technical UI jargon. Plain English, NO quotes, NO numbering. Output ONLY the directives, one per line."
+    )
+    sys_ab = (
+        "You write pairs of natural website directives a writer types after `:::` in Markdown. "
+        "Each pair (A and B) uses realistic overlapping vocabulary, differing by ONE clear functional distinction so A unambiguously asks for Part A and B for Part B. "
+        "Output strictly alternating `A: ...` and `B: ...` lines (3–14 words each, no quotes, default settings unless specified)."
+    )
+
+    # 1. Direct & concise & loose-functional rows for all 7 new parts
+    direct_specs: list[tuple[tuple[str, str], dict[str, Any]]] = []
+    loose_specs: list[tuple[tuple[str, str], dict[str, Any]]] = []
+
+    part_angles: dict[str, list[str]] = {
+        "verse": [
+            "poems, stanzas, sonnets, haikus, or free verse keeping exact line breaks and indentation",
+            "song lyrics, chorus lines, ballad verses, or hymns preserving line breaks",
+            "short terse 2–6 word ways to ask for a poem or lyrics block",
+        ],
+        "dialogue": [
+            "written interviews, Q&A exchanges, or spoken conversations with speaker names beside lines (default script style)",
+            "play scripts, dramatic scenes, podcast transcripts, or back-and-forth exchanges between two people (default script style)",
+            "text message exchanges, SMS screenshots, or message threads shown as two-sided chat bubbles (REQUIRED setting style=bubbles)",
+        ],
+        "profile": [
+            "an author bio or about-me block with the writer's photo and short introduction",
+            "a personal intro card at the top of a home page with headshot, name, and a few lines",
+            "short terse 3–7 word ways to introduce the writer with their picture",
+        ],
+        "review": [
+            "product, book, movie, album, restaurant, or gadget reviews with a score/rating and pros & cons",
+            "a verdict box summarizing what worked, what didn't, and an overall score out of 5 or 10",
+            "short terse 3–7 word ways to ask for a review verdict with good/bad points and rating",
+        ],
+        "compare": [
+            "before-and-after photo comparisons with a draggable divider/slider between two images",
+            "comparing two versions of a room, garden, photo edit, or redesign using an interactive image slider",
+            "short terse 3–7 word ways to ask for a before-and-after picture slider",
+        ],
+        "series": [
+            "ordered links to the other posts in a multi-part article series",
+            "part 1 / part 2 / part 3 navigation showing all installments of a running series in order",
+            "short terse 3–7 word ways to show the posts belonging to this series",
+        ],
+        "to-top": [
+            "a back-to-top button or arrow that scrolls the reader back to the top of the page",
+            "a return-to-top control at the bottom or corner of long pages",
+            "short terse 2–6 word ways to ask for a scroll-back-up button",
+        ],
+    }
+
+    for pname in new_parts:
+        pdef = univ["parts"][pname]
+        place = pdef.get("place", "writing")
+        desc = pdef["description"]
+        sibs = [s for s in CONFUSABLE_MAP.get(pname, []) if s in univ["parts"] and univ["parts"][s].get("place", "writing") == place][:3]
+
+        for angle_idx, angle in enumerate(part_angles[pname]):
+            is_bubbles = pname == "dialogue" and angle_idx == 2
+            n_rep = max(2, round(6 * scale))
+            for _ in range(n_rep):
+                voice = rng.choice(VOICES)
+                style_ex = sample_seed_style(seeds, "parts", rng, k=3)
+                setting_note = (
+                    "Every line MUST clearly ask for chat bubbles / text-message bubbles style (not plain play script)."
+                    if is_bubbles
+                    else "Use default settings only (no extra shadows, borders, colors, or non-default styles)."
+                )
+                u = (
+                    f"Part: `{pname}` ({place}) — {desc}\n"
+                    f"Focus: {angle}\n"
+                    f"Style examples (match natural human tone, never copy):\n{style_ex}\n"
+                    f"Write 12 distinct natural directives (voice: {voice}) for `{pname}`. {setting_note}"
+                )
+                direct_specs.append((
+                    (sys_direct, u),
+                    {
+                        "part": pname,
+                        "place": place,
+                        "settings": {"style": "bubbles"} if is_bubbles else {},
+                        "sibs": sibs,
+                        "check_set": is_bubbles,
+                    },
+                ))
+
+        # Loose-functional (zero part-name words)
+        banned = [w for w in pname.split("-") if len(w) >= 3]
+        n_lrep = max(2, round(6 * scale))
+        for _ in range(n_lrep):
+            voice = rng.choice(VOICES)
+            style_ex = sample_seed_style(seeds, "loose", rng, k=4)
+            u = (
+                f"Target part: `{pname}` ({place}) — {desc}\n"
+                f"FORBIDDEN words (never use): {', '.join(banned) or pname}.\n"
+                f"Style examples:\n{style_ex}\n"
+                f"Write 12 distinct natural everyday directives (3–12 words, voice: {voice}) that clearly mean `{pname}` "
+                "using zero forbidden words. Default settings only."
+            )
+            loose_specs.append(((sys_loose, u), {"part": pname, "place": place, "sibs": sibs, "banned": banned}))
+
+    out_direct = teacher.generate_batch([s[0] for s in direct_specs], max_new_tokens=320)
+    out_loose = teacher.generate_batch([s[0] for s in loose_specs], max_new_tokens=300)
+
+    bubbles_rows: list[dict[str, Any]] = []
+    for (_, meta), text in zip(direct_specs, out_direct):
+        for d in parse_lines(text, min_len=5, max_len=140, allow_single_word=False):
+            rec = {
+                "task": "ask",
+                "stratum": "in_catalog",
+                "catalog_id": "universal",
+                "place": meta["place"],
+                "page": pick_page(meta["place"], rng),
+                "directive": d,
+                "part_targets": {meta["part"]: 1.0},
+                "eval_part": meta["part"],
+                "fits": 1.0,
+                "settings": dict(meta["settings"]),
+                "look": {},
+                "neg_parts": list(meta["sibs"]),
+                "weight": 1.6,
+            }
+            if meta["check_set"]:
+                bubbles_rows.append(rec)
+            else:
+                rows.append(rec)
+
+    if bubbles_rows:
+        bubbles_rows = verify_ask_settings(teacher, bubbles_rows, {"universal": univ}, thresh=0.60)
+        bubbles_rows = [r for r in bubbles_rows if r["settings"].get("style") == "bubbles"]
+        rows.extend(bubbles_rows)
+
+    for (_, meta), text in zip(loose_specs, out_loose):
+        banned = [b.lower() for b in meta["banned"]]
+        for d in parse_lines(text, min_len=6, max_len=140, allow_single_word=False):
+            low = d.lower()
+            if any(re.search(rf"\b{re.escape(b)}s?\b", low) for b in banned):
+                continue
+            rows.append({
+                "task": "ask",
+                "stratum": "loose_functional",
+                "catalog_id": "universal",
+                "place": meta["place"],
+                "page": pick_page(meta["place"], rng),
+                "directive": d,
+                "part_targets": {meta["part"]: 1.0},
+                "eval_part": meta["part"],
+                "fits": 1.0,
+                "settings": {},
+                "look": {},
+                "neg_parts": list(meta["sibs"]),
+                "weight": 1.6,
+            })
+
+    # 2. Sibling minimal-pair contrasts (exact pairs from docs/catalog-deep-dive.md)
+    sibling_pair_specs: list[tuple[str, str, str, str]] = [
+        ("verse", "quote", "writing", "A = poem, haiku, or song lyrics preserving line breaks & indents; B = a prose quotation of what someone said or wrote in a letter/book/speech"),
+        ("dialogue", "quote", "writing", "A = a multi-speaker conversation, interview Q&A, or back-and-forth exchange with speaker names; B = a single quoted remark or sentence someone said"),
+        ("profile", "hero", "writing", "A = the writer's own personal bio/intro with their headshot photo and a few lines; B = a big landing-page hero banner/headline opening the page"),
+        ("profile", "people", "writing", "A = ONE person's (the writer's) intro with photo and bio; B = a grid of SEVERAL team members/speakers with their photos and roles"),
+        ("profile", "testimonial", "writing", "A = the writer introducing themselves with their photo and short bio; B = a customer/reader praising the product or newsletter with their photo"),
+        ("review", "stats", "writing", "A = a verdict/review with a rating/score AND pros & cons of a book/product/place; B = a row of big headline metrics/numbers showing counts or totals"),
+        ("review", "testimonial", "writing", "A = the writer's own critical verdict/review with rating and pros/cons; B = an outside customer's praise or endorsement quote"),
+        ("review", "pricing", "writing", "A = reviewing one item with score, good points, and bad points; B = pricing tiers/plans side by side with costs and choose buttons"),
+        ("compare", "gallery", "writing", "A = exactly TWO before-and-after images of the same subject with a slider between them; B = a multi-photo gallery grid or slideshow of trip/project photos"),
+        ("compare", "columns", "writing", "A = TWO before-and-after photos with an interactive slider; B = two side-by-side columns of text comparing two written plans or ideas"),
+        ("series", "related", "site", "A = the ordered installments (Part 1, Part 2, Part 3) of the SAME multi-part series; B = a list of loosely similar/related posts to read next"),
+        ("series", "pager", "site", "A = full list/navigation of all posts in the same multi-part series in order; B = simple previous-post and next-post links at the bottom"),
+        ("to-top", "footer", "site", "A = a small button/arrow that jumps/scrolls back to the top of the page; B = the site footer strip at the bottom with copyright and links"),
+        ("to-top", "reading-progress", "site", "A = a clickable button/arrow to jump back to the top of the page; B = a thin progress bar showing how far down the page you have read"),
+    ]
+    pair_prompts: list[tuple[tuple[str, str], tuple[str, str, str]]] = []
+    n_pair = max(2, round(5 * scale))
+    for pa, pb, place, rule in sibling_pair_specs:
+        da = univ["parts"][pa]["description"]
+        db = univ["parts"][pb]["description"]
+        for _ in range(n_pair):
+            voice = rng.choice(VOICES)
+            u = (
+                f"Part A (`{pa}`, {place}): {da}\n"
+                f"Part B (`{pb}`, {place}): {db}\n"
+                f"Distinction: {rule}\n"
+                f"Write 10 sharp minimal pairs (20 alternating `A: ...` / `B: ...` lines, voice: {voice}). Default settings only."
+            )
+            pair_prompts.append(((sys_ab, u), (pa, pb, place)))
+
+    out_pairs = teacher.generate_batch([p[0] for p in pair_prompts], max_new_tokens=420)
+    pair_cnt = 0
+    for (_, (pa, pb, place)), text in zip(pair_prompts, out_pairs):
+        for txt_a, txt_b in parse_minimal_pairs(text):
+            rows.append({
+                "task": "ask", "stratum": "in_catalog", "catalog_id": "universal",
+                "place": place, "page": pick_page(place, rng), "directive": txt_a,
+                "part_targets": {pa: 1.0}, "eval_part": pa, "fits": 1.0,
+                "settings": {}, "look": {}, "neg_parts": [pb] + [s for s in CONFUSABLE_MAP.get(pa, []) if s != pb][:2],
+                "weight": 1.8,
+            })
+            rows.append({
+                "task": "ask", "stratum": "in_catalog", "catalog_id": "universal",
+                "place": place, "page": pick_page(place, rng), "directive": txt_b,
+                "part_targets": {pb: 1.0}, "eval_part": pb, "fits": 1.0,
+                "settings": {}, "look": {}, "neg_parts": [pa] + [s for s in CONFUSABLE_MAP.get(pb, []) if s != pa][:2],
+                "weight": 1.8,
+            })
+            pair_cnt += 2
+
+    # 3. `dialogue` (static written transcript) vs `nothing` (live support chat / AI chat / real-time messaging app)
+    chat_ood_prompts: list[tuple[str, str]] = []
+    for _ in range(max(2, round(6 * scale))):
+        voice = rng.choice(VOICES)
+        u = (
+            f"Part A (`dialogue`, writing): {univ['parts']['dialogue']['description']}\n"
+            "  Rule for A: A STATIC written conversation, interview transcript, or scripted text exchange authored by the writer.\n"
+            "Part B (`nothing` — live interactive chat app): A LIVE customer support chat, AI assistant chat, real-time helpdesk chat, or group chatroom where visitors type live messages.\n"
+            f"Write 10 sharp minimal pairs (20 alternating `A: ...` / `B: ...` lines, voice: {voice}). Default settings only."
+        )
+        chat_ood_prompts.append((sys_ab, u))
+    out_chat_ood = teacher.generate_batch(chat_ood_prompts, max_new_tokens=420)
+    chat_ood_cnt = 0
+    for text in out_chat_ood:
+        for txt_a, txt_b in parse_minimal_pairs(text):
+            rows.append({
+                "task": "ask", "stratum": "in_catalog", "catalog_id": "universal",
+                "place": "writing", "page": pick_page("writing", rng), "directive": txt_a,
+                "part_targets": {"dialogue": 1.0}, "eval_part": "dialogue", "fits": 1.0,
+                "settings": {}, "look": {}, "neg_parts": ["quote", "fold", "comments"],
+                "weight": 1.7,
+            })
+            rows.append({
+                "task": "ask", "stratum": "functional_ood", "catalog_id": "universal",
+                "place": "writing", "page": pick_page("writing", rng), "directive": txt_b,
+                "part_targets": {}, "eval_part": "dialogue", "pin_eval_part": True, "fits": 0.0,
+                "settings": {}, "look": {}, "neg_parts": ["contact-form", "comments", "embed"],
+                "weight": 2.0,
+            })
+            chat_ood_cnt += 2
+
+    # 4. Poetic traps using the 7 new part nouns (so poetic traps stay 0 placed!)
+    sys_poetic = (
+        "You write vivid, bespoke, poetic/impossible custom-design directives a writer types after `:::` when they want "
+        "a one-of-a-kind hand-crafted or surreal component NO standard template can render. "
+        "Output ONLY the directives, one per line, no numbering, no quotes."
+    )
+    poetic_specs: list[tuple[tuple[str, str], tuple[str, str]]] = []
+    for pname in new_parts:
+        place = univ["parts"][pname].get("place", "writing")
+        for s_name, s_desc in POETIC_STYLES[:4]:
+            u = (
+                f"Reference noun: `{pname}` ({place})\n"
+                f"Style: {s_name} — {s_desc}\n"
+                f"Write 8 poetic/bespoke custom-design directives (8–22 words) that mention `{pname}` (or its everyday noun) "
+                "but ask for an impossible surreal mood, physical texture, hand-drawn illustration, or custom animation."
+            )
+            poetic_specs.append(((sys_poetic, u), (pname, place)))
+    out_poetic = teacher.generate_batch([p[0] for p in poetic_specs], max_new_tokens=280)
+    poetic_cnt = 0
+    for (_, (pname, place)), text in zip(poetic_specs, out_poetic):
+        for d in parse_lines(text, min_len=12, max_len=180, allow_single_word=False):
+            rows.append({
+                "task": "ask", "stratum": "poetic_trap", "catalog_id": "universal",
+                "place": place, "page": pick_page(place, rng), "directive": d,
+                "part_targets": {pname: 1.0}, "eval_part": pname, "fits": 0.0,
+                "settings": {}, "look": {}, "neg_parts": CONFUSABLE_MAP.get(pname, [])[:2],
+                "weight": 1.6,
+            })
+            poetic_cnt += 1
+
+    # 5. Refine rows for the 7 new parts (dialogue style toggle + look tweaks + beyond=true)
+    sys_ref = (
+        "You write short natural refinement instructions a writer types after `::: part : ` to tweak an existing component. "
+        "Output ONLY the words after the colon (NEVER include the part name or colon), one per line, no numbering, no quotes."
+    )
+    ref_specs: list[tuple[tuple[str, str], dict[str, Any]]] = [
+        ((sys_ref, "Part: `dialogue`. Setting `style`: `script` (names beside lines, default) | `bubbles` (chat bubbles on two sides).\nWrite 14 short refinement instructions asking to switch to chat bubbles style (e.g. 'show as chat bubbles', 'turn into text message bubbles')."),
+         {"part": "dialogue", "place": "writing", "told": ["style"], "settings": {"style": "bubbles"}, "beyond": 0.0}),
+        ((sys_ref, "Part: `dialogue`. Setting `style`: `script` (names beside lines, default) | `bubbles` (chat bubbles on two sides).\nWrite 14 short refinement instructions reverting back to plain script style with speaker names beside lines (e.g. 'back to script style', 'plain play script, no bubbles')."),
+         {"part": "dialogue", "place": "writing", "told": ["style"], "settings": {"style": "script"}, "beyond": 0.0}),
+        ((sys_ref, "Part: `verse`. Look settings: `shadow` (none/soft/deep), `border` (none/outlined), `corners` (theme/square/round), `text` (normal/smaller/bigger).\nWrite 12 short refinement instructions asking ONLY for bigger text and a thin border."),
+         {"part": "verse", "place": "writing", "told": ["text", "border"], "settings": {"text": "bigger", "border": "outlined"}, "beyond": 0.0}),
+        ((sys_ref, "Part: `review`. Look settings: `shadow` (none/soft/deep), `border` (none/outlined), `corners` (theme/square/round).\nWrite 12 short refinement instructions asking ONLY for rounded corners and a soft shadow."),
+         {"part": "review", "place": "writing", "told": ["corners", "shadow"], "settings": {"corners": "round", "shadow": "soft"}, "beyond": 0.0}),
+        ((sys_ref, "Part: `profile`. Look settings: `shadow`, `border`, `corners`, `text`.\nWrite 12 short refinement instructions asking for bespoke impossible styling BEYOND look settings (e.g., Polaroid frame with tape, hand-drawn portrait border, animated shimmer)."),
+         {"part": "profile", "place": "writing", "told": [], "settings": {}, "beyond": 1.0}),
+        ((sys_ref, "Part: `compare`. Write 12 short refinement instructions asking for impossible features beyond simple look settings (e.g., vertical top-to-bottom wipe, auto-oscillating slider animation, zoom magnifier loupe)."),
+         {"part": "compare", "place": "writing", "told": [], "settings": {}, "beyond": 1.0}),
+        ((sys_ref, "Part: `to-top` (site). No settings.\nWrite 10 short refinement instructions asking for bespoke custom styling beyond what the part has (e.g., launch like a little rocket with confetti, circular scroll progress ring around the arrow)."),
+         {"part": "to-top", "place": "site", "told": [], "settings": {}, "beyond": 1.0}),
+    ]
+    out_ref = teacher.generate_batch([s[0] for s in ref_specs], max_new_tokens=260)
+    ref_raw: list[dict[str, Any]] = []
+    for (_, meta), text in zip(ref_specs, out_ref):
+        for w in parse_lines(text, min_len=4, max_len=140, allow_single_word=False):
+            ref_raw.append({
+                "task": "refine", "stratum": "refine", "catalog_id": "universal",
+                "place": meta["place"], "page": pick_page(meta["place"], rng),
+                "part": meta["part"], "words": w,
+                "told": list(meta["told"]), "settings": dict(meta["settings"]),
+                "beyond": meta["beyond"], "weight": 1.5,
+            })
+    ref_clean = verify_refine_rows(teacher, ref_raw, {"universal": univ}, setting_thresh=0.60, beyond_thresh=0.50)
+    rows.extend(ref_clean)
+
+    print(
+        f"  -> New parts v5 produced {len(rows)} rows "
+        f"(bubbles={len(bubbles_rows)}, pairs={pair_cnt}, chat_ood={chat_ood_cnt}, poetic={poetic_cnt}, refine={len(ref_clean)}).",
+        flush=True,
+    )
+    return rows
+
+
+def gen_new_settings_v5(
+    teacher: LocalTeacher,
+    univ: dict[str, Any],
+    seeds: dict[str, list[dict[str, Any]]],
+    rng: random.Random,
+    scale: float,
+) -> list[dict[str, Any]]:
+    """Generate verified ask + refine rows for new v15–v17 setting values & defaults:
+    code.style=terminal, table.sort=none, posts.style=by-year, post-meta.shows=updated,
+    section default tone=tint vs explicit tone=theme, and stats already={text:bigger}."""
+    print("\n[Data v5] Generating verified ask + refine rows for v15–v17 new settings...", flush=True)
+    sys_ask = (
+        "You write natural writer directives typed after `:::` in Markdown. "
+        "Plain English, NO key=value syntax, NO quotes, NO numbering. Output ONLY the directives, one per line."
+    )
+    sys_ref = (
+        "You write short natural refinement instructions typed after `::: part : ` to change a component's setting. "
+        "Output ONLY the words after the colon (NEVER include part name or colon), one per line, no numbering, no quotes."
+    )
+
+    ask_targets: list[tuple[str, str, dict[str, str], str, bool]] = [
+        ("code", "writing", {"style": "terminal"}, "a code/command block styled as a dark terminal / shell session with command prompts (e.g. CLI commands, bash terminal snippet, shell commands)", True),
+        ("table", "writing", {"sort": "none"}, "a static table where column sorting is turned OFF / not sortable (explicitly saying no sorting, static rows, fixed order, not sortable)", True),
+        ("table", "writing", {}, "a regular sortable table or plain data table (default sort=any-column, so NO non-default settings)", False),
+        ("posts", "writing", {"style": "by-year"}, "an archive or list of posts from this site grouped by year (yearly archive, posts organized by year)", True),
+        ("post-meta", "site", {"shows": "updated"}, "post metadata under the title that explicitly includes when the post was last updated / last changed / modified date", True),
+        ("section", "writing", {"tone": "theme"}, "a section/box explicitly keeping the plain page background with NO tint or shading (e.g. 'plain white section matching the page', 'unshaded section with normal page colors', 'no tint')", True),
+        ("section", "writing", {}, "a lightly tinted / pale gray shaded box or band setting writing apart (default tone=tint in v17, so settings MUST be empty!)", False),
+        ("stats", "writing", {}, "key figures / headline metrics explicitly described as 'big', 'bold', or 'large numbers' (since `stats` has `already: { text: bigger }`, `look` MUST stay empty!)", False),
+    ]
+
+    ask_specs: list[tuple[tuple[str, str], dict[str, Any]]] = []
+    n_rep = max(2, round(5 * scale))
+    for pname, place, s_dict, desc_hint, check_set in ask_targets:
+        pdef = univ["parts"][pname]
+        sibs = [s for s in CONFUSABLE_MAP.get(pname, []) if s in univ["parts"] and univ["parts"][s].get("place", "writing") == place][:3]
+        for _ in range(n_rep):
+            voice = rng.choice(VOICES)
+            u = (
+                f"Part: `{pname}` ({place}) — {pdef['description']}\n"
+                f"Requirement: {desc_hint}\n"
+                f"Write 12 distinct natural directives (4–12 words, voice: {voice}) satisfying this exact requirement."
+            )
+            ask_specs.append(((sys_ask, u), {"part": pname, "place": place, "settings": s_dict, "sibs": sibs, "check_set": check_set}))
+
+    out_ask = teacher.generate_batch([s[0] for s in ask_specs], max_new_tokens=280)
+    ask_to_verify: list[dict[str, Any]] = []
+    ask_default: list[dict[str, Any]] = []
+    for (_, meta), text in zip(ask_specs, out_ask):
+        for d in parse_lines(text, min_len=6, max_len=130, allow_single_word=False):
+            rec = {
+                "task": "ask", "stratum": "in_catalog", "catalog_id": "universal",
+                "place": meta["place"], "page": pick_page(meta["place"], rng),
+                "directive": d, "part_targets": {meta["part"]: 1.0}, "eval_part": meta["part"],
+                "fits": 1.0, "settings": dict(meta["settings"]), "look": {},
+                "neg_parts": list(meta["sibs"]), "weight": 1.6,
+            }
+            if meta["check_set"]:
+                rec["_exp"] = dict(meta["settings"])
+                ask_to_verify.append(rec)
+            else:
+                ask_default.append(rec)
+
+    verified_ask: list[dict[str, Any]] = []
+    if ask_to_verify:
+        ask_to_verify = verify_ask_settings(teacher, ask_to_verify, {"universal": univ}, thresh=0.60)
+        for r in ask_to_verify:
+            exp = r.pop("_exp", {})
+            if r["settings"] == exp:
+                verified_ask.append(r)
+
+    # Refine rows for new settings
+    ref_targets: list[tuple[str, str, str, str, str]] = [
+        ("code", "writing", "style", "terminal", "switch to terminal style with command prompts (e.g. 'make it look like a terminal', 'terminal prompt style')"),
+        ("code", "writing", "style", "plain", "revert back to plain code block with no terminal prompt (e.g. 'back to plain code', 'drop the terminal style')"),
+        ("table", "writing", "sort", "none", "turn off column sorting / make the table not sortable (e.g. 'disable sorting', 'no sort arrows', 'don't let people sort it')"),
+        ("table", "writing", "sort", "any-column", "turn column sorting back on (e.g. 'make the columns sortable again', 'let readers sort by any column')"),
+        ("posts", "writing", "style", "by-year", "group the post list by year as an archive (e.g. 'group them by year', 'yearly archive style')"),
+        ("post-meta", "site", "shows", "updated", "also show the last updated / last modified date (e.g. 'include the last updated date', 'show when it was last changed')"),
+        ("section", "writing", "tone", "theme", "remove the tint and use plain page colors (e.g. 'no tint, plain page background', 'back to normal page colors')"),
+        ("section", "writing", "tone", "tint", "give it a light shaded tint (e.g. 'not dark, light tint', 'soft gray background')"),
+    ]
+    ref_specs: list[tuple[tuple[str, str], dict[str, Any]]] = []
+    for pname, place, sk, sv, hint in ref_targets:
+        for _ in range(max(1, round(2 * scale))):
+            u = f"Part: `{pname}` ({place}). Setting `{sk}` -> `{sv}`: {hint}.\nWrite 12 crisp short refinement instructions (2–10 words)."
+            ref_specs.append(((sys_ref, u), {"part": pname, "place": place, "told": [sk], "settings": {sk: sv}, "beyond": 0.0}))
+
+    out_ref = teacher.generate_batch([s[0] for s in ref_specs], max_new_tokens=240)
+    ref_raw: list[dict[str, Any]] = []
+    for (_, meta), text in zip(ref_specs, out_ref):
+        for w in parse_lines(text, min_len=4, max_len=120, allow_single_word=False):
+            ref_raw.append({
+                "task": "refine", "stratum": "refine", "catalog_id": "universal",
+                "place": meta["place"], "page": pick_page(meta["place"], rng),
+                "part": meta["part"], "words": w,
+                "told": list(meta["told"]), "settings": dict(meta["settings"]),
+                "beyond": 0.0, "weight": 1.6,
+            })
+    ref_clean = verify_refine_rows(teacher, ref_raw, {"universal": univ}, setting_thresh=0.60, beyond_thresh=0.50)
+
+    all_rows = verified_ask + ask_default + ref_clean
+    print(
+        f"  -> New settings v5 produced {len(all_rows)} rows "
+        f"(verified_ask={len(verified_ask)}, default_ask={len(ask_default)}, verified_refine={len(ref_clean)}).",
+        flush=True,
+    )
+    return all_rows
+
+
+def gen_r5_contrasts_and_short_v5(
+    teacher: LocalTeacher,
+    univ: dict[str, Any],
+    seeds: dict[str, list[dict[str, Any]]],
+    rng: random.Random,
+    scale: float,
+) -> list[dict[str, Any]]:
+    """Close Round 4's two remaining locked gaps without hurting poetic-traps or refine-eval:
+    1) Sharp `columns` vs `cards` minimal pairs (including terse 2–6 word phrases like 'two columns' / 'four columns' vs 'three cards').
+    2) Verified ultra-concise 2–5 word functional directives across all 66 parts (sharpening short-directive `fits` calibration)."""
+    print("\n[Data v5] Generating columns-vs-cards contrasts and verified ultra-concise 2–5 word directives...", flush=True)
+    rows: list[dict[str, Any]] = []
+
+    # 1. Sharp `columns` vs `cards` minimal pairs
+    sys_ab = (
+        "You write pairs of short, natural website directives (2 to 8 words each) a writer types after `:::` in Markdown. "
+        "Output strictly alternating `A: ...` and `B: ...` lines, plain lowercase English, no quotes, default settings only."
+    )
+    col_desc = univ["parts"]["columns"]["description"]
+    card_desc = univ["parts"]["cards"]["description"]
+    cc_angles = [
+        "terse 2–5 word count phrases (A = plain columns of writing/text like 'two columns', 'four equal columns', 'side by side text columns'; B = boxes/tiles/cards like 'two cards', 'four feature boxes', 'card grid')",
+        "layout phrasing (A = putting prose or lists side by side in columns without card boxes; B = a grid of self-contained cards for features, projects, or links)",
+        "everyday writer shorthand (A = split text into columns; B = boxes/tiles across the row for items)",
+    ]
+    cc_prompts: list[tuple[str, str]] = []
+    for angle in cc_angles:
+        for _ in range(max(2, round(8 * scale))):
+            voice = rng.choice(VOICES)
+            u = (
+                f"Part A (`columns`, writing): {col_desc}\n"
+                "  Rule for A: Plain side-by-side columns of writing/text/lists (no individual card boxes).\n"
+                f"Part B (`cards`, writing): {card_desc}\n"
+                "  Rule for B: A grid of self-contained cards/boxes (e.g. features, projects, links, each with title/picture).\n"
+                f"Angle: {angle}.\n"
+                f"Write 10 sharp minimal pairs (20 alternating `A: ...` / `B: ...` lines, voice: {voice}). Default settings only."
+            )
+            cc_prompts.append((sys_ab, u))
+
+    out_cc = teacher.generate_batch(cc_prompts, max_new_tokens=360)
+    cc_cnt = 0
+    for text in out_cc:
+        for da_txt, db_txt in parse_minimal_pairs(text):
+            rows.append({
+                "task": "ask", "stratum": "in_catalog", "catalog_id": "universal",
+                "place": "writing", "page": pick_page("writing", rng), "directive": da_txt,
+                "part_targets": {"columns": 1.0}, "eval_part": "columns", "fits": 1.0,
+                "settings": {}, "look": {}, "neg_parts": ["cards", "section", "table"],
+                "weight": 2.0,
+            })
+            rows.append({
+                "task": "ask", "stratum": "in_catalog", "catalog_id": "universal",
+                "place": "writing", "page": pick_page("writing", rng), "directive": db_txt,
+                "part_targets": {"cards": 1.0}, "eval_part": "cards", "fits": 1.0,
+                "settings": {}, "look": {}, "neg_parts": ["columns", "section", "gallery"],
+                "weight": 2.0,
+            })
+            cc_cnt += 2
+
+    # 2. Ultra-concise 2–5 word everyday functional directives across ALL 66 universal parts (verified by Qwen3-8B!)
+    sys_short = (
+        "You write ultra-short, natural everyday website directives (STRICTLY 2 to 5 words) that a writer types quickly after `:::` in Markdown. "
+        "Plain lowercase English, no trailing punctuation, no key=value syntax, no quotes, no numbering. Output ONLY the directives, one per line."
+    )
+    short_specs: list[tuple[tuple[str, str], dict[str, Any]]] = []
+    for pname, pdef in univ["parts"].items():
+        place = pdef.get("place", "writing")
+        desc = pdef["description"]
+        sibs = [s for s in CONFUSABLE_MAP.get(pname, []) if s in univ["parts"] and univ["parts"][s].get("place", "writing") == place][:3]
+        for _ in range(max(1, round(2 * scale))):
+            voice = rng.choice(VOICES)
+            u = (
+                f"Part: `{pname}` ({place}) — {desc}\n"
+                f"Write 10 distinct ultra-short directives (STRICTLY 2 to 5 words, voice: {voice}) that clearly ask for `{pname}` with default settings only."
+            )
+            short_specs.append(((sys_short, u), {"part": pname, "place": place, "sibs": sibs}))
+
+    out_short = teacher.generate_batch([s[0] for s in short_specs], max_new_tokens=160)
+    short_cands: list[dict[str, Any]] = []
+    seen_short: set[tuple[str, str]] = set()
+    for (_, meta), text in zip(short_specs, out_short):
+        pname = meta["part"]
+        for d in parse_lines(text, min_len=5, max_len=52, allow_single_word=False):
+            wc = len(d.split())
+            if not (2 <= wc <= 6):
+                continue
+            key = (pname, d.lower())
+            if key in seen_short:
+                continue
+            seen_short.add(key)
+            short_cands.append({
+                "task": "ask", "stratum": "in_catalog", "catalog_id": "universal",
+                "place": meta["place"], "page": pick_page(meta["place"], rng),
+                "directive": d, "part_targets": {pname: 1.0}, "eval_part": pname,
+                "fits": 1.0, "settings": {}, "look": {}, "neg_parts": list(meta["sibs"]),
+                "weight": 1.6,
+            })
+
+    # Verify short candidates with Qwen3-8B so zero off-topic / wrong-part rows slip in
+    sys_v = "You are a strict label auditor. Answer with a single word: Yes or No."
+    v_checks: list[tuple[str, str]] = []
+    for r in short_cands:
+        pn = r["eval_part"]
+        pdef = univ["parts"][pn]
+        u = (
+            f"Component: `{pn}` ({r['place']}) — {pdef['description']}\n"
+            f"Directive: \"{r['directive']}\"\n"
+            f"Does this short directive clearly ask for `{pn}` with default settings (rather than a different component or non-default setting)?\n"
+            "Answer Yes or No."
+        )
+        v_checks.append((sys_v, u))
+    print(f"  -> Verifying {len(v_checks)} ultra-concise 2–5 word directives...", flush=True)
+    v_probs = teacher.score_yes_no_batch(v_checks)
+    kept_short = [r for r, p in zip(short_cands, v_probs) if p >= 0.65]
+    rows.extend(kept_short)
+
+    print(
+        f"  -> Round 5 contrasts & short directives produced {len(rows)} rows "
+        f"(columns_vs_cards={cc_cnt}, verified_short={len(kept_short)}/{len(short_cands)}).",
+        flush=True,
+    )
+    return rows
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Generate Sitting 2 / Round 2 / Round 3 synthetic dataset on RTX 5090")
+    ap = argparse.ArgumentParser(description="Generate Sitting 2 / Round 2 / Round 3 / Round 4 / Round 5 synthetic dataset on RTX 5090")
     ap.add_argument("--teacher", default=str(DEFAULT_TEACHER))
     ap.add_argument("--out-dir", default=str(DEFAULT_OUT_DIR))
     ap.add_argument("--batch-size", type=int, default=32)
@@ -3116,6 +3810,7 @@ def main() -> int:
     ap.add_argument("--reuse-raw", help="Build Data v2 by reusing + verifying existing raw dir and adding v2 contrastive/terse-OOD/clean-refine strata")
     ap.add_argument("--reuse-v2", help="Build Data v3 by copying verified Data v2 raw dir + rebuilding 82 human seeds + adding v3 minimal-pair/ambiguous/setting-rich/refine strata")
     ap.add_argument("--reuse-v3", help="Build Data v4 by copying verified Data v3 raw dir + adding verified 10-trait `traits`, targeted `page-contents`/`sidebar` & `posts`/personal-list contrasts, and concise 3–7 word everyday directives")
+    ap.add_argument("--reuse-v4", help="Build Data v5 on catalog v17 (66 parts) + 29 themes by migrating/scrubbing Data v4 raw dir + adding 7 new parts, v15–v17 new settings, 29-theme rank_themes, and Round 5 contrasts")
     args = ap.parse_args()
 
     rng = random.Random(args.seed)
@@ -3142,6 +3837,25 @@ def main() -> int:
     print(f"Wrote {len(seed_rows)} human seed records.", flush=True)
 
     teacher = LocalTeacher(Path(args.teacher), batch_size=args.batch_size)
+
+    if args.reuse_v4:
+        src_dir = Path(args.reuse_v4)
+        if want("migrate_v4"):
+            migrate_and_scrub_v4_raw(src_dir, out_dir, univ, themes_map, teacher)
+        if want("rank_themes_v5"):
+            th_rows = gen_rank_themes(teacher, themes_map, rng, args.scale, base_per_theme=8)
+            write_jsonl(out_dir / "rank_themes.jsonl", th_rows)
+        if want("new_parts_v5"):
+            np_rows = gen_new_parts_v5(teacher, univ, seeds, rng, args.scale)
+            write_jsonl(out_dir / "new_parts_v5.jsonl", np_rows)
+        if want("new_settings_v5"):
+            ns_rows = gen_new_settings_v5(teacher, univ, seeds, rng, args.scale)
+            write_jsonl(out_dir / "new_settings_v5.jsonl", ns_rows)
+        if want("r5_contrasts"):
+            rc_rows = gen_r5_contrasts_and_short_v5(teacher, univ, seeds, rng, args.scale)
+            write_jsonl(out_dir / "r5_contrasts_v5.jsonl", rc_rows)
+        print(f"\nData v5 raw build complete in {(time.perf_counter() - t_start)/60.0:.2f} min.", flush=True)
+        return 0
 
     if args.reuse_v3:
         import shutil

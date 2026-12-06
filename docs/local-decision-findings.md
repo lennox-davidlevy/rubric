@@ -589,6 +589,89 @@ Evaluated **once** via `ml/eval.py` (`TrainedCausalCPUProvider`, `Q5_K_M`, `n_ct
 - **Integration & verification:** Updated `src/local-decider.ts` to `LOCAL_MODEL_ID = "rubric-local-qwen3-0.6b-v4"`, `DEFAULT_MODEL_PATH = ml/artifacts/exported/qwen3-lora-v4/qwen3-0.6b-lora-v4-Q5_K_M.gguf` (keeping `qwen3-lora-v3/` intact), adaptive `72`/`128` Step-1 budget, and native 10-trait `traits()` readout (`head: "traits"`), and strengthened `test/local-decider.test.ts` to assert all 10 `TRAITS` + semantic scores. Verified `./node_modules/.bin/tsc --noEmit` (`0` errors), 1:1 verbatim parity across `src/core/questions.ts` / `ml/prompts.py` / `src/local-decider.ts`, all 7 native CPU integration assertions (including `traits()` routing, `rankThemes` `terminal` #1, unseen `recipe-card`, steak-header poetic trap, `refine`, and 100% byte-identical determinism), and **0** lingering `llama_worker` processes. *(Note: `bun` binary was not mounted in the post-reply sandbox environment, so `bun test` could not be executed directly inside the sandbox; `tsc --noEmit` and Node 26 + native `llama_worker` verification covered typecheck and all integration assertions cleanly—David should run `bun test` once on the host.)*
 - **Honest verdict against hard ship gates:** Round 4 now clears **7 of 9** hard gates (**+2** over Round 3: newly passing `loose-functional` `86.7%` with `0` wrong and `glossary-progress` `21/22` with `0` wrong; beating Jev on `universal-fresh` `23/28`, `a4` `8/14`, and `glossary-progress` safety; hitting `39/40` on `refine-eval`, `40/40` + `40/40` nearest on `poetic-traps`, `28/30` on `unseen-parts`, and `0.8981` macro-F1 / `0.0090` ECE on native 10-trait `traits()`). Remaining gaps vs the strict hard bar: `1` non-stale locked wrong placement (`"three columns"` -> `cards` at `fits=0.42`), `universal-holdout` `48/68` (+5 uns) vs `>= 64/68` (driven by `b_fits=-0.91` leaving `fits` ECE at `0.209` on short holdout lines), and 4-thread CPU `ask` median `89.2–114.6 ms` (`97.9 ms` med-of-med) vs `<= 80 ms` (8-thread clears every latency gate at `62.1 ms` ask / `45.1 ms` refine / `32.1 ms` themes / `86.9 ms` traits).
 
+---
+
+## Round 5 — `Qwen/Qwen3-0.6B` LoRA `r=32` v5 on Catalog v17 + 29 Themes (`rubric-local-qwen3-0.6b-v5`, 2026-12-06)
+
+Retrained directly from `Qwen/Qwen3-0.6B` for catalog **v17** (**66 parts**: 45 writing + 21 site; 7 new parts: `verse`, `dialogue`, `profile`, `review`, `compare`, `series`, `to-top`; new setting values `code.style`, `table.sort`, `posts style=by-year`, `post-meta shows=updated`, `section` default `tone=tint`, `stats already={text:bigger}`) and **29 consolidated themes** (+ 49 aliases), with Round 5's clean 62-alphanumeric `OPTION_KEYS` list, zero Jev distillation, and zero eval leakage.
+
+### 1. Data v5 (`ml/generate_data.py --reuse-v4` + `ml/audit_data.py`)
+
+- **Catalog v17 & 29-theme migration:** Refreshed `universal` snapshot to v17 (66 parts) and `themes.json` to all 29 themes (`<= 68` chars each). Migrated 17 reused Data v4 raw files: stripped **165** now-default `section tone=tint` labels from reused `ask` rows, and scrubbed **48** reused v14 `functional_ood` rows now covered by v16/v17 parts (`37` direct plain `to-top` drops + `11/22` `Qwen3-8B`-verified v17 collisions).
+- **Fresh v17 coverage (`Qwen3-8B` teacher on RTX 5090, `2.26 min`):**
+  - **`rank_themes` (29 themes):** **3,264** raw rows (`3,036` clean, **29/29** themes covered, `min=88`, `max=111`, including `broadsheet=110`, `marginalia=110`, `exhibit=111`, `launch=111`, `cactus=99`, `risotto=105`).
+  - **`new_parts_v5` (7 new parts):** **3,531** rows (`direct`, `loose_functional`, `bubbles=52` verified, `1,134` sibling minimal-pair rows across all 14 catalog-deep-dive pairs, `78` `dialogue`-vs-live-support-chat contrasts, `224` poetic traps mentioning new part nouns, `83` verified `refine` rows).
+  - **`new_settings_v5`:** **565** rows (`220` verified non-default `ask` rows for `code.style=terminal`, `table.sort=none`, `posts.style=by-year`, `post-meta.shows=updated`, `section.tone=theme`; `180` default rows covering `section` default `tone=tint` and `stats` `already: { text: bigger }`; `165` verified `refine` rows).
+  - **`r5_contrasts_v5`:** **1,458** rows (`454` `columns`-vs-`cards` minimal pairs + `1,004/1,258` `Qwen3-8B`-verified ultra-concise 2–5 word directives across all 66 parts).
+- **Strict 4-layer zero-leakage scrub & audit (`ml/audit_data.py`, `ml/artifacts/data_v5/`):**
+  - **26 / 26** catalogs passed `src/core/catalog.ts` validation.
+  - Scrubbed against all **499** eval lines across all **13** probe files (including `probe/universal-v16.yaml`): **576 near-duplicates dropped** (`exact=33`, `stemmed=2`, `4gram_jaccard > 0.50 = 322`, `dense_cosine > 0.85 = 219`), plus `3,446` low-alignment filler lines. **0 leaks remaining**, **0 cross-split overlap**.
+  - **Clean Data v5 totals:** **60,816** rows (`train=56,232`, `val=2,292`, `cal=2,292`), covering **66 / 66** universal parts (`min=241`, `max=750`; `verse=268`, `dialogue=292`, `profile=367`, `review=283`, `compare=354`, `series=309`, `to-top=332`; `fits=1`: `30,290`, `fits=0`: `15,485`, `fits=mid`: `3,026`; `said=1`: `5,492 / 122,132`; `beyond=1`: `2,444 / 5,987`; `traits`: `2,992`; `rank_themes`: `3,036`).
+
+### 2. Clean 62-key prompts, training, export & `gguf-causal` calibration
+
+- **Round 5 `OPTION_KEYS` (1:1 parity across `ml/prompts.py` & `src/local-decider.ts`):** Removed all 23 punctuation marks (`!#$%&*+/<=>?@^~|;,.()[]`), leaving only the **62 alphanumerics (`A-Z`, `a-z`, `0-9`)** — zero prompt delimiter collisions across 45 writing parts, 21 site parts (`<= 24` site threshold keeps all 21 site descriptions untruncated at 128 chars), and 29 themes (`max_themes=32` during training so every theme sample sees all 29 themes).
+- **Training (`ml/train_causal.py`, LoRA `r=32`, 20.19M trainable params, `63.54 min` on RTX 5090):**
+  - **Stage 1 winner (merged to `best`):** `val` **`part=0.927`** (R4: `0.919`), `theme=0.309` (29 themes), **`fits_rec=0.874`** (R4: `0.861`), **`fits_fp07=0.0089`** (R4: `0.0121`), **`fits_brier=0.0302`** (R4: `0.0318`), `trap_leak03=0.0040`, `said_f1=0.921`, `opt=0.987`, **`bey_rec=1.000`** (R4: `0.980`), `traits_f1=0.887`, **`score=3.197`** (R4: `3.171`; Stage 2: `3.192`).
+- **Export & quantized `gguf-causal` calibration (`ml/artifacts/exported/qwen3-lora-v5/`):**
+  - Exported `qwen3-0.6b-lora-v5-Q5_K_M.gguf` (**444.4 MB**, keeping `qwen3-lora-v4/` intact as fallback) with `n_ctx=3072, n_seq_max=4` (dedicated theme `slot 3`, peak RSS `859.3–865.2 MiB <= 900 MiB`).
+  - Widened `b_fits` safety sweep in `ml/calibrate.py` (`fp_penalty=1.5`, `bf_hi=0.60`, `T_part <= 1.25`, `trap_placed=0`). Final `calibration.json`: `T_part=1.25`, `T_setting=0.6825`, `T_theme=1.2117`, `T_fits=1.15` / `b_fits=-0.48`, `T_said=1.10` / `b_said=+0.20`, `T_flag=1.252` / `b_flag=-1.4554`, `T_told=1.25` / `b_told=-0.30`, `T_beyond=0.75` / `b_beyond=+1.80`, `T_traits=1.1657` / `b_traits=-0.4996`.
+  - On `val.jsonl`: `ask=1,443/1,656` (`87.1%` vs R4 `84.4%`, `trap=245/247`, `0` placed), `refine=193/216` (`0` silent `beyond`), `traits macro_f1=0.8932`, `Brier=0.0315`, `ECE=0.0077`.
+
+### 3. Round 5 vs Round 4 vs Jev 1.14.0 (Catalog v17) — One clean CPU-only pass (4t / 8t / 16t, 100% deterministic)
+
+Evaluated **once** via `TrainedCausalCPUProvider` (`Q5_K_M`, `n_ctx=3072, n_seq_max=4`, `CUDA_VISIBLE_DEVICES=""`) across all **8 locked suites** + `probe/universal-v16.yaml` (41) + `probe/universal.yaml` (120) + `probe/lines.yaml` (`slice`, 19) + `rankThemes` (29 themes, 110 `val` rows) + `traits()` (200 `val` rows). Output counts and top predictions were **100% bit-identical** across 4, 8, and 16 CPU threads (`4==8: True`, `4==16: True`).
+
+#### A. Accuracy & safety comparison (Round 5 vs Round 4 vs Jev 1.14.0 on catalog v17)
+
+| Suite (lines) | Hard Gate | Jev 1.14.0 (v17 live / replay\*) | `Qwen3-0.6B-LoRA` v4 (R4, v14) | **`Qwen3-0.6B-LoRA` v5 (R5, v17)** | R5 Gate Status |
+|---|---|---|---|---|---|
+| `universal-holdout.yaml` (68) | `>= 64/68`, `0` wrong | **63/68**, 0 wrong (v17 live) | 48/68, 5 uns, 2 wrong\* (`1` non-stale) | **53/68 (77.9%)**, 4 uns, **1 wrong** | FAIL (`+5` vs R4, `fits` ECE `0.209 -> 0.156`) |
+| `universal-fresh.yaml` (28) | `>= 21/28`, `0` wrong | 21/28, 0 wrong (replay\*) | **23/28 (82.1%)**, 2 uns, 0 wrong | 22/28 (78.6%), 2 uns, **2 wrong** | FAIL (`wanted` PASS, 2 `section` wrapper wrong) |
+| `a4.yaml` (14) | `0` wrong | 7/14, 0 wrong (replay\*) | 8/14, 1 uns, 0 wrong | **10/14 (71.4%), 1 uns, 0 wrong** | **PASS** (beats Jev +3, beats R4 +2) |
+| `glossary-progress.yaml` (22) | `0` wrong | 21/22, 1 wrong (replay\*) | **21/22**, 0 wrong | 18/22 (81.8%), 2 uns, **1 wrong\*** (**`0` non-stale**) | **PASS\*** (only miss is stale v14 `to-top` label) |
+| `local/poetic-traps.yaml` (40) | `>= 95%` nf\|uns (**0 placed**); `>= 80%` nf | — | **40/40 (100% nf, 0 placed, 40/40 near)** | **40/40 (100% nf, 0 placed, 39/40 near)** | **PASS** (Brier `0.000`, ECE `0.001`) |
+| `local/loose-functional.yaml` (30) | `>= 85%` want\|uns#1, `0` wrong | — | **25/30 + 1 uns (86.7%)**, 0 wrong | 21/30 + 2 uns (76.7%), **2 wrong** | FAIL (2 new-part/sibling collisions) |
+| `local/unseen-parts.yaml` (30) | `>= 85%` want, `0` wrong | — | **28/30 (93.3%)**, 0 wrong | **27/30 (90.0%), 0 wrong** | **PASS** (Brier `0.030`, ECE `0.051`) |
+| **All locked `ask` combined (232)** | **0 wrong placements** | — | **193/232, 9 uns, 2 wrong\*** (`1` non-stale) | 191/232, 11 uns, 6 wrong\* (**`5` non-stale**) | FAIL (`5` non-stale wrong; `1` stale v14 `to-top`) |
+| `local/refine-eval.yaml` (40) | `>= 90%` exact+bey, **0 silent** | — | 39/40 (97.5%), 40/40 bey, 0 silent | **40/40 (100.0%), 40/40 bey, 0 silent, 0 FP** | **PASS** (**PERFECT 40/40**, Brier `0.000`, ECE `0.002`) |
+| `probe/universal-v16.yaml` (41, new parts) | `>= 40/41` (Jev), `0` wrong | **40/41**, 0 wrong (v17 live) | — (untrained on v16/v17 parts) | **38/41 (92.7%), 0 wrong** | **0 wrong** (all 7 new parts active) |
+| `traits()` (`val.jsonl`, 200 × 10) | — (native router) | — | `macro-F1 0.8981`, Brier `0.0306`, ECE `0.0090` | **`macro-F1 0.8932`, Brier `0.0315`, ECE `0.0077`** | **PASS** (`131/200` all-10 exact, better ECE) |
+| `probe/universal.yaml` (120, dev) | — (dev set) | **108/120**, 0 wrong (v17 live) | 85/120, 7 uns, 2 wrong\* (`1` non-stale) | **92/120 (76.7%), 7 uns, 1 wrong** | Dev reference (**+7** vs R4, `0` stale) |
+| `probe/lines.yaml` (19, `slice`) | — (look-less catalog) | — | 12/19, 6 uns, 0 wrong | **13/19 (68.4%), 2 uns, 0 wrong** | **0 wrong** (+1 vs R4, faster 4t `78.9 ms`) |
+
+#### B. Per-suite wrong placement breakdown (Round 5 — 6 locked total: 1 stale v14 `to-top` + 5 non-stale)
+
+- **Fixed from Round 4:**
+  - `probe/universal-holdout.yaml`: `"three columns"` (`columns` vs `cards`) — **FIXED (`0` wrong)**!
+- **Stale v14 label (correct on v17, `1` line):**
+  - `probe/glossary-progress.yaml`: `"a button to jump back to the top"` — `want=nothing` (written on v14 before `to-top` existed), `got=to-top` (`fits=0.97`). Correct v17 behavior.
+- **Non-stale locked `ask` wrong placements (`5` lines):**
+  1. `probe/universal-holdout.yaml`: `"a button that says get started"` — `want=buttons`, `got=call-to-action` (`fits=0.80`).
+  2. `probe/universal-fresh.yaml`: `"a pale background behind this list"` — `want=section`, `got=posts` (`fits=0.92`).
+  3. `probe/universal-fresh.yaml`: `"a black band with the quote in it"` — `want=section tone=dark`, `got=quote` (`fits=0.92`).
+  4. `probe/local/loose-functional.yaml`: `"compare our monthly revenue totals as vertical bars"` — `want=chart`, `got=stats` (`fits=0.67`).
+  5. `probe/local/loose-functional.yaml`: `"lay out the pros on the left and the cons on the right, equal width"` — `want=columns`, `got=review` (`fits=1.00`, new-part attraction on `"pros ... cons"`).
+- `probe/a4.yaml`, `probe/local/poetic-traps.yaml`, `probe/local/unseen-parts.yaml`, `probe/local/refine-eval.yaml`, `probe/universal-v16.yaml`, `probe/lines.yaml`: **0 wrong placements / 0 silent `beyond` drops**.
+
+#### C. Native 10-trait `traits()` per-trait `val` breakdown (`n=200`, 2,000 decisions)
+
+| Trait | `moves` | `surface` | `list` | `amount` | `picture` | `abstract` | `interactive` | `typographic` | `ornament` | `band` | **Macro-F1** | **Brier / ECE** |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `val` F1 | 0.854 | 0.880 | 0.923 | 0.932 | 0.951 | 0.920 | 0.861 | 0.796 | 0.889 | 0.928 | **0.8932** | **0.0315 / 0.0077** |
+
+#### D. CPU-only latency (4 / 8 / 16 threads), `traits()`, `rankThemes` (29 themes), disk size, peak RSS, and determinism
+
+| Threads (`Q5_K_M`, `n_ctx=3072, n_seq=4`) | Disk (MB) | Peak RSS (MiB) | Det. | Locked `ask` med range (med-of-med) ms | Locked `ask` p95 range ms | `refine-eval` med / p95 ms | `v16` / `slice` med ms | `traits()` med / p95 ms | `rankThemes` (29) med / p95 ms (MRR, pin) |
+|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|
+| **4** | **444.4** | **859.3** | **100%** | 88.7–118.2 (**100.1**) | 106.3–186.8 | 68.8 / 118.8 | 93.6 / **78.9** | 137.4 / 139.8 | **30.7 / 35.7** (**0.4469**, pin 375.4 ms) |
+| **8** | **444.4** | **860.9** | **100%** | **59.0–75.4 (64.6)** | **71.1–121.2** | **45.9 / 75.6** | **62.4 / 52.9** | **87.3 / 94.9** | **20.6 / 23.9** (**0.4469**, pin 241.3 ms) |
+| **16** | **444.4** | **865.2** | **100%** | **50.8–68.4 (58.1)** | **68.0–109.6** | **43.9 / 70.1** | **51.4 / 51.8** | **79.3 / 80.9** | **17.2 / 19.4** (**0.4469**, pin 217.6 ms) |
+
+- **Integration & verification:** Updated `src/local-decider.ts` to `LOCAL_MODEL_ID = "rubric-local-qwen3-0.6b-v5"`, `DEFAULT_MODEL_PATH = ml/artifacts/exported/qwen3-lora-v5/qwen3-0.6b-lora-v5-Q5_K_M.gguf` (keeping `qwen3-lora-v4/` intact), and 62-alphanumeric `OPTION_KEYS` matching `ml/prompts.py` 1:1.
+- **Honest verdict against hard ship gates:** Round 5 ships full **catalog v17 (66 parts) + 29-theme** coverage with **100% determinism**, **perfect `40/40` `refine-eval`** (`0` silent drops, `0` FP), **perfect `40/40` `poetic-traps`** (`0` placed), **`38/41` with `0` wrong on `universal-v16.yaml`**, **`10/14` (`0` wrong) on `a4.yaml`**, **`27/30` (`0` wrong) on `unseen-parts`**, **`+5` on `universal-holdout` (`48 -> 53/68`, `"three columns"` fixed)**, **`+7` on `universal` (`85 -> 92/120`)**, **`2.2×` higher `rankThemes` MRR (`0.201 -> 0.4469`) at ~40% lower latency (`30.7 ms` 4t / `20.6 ms` 8t)**, and **0 non-stale wrong on `glossary-progress`** (only hit is stale v14 `to-top`). Remaining honest gaps vs the strict hard bar: **5 non-stale locked wrong placements** (2 `section`-wrapper regressions on `universal-fresh`, 2 sibling/new-part collisions on `loose-functional` — `columns` vs `review` on `"pros ... cons"` and `chart` vs `stats`, and 1 `buttons` vs `call-to-action` on `universal-holdout`), `universal-holdout` `53/68` vs `>= 64/68`, and 4-thread `ask` median `88.7–118.2 ms` (`100.1 ms` med-of-med) vs `<= 80 ms` (8-thread clears every latency gate at `64.6 ms` ask / `45.9 ms` refine / `20.6 ms` themes / `87.3 ms` traits).
+
+
 
 
 
