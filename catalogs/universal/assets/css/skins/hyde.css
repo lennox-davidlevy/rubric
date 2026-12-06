@@ -26,6 +26,9 @@ body > :is(.part-header, .masthead) {
 .part-header-tools { margin: var(--space-3) 0 0; }
 .part-header.sticky-stays { position: static; border-bottom: 0; }
 .masthead nav { display: block; }
+/* The search's list opens from the colored column, in the column's colors. */
+body > .part-header .part-search-results { background: var(--band); }
+body > .part-header .part-search-results a:is(:hover, :focus) { background: color-mix(in srgb, var(--band-ink) 15%, transparent); }
 
 @media (min-width: 48rem) {
   body { padding-left: 18rem; }

@@ -4,21 +4,25 @@
 // read against what is really behind it (after color-mix, transparency and
 // nesting), no file is missing, no script fails. Saves a picture of each to
 // catalogs/<catalog>/shots/<theme>/ with an index.html to look at them side
-// by side.
+// by side. Then opens each thing that opens over the page (the search's
+// list, the header's menu, a glossary note, the sidebar and the reading
+// ruler) and checks it the same way, and that it stays on the screen.
 
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { hugoPath } from "../src/hugo.ts";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium } from "playwright-core";
+import { chromium, type Page } from "playwright-core";
 import { ThemeError, type Problem } from "../src/theme.ts";
 
 export const WIDTHS = [360, 768, 1280];
 
-type Found = { kind: "contrast" | "overflow" | "spill" | "nested"; what: string; detail: string };
+type Found = { kind: "contrast" | "overflow" | "spill" | "nested" | "overlay"; what: string; detail: string };
 
 // Runs in the page. Kept free of outside names, since it is sent as source.
-function inspect(): Found[] {
+// With a scope, checks only what it selects (something opened over the
+// page): its writing can be read, and it sits wholly on the screen.
+function inspect(scope: string | null): Found[] {
   const found: Found[] = [];
   type C = [number, number, number, number];
   const parse = (s: string): C | null => {
@@ -73,6 +77,31 @@ function inspect(): Found[] {
     if (r < need) found.push({ kind: "contrast", what: label, detail: `contrast ${r.toFixed(2)}, needs ${need}` });
   };
 
+  const edge = document.documentElement.clientWidth;
+  const clips = (n: Element) => /auto|scroll|hidden|clip/.test(getComputedStyle(n).overflowX);
+  if (scope !== null) {
+    for (const root of document.querySelectorAll(scope)) {
+      if (!visible(root)) continue;
+      // Clipped by something inside what opened, not by the page around it.
+      const clipped = (e: Element) => { for (let n = e.parentElement; n && root.contains(n); n = n.parentElement) if (clips(n)) return true; return false; };
+      const off: Element[] = [];
+      for (const e of [root, ...root.querySelectorAll("*")]) {
+        if (!visible(e)) continue;
+        const cs = getComputedStyle(e);
+        if ([...e.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim())) checkText(e, cs, name(e));
+        if (e !== root && clipped(e)) continue;
+        // The outermost box that runs off: what holds it goes with it.
+        if (off.some((o) => o.contains(e))) continue;
+        const r = e.getBoundingClientRect();
+        if (r.left < -1) found.push({ kind: "overlay", what: name(e), detail: `reaches ${Math.round(-r.left)}px past the screen's left edge` });
+        else if (r.right > edge + 1) found.push({ kind: "overlay", what: name(e), detail: `reaches ${Math.round(r.right - edge)}px past the screen's right edge` });
+        else continue;
+        off.push(e);
+      }
+    }
+    return found;
+  }
+
   for (const e of document.querySelectorAll("body *")) {
     if (!visible(e) || e.closest(".rubric-lightbox")) continue;
     const cs = getComputedStyle(e);
@@ -89,14 +118,23 @@ function inspect(): Found[] {
   }
   // The page scrolls sideways: name what reaches past the screen's edge,
   // outside anything that scrolls or clips on its own.
-  const edge = document.documentElement.clientWidth;
+  const clipped = (e: Element) => { for (let n = e.parentElement; n; n = n.parentElement) { if (clips(n)) return true; } return false; };
   if (document.documentElement.scrollWidth > edge + 1) {
-    const clipped = (e: Element) => { for (let n = e.parentElement; n; n = n.parentElement) { if (/auto|scroll|hidden|clip/.test(getComputedStyle(n).overflowX)) return true; } return false; };
     const wide = [...document.querySelectorAll("body *")].filter((e) => visible(e) && e.getBoundingClientRect().right > edge + 1 && !clipped(e));
     // The innermost: the thing to fix, not everything holding it.
     const outer = wide.filter((e) => !wide.some((o) => o !== e && e.contains(o)));
     for (const e of outer.slice(0, 3)) found.push({ kind: "overflow", what: name(e), detail: `reaches ${Math.round(e.getBoundingClientRect().right - edge)}px past the screen` });
     if (!outer.length) found.push({ kind: "overflow", what: "the page", detail: `is ${document.documentElement.scrollWidth - edge}px wider than the screen` });
+  }
+  // Past the left edge, which never makes the page scroll: cut off unseen.
+  // Something wholly off the screen is put there on purpose.
+  const cut = [...document.querySelectorAll("body *")].filter((e) => {
+    if (!visible(e)) return false;
+    const r = e.getBoundingClientRect();
+    return r.left < -1 && r.right > 0 && !clipped(e);
+  });
+  for (const e of cut.filter((e) => !cut.some((o) => o !== e && e.contains(o))).slice(0, 3)) {
+    found.push({ kind: "overflow", what: name(e), detail: `reaches ${Math.round(-e.getBoundingClientRect().left)}px past the screen's left edge` });
   }
   // Prose inside a part (.prose) looks like prose on the page: a skin's rule
   // for a quote, rule, heading, code block or table reaches both or neither.
@@ -135,6 +173,83 @@ function inspect(): Found[] {
       if (diff.length) found.push({ kind: "nested", what: `${what} in ${holder}`, detail: `differs from the page's: ${diff.join("; ")}` });
     }
   }
+  return found;
+}
+
+// A word in the catalog page site's feed: every stress page's title has it.
+const QUERY = "page";
+
+// Opens each thing on the page that opens over it, checks it with inspect,
+// and closes it again, leaving the page as it was.
+async function overlays(page: Page): Promise<Found[]> {
+  const found: Found[] = [];
+  const MARK = "data-rubric-look";
+  const check = async (scope: string, what: string) => {
+    for (const f of await page.evaluate(inspect, scope)) found.push({ ...f, what: `${what}, ${f.what}` });
+  };
+  const fail = (what: string, detail: string) => found.push({ kind: "overlay", what, detail });
+
+  const searches = page.locator(".part-search[data-feed]");
+  for (let i = 0; i < (await searches.count()); i++) {
+    const form = searches.nth(i), input = form.locator("input[type=search]"), list = form.locator(".part-search-results");
+    if (!(await input.isVisible())) continue;
+    const what = `search ${i + 1}`;
+    await input.fill(QUERY);
+    try { await list.waitFor({ state: "visible", timeout: 3000 }); } catch { fail(what, "its list does not open"); continue; }
+    if ((await list.locator("a").count()) === 0) fail(what, `finds nothing for "${QUERY}"`);
+    await form.evaluate((e, m) => e.setAttribute(m, ""), MARK);
+    await check(`[${MARK}] .part-search-results`, what);
+    await form.evaluate((e, m) => e.removeAttribute(m), MARK);
+    await input.press("Escape");
+    await input.fill("");
+    if (await list.isVisible()) fail(what, "its list stays open after Escape");
+  }
+
+  const menus = page.locator(".part-header-menu > summary");
+  for (let i = 0; i < (await menus.count()); i++) {
+    const summary = menus.nth(i);
+    if (!(await summary.isVisible())) continue;
+    const what = `header menu ${i + 1}`;
+    await summary.click();
+    await check(".part-header-menu[open] > ul", what);
+    await summary.click();
+    if (await page.locator(".part-header-menu[open]").count()) fail(what, "stays open after a second click");
+  }
+
+  const term = page.locator(".glossary-term").first();
+  if ((await term.count()) && (await term.isVisible())) {
+    await term.hover();
+    await check(".glossary-note:not([hidden])", "glossary note");
+    await page.keyboard.press("Escape");
+    if (await page.locator(".glossary-note:not([hidden])").count()) fail("glossary note", "stays open after Escape");
+  }
+
+  // The sidebar and the reading ruler open over the page on a phone. The
+  // catalog page draws them in the column and hides their buttons, so there
+  // they are opened as their buttons would.
+  const phone = await page.evaluate(() => matchMedia("(max-width: 63.99rem)").matches);
+  for (const id of await page.evaluate(() => [...document.querySelectorAll("[popover][id]")].map((e) => e.id))) {
+    const button = page.locator(`[popovertarget="${id}"]`).first();
+    if ((await button.count()) && (await button.isVisible())) await button.click();
+    else if (phone) await page.evaluate((id) => document.getElementById(id)!.showPopover(), id);
+    else continue;
+    if (!(await page.evaluate((id) => document.getElementById(id)!.matches(":popover-open"), id))) { fail(`#${id}`, "does not open from its button"); continue; }
+    await check(":popover-open", `#${id}`);
+    await page.keyboard.press("Escape");
+    if (await page.evaluate(() => !!document.querySelector(":popover-open"))) fail(`#${id}`, "stays open after Escape");
+  }
+
+  // Wide enough for the ruler beside the page: its names show on pointing.
+  const ruler = page.locator(".part-reading-progress-panel:not(:popover-open) .part-reading-progress-ruler").first();
+  if ((await ruler.count()) && (await ruler.isVisible())) {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await ruler.hover();
+    await check(".part-reading-progress-panel", "reading ruler");
+    await page.emulateMedia({ reducedMotion: null });
+  }
+
+  await page.mouse.move(0, 0);
+  await page.evaluate(() => { (document.activeElement as HTMLElement | null)?.blur(); scrollTo(0, 0); });
   return found;
 }
 
@@ -255,14 +370,14 @@ export async function look(catalog: string, themes: string[]): Promise<Problem[]
             out.push({ where, level: "error", message: "the catalog page shows no parts" });
           }
           const seen = new Set<string>();
-          for (const f of await page.evaluate(inspect)) {
+          const file = `${label}-${width}.png`;
+          await page.screenshot({ path: join(shots, theme, file), fullPage: true });
+          for (const f of [...(await page.evaluate(inspect, null)), ...(await overlays(page))]) {
             const key = `${f.kind} ${f.what}`;
             if (seen.has(key)) continue;
             seen.add(key);
             out.push({ where, level: f.kind === "spill" ? "warning" : "error", message: `${f.what}: ${f.detail}` });
           }
-          const file = `${label}-${width}.png`;
-          await page.screenshot({ path: join(shots, theme, file), fullPage: true });
           sheet.push(`<figure><figcaption>${width}px</figcaption><a href="${theme}/${file}"><img src="${theme}/${file}" width="${Math.round(width / 2)}"></a></figure>`);
           await page.close();
         }

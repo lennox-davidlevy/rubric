@@ -6,7 +6,7 @@
   top: calc(100% + var(--space-1));
   right: 0;
   z-index: 20;
-  width: min(22rem, 90vw);
+  width: min(22rem, calc(100vw - 24px));
   margin: 0;
   padding: var(--space-1) 0;
   list-style: none;

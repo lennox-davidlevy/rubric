@@ -59,3 +59,7 @@ body > :is(.part-header, .masthead) {
 .part-callout.kind-danger .part-callout-title { background: var(--danger); }
 
 .part-footer { margin-top: var(--space-4); }
+
+/* The search's list opens from the colored header, in the header's colors. */
+body > .part-header .part-search-results { background: var(--band); }
+body > .part-header .part-search-results a:is(:hover, :focus) { background: color-mix(in srgb, var(--band-ink) 15%, transparent); }

@@ -4,7 +4,8 @@ baseURL = "/"
 title = "Universal catalog"
 theme = "universal"
 themesDir = "../.."
-disableKinds = ["taxonomy", "term", "rss", "sitemap"]
+# The feed is kept: the search part reads it, and look opens its list.
+disableKinds = ["taxonomy", "term", "sitemap"]
 
 [markup.goldmark.renderer]
 unsafe = true
