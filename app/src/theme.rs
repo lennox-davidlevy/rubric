@@ -84,6 +84,55 @@ impl Rgb {
     }
 }
 
+/// A color with its alpha (`#rrggbbaa`), drawn over whatever surface it lands on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tint {
+    pub rgb: Rgb,
+    pub alpha: u8,
+}
+
+impl Tint {
+    pub fn solid(rgb: Rgb) -> Tint {
+        Tint { rgb, alpha: 255 }
+    }
+
+    /// This laid on `base`, as the window blends (in sRGB).
+    pub fn over(self, base: Rgb) -> Rgb {
+        base.mix(self.rgb, self.alpha as f64 / 255.0)
+    }
+
+    pub fn hex(self) -> String {
+        format!("{}{:02x}", self.rgb.hex(), self.alpha)
+    }
+
+    /// Rune's linear color, alpha kept.
+    pub fn color(self) -> Color {
+        rune::color::hex(&self.hex()).expect("eight hex digits")
+    }
+}
+
+/// The largest channel difference, in sRGB bytes.
+fn apart(a: Rgb, b: Rgb) -> u8 {
+    (0..3).map(|i| a.0[i].abs_diff(b.0[i])).max().unwrap_or(0)
+}
+
+/// `ink` thin enough to sit quietly on every one of `surfaces`, at `alpha` out of 255 or more
+/// where a surface needs it to stay `least` apart, so a hairline or hover reads the same on the
+/// bars, the pane and the popovers whatever a theme's border roles say.
+fn tint(ink: Rgb, surfaces: [Rgb; 3], alpha: u8, least: u8) -> Tint {
+    let need = surfaces.iter()
+        .map(|&s| (least as f64 / apart(ink, s).max(1) as f64 * 255.0).ceil())
+        .fold(alpha as f64, f64::max);
+    Tint { rgb: ink, alpha: need.min(MOST as f64) as u8 }
+}
+
+/// Paper's and Ink's alphas (`#…1c`, `#…12`), and the least each must stand apart from a surface.
+const LINE: (u8, u8) = (0x1c, 20);
+const HOVER: (u8, u8) = (0x12, 12);
+/// Past this a hairline is no longer quiet; a theme whose text nearly matches its surfaces gets
+/// this rather than a loud line.
+const MOST: u8 = 0x40;
+
 const ANSI16: [&str; 16] = [
     "#000000", "#800000", "#008000", "#808000", "#000080", "#800080", "#008080", "#c0c0c0",
     "#808080", "#ff0000", "#00ff00", "#ffff00", "#0000ff", "#ff00ff", "#00ffff", "#ffffff",
@@ -127,22 +176,32 @@ impl File {
 
 /// The roles `tokens` reads: only these are resolved for the app, so a role it never uses (a
 /// number that is no color, a key OpenCode adds later) does not cost the writer the theme.
+/// OpenCode's `borderSubtle` and `border` are not among them: they are made to sit on
+/// `background` alone, and vanish on its panel or element in many themes.
 const USED: &[&str] = &[
-    "background", "backgroundPanel", "backgroundElement", "text", "textMuted", "textFaint", "line", "borderSubtle",
-    "border", "hover", "primary", "accent", "onAccent", "error", "ground",
+    "background", "backgroundPanel", "backgroundElement", "text", "textMuted", "textFaint", "line",
+    "hover", "primary", "accent", "onAccent", "error", "ground",
 ];
 
 /// Every role of a theme for one mode; `None` is transparent. A color with an alpha channel
 /// (`#rrggbbaa`) is laid over the theme's background.
 pub fn resolve_roles(file: &File, mode: Mode) -> Result<HashMap<String, Option<Rgb>>, String> {
-    resolve_some(file, mode, |_| true)
+    let roles = resolve_some(file, mode, |_| true)?;
+    let canvas = canvas(&roles, mode);
+    Ok(roles.into_iter().map(|(k, v)| (k, v.map(|t| t.over(canvas)))).collect())
 }
 
-fn resolve_some(file: &File, mode: Mode, wanted: impl Fn(&str) -> bool) -> Result<HashMap<String, Option<Rgb>>, String> {
-    let mut canvas = if mode == Mode::Dark { Rgb([0; 3]) } else { Rgb([255; 3]) };
-    fn resolve(file: &File, mode: Mode, canvas: Rgb, value: &Value, chain: &mut Vec<String>) -> Result<Option<Rgb>, String> {
+/// The theme's background, laid on black or white if it has an alpha.
+fn canvas(roles: &HashMap<String, Option<Tint>>, mode: Mode) -> Rgb {
+    let under = if mode == Mode::Dark { Rgb([0; 3]) } else { Rgb([255; 3]) };
+    roles.get("background").copied().flatten().map_or(under, |t| t.over(under))
+}
+
+/// Every wanted role as authored, its alpha kept.
+fn resolve_some(file: &File, mode: Mode, wanted: impl Fn(&str) -> bool) -> Result<HashMap<String, Option<Tint>>, String> {
+    fn resolve(file: &File, mode: Mode, value: &Value, chain: &mut Vec<String>) -> Result<Option<Tint>, String> {
         match value {
-            Value::Number(n) => Ok(Some(ansi(n.as_u64().ok_or_else(|| format!("unusable color value {n}"))?))),
+            Value::Number(n) => Ok(Some(Tint::solid(ansi(n.as_u64().ok_or_else(|| format!("unusable color value {n}"))?)))),
             Value::String(s) => {
                 if s == "transparent" || s == "none" {
                     return Ok(None);
@@ -150,11 +209,11 @@ fn resolve_some(file: &File, mode: Mode, wanted: impl Fn(&str) -> bool) -> Resul
                 if s.starts_with('#') {
                     let h = &s[1..];
                     if h.len() == 8 && h.bytes().all(|b| b.is_ascii_hexdigit()) {
-                        let base = Rgb::parse(&s[..7]).expect("hex");
-                        let alpha = u8::from_str_radix(&h[6..], 16).expect("hex") as f64 / 255.0;
-                        return Ok(Some(canvas.mix(base, alpha)));
+                        let rgb = Rgb::parse(&s[..7]).expect("hex");
+                        let alpha = u8::from_str_radix(&h[6..], 16).expect("hex");
+                        return Ok(Some(Tint { rgb, alpha }));
                     }
-                    return Rgb::parse(s).map(Some).ok_or_else(|| format!("unusable color value {s:?}"));
+                    return Rgb::parse(s).map(|c| Some(Tint::solid(c))).ok_or_else(|| format!("unusable color value {s:?}"));
                 }
                 if chain.contains(s) {
                     chain.push(s.clone());
@@ -163,21 +222,16 @@ fn resolve_some(file: &File, mode: Mode, wanted: impl Fn(&str) -> bool) -> Resul
                 let next = file.defs.get(s).or_else(|| file.theme.get(s))
                     .ok_or_else(|| format!("color reference {s:?} is not in defs or theme"))?;
                 chain.push(s.clone());
-                let out = resolve(file, mode, canvas, next, chain);
+                let out = resolve(file, mode, next, chain);
                 chain.pop();
                 out
             }
             Value::Object(o) => match o.get(mode.key()) {
-                Some(v) => resolve(file, mode, canvas, v, chain),
+                Some(v) => resolve(file, mode, v, chain),
                 None => Err(format!("no {} color in {value}", mode.key())),
             },
             _ => Err(format!("unusable color value {value}")),
         }
-    }
-    if let Some(bg) = file.theme.get("background")
-        && let Some(c) = resolve(file, mode, canvas, bg, &mut Vec::new())?
-    {
-        canvas = c;
     }
     let mut roles = HashMap::new();
     for (name, value) in &file.theme {
@@ -185,7 +239,7 @@ fn resolve_some(file: &File, mode: Mode, wanted: impl Fn(&str) -> bool) -> Resul
         if value.is_null() || !wanted(name) {
             continue;
         }
-        roles.insert(name.clone(), resolve(file, mode, canvas, value, &mut Vec::new())?);
+        roles.insert(name.clone(), resolve(file, mode, value, &mut Vec::new())?);
     }
     Ok(roles)
 }
@@ -203,10 +257,10 @@ pub struct Tokens {
     pub ink2: Rgb,
     /// Markers and the pick shown after the caret.
     pub ink3: Rgb,
-    /// Hairlines.
-    pub line: Rgb,
-    /// Hover and the active row.
-    pub hover: Rgb,
+    /// Hairlines, translucent so they read alike on `bg`, `pane` and `pop`.
+    pub line: Tint,
+    /// Hover and the active row, translucent as `line` is.
+    pub hover: Tint,
     pub accent: Rgb,
     pub on: Rgb,
     pub fail: Rgb,
@@ -215,12 +269,14 @@ pub struct Tokens {
 }
 
 /// The tokens from a theme's roles. OpenCode's `background` is where the work is, so it is the
-/// writing pane, and the bars take the panel. A missing role is blended from the others.
-pub fn tokens(roles: &HashMap<String, Option<Rgb>>, mode: Mode) -> Tokens {
+/// writing pane, and the bars take the panel. A missing role is blended from the others. A role
+/// with an alpha is laid on the pane, except `line` and `hover`, which keep theirs.
+pub fn tokens(roles: &HashMap<String, Option<Tint>>, mode: Mode) -> Tokens {
     let dark = mode == Mode::Dark;
-    let role = |name: &str| roles.get(name).copied().flatten();
+    let tinted = |name: &str| roles.get(name).copied().flatten();
     let hex = |h: &str| Rgb::parse(h).expect("hex");
-    let pane = role("background").unwrap_or_else(|| hex(if dark { "#141413" } else { "#ffffff" }));
+    let pane = if tinted("background").is_some() { canvas(roles, mode) } else { hex(if dark { "#141413" } else { "#ffffff" }) };
+    let role = |name: &str| tinted(name).map(|t| t.over(pane));
     let ink = role("text").unwrap_or_else(|| hex(if dark { "#eef1f5" } else { "#1a1a1a" }));
     let ink2 = role("textMuted").unwrap_or_else(|| pane.mix(ink, 0.55));
     let accent = role("primary").or_else(|| role("accent")).unwrap_or_else(|| hex("#4257d0"));
@@ -230,15 +286,17 @@ pub fn tokens(roles: &HashMap<String, Option<Rgb>>, mode: Mode) -> Tokens {
     let ground = role("ground").unwrap_or_else(|| {
         if dark { bg.mix(Rgb([0, 0, 0]), 0.35) } else { bg.mix(ink, 0.08) }
     });
+    let pop = role("backgroundElement").unwrap_or_else(|| if dark { pane.mix(ink, 0.08) } else { pane });
+    let surfaces = [bg, pane, pop];
     Tokens {
         bg,
         pane,
-        pop: role("backgroundElement").unwrap_or_else(|| if dark { pane.mix(ink, 0.08) } else { pane }),
+        pop,
         ink,
         ink2,
         ink3: role("textFaint").unwrap_or_else(|| pane.mix(ink2, 0.60)),
-        line: role("line").or_else(|| role("borderSubtle")).or_else(|| role("border")).unwrap_or_else(|| pane.mix(ink, 0.11)),
-        hover: role("hover").unwrap_or_else(|| pane.mix(ink, 0.06)),
+        line: tinted("line").unwrap_or_else(|| tint(ink, surfaces, LINE.0, LINE.1)),
+        hover: tinted("hover").unwrap_or_else(|| tint(ink, surfaces, HOVER.0, HOVER.1)),
         accent,
         on: role("onAccent").unwrap_or(if far(white) >= far(black) { white } else { black }),
         fail: role("error").unwrap_or_else(|| hex("#e07a7a")),
@@ -579,7 +637,7 @@ impl Look {
 
 fn paper(mode: Mode) -> Tokens {
     let json = BUNDLED.iter().find(|(n, _)| *n == DEFAULT).expect("paper is bundled").1;
-    tokens(&resolve_roles(&File::parse(json).expect("parses"), mode).expect("resolves"), mode)
+    tokens(&resolve_some(&File::parse(json).expect("parses"), mode, |_| true).expect("resolves"), mode)
 }
 
 #[cfg(test)]
@@ -621,7 +679,7 @@ mod tests {
     }
 
     fn hexes(t: Tokens) -> [String; 10] {
-        [t.bg, t.pane, t.pop, t.ink, t.ink2, t.ink3, t.line, t.hover, t.accent, t.fail].map(Rgb::hex)
+        [t.bg, t.pane, t.pop, t.ink, t.ink2, t.ink3, t.line.over(t.pane), t.hover.over(t.pane), t.accent, t.fail].map(Rgb::hex)
     }
 
     fn bundled(name: &str, mode: Mode) -> Tokens {
@@ -629,7 +687,7 @@ mod tests {
     }
 
     /// The Overview's ten (bg, pane, pop, ink, ink2, ink3, line, hover, accent, fail), its
-    /// `rgba` hairlines laid over the pane.
+    /// `rgba` hairlines laid over the pane, and kept translucent.
     #[test]
     fn the_designs_four_resolve_to_the_overviews_values() {
         assert_eq!(hexes(bundled("paper", Mode::Light)),
@@ -640,12 +698,33 @@ mod tests {
             ["#f1eadc", "#f8f3e9", "#fcf8f0", "#3b3228", "#75675a", "#a39582", "#dcd5c9", "#ebe5da", "#9a4a22", "#a8321f"]);
         assert_eq!(hexes(bundled("fjord", Mode::Dark)),
             ["#1e232b", "#252b35", "#2c333f", "#e3e7ee", "#98a2b3", "#687386", "#3b424e", "#323843", "#86c5cd", "#e58f7c"]);
+        assert_eq!(bundled("ink", Mode::Dark).line.hex(), "#fffffa1c");
+        assert_eq!(bundled("sepia", Mode::Light).hover.hex(), "#3c2d1412");
         assert_eq!(bundled("paper", Mode::Light).on.hex(), "#ffffff");
         assert_eq!(bundled("fjord", Mode::Dark).on.hex(), "#10151c");
         assert_eq!(bundled("paper", Mode::Light).ground.hex(), "#e4e3de");
         assert_eq!(bundled("ink", Mode::Dark).ground.hex(), "#0c0c0b");
         assert_eq!(bundled("sepia", Mode::Light).ground.hex(), "#e3d9c6");
         assert_eq!(bundled("fjord", Mode::Dark).ground.hex(), "#161a20");
+    }
+
+    /// Hairlines and hover read on the bars, the pane and the popovers alike, in every theme:
+    /// none vanishes into a surface (as OpenCode's `borderSubtle` did on `backgroundElement`),
+    /// none turns loud, and a hairline stays firmer than a hover.
+    #[test]
+    fn every_bundled_theme_keeps_its_hairlines_and_hover_on_every_surface() {
+        for e in load(None) {
+            for mode in [Mode::Light, Mode::Dark].into_iter().filter(|&m| e.has(m)) {
+                let t = e.tokens(mode).unwrap();
+                for (name, s) in [("bg", t.bg), ("pane", t.pane), ("pop", t.pop)] {
+                    let (line, hover) = (apart(t.line.over(s), s), apart(t.hover.over(s), s));
+                    let at = format!("{} {mode:?} on {name}: line {line}, hover {hover}", e.name);
+                    assert!((18..=40).contains(&line), "{at}");
+                    assert!((10..=28).contains(&hover), "{at}");
+                    assert!(hover < line, "{at}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -698,7 +777,7 @@ mod tests {
         let t = Entry { name: "x".into(), file: f, own: false }.tokens(Mode::Light).unwrap();
         assert_eq!(t.bg.hex(), "#f5f5f5");
         assert_eq!(t.ink2.hex(), "#737373");
-        assert_eq!(t.line.hex(), "#e3e3e3");
+        assert_eq!(t.line.over(t.pane).hex(), "#e3e3e3");
         assert_eq!(t.pop, t.pane, "in light the popover is the pane");
         assert_eq!(t.on.hex(), "#111111", "a light accent takes dark text");
     }

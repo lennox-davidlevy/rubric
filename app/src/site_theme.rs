@@ -296,10 +296,10 @@ fn rows_for(p: &Picker) -> Vec<usize> {
 fn current_row(p: &Picker) -> Option<usize> {
     if p.mode == Mode::Colors {
         let cur = current_palette(p)?;
-        return p.rows.iter().position(|&i| p.palettes[i].name == cur);
+        return p.rows.iter().position(|&i| p.palettes.get(i).is_some_and(|c| c.name == cur));
     }
     let cur = p.current.as_deref()?;
-    p.rows.iter().position(|&i| p.themes[i].name == cur)
+    p.rows.iter().position(|&i| p.themes.get(i).is_some_and(|t| t.name == cur))
 }
 
 /// The theme looked at, if any (none in `Colors`).
@@ -307,7 +307,7 @@ pub fn looked_at(p: &Picker) -> Option<&Theme> {
     if p.mode == Mode::Colors {
         return None;
     }
-    p.at.and_then(|a| p.rows.get(a)).map(|&i| &p.themes[i])
+    p.at.and_then(|a| p.rows.get(a)).and_then(|&i| p.themes.get(i))
 }
 
 /// The palette looked at in `Colors`, if any.
@@ -315,7 +315,7 @@ pub fn palette_looked_at(p: &Picker) -> Option<&Palette> {
     if p.mode != Mode::Colors {
         return None;
     }
-    p.at.and_then(|a| p.rows.get(a)).map(|&i| &p.palettes[i])
+    p.at.and_then(|a| p.rows.get(a)).and_then(|&i| p.palettes.get(i))
 }
 
 /// The key of the row looked at, if any.
@@ -378,13 +378,17 @@ fn palette_choice(p: &Picker, palette: &str) -> Value {
 /// The rows again for what is typed. With nothing typed the site's theme is looked at; with a
 /// filter or an order, the first row. The page follows.
 fn refresh(s: &mut State, keep: bool) {
+    let before = keep.then(|| looked_key(&s.site_theme)).flatten();
+    refresh_to(s, before);
+}
+
+fn refresh_to(s: &mut State, before: Option<String>) {
     let p = &mut s.site_theme;
-    let before = looked_key(p);
     p.rows = rows_for(p);
-    let kept = keep.then(|| before.and_then(|k| p.rows.iter().position(|&i| match p.mode {
-        Mode::Theme => row_key(&p.themes[i].name) == k,
-        Mode::Colors => palette_key(&p.palettes[i].name) == k,
-    }))).flatten();
+    let kept = before.and_then(|k| p.rows.iter().position(|&i| match p.mode {
+        Mode::Theme => p.themes.get(i).is_some_and(|t| row_key(&t.name) == k),
+        Mode::Colors => p.palettes.get(i).is_some_and(|c| palette_key(&c.name) == k),
+    }));
     p.at = kept.or_else(|| if query(p).is_empty() { current_row(p).or((!p.rows.is_empty()).then_some(0)) } else { (!p.rows.is_empty()).then_some(0) });
     p.reveal += 1;
     preview(s);
@@ -427,6 +431,9 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     p.open = true;
     p.open_when_ready = false;
     p.mode = Mode::Theme;
+    // The previous opening may have left `Colors` rows in `rows` and `at`.
+    p.rows.clear();
+    p.at = None;
     p.title_had_focus = title_had_focus;
     p.field = TextEdit::new("");
     p.order = None;
@@ -700,9 +707,10 @@ pub fn answered(s: &mut State, id: i64, result: &Result<Value, String>) -> bool 
         p.list_req = None;
         if let Ok(v) = result {
             let fresh = p.list_writes == p.writes;
+            let before = looked_key(p);
             take_list(p, v, fresh);
             p.sample = v.get("sample").and_then(Value::as_str).map(str::to_string);
-            refresh(s, true);
+            refresh_to(s, before);
             // A thin post shows little of a theme: the sample instead.
             if words(&s.edit.text) < THIN {
                 show_sample(s);
@@ -880,10 +888,12 @@ pub fn view(s: &State) -> El {
     let mut list = col().w_full().px(8.0);
     let rule = own_on_top(p);
     for (n, &i) in p.rows.iter().enumerate() {
-        list = list.child(match p.mode {
-            Mode::Theme => row_view(s, &p.themes[i], n, narrow),
-            Mode::Colors => palette_view(s, &p.palettes[i], n),
-        });
+        let item = match p.mode {
+            Mode::Theme => p.themes.get(i).map(|t| row_view(s, t, n, narrow)),
+            Mode::Colors => p.palettes.get(i).map(|pal| palette_view(s, pal, n)),
+        };
+        let Some(item) = item else { continue };
+        list = list.child(item);
         if rule && n == 0 {
             list = list.child(row().key("site-theme-own-rule").w_full().h(9.0).center_y().child(el().grow(1.0).h(1.0).fill(c.line)));
         }
@@ -1023,5 +1033,41 @@ mod tests {
         assert_eq!(t[0].colors[0], crate::theme::Rgb([0xf7, 0xf2, 0xe8]).color());
         assert_eq!(t[0].shown, "Paper");
         assert_eq!(t[2].shown, "Gruvbox dark");
+    }
+
+    #[test]
+    fn reopening_after_colors_does_not_index_themes_with_a_palette_row() {
+        let mut s = State::open(std::path::PathBuf::from("/x/post.md"), String::new());
+        s.current_site = Some(std::path::PathBuf::from("/x"));
+        s.site_theme.themes = themes();
+        s.site_theme.palettes = (0..10)
+            .map(|i| Palette { name: format!("pal-{i}"), shown: format!("Pal {i}"), colors: [Color::TRANSPARENT; 5] })
+            .collect();
+        s.site_theme.current = Some("paper".into());
+        s.site_theme.current_choice = json!({ "name": "paper" });
+        let mut tx = Tx::default();
+        open(&mut s, &mut tx);
+        set_mode(&mut s, Mode::Colors, &mut tx);
+        walk_to(&mut s, 9, &mut tx);
+        assert_eq!(palette_looked_at(&s.site_theme).map(|c| c.name.as_str()), Some("pal-9"));
+        leave(&mut s, &mut tx);
+        open(&mut s, &mut tx);
+        assert_eq!(s.site_theme.mode, Mode::Theme);
+        assert_eq!(looked_at(&s.site_theme).map(|t| t.name.as_str()), Some("paper"));
+    }
+
+    #[test]
+    fn a_shorter_list_answer_keeps_the_looked_at_theme_without_panicking() {
+        let mut s = State::open(std::path::PathBuf::from("/x/post.md"), String::new());
+        s.site_theme.open = true;
+        s.site_theme.themes = themes();
+        s.site_theme.rows = vec![0, 1, 2];
+        s.site_theme.at = Some(2);
+        s.site_theme.list_req = Some(9);
+        let shorter = json!({ "themes": [
+            { "name": "gruvbox-dark", "description": "A warm dark page.", "colors": {} },
+        ] });
+        assert!(answered(&mut s, 9, &Ok(shorter)));
+        assert_eq!(looked_at(&s.site_theme).map(|t| t.name.as_str()), Some("gruvbox-dark"));
     }
 }
