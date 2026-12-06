@@ -120,31 +120,38 @@ export function drawingProblems(html: string): string[] {
   return problems;
 }
 
-// The frame parts whose script still runs for a stand-in or a variant: the
-// layouts load the built-in's for its family (baseof.html).
-export const KEEPS_SCRIPT = new Set(["sidebar"]);
-
 // The built-in frame parts a frame part of the site's own may stand for.
 export function frameChangeable(shared: Catalog, themeDir?: string): string[] {
   return Object.entries(shared.parts).filter(([n, p]) => p.place === "site" && changeable(shared, n, themeDir)).map(([n]) => n);
 }
 
-// Whether the site may have its own drawing of the catalog's part `name`: a
-// part in the writing, with no script, since a site's part brings none, and
-// whose drawing a take could keep and still pass the checks (a map or a
-// video fetches from another site, which a draft may not). `shared` is the
-// catalog as catalog.yaml has it, without a skin's additions; `themeDir`,
-// when given, is where its drawing is read from.
-// A frame part (`place: site`) is held to the same rule, but for the sidebar,
-// whose stand-in or variant keeps the built-in's script (KEEPS_SCRIPT).
-const drawable = new Map<string, boolean>();
-export function changeable(shared: Catalog, name: string, themeDir?: string): boolean {
-  const p = Object.hasOwn(shared.parts, name) ? shared.parts[name]! : undefined;
-  if (p === undefined || (p.script && !(p.place === "site" && KEEPS_SCRIPT.has(name)))) return false;
-  if (themeDir === undefined) return true;
+// Whether the site may have its own drawing of the catalog's part `name`, a
+// variant or a frame stand-in: every part catalog.yaml has. A scripted
+// part's script still runs for it (baseof.html loads it for the family), and
+// a part whose built-in drawing a draft could not keep (drawingProblems) is
+// changed by wrapping it (wrapperHtml). `themeDir` is kept for callers.
+export function changeable(shared: Catalog, name: string, _themeDir?: string): boolean {
+  return Object.hasOwn(shared.parts, name);
+}
+
+// Whether the catalog's drawing of `name` is one a draft could not keep as
+// it is: it fetches from another site or reads files.
+export function builtInUndrawable(themeDir: string, name: string): boolean {
   const file = join(themeDir, "layouts/_partials/parts", `${name}.html`);
-  if (!drawable.has(file)) drawable.set(file, drawingProblems(existsSync(file) ? readFileSync(file, "utf8") : "").length === 0);
-  return drawable.get(file)!;
+  return existsSync(file) && drawingProblems(readFileSync(file, "utf8")).length > 0;
+}
+
+// A part.html that draws the built-in `base` inside a part of its own,
+// `name`: how a variant or stand-in of a part whose drawing a draft could
+// not keep starts.
+export function wrapperHtml(name: string, base: string): string {
+  return `<div class="part part-${name}">\n{{ partial "parts/${base}.html" . }}\n</div>\n`;
+}
+
+// The parts a site part's drawing draws inside itself, whose CSS and script
+// the page then loads too (baseof.html, `wraps` in data/siteparts.json).
+export function wrapped(html: string): string[] {
+  return [...new Set([...html.matchAll(/partial\s+"parts\/([a-z0-9-]+)\.html"/g)].map((m) => m[1]!))];
 }
 
 // The site's parts and its finished drafts, checked against the catalog. One
@@ -243,9 +250,11 @@ export function hugoFiles(own: Record<string, Own>): Record<string, string> {
   const entries: Record<string, unknown> = {};
   for (const [name, { dir }] of Object.entries(own)) {
     const { name: _, ...entry } = parse(readFileSync(join(dir, "part.yaml"), "utf8")) as Record<string, unknown>;
-    entries[name] = entry;
+    const html = readFileSync(join(dir, "part.html"), "utf8");
+    const wraps = wrapped(html).filter((n) => n !== name);
+    entries[name] = wraps.length ? { ...entry, wraps } : entry;
     files[`layouts/_shortcodes/${name}.html`] = SHORTCODE;
-    files[`layouts/_partials/parts/${name}.html`] = readFileSync(join(dir, "part.html"), "utf8");
+    files[`layouts/_partials/parts/${name}.html`] = html;
     if (existsSync(join(dir, "part.css"))) files[`assets/css/parts/${name}.css`] = readFileSync(join(dir, "part.css"), "utf8");
   }
   files["data/siteparts.json"] = JSON.stringify(entries, null, 2) + "\n";

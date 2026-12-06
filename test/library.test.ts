@@ -103,7 +103,7 @@ describe("the list", () => {
     // The frame's parts last, and never a draft.
     expect(list.at(-1)!.place).toBe("site");
     expect(list.findIndex((e) => e.place === "site")).toBeGreaterThan(at("lead"));
-    expect(list.find((e) => e.name === "search")).toMatchObject({ changeable: false, kind: "catalog" });
+    expect(list.find((e) => e.name === "search")).toMatchObject({ changeable: true, kind: "catalog" });
     expect(list.find((e) => e.name === "sidebar")?.changeable).toBe(true);
   });
 

@@ -43,16 +43,26 @@
 {{- if and (eq .Kind "page") .Params.cover (not (in $families "cover")) (not (in (.Params.hide | default slice) "cover")) }}
   {{- $framed = $framed | append "cover" }}
 {{- end }}
+{{- /* A variant in the writing (`figure--wide`) is of its family too, and so
+     is the built-in a site's part draws inside itself (`wraps`): both get
+     the built-in's script, and a drawn-in built-in its CSS as well. */}}
+{{- $wrapped := slice }}
+{{- range $name, $part := hugo.Data.siteparts | default dict }}
+  {{- if or $catalog ($.HasShortcode $name) (in $framed $name) }}
+    {{- if in $name "--" }}{{ $families = $families | append (index (split $name "--") 0) }}{{ end }}
+    {{- range $part.wraps }}{{ $families = $families | append . }}{{ $wrapped = $wrapped | append . }}{{ end }}
+  {{- end }}
+{{- end }}
 {{- /* The site's own parts and the draft being looked at are beside the
      catalog's, in data/siteparts.json (.rubric/hugo/, which the site mounts). */}}
 {{- range $name, $part := merge hugo.Data.catalog.parts (hugo.Data.siteparts | default dict) }}
-  {{- if or $catalog ($.HasShortcode $name) (in $framed $name) }}
+  {{- if or $catalog ($.HasShortcode $name) (in $framed $name) (in $wrapped $name) }}
     {{- with resources.Get (printf "css/parts/%s.css" $name) }}
       {{- $css = $css | append . }}
       {{- $bundle = $bundle | append $name }}
     {{- end }}
-    {{- if and (in (slice "gallery" "figure") $name) (not $lightboxCSS) }}{{ $lightboxCSS = true }}{{ $css = $css | append (resources.Get "css/lightbox.css") }}{{ end }}
   {{- end }}
+  {{- if and (in (slice "gallery" "figure") $name) (not $lightboxCSS) (or $catalog ($.HasShortcode $name) (in $framed $name) (in $families $name)) }}{{ $lightboxCSS = true }}{{ $css = $css | append (resources.Get "css/lightbox.css") }}{{ end }}
   {{- if and $part.script (or $catalog ($.HasShortcode $name) (in $framed $name) (in $families $name)) }}
     {{- with resources.Get (printf "js/parts/%s.js" $name) }}{{ $js = $js | append . }}{{ end }}
     {{- /* The gallery and the figure share one lightbox, loaded once. */}}

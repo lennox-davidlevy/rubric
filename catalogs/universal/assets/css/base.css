@@ -81,6 +81,9 @@ main.flow { padding-block: var(--space-4) var(--space-5); }
 .flow > .part + * { margin-top: calc(1lh + var(--space-2)); }
 .flow > :is(h2, h3, h4) + .part { margin-top: var(--space-2); }
 .stack > .part, .stack > .part + * { margin-top: calc(1lh + var(--space-1)); }
+/* A part drawn whole inside another (a site's part wrapping a built-in)
+   leaves the room around it to the one outside. */
+.part > .part:only-child { margin-block: 0; }
 
 /* Headings: the same face, heavier and tighter, never louder than they need. */
 h1, h2, h3, h4 {

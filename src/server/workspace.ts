@@ -14,7 +14,7 @@ import {
   headerLines, linkProblems, makeRoutes, type RoutePage, type Routes,
   type Catalog, type Code, type Diagnostic, type Directive, type PlainForm, type Refine, type Entry, type JevErrorKind, type PageKind, type Part, type Place, type Refined, type Resolution, type Resolve, type Setting, type ThemeChoice,
 } from "../core/index.ts";
-import { catalogFiles, changeable, DRAFT_INDEX, frameChangeable, DRAFT_LOGS, draftKey, DRAFTS, keepLocal, keepTake, makeGlobal, ownKey, putAway, readDrafts, setEverywhere, shownTake, takesFor, variantKey, variantsOf, writeHugoTree, type DraftState } from "../parts.ts";
+import { builtInUndrawable, catalogFiles, changeable, DRAFT_INDEX, frameChangeable, DRAFT_LOGS, draftKey, DRAFTS, keepLocal, keepTake, makeGlobal, ownKey, putAway, readDrafts, setEverywhere, shownTake, takesFor, variantKey, variantsOf, wrapperHtml, writeHugoTree, type DraftState } from "../parts.ts";
 import { openSite, pageKind, pagePath, type Site } from "../site.ts";
 import { LOG, newDraft, runDraft, saveState, type Harness } from "./draft.ts";
 import { brief as shortDrafter, type Drafter, type HarnessName, type Mode, type DrafterNote } from "./harness.ts";
@@ -960,7 +960,10 @@ export class Workspace {
       // As the site shows it: the skin's own drawing, when it has one.
       const files = catalogFiles(this.site.themeDir, name, this.site.skin);
       if (!files) throw new Error(`the catalog has no ${name}`);
-      for (const [f, text] of [["part.yaml", files.yaml], ["part.html", files.html], ["part.css", files.css]] as const) await writeFile(join(dir, f), text + "\n");
+      // A drawing a draft could not keep (it fetches or reads files) is
+      // started as a part that draws it inside itself instead.
+      const wrap = variant !== undefined && builtInUndrawable(this.site.themeDir, name);
+      for (const [f, text] of [["part.yaml", files.yaml], ["part.html", wrap ? wrapperHtml(name, name).trim() : files.html], ["part.css", wrap ? "" : files.css]] as const) await writeFile(join(dir, f), text + "\n");
     }
     const at = state.started - 1;
     // Which variant every line draws is the site's to say, never a take's.

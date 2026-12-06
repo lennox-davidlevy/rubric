@@ -885,7 +885,6 @@ describe("variants", () => {
 
   // Words after ":" that set nothing the part has ask for a change to the
   // part itself: the ghost offers it, and accepting opens the part's menu.
-  // A part that can't be changed says only that nothing was set.
   test("words that set nothing offer a change, on a part that can have one", async () => {
     const line = "::: quote : with a torn edge";
     await write(`${front}${line}\nSaid.\n:::\n\n::: map : with a torn edge\nParis\n:::\n`);
@@ -893,9 +892,9 @@ describe("variants", () => {
     const [g] = await ws.ghost(page(), 4);
     expect(g).toMatchObject({ change: true, replace: line });
     expect(g?.text).toContain("quote");
+    // A part whose drawing fetches from another site can have one too.
     const [m] = await ws.ghost(page(), 8);
-    expect(m?.change).toBeUndefined();
-    expect(m?.replace).toBe("::: map : with a torn edge");
+    expect(m).toMatchObject({ change: true, replace: "::: map : with a torn edge" });
     // A setting Jev is unsure of gets its note, not the offer.
     await write(`${front}::: quote : maybe roomier\nSaid.\n:::\n`);
     await ws.settle();
@@ -1096,10 +1095,12 @@ describe("variants", () => {
       writeFileSync(join(root, "parts", name, "part.yaml"), text);
     }
     const { own, problems } = readOwn(root, ws.site.catalog, ws.site.shared, catalogDir);
-    expect(Object.keys(own)).toEqual([]);
+    // A variant of a part whose drawing fetches is the site's like any other.
+    expect(Object.keys(own)).toEqual(["map--torn"]);
+    expect(own["map--torn"]!.part.variant).toBe("map");
     expect(problems.find((p) => p.includes("parts/quote/"))).toContain("already a part");
     expect(problems.find((p) => p.includes("quote--behind"))).toContain("cite");
-    expect(problems.find((p) => p.includes("map--torn"))).toBeDefined();
+    expect(problems.find((p) => p.includes("map--torn"))).toBeUndefined();
   });
 
   test("a variant's take is held to its part's name and settings", async () => {
@@ -1139,11 +1140,11 @@ describe("variants", () => {
     await ws.reload(await openSite(dir));
   });
 
-  test("a part with a script, or whose drawing fetches from another site, can't be changed: no take of it could pass the checks", async () => {
+  test("a part with a script, or whose drawing fetches from another site, can be changed: its line offers it", async () => {
     const scripted = Object.entries(ws.site.shared.parts).find(([, p]) => p.script && p.place === "writing")![0];
-    for (const line of [`::: ${scripted}`, "::: map", "::: video"]) {
-      await write(`${front}${line}\n:::\n`);
-      expect(await ws.look(page(), 4)).toBeUndefined();
+    for (const part of [scripted, "map", "video"]) {
+      await write(`${front}::: ${part}\n:::\n`);
+      expect(await ws.look(page(), 4)).toMatchObject({ of: part, catalog: true });
     }
     await write(quotes);
   });

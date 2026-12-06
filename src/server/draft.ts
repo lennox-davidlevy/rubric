@@ -14,7 +14,7 @@ import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { parse } from "yaml";
 import { familyOf, FRAME_PAGE, framePage, missingSettings, NAME, parseOwnPart, PLAIN, splitVariant, writeWhole, type Part } from "../core/index.ts";
-import { catalogFiles, draftKey, drawingProblems, DRAFTS, frameChangeable, hugoFiles, readDrafts, variantKey, type DraftState } from "../parts.ts";
+import { builtInUndrawable, catalogFiles, draftKey, drawingProblems, DRAFTS, frameChangeable, hugoFiles, readDrafts, variantKey, wrapperHtml, type DraftState } from "../parts.ts";
 import type { Site } from "../site.ts";
 import { lint } from "../theme.ts";
 import { FILE_LINE, type Drafter, type Mode, type RunStats, type Session } from "./harness.ts";
@@ -460,7 +460,23 @@ export function brief(site: Site, req: DraftRequest, mode: Mode = "tools"): stri
       : `\`name\`: lowercase letters, digits and hyphens, short, naming what it is (\`timeline\`, not \`my-timeline-part\`). ${fast ? `These names are taken, so it must be none of them: ${taken.join(", ")}.` : "Not one of the names above."}`;
   const wanted = `> ${req.words || "(no words yet)"}
 ${req.inside.trim() ? `\nWhat they have already written inside its block, which the part should draw well:\n\n${fence("markdown", req.inside.trim())}\n` : ""}${structuralNotes(site, req)}`;
-  const builtInFiles = framed ? catalogFiles(site.themeDir, framed, site.skin) : undefined;
+  // The catalog's part this one is a variant of or stands for: its script
+  // still runs on this one, and a drawing a draft could not keep is drawn
+  // inside this one rather than copied.
+  const builtInName = variant !== undefined && Object.hasOwn(site.shared.parts, variant) ? variant
+    : framed && Object.hasOwn(site.shared.parts, framed) ? framed : undefined;
+  const wraps = builtInName !== undefined && builtInUndrawable(site.themeDir, builtInName);
+  const scripted = builtInName !== undefined && site.shared.parts[builtInName]!.script === true;
+  const builtInNote = !builtInName || (!wraps && !scripted) ? "" : `## The built-in ${builtInName}
+${scripted ? `
+Its script still runs on this part. Keep the class \`part-${builtInName}\` on the outer element beside the part's own (\`class="part part-<name> part-${builtInName} …"\`), and the elements, classes and attributes its part.html gives the script to find.
+` : ""}${wraps ? `
+Its drawing fetches from another site or reads files, which a part of the site's own may not. Draw it inside this part with \`{{ partial "parts/${builtInName}.html" . }}\`, as is, and make the change in what is around it and in part.css. The outer element is this part's own (\`part part-<name>\`); the built-in inside keeps its class. Its part.html, for reference only:
+
+${fence("html", (catalogFiles(site.themeDir, builtInName) ?? { html: "" }).html)}
+` : ""}`;
+  const shownBuiltIn = framed ? catalogFiles(site.themeDir, framed, site.skin) : undefined;
+  const builtInFiles = shownBuiltIn && wraps ? { ...shownBuiltIn, html: wrapperHtml("<name>", framed!).trim(), css: "" } : shownBuiltIn;
   const frameSection = framed === undefined ? "" : `## Where it goes
 
 ${framed
@@ -567,7 +583,7 @@ ${rest}## What the writer asked for
 
 ${asked}
 
-${wanted}${again ? `\n${again}` : ""}
+${wanted}${again ? `\n${again}` : ""}${builtInNote ? `\n${builtInNote}` : ""}
 ## Your reply
 
 ${prev?.change
@@ -580,7 +596,7 @@ ${prev?.change
 
 Rubric turns writing into a website. A writer puts a line like \`::: quote\` in a Markdown page, and a part from a catalog is drawn there by Hugo. ${asked}
 
-${wanted}${again ? `\n${again}` : ""}${catalogSection ? `
+${wanted}${again ? `\n${again}` : ""}${builtInNote ? `\n${builtInNote}` : ""}${catalogSection ? `
 ${catalogSection}
 
 ${parts.map(([n, p]) => `- ${n}: ${p.description}`).join("\n")}

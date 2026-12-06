@@ -11,7 +11,6 @@ import { join } from "node:path";
 import { stringify } from "yaml";
 import { atPlace, Cache, CatalogError, FRAME_PAGE, parseOwnPart, type PageKind } from "../src/core/index.ts";
 import { hugoPath } from "../src/hugo.ts";
-import { changeable } from "../src/parts.ts";
 import { brief, checkDraft } from "../src/server/draft.ts";
 import { stubHarness, stubResolver } from "../src/server/stub.ts";
 import { Workspace } from "../src/server/workspace.ts";
@@ -93,20 +92,13 @@ describe("reading a frame part of the site's own", () => {
     expect(() => parseOwnPart(masthead.yaml.replace("for: header", "for: quote"), site.catalog, frame)).toThrow(CatalogError);
   });
 
-  test("search keeps its script, so it stays fixed; the sidebar can change", async () => {
-    const site = await openSite(makeSite("fixed", ""));
-    expect(changeable(site.shared, "search", site.themeDir)).toBe(false);
-    expect(changeable(site.shared, "sidebar", site.themeDir)).toBe(true);
-    expect(changeable(site.shared, "header", site.themeDir)).toBe(true);
-  });
-
   test("rubric/frame says which parts can change, the site's own beside the built-in", async () => {
     const ws = await workspace(makeSite("framelist", "", { masthead }));
     const f = await ws.frame();
     const names = f.page.map((p) => p.name);
     expect(names.indexOf("masthead")).toBe(names.indexOf("header") + 1);
     const by = (n: string) => f.page.find((p) => p.name === n)!;
-    expect([by("header").changeable, by("masthead").changeable, by("search").changeable, by("sidebar").changeable]).toEqual([true, true, false, true]);
+    expect([by("header").changeable, by("masthead").changeable, by("search").changeable, by("sidebar").changeable]).toEqual([true, true, true, true]);
     ws.dispose();
   });
 
