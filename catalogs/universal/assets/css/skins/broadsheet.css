@@ -1,0 +1,64 @@
+/* Broadsheet's layer, Rubric's own: a newspaper's page. A masthead over a
+   double rule, heavy serif headlines, bylines and labels in the gothic, and
+   stories kept apart by rules, never boxes. Slots only. */
+
+/* The masthead: the name large in the headline serif over a double rule,
+   the menu small in the gothic. */
+.part-header { border-bottom: calc(var(--border) * 4) double var(--ink); }
+.part-header-title { font-family: var(--font-display); font-size: var(--step-3); font-weight: var(--weight-display); letter-spacing: var(--tracking-display); color: var(--heading); }
+.part-header-nav ul { font-family: var(--font-ui); font-size: var(--step--1); }
+.part-header-nav a { color: var(--ink); }
+.part-header-nav a:hover, .part-header-nav a[aria-current] { color: var(--accent); }
+
+/* A headline and its byline. */
+.page-header h1 { font-weight: var(--weight-display); }
+.part-post-meta, .post-list time { font-family: var(--font-ui); font-size: var(--step--1); }
+
+/* A section head in the writing sits under a full black rule. */
+:where(.flow, .prose) > h2 { padding-top: var(--space-1); border-top: calc(var(--border) * 2) solid var(--ink); }
+:where(.flow, .prose) > blockquote { border-left: calc(var(--border) * 3) solid var(--accent); }
+:where(.flow, .prose) > hr:where(:not(.part)) { border-top: calc(var(--border) * 4) double var(--rule); }
+:where(.flow, .prose) > .table > table { font-family: var(--font-ui); font-size: var(--step--1); font-variant-numeric: lining-nums tabular-nums; }
+:where(.flow, .prose) > .table > table th { border-bottom: calc(var(--border) * 2) solid var(--ink); }
+
+/* The lead story: its headline at full weight, the deck in italic ink, a
+   rule under it all; the picture square. */
+.part-hero { border-bottom: var(--border) solid var(--ink); }
+.part-hero-text > :is(h1, h2):first-child { font-weight: var(--weight-display); }
+.part-hero-text > :is(h1, h2) + p { font-style: italic; color: var(--ink); }
+.part-hero-image { border-radius: 0; }
+
+/* A pull quote between heavy rules, the name under it in the gothic. */
+.part-quote blockquote { border-left-color: var(--accent); }
+.part-quote.size-large blockquote { padding-block: var(--space-2); border: 0; border-block: calc(var(--border) * 3) solid var(--ink); font-weight: var(--weight-heading); }
+.part-quote figcaption, .part-testimonial figcaption { font-family: var(--font-ui); font-size: var(--step--1); }
+
+/* A box set into the page: a thin frame under a heavy black bar. */
+.part-callout { padding: var(--space-2) var(--space-3); border: var(--border) solid var(--ink); border-top: calc(var(--border) * 5) solid var(--ink); border-radius: 0; background: var(--paper); }
+.part-callout-label { font-family: var(--font-ui); color: var(--ink); }
+.part-callout.kind-tip { border-top-color: var(--positive); }
+.part-callout.kind-warning { border-top-color: var(--warning); }
+.part-callout.kind-danger { border-top-color: var(--danger); }
+
+/* Stories, not cards: each under a rule, picture first, no ground. */
+.part-cards li, .part-cards.edge-outlined li, .part-cards.edge-raised li { padding: var(--space-2) 0 0; border: 0; border-top: var(--border) solid var(--ink); border-radius: 0; background: none; box-shadow: none; }
+.part-cards li > p:has(> img:only-child) { margin: 0 0 var(--space-2); }
+.part-cards li > p > img:only-child { border-radius: 0; }
+.part-cards li > h3 { font-size: var(--step-2); font-weight: var(--weight-heading); }
+.post-list li + li { padding-top: var(--space-2); border-top: var(--border) solid var(--rule); }
+.post-list.style-cards li { border-radius: 0; box-shadow: none; }
+
+/* A verdict set like a score box; an interview with names in the gothic. */
+.part-review-score { font-family: var(--font-display); font-size: var(--step-4); font-weight: var(--weight-display); color: var(--accent); }
+.part-review-sides > div > :is(h2, h3, h4) { font-family: var(--font-ui); font-size: var(--step--1); }
+.part-dialogue-name { font-family: var(--font-ui); font-size: var(--step--1); font-weight: var(--weight-strong); }
+.part-series { padding-top: var(--space-1); border-top: calc(var(--border) * 3) solid var(--ink); }
+.part-series h2 { font-family: var(--font-ui); font-size: var(--step--1); }
+
+/* Square buttons and a square way back up. */
+.part-buttons a, .part-call-to-action .stack > p:last-child > a { border-radius: 0; font-family: var(--font-ui); }
+.part-to-top { border-radius: 0; box-shadow: none; border-color: var(--ink); }
+.part-divider.style-line { width: 100%; border-top: calc(var(--border) * 4) double var(--ink); }
+
+/* The foot of the page over the same double rule. */
+.part-footer { border-top: calc(var(--border) * 4) double var(--ink); color: var(--ink); }

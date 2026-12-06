@@ -1,0 +1,25 @@
+# Broadsheet's colors, Rubric's own: newsprint, black ink, one masthead red
+# and a deep blue for links, as a paper prints them. Its dark side is the
+# same page at night.
+description: newsprint, black ink, a masthead red and a deep link blue
+
+scheme: light
+
+paper: "#f6f4ee"
+ink: "#1c1b19"
+heading: "#111111"
+accent: "#b3121b"
+link: "#1d3f73"
+muted: "#5e5b55"
+rule: "#d2ccbe"
+tint: "#ece8dd"
+positive: "#2f6b2a"
+warning: "#8a5a00"
+danger: "#b3121b"
+
+dark:
+  paper: "#151515"
+  ink: "#e7e3da"
+  heading: "#f4f1ea"
+  accent: "#ff7a70"
+  link: "#9dbcea"

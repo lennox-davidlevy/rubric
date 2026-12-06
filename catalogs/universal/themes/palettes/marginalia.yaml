@@ -1,0 +1,22 @@
+# Marginalia's colors, Rubric's own: an old book's yellowed cream, sepia ink
+# and an oxblood red for marks. Its dark side is the same book by lamplight.
+description: yellowed cream, sepia ink and an oxblood red
+
+scheme: light
+
+paper: "#f4ecd8"
+ink: "#2b2118"
+heading: "#24190f"
+accent: "#7a1f1f"
+link: "#7a1f1f"
+muted: "#6b5a47"
+rule: "#d9caa9"
+tint: "#ebe0c6"
+positive: "#3d5a1e"
+warning: "#7f500a"
+danger: "#9b1c1c"
+
+dark:
+  paper: "#1f1a13"
+  ink: "#e9dec7"
+  accent: "#e09a74"

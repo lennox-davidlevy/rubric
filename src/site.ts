@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { parse } from "yaml";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { loadCatalog, parseSkin, withOwn, withSkin, type Catalog, type PageKind, type Skin } from "./core/index.ts";
+import { loadCatalog, parseSkin, PIECES, resolveTheme, withOwn, withSkin, type Catalog, type PageKind, type Skin, type ThemeAlias, type ThemeChoice } from "./core/index.ts";
 import { readConfig, siteThemeDir } from "./hugo-config.ts";
 import { readOwn, type Own } from "./parts.ts";
 
@@ -22,8 +22,12 @@ export interface Site {
   // The skin the site's theme brings, whose additions are in the catalog.
   skin?: string;
   // The theme the site is drawn in: rubric.md's `::: theme` line when it has
-  // one, else hugo.toml's, else Paper. Its skin decides the catalog's parts.
+  // one, else hugo.toml's, else Paper; an old name (theme-aliases.yaml) is
+  // read as its theme. Its skin decides the catalog's parts.
   theme: string;
+  // hugo.toml's theme with its swapped pieces, an old name read as its theme
+  // and palette: what the site is drawn in when rubric.md names no theme.
+  fallback: ThemeChoice;
   // The catalog's folder: themes.yaml, themes/ and previews/ are in it.
   themeDir: string;
   // [params.rubric] in hugo.toml, read once when the site is opened.
@@ -43,7 +47,12 @@ export async function openSite(root: string, theme?: string, drafts = true): Pro
   const config = readConfig(root);
   const themeDir = siteThemeDir(root, config);
   const params = rubricParams(config);
-  const skin = await skinned(themeDir, theme ?? (typeof params.theme === "string" ? params.theme : "paper"));
+  const aliases = await readAliases(themeDir);
+  const fallback = resolveTheme({
+    name: typeof params.theme === "string" ? params.theme : "paper",
+    ...Object.fromEntries(PIECES.filter((p) => typeof params[p] === "string").map((p) => [p, params[p] as string])),
+  }, aliases);
+  const skin = await skinned(themeDir, resolveTheme({ name: theme ?? fallback.name }, aliases).name!, aliases);
   const { own, problems } = readOwn(root, skin.catalog, skin.shared, themeDir, drafts);
   return {
     root,
@@ -55,6 +64,7 @@ export async function openSite(root: string, theme?: string, drafts = true): Pro
     catalog: withOwn(skin.catalog, Object.fromEntries(Object.entries(own).map(([n, o]) => [n, o.part]))),
     themeDir,
     params,
+    fallback,
     own,
     ownProblems: problems,
   };
@@ -62,7 +72,13 @@ export async function openSite(root: string, theme?: string, drafts = true): Pro
 
 // The catalog with the site's skin merged in: the skin of the theme the site
 // names under [params.rubric] (themes.yaml), and every other skin known.
-async function skinned(themeDir: string, theme: string): Promise<{ catalog: Catalog; shared: Catalog; skin?: string; theme: string }> {
+// The old theme names in the catalog (theme-aliases.yaml), if it has any.
+async function readAliases(themeDir: string): Promise<Record<string, ThemeAlias>> {
+  const file = join(themeDir, "theme-aliases.yaml");
+  return existsSync(file) ? (parse(await readFile(file, "utf8")) ?? {}) as Record<string, ThemeAlias> : {};
+}
+
+async function skinned(themeDir: string, theme: string, aliases: Record<string, ThemeAlias>): Promise<{ catalog: Catalog; shared: Catalog; skin?: string; theme: string }> {
   const base = await loadCatalog(join(themeDir, "catalog.yaml"));
   const skins: Record<string, Skin> = {};
   const dir = join(themeDir, "skins");
@@ -79,7 +95,7 @@ async function skinned(themeDir: string, theme: string): Promise<{ catalog: Cata
     return existsSync(dir) ? (await readdir(dir)).filter((f) => f.endsWith(".yaml")).map((f) => f.slice(0, -5)).sort() : [];
   };
   const names = Object.keys(themes).length
-    ? { themes: Object.keys(themes), palette: await pieces("palettes"), pairing: await pieces("pairings"), scale: await pieces("scales") }
+    ? { themes: Object.keys(themes), aliases, palette: await pieces("palettes"), pairing: await pieces("pairings"), scale: await pieces("scales") }
     : undefined;
   return { catalog: { ...withSkin(base, skins, active), ...(names ? { themes: names } : {}) }, shared: base, ...(active ? { skin: active } : {}), theme };
 }

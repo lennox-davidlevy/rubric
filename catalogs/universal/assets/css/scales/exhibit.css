@@ -1,0 +1,23 @@
+/* exhibit: 16 to 18px writing, a very large display size and wide pictures. Body 16px to 18px, ratio 1.25 to 1.5, from a 360px to a 1440px screen.
+   Made by `bun scripts/theme.ts build` from themes/scales/exhibit.yaml.
+   Edit that file, not this one. */
+
+:root {
+  --step--1: 0.8125rem;
+  --step-0: clamp(1rem, 0.958rem + 0.185vw, 1.125rem);
+  --step-1: clamp(1.25rem, 1.104rem + 0.648vw, 1.6875rem);
+  --step-2: clamp(1.5625rem, 1.24rem + 1.435vw, 2.5313rem);
+  --step-3: clamp(1.9531rem, 1.339rem + 2.731vw, 3.7969rem);
+  --step-4: clamp(2.4414rem, 1.357rem + 4.821vw, 5.6953rem);
+  --space-1: 0.5rem;
+  --space-2: 1rem;
+  --space-3: 1.5rem;
+  --space-4: clamp(2rem, 1.667rem + 1.481vw, 3rem);
+  --space-5: clamp(3rem, 2rem + 4.444vw, 6rem);
+  --measure: 36rem;
+  --wide: 96rem;
+  --radius: 0px;
+  --border: 1px;
+  --control-radius: 0px;
+  --rule-style: solid;
+}

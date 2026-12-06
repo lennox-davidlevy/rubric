@@ -1,0 +1,48 @@
+/* launch: white, deep navy writing, an indigo for buttons and a navy band.
+   Made by `bun scripts/theme.ts build` from themes/palettes/launch.yaml.
+   Edit that file, not this one. */
+
+:root {
+  color-scheme: light;
+
+  --paper: #ffffff;
+  --ink: #1f2433;
+  --accent: #4b3fe0;
+  --muted: #5b6275;
+  --rule: #e1e3ec;
+  --tint: #f3f2fe;
+  --dark-paper: #0f1424;
+  --dark-ink: #d8dcea;
+  --dark-accent: #a39cff;
+  --raised: #ffffff;
+  --link: #4338ca;
+  --heading: #0b1020;
+  --code-paper: #f3f2fe;
+  --code-ink: #1f2433;
+  --code-muted: #5b6275;
+  --code-accent: #4b3fe0;
+  --positive: #13795b;
+  --warning: #9a5b00;
+  --danger: #c0262d;
+  --accent-tint: #f1f0fd;
+  --positive-tint: #ecf4f2;
+  --warning-tint: #f7f2eb;
+  --danger-tint: #faeeee;
+  --dark-link: #d8dcea;
+  --dark-heading: #f2f3f8;
+  --band: #0b1020;
+  --band-ink: #ffffff;
+  --dark-muted: #989cab;
+  --dark-rule: #373c4c;
+  --dark-tint: #212636;
+  --dark-raised: #212636;
+  --dark-accent-tint: #21243e;
+  --dark-positive: #7fafaa;
+  --dark-warning: #bca281;
+  --dark-danger: #cd8a95;
+  --dark-positive-tint: #1c2734;
+  --dark-warning-tint: #24252f;
+  --dark-danger-tint: #262232;
+  --shadow-soft: 0 1px 2px rgb(31 36 51 / 0.06), 0 2px 8px rgb(31 36 51 / 0.05);
+  --shadow-deep: 0 2px 4px rgb(31 36 51 / 0.06), 0 16px 40px rgb(31 36 51 / 0.14);
+}

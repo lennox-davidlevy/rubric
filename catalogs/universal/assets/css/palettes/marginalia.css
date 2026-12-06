@@ -1,0 +1,48 @@
+/* marginalia: yellowed cream, sepia ink and an oxblood red.
+   Made by `bun scripts/theme.ts build` from themes/palettes/marginalia.yaml.
+   Edit that file, not this one. */
+
+:root {
+  color-scheme: light;
+
+  --paper: #f4ecd8;
+  --ink: #2b2118;
+  --accent: #7a1f1f;
+  --muted: #6b5a47;
+  --rule: #d9caa9;
+  --tint: #ebe0c6;
+  --dark-paper: #1f1a13;
+  --dark-ink: #e9dec7;
+  --dark-accent: #e09a74;
+  --raised: #f4ecd8;
+  --link: #7a1f1f;
+  --heading: #24190f;
+  --code-paper: #ebe0c6;
+  --code-ink: #2b2118;
+  --code-muted: #6b5a47;
+  --code-accent: #7a1f1f;
+  --positive: #3d5a1e;
+  --warning: #7f500a;
+  --danger: #9b1c1c;
+  --accent-tint: #eadcc9;
+  --positive-tint: #e5e0c9;
+  --warning-tint: #ebe0c8;
+  --danger-tint: #eddbc9;
+  --dark-link: #e9dec7;
+  --dark-heading: #e9dec7;
+  --band: #1f1a13;
+  --band-ink: #e9dec7;
+  --dark-muted: #a89f8d;
+  --dark-rule: #474137;
+  --dark-tint: #312c23;
+  --dark-raised: #312c23;
+  --dark-accent-tint: #36291f;
+  --dark-positive: #9ca37b;
+  --dark-warning: #b99e72;
+  --dark-danger: #c6877a;
+  --dark-positive-tint: #2e2a1f;
+  --dark-warning-tint: #322a1e;
+  --dark-danger-tint: #33271f;
+  --shadow-soft: 0 1px 2px rgb(43 33 24 / 0.06), 0 2px 8px rgb(43 33 24 / 0.05);
+  --shadow-deep: 0 2px 4px rgb(43 33 24 / 0.06), 0 16px 40px rgb(43 33 24 / 0.14);
+}

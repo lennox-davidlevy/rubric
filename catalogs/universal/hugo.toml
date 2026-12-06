@@ -10,6 +10,11 @@ target = "data/catalog.yaml"
 source = "themes.yaml"
 target = "data/themes.yaml"
 
+# Old theme names, read by rubric/theme.html.
+[[module.mounts]]
+source = "theme-aliases.yaml"
+target = "data/theme-aliases.yaml"
+
 [[module.mounts]]
 source = "themes/pairings"
 target = "data/pairings"

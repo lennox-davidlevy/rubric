@@ -1,0 +1,23 @@
+/* broadsheet: 17 to 19px writing under very large headlines, square corners. Body 17px to 19px, ratio 1.25 to 1.414, from a 360px to a 1240px screen.
+   Made by `bun scripts/theme.ts build` from themes/scales/broadsheet.yaml.
+   Edit that file, not this one. */
+
+:root {
+  --step--1: clamp(0.85rem, 0.854rem + -0.019vw, 0.8398rem);
+  --step-0: clamp(1.0625rem, 1.011rem + 0.227vw, 1.1875rem);
+  --step-1: clamp(1.3281rem, 1.185rem + 0.638vw, 1.6791rem);
+  --step-2: clamp(1.6602rem, 1.368rem + 1.298vw, 2.3743rem);
+  --step-3: clamp(2.0752rem, 1.551rem + 2.331vw, 3.3572rem);
+  --step-4: clamp(2.594rem, 1.713rem + 3.915vw, 4.7471rem);
+  --space-1: 0.5rem;
+  --space-2: 1rem;
+  --space-3: 1.5rem;
+  --space-4: clamp(2rem, 1.795rem + 0.909vw, 2.5rem);
+  --space-5: clamp(3rem, 2.386rem + 2.727vw, 4.5rem);
+  --measure: 36rem;
+  --wide: 72rem;
+  --radius: 0px;
+  --border: 1px;
+  --control-radius: 0px;
+  --rule-style: solid;
+}

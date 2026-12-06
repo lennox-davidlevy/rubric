@@ -1,0 +1,25 @@
+# Launch's colors, Rubric's own: white, deep navy writing, one indigo for
+# buttons and links, and a navy band for the footer and dark sections.
+description: white, deep navy writing, an indigo for buttons and a navy band
+
+scheme: light
+
+paper: "#ffffff"
+ink: "#1f2433"
+heading: "#0b1020"
+accent: "#4b3fe0"
+link: "#4338ca"
+muted: "#5b6275"
+rule: "#e1e3ec"
+tint: "#f3f2fe"
+positive: "#13795b"
+warning: "#9a5b00"
+danger: "#c0262d"
+band: "#0b1020"
+band-ink: "#ffffff"
+
+dark:
+  paper: "#0f1424"
+  ink: "#d8dcea"
+  heading: "#f2f3f8"
+  accent: "#a39cff"

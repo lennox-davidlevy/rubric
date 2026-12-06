@@ -12,7 +12,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
-import { parseCatalog } from "./core/catalog.ts";
+import { parseCatalog, type ThemeAlias } from "./core/catalog.ts";
 
 export type Kind = "palettes" | "pairings" | "scales";
 export const KINDS: Kind[] = ["palettes", "pairings", "scales"];
@@ -302,6 +302,8 @@ export type Catalog = {
   dir: string;
   slots: string[];
   themes: Record<string, Theme>;
+  // Old names, each a theme in a palette (theme-aliases.yaml).
+  aliases: Record<string, ThemeAlias>;
   palettes: Record<string, Palette>;
   pairings: Record<string, Pairing>;
   scales: Record<string, Scale>;
@@ -328,7 +330,13 @@ export function load(dir: string): Catalog {
       ...(r.skin === undefined ? {} : { skin: str(r, "skin", where) }),
     };
   }
-  return { dir, slots, themes, palettes: read("palettes", parsePalette), pairings: read("pairings", parsePairing), scales: read("scales", parseScale) };
+  const aliasFile = join(dir, "theme-aliases.yaml");
+  const aliases: Record<string, ThemeAlias> = {};
+  for (const [name, a] of Object.entries(existsSync(aliasFile) ? readYaml(aliasFile) : {})) {
+    const r = a as Raw, where = `theme-aliases.yaml ${name}`;
+    aliases[name] = { theme: str(r, "theme", where), ...(r.palette === undefined ? {} : { palette: str(r, "palette", where) }) };
+  }
+  return { dir, slots, themes, aliases, palettes: read("palettes", parsePalette), pairings: read("pairings", parsePairing), scales: read("scales", parseScale) };
 }
 
 // ── CSS ─────────────────────────────────────────────────────────────────
@@ -707,6 +715,12 @@ export function check(cat: Catalog): Problem[] {
     if (t.skin && !existsSync(join(cat.dir, "assets/css/skins", `${t.skin}.css`))) {
       out.push({ where, level: "error", message: `no skin "${t.skin}" in assets/css/skins/` });
     }
+  }
+  for (const [name, a] of Object.entries(cat.aliases)) {
+    const where = `theme-aliases.yaml ${name}`;
+    if (cat.themes[name]) out.push({ where, level: "error", message: `"${name}" is a theme too` });
+    if (!cat.themes[a.theme]) out.push({ where, level: "error", message: `no theme "${a.theme}" in themes.yaml` });
+    if (a.palette && !cat.palettes[a.palette]) out.push({ where, level: "error", message: `no palette "${a.palette}" in themes/palettes/` });
   }
   for (const p of Object.values(cat.palettes)) {
     out.push(...checkPalette(p));

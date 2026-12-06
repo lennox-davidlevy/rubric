@@ -1,0 +1,48 @@
+/* broadsheet: newsprint, black ink, a masthead red and a deep link blue.
+   Made by `bun scripts/theme.ts build` from themes/palettes/broadsheet.yaml.
+   Edit that file, not this one. */
+
+:root {
+  color-scheme: light;
+
+  --paper: #f6f4ee;
+  --ink: #1c1b19;
+  --accent: #b3121b;
+  --muted: #5e5b55;
+  --rule: #d2ccbe;
+  --tint: #ece8dd;
+  --dark-paper: #151515;
+  --dark-ink: #e7e3da;
+  --dark-accent: #ff7a70;
+  --raised: #f6f4ee;
+  --link: #1d3f73;
+  --heading: #111111;
+  --code-paper: #ece8dd;
+  --code-ink: #1c1b19;
+  --code-muted: #5e5b55;
+  --code-accent: #b3121b;
+  --positive: #2f6b2a;
+  --warning: #8a5a00;
+  --danger: #b3121b;
+  --accent-tint: #f1e2dd;
+  --positive-tint: #e6e9de;
+  --warning-tint: #ede8db;
+  --danger-tint: #f1e2dd;
+  --dark-link: #9dbcea;
+  --dark-heading: #f4f1ea;
+  --band: #151515;
+  --band-ink: #e7e3da;
+  --dark-muted: #a4a19b;
+  --dark-rule: #3f3e3c;
+  --dark-tint: #282827;
+  --dark-raised: #282827;
+  --dark-accent-tint: #312120;
+  --dark-positive: #94ad8b;
+  --dark-warning: #bda578;
+  --dark-danger: #ff7a70;
+  --dark-positive-tint: #242723;
+  --dark-warning-tint: #292621;
+  --dark-danger-tint: #312120;
+  --shadow-soft: 0 1px 2px rgb(28 27 25 / 0.06), 0 2px 8px rgb(28 27 25 / 0.05);
+  --shadow-deep: 0 2px 4px rgb(28 27 25 / 0.06), 0 16px 40px rgb(28 27 25 / 0.14);
+}

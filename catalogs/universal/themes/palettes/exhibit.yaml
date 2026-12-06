@@ -1,0 +1,23 @@
+# Exhibit's colors, Rubric's own: a gallery wall in black and grays, so the
+# pictures bring the only color; notices keep theirs. Its dark side is a
+# black wall.
+description: a pale gallery wall in black and grays, with no color of its own
+
+scheme: light
+
+paper: "#f4f3f0"
+ink: "#161616"
+heading: "#0b0b0b"
+accent: "#161616"
+link: "#161616"
+muted: "#5f5d59"
+rule: "#d8d6d0"
+tint: "#e9e7e2"
+positive: "#2e5e33"
+warning: "#7a5200"
+danger: "#a3221b"
+
+dark:
+  paper: "#101010"
+  ink: "#ecebe8"
+  accent: "#ecebe8"

@@ -1,0 +1,14 @@
+# Broadsheet's sizes, Rubric's own: headlines far above the writing, as on a
+# front page, over a reading column of about 65 characters.
+description: 17 to 19px writing under very large headlines, square corners
+
+screen: [360, 1240]
+body: [17, 19]
+ratio: [1.25, 1.414]
+steps: [-1, 4]
+space: [0.5, 1, 1.5, [2, 2.5], [3, 4.5]]
+
+measure: 36rem
+wide: 72rem
+radius: 0px
+border: 1px

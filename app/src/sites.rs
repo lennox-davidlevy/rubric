@@ -642,7 +642,7 @@ pub fn read_theme_preview(site: &Path, default_catalog: Option<&Path>) -> (Color
     let catalog = resolve_catalog_dir(site, default_catalog);
     let Some(catalog) = catalog else { return paper };
 
-    let (palette_name, pairing_name) = read_theme_pieces(&catalog.join("themes.yaml"), &theme_name)
+    let (palette_name, pairing_name) = theme_pieces(&catalog, &theme_name)
         .unwrap_or_else(|| (theme_name.clone(), String::new()));
     let css_path = catalog.join("assets/css/palettes").join(format!("{palette_name}.css"));
     let Ok(css) = std::fs::read_to_string(&css_path) else { return paper };
@@ -704,6 +704,37 @@ fn resolve_catalog_dir(site: &Path, default_catalog: Option<&Path>) -> Option<Pa
     }
     let fallback = repo_root().join("catalogs/universal");
     fallback.join("assets/css/palettes").is_dir().then_some(fallback)
+}
+
+/// A theme's palette and pairing, from the catalog's `themes.yaml`. An old name in
+/// `theme-aliases.yaml` (`hyde-red: { theme: hyde, palette: hyde-red }`) is its theme's, in the
+/// alias's palette when it names one.
+fn theme_pieces(catalog: &Path, theme: &str) -> Option<(String, String)> {
+    let themes = catalog.join("themes.yaml");
+    if let Some(found) = read_theme_pieces(&themes, theme) {
+        return Some(found);
+    }
+    let (target, palette) = read_theme_alias(&catalog.join("theme-aliases.yaml"), theme)?;
+    let (own, pairing) = read_theme_pieces(&themes, &target)?;
+    Some((palette.unwrap_or(own), pairing))
+}
+
+/// An old theme name's line in `theme-aliases.yaml`: its theme, and its palette if it names one.
+fn read_theme_alias(yaml_path: &Path, name: &str) -> Option<(String, Option<String>)> {
+    let text = std::fs::read_to_string(yaml_path).ok()?;
+    let line = text.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix(':'))?;
+    let body = line.trim().strip_prefix('{')?.strip_suffix('}')?;
+    let mut theme = None;
+    let mut palette = None;
+    for field in body.split(',') {
+        let (k, v) = field.split_once(':')?;
+        match k.trim() {
+            "theme" => theme = Some(v.trim().to_string()),
+            "palette" => palette = Some(v.trim().to_string()),
+            _ => {}
+        }
+    }
+    Some((theme?, palette))
 }
 
 fn read_theme_pieces(yaml_path: &Path, theme: &str) -> Option<(String, String)> {
@@ -2138,6 +2169,19 @@ mod tests {
         assert!(!gone_tile.updated.is_empty());
 
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_old_theme_name_reads_as_its_theme_in_its_palette() {
+        let cat = temp_dir("aliases");
+        std::fs::write(cat.join("themes.yaml"), "hyde:\n  palette: hyde\n  pairing: pt-abril\ncactus:\n  palette: cactus-white\n  pairing: jetbrains-mono\n").unwrap();
+        std::fs::write(cat.join("theme-aliases.yaml"), "# old names\nhyde-red: { theme: hyde, palette: hyde-red }\ncactus-white: { theme: cactus }\n").unwrap();
+        let pieces = |n: &str| theme_pieces(&cat, n);
+        assert_eq!(pieces("hyde"), Some(("hyde".into(), "pt-abril".into())));
+        assert_eq!(pieces("hyde-red"), Some(("hyde-red".into(), "pt-abril".into())));
+        assert_eq!(pieces("cactus-white"), Some(("cactus-white".into(), "jetbrains-mono".into())));
+        assert_eq!(pieces("nothing"), None);
+        std::fs::remove_dir_all(&cat).unwrap();
     }
 
     #[test]

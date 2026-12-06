@@ -11,6 +11,9 @@
     swapped in;
   - Paper.
 
+  A name in theme-aliases.yaml is its theme, starting in the alias's
+  palette; a swap from the same place or below still wins.
+
   A swap on the theme line applies to whichever theme comes from below it;
   hugo.toml's swaps apply only to hugo.toml's theme.
 
@@ -21,12 +24,16 @@
 {{- with site.GetPage "/rubric-frame" }}{{ with .Params.theme }}{{ $line = . }}{{ end }}{{ end -}}
 {{- $own := not $page.Params.rubric.theme -}}
 {{- $name := $page.Params.rubric.theme | default (cond $own $line.name "") | default site.Params.rubric.theme | default "paper" -}}
+{{- $base := dict -}}
+{{- with index hugo.Data "theme-aliases" }}{{ with index . $name }}
+  {{- $name = .theme }}{{ with .palette }}{{ $base = dict "palette" . }}{{ end }}
+{{- end }}{{ end -}}
 {{- $t := index hugo.Data.themes $name -}}
 {{- if not $t }}{{ errorf "rubric: %q is not a theme in this catalog" $name }}{{ end -}}
 {{- $fromSite := and $own (not $line.name) site.Params.rubric -}}
 {{- $out := dict "name" $name "skin" ($t.skin | default "") -}}
 {{- range slice "palette" "pairing" "scale" -}}
-  {{- $v := index $t . -}}
+  {{- $v := index $base . | default (index $t .) -}}
   {{- if $fromSite }}{{ with index site.Params.rubric . }}{{ $v = . }}{{ end }}{{ end -}}
   {{- if $own }}{{ with index $line . }}{{ $v = . }}{{ end }}{{ end -}}
   {{- $out = merge $out (dict . $v) -}}

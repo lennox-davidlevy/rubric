@@ -1,0 +1,14 @@
+# Marginalia's sizes, Rubric's own: a book's gentle steps, a narrow column,
+# and room beside it for notes.
+description: 19 to 21px writing on a gentle scale in a narrow column, square corners
+
+screen: [360, 1240]
+body: [19, 21]
+ratio: [1.15, 1.2]
+steps: [-1, 4]
+space: [0.5, 1, 1.5, [2, 2.5], [3, 4.5]]
+
+measure: 32rem
+wide: 54rem
+radius: 0px
+border: 1px

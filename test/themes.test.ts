@@ -45,10 +45,21 @@ const codes = (text: string, place: "site" | "writing" = "site") => preprocess(t
 
 describe("the theme line", () => {
   test("names a theme, and may swap a piece", () => {
-    const out = preprocess("::: theme hyde-red palette=dracula\n", site.catalog, () => undefined, "site");
-    expect(out.theme).toEqual({ name: "hyde-red", palette: "dracula" });
-    expect(out.entries[0]).toMatchObject({ kind: "theme", plain: "theme hyde-red palette=dracula", placed: true });
+    const out = preprocess("::: theme hyde palette=dracula\n", site.catalog, () => undefined, "site");
+    expect(out.theme).toEqual({ name: "hyde", palette: "dracula" });
+    expect(out.entries[0]).toMatchObject({ kind: "theme", placed: true });
     expect(out.diagnostics).toEqual([]);
+  });
+
+  test("an old name is its theme in its palette, and a palette given beside it wins", () => {
+    const theme = (line: string) => preprocess(line, site.catalog, () => undefined, "site");
+    expect(theme("::: theme hyde-red\n").theme).toEqual({ name: "hyde", palette: "hyde-red" });
+    expect(theme("::: theme hyde-red palette=dracula\n").theme).toEqual({ name: "hyde", palette: "dracula" });
+    expect(theme("::: theme hyde-red palette=dracula\n").diagnostics).toEqual([]);
+    // An old name in its theme's own palette is the theme alone.
+    expect(theme("::: theme cactus-white\n").theme).toEqual({ name: "cactus" });
+    // A piece being typed after an old name is still a setting.
+    expect(codes("::: theme hyde-red scale\n")).toEqual(["value-not-allowed"]);
   });
 
   test("words in place of a name choose nothing yet, and say how to choose", () => {
@@ -91,17 +102,17 @@ describe("rubric.md's theme", () => {
   test("goes into the frame page, and the site is opened again in it", async () => {
     await ws.open(rubric(), "::: theme hyde-red\n\n::: header\n- [Posts](/posts/)\n:::\n");
     await ws.settle();
-    expect(framePage().theme).toEqual({ name: "hyde-red" });
+    expect(framePage().theme).toEqual({ name: "hyde", palette: "hyde-red" });
     await Bun.sleep(50);
     // So a skin that adds parts would add them; none in this catalog does.
-    expect(ws.site.theme).toBe("hyde-red");
+    expect(ws.site.theme).toBe("hyde");
   });
 
   test("the theme looked at in the list is drawn until the list closes", async () => {
-    await ws.previewTheme({ name: "dracula" });
-    expect(framePage().theme).toEqual({ name: "dracula" });
+    await ws.previewTheme({ name: "risotto" });
+    expect(framePage().theme).toEqual({ name: "risotto" });
     await ws.previewTheme(undefined);
-    expect(framePage().theme).toEqual({ name: "hyde-red" });
+    expect(framePage().theme).toEqual({ name: "hyde", palette: "hyde-red" });
   });
 
   test("choosing the theme looked at keeps it, with no step back to the old one", async () => {
@@ -125,7 +136,7 @@ describe("rubric.md's theme", () => {
 });
 
 describe("the list", () => {
-  test("has every theme with its colors, type and picture, and every piece", async () => {
+  test("has every theme with its colors, type and picture, and every piece, and no old name", async () => {
     await ws.change(join(dir, "rubric.md"), "::: theme\n");
     const list = (await ws.themes(join(dir, "rubric.md"), 0))!;
     expect(list.themes.length).toBe(site.catalog.themes!.themes.length);
@@ -136,13 +147,14 @@ describe("the list", () => {
     expect(list.palette.find((p) => p.name === "dracula")?.scheme).toBe("dark");
     expect(list.pairing.length).toBeGreaterThan(10);
     expect(list.current).toEqual({});
+    expect(list.themes.some((t) => t.name === "hyde-red")).toBe(false);
   });
 
   test("is put in order by the words on the line", async () => {
-    await ws.change(join(dir, "rubric.md"), "::: theme solarized cream\n");
+    await ws.change(join(dir, "rubric.md"), "::: theme monospace text file\n");
     const list = (await ws.themes(join(dir, "rubric.md"), 0, stubThemeRanker))!;
-    expect(list.ranked).toBe("solarized cream");
-    expect(list.themes[0]!.name).toBe("solarized-light");
+    expect(list.ranked).toBe("monospace text file");
+    expect(list.themes[0]!.name).toBe("risotto");
   });
 
   test("every theme has its picture", () => {
@@ -152,8 +164,8 @@ describe("the list", () => {
 
   test("completion offers the themes and the pieces, for an editor with no list", async () => {
     const rubric = join(dir, "rubric.md");
-    await ws.change(rubric, "::: theme hyde-r\n");
-    expect(ws.complete(rubric, 0, "::: theme hyde-r".length).map((c) => c.label)).toEqual(["hyde-red"]);
+    await ws.change(rubric, "::: theme hy\n");
+    expect(ws.complete(rubric, 0, "::: theme hy".length).map((c) => c.label)).toEqual(["hyde"]);
     await ws.change(rubric, "::: theme paper pal\n");
     expect(ws.complete(rubric, 0, "::: theme paper pal".length).map((c) => c.newText)).toEqual(["palette="]);
     await ws.change(rubric, "::: theme paper palette=drac\n");

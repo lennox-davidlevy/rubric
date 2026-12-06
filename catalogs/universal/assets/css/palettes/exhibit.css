@@ -1,0 +1,48 @@
+/* exhibit: a pale gallery wall in black and grays, with no color of its own.
+   Made by `bun scripts/theme.ts build` from themes/palettes/exhibit.yaml.
+   Edit that file, not this one. */
+
+:root {
+  color-scheme: light;
+
+  --paper: #f4f3f0;
+  --ink: #161616;
+  --accent: #161616;
+  --muted: #5f5d59;
+  --rule: #d8d6d0;
+  --tint: #e9e7e2;
+  --dark-paper: #101010;
+  --dark-ink: #ecebe8;
+  --dark-accent: #ecebe8;
+  --raised: #f4f3f0;
+  --link: #161616;
+  --heading: #0b0b0b;
+  --code-paper: #e9e7e2;
+  --code-ink: #161616;
+  --code-muted: #5f5d59;
+  --code-accent: #161616;
+  --positive: #2e5e33;
+  --warning: #7a5200;
+  --danger: #a3221b;
+  --accent-tint: #e2e1df;
+  --positive-tint: #e4e7e1;
+  --warning-tint: #eae6dd;
+  --danger-tint: #eee2df;
+  --dark-link: #ecebe8;
+  --dark-heading: #ecebe8;
+  --band: #101010;
+  --band-ink: #ecebe8;
+  --dark-muted: #a6a5a3;
+  --dark-rule: #3c3c3b;
+  --dark-tint: #242423;
+  --dark-raised: #242423;
+  --dark-accent-tint: #2a2a2a;
+  --dark-positive: #97ac97;
+  --dark-warning: #b9a680;
+  --dark-danger: #cb918c;
+  --dark-positive-tint: #202320;
+  --dark-warning-tint: #24221d;
+  --dark-danger-tint: #261f1f;
+  --shadow-soft: 0 1px 2px rgb(22 22 22 / 0.06), 0 2px 8px rgb(22 22 22 / 0.05);
+  --shadow-deep: 0 2px 4px rgb(22 22 22 / 0.06), 0 16px 40px rgb(22 22 22 / 0.14);
+}

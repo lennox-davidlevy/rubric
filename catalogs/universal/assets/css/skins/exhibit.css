@@ -1,0 +1,49 @@
+/* Exhibit's layer, Rubric's own: a gallery. Pictures edge to edge and square,
+   a very large light name, small quiet labels, and no ground or shadow
+   anywhere a picture could be. Slots only. */
+
+/* A plain name on the left and gray links on the right. */
+.part-header { border-bottom: 0; background: none; }
+.part-header-title { font-size: var(--step-0); font-weight: var(--weight-heading); color: var(--heading); }
+.part-header-nav a { color: var(--muted); }
+.part-header-nav a:hover, .part-header-nav a[aria-current] { color: var(--ink); }
+
+/* A page's title very large and light. */
+.page-header h1 { font-size: calc(var(--step-4) * 1.2); font-weight: var(--weight-display); letter-spacing: var(--tracking-display); }
+:where(.flow, .prose) > blockquote { border-left: var(--border) solid var(--ink); }
+
+/* The opening: a picture across the whole screen and the name huge. */
+.part-hero-text > :is(h1, h2):first-child { font-size: calc(var(--step-4) * 1.7); font-weight: var(--weight-display); }
+.part-hero-image { grid-column: full; border-radius: 0; aspect-ratio: 16 / 9; }
+@media (min-width: 56rem) { .part-hero-text { grid-column: wide; } }
+
+/* A quote large and light, with nothing around it. */
+.part-quote blockquote, .part-testimonial blockquote { padding-left: 0; border-left: 0; background: none; font-size: var(--step-2); font-weight: var(--weight-display); line-height: var(--leading-heading); }
+.part-quote.size-large blockquote { font-size: var(--step-3); }
+.part-quote figcaption, .part-testimonial figcaption { font-size: var(--step--1); color: var(--muted); }
+
+/* A plain gray block. */
+.part-callout { border: 0; border-radius: 0; background: var(--tint); }
+.part-callout-label { color: var(--ink); }
+
+/* Work as tiles: the picture first and tall, the title and a line under it,
+   two pixels between pictures, and as wide as the page allows. */
+.part-cards ul { gap: var(--space-3) calc(var(--border) * 2); }
+.part-cards li, .part-cards.edge-outlined li, .part-cards.edge-raised li { padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+.part-cards li > p:has(> img:only-child) { margin: 0 0 var(--space-1); }
+.part-cards li > p > img:only-child { aspect-ratio: 4 / 5; border-radius: 0; }
+.part-cards li > h3 { font-size: var(--step-0); font-weight: var(--weight-heading); }
+.part-cards li > p { color: var(--muted); font-size: var(--step--1); }
+.post-list.style-cards li { border-radius: 0; box-shadow: none; }
+.part-gallery ul { gap: calc(var(--border) * 2); }
+.part-gallery img, .part-figure img, .part-compare img, .part-profile-photo, .part-people li img { border-radius: 0; }
+@media (min-width: 56rem) {
+  .flow > :is(.part-cards, .part-gallery) { grid-column: wide; }
+}
+
+/* An introduction: the name large and light beside a square photo. */
+.part-profile-text > :is(h1, h2, h3):first-child { font-size: var(--step-4); font-weight: var(--weight-display); }
+
+/* Square buttons outlined in the ink. */
+.part-buttons a { border-radius: 0; }
+.part-to-top { border-radius: 0; box-shadow: none; }

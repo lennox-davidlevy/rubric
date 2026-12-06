@@ -1,0 +1,69 @@
+/* Marginalia's layer, Rubric's own: a printed book. A running head, a title
+   page, notes out in the margin, italic for labels, and a colophon at the
+   foot. No boxes, no shadows. Slots only. */
+
+/* The running head: the book's name in italic over a hairline. */
+.part-header { border-bottom: var(--border) solid var(--rule); background: none; }
+.part-header-title { font-size: var(--step-0); font-style: italic; font-weight: var(--weight-body); color: var(--ink); }
+.part-header-nav ul { font-size: var(--step--1); font-style: italic; }
+.part-header-nav a { color: var(--muted); }
+.part-header-nav a:hover, .part-header-nav a[aria-current] { color: var(--accent); }
+
+/* A chapter opening: its title centered, the date in italic under it. */
+.page-header { text-align: center; }
+.page-header h1 { font-weight: var(--weight-display); }
+.part-post-meta { font-style: italic; }
+:where(.flow, .prose) > h3 { font-size: var(--step-1); font-style: italic; font-weight: var(--weight-body); }
+:where(.flow, .prose) > blockquote { padding-left: var(--space-3); border-left: 0; font-style: italic; }
+:where(.flow, .prose) > hr:where(:not(.part)) { width: 4rem; margin-inline: auto; border-top: var(--border) solid var(--muted); }
+
+/* The title page: centered, roomy, and closed with the ornament. */
+.part-hero { padding-block: var(--space-5); text-align: center; }
+.part-hero-text > * { margin-inline: auto; }
+.part-hero-text > :is(h1, h2):first-child { font-weight: var(--weight-display); letter-spacing: 0; }
+.part-hero-text > :is(h1, h2) + p { font-style: italic; }
+.part-hero-text::after { content: var(--ornament); display: block; margin-top: var(--space-3); color: var(--accent); }
+.part-hero-image { border-radius: 0; }
+
+/* A quote indented and in italic, its source set to the right. */
+.part-quote blockquote, .part-testimonial blockquote { padding-left: var(--space-3); border-left: 0; background: none; font-style: italic; }
+.part-quote figcaption, .part-testimonial figcaption { text-align: right; }
+
+/* A note between hairlines, its label in italic and the red. */
+.part-callout, .part-callout:is(.kind-tip, .kind-warning, .kind-danger) { margin-inline: 0; padding: var(--space-2) 0; border: 0; border-block: var(--border) solid var(--rule); border-radius: 0; background: none; }
+.part-callout-label { font-style: italic; color: var(--accent); }
+
+/* Notes in the margin, in italic and with no line. Beside a sidebar the
+   margin is too narrow below a wide screen, and beside two it always is, so
+   there the note sits in the writing. */
+.part-sidenote, .flow > .part-sidenote > .stack { padding-left: 0; border-left: 0; font-style: italic; }
+@media (min-width: 72rem) {
+  .flow > .part-sidenote > .stack { left: var(--space-3); width: min(14rem, 100% - var(--space-4)); }
+}
+@media (min-width: 72rem) and (max-width: 87.99rem) {
+  .shell:is(.has-left, .has-right) .flow > .part-sidenote { grid-column: prose; height: auto; margin-block: var(--space-2); }
+  .shell:is(.has-left, .has-right) .flow > .part-sidenote > .stack { position: static; width: auto; }
+  .shell:is(.has-left, .has-right) .flow > .part-sidenote + * { margin-top: var(--space-2); }
+}
+@media (min-width: 72rem) {
+  .shell.has-left.has-right .flow > .part-sidenote { grid-column: prose; height: auto; margin-block: var(--space-2); }
+  .shell.has-left.has-right .flow > .part-sidenote > .stack { position: static; width: auto; }
+  .shell.has-left.has-right .flow > .part-sidenote + * { margin-top: var(--space-2); }
+}
+
+/* A list of contents, not cards: each entry under a hairline. */
+.part-cards li, .part-cards.edge-outlined li, .part-cards.edge-raised li { padding: var(--space-2) 0 0; border: 0; border-top: var(--border) solid var(--rule); border-radius: 0; background: none; box-shadow: none; }
+.part-cards li > p:has(> img:only-child) { margin: 0 0 var(--space-2); }
+.part-cards li > p > img:only-child { border-radius: 0; }
+.part-cards li > h3 { font-style: italic; font-weight: var(--weight-body); }
+.post-list.style-cards li { border-radius: 0; box-shadow: none; }
+
+/* A poem indented; speakers and parts of a series in italic. */
+.part-verse { padding-left: var(--space-3); }
+.part-dialogue-name { font-style: italic; font-weight: var(--weight-body); }
+.part-series h2, .part-page-contents h2 { font-style: italic; font-weight: var(--weight-body); }
+.part-buttons a, .part-to-top { border-radius: 0; box-shadow: none; }
+
+/* The colophon: centered, in italic, under the ornament. */
+.part-footer { --footer-justify: center; border-top: 0; text-align: center; font-family: var(--font-body); font-style: italic; }
+.part-footer-inner::before { content: var(--ornament); display: block; margin-bottom: var(--space-3); color: var(--accent); font-style: normal; }

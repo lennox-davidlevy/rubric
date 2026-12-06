@@ -5,7 +5,7 @@
 // `:::`.
 
 import type { Diagnostic } from "./diagnostic.ts";
-import type { ThemeNames } from "./catalog.ts";
+import type { ThemeAlias, ThemeNames } from "./catalog.ts";
 
 export const THEME = "theme";
 export const PIECES = ["palette", "pairing", "scale"] as const;
@@ -25,6 +25,16 @@ export interface ThemeLine {
   words?: string;
 }
 
+// A choice with an old name (theme-aliases.yaml) read as its theme, starting
+// in the alias's palette; a palette given in the choice still wins.
+export function resolveTheme(choice: ThemeChoice, aliases: Record<string, ThemeAlias> | undefined): ThemeChoice {
+  const alias = choice.name !== undefined && aliases && Object.hasOwn(aliases, choice.name) ? aliases[choice.name]! : undefined;
+  if (!alias) return choice;
+  return { ...choice, name: alias.theme, ...(choice.palette === undefined && alias.palette ? { palette: alias.palette } : {}) };
+}
+
+const named = (themes: ThemeNames, name: string) => themes.themes.includes(name) || (!!themes.aliases && Object.hasOwn(themes.aliases, name));
+
 // Whether a line's text (after the colons) is a theme line: it starts with
 // the word `theme`, alone or followed by a space.
 export function isThemeLine(text: string, themes: ThemeNames | undefined): boolean {
@@ -43,7 +53,7 @@ export function parseThemeLine(text: string, col: number, line: number, themes: 
     const eq = token.indexOf("=");
     // A piece's name without its "=" yet, after a theme's name, is that
     // setting being typed; among words (`large scale editorial`) it's a word.
-    const typing = eq < 0 && (PIECES as readonly string[]).includes(token) && words.length === 1 && themes.themes.includes(words[0]!);
+    const typing = eq < 0 && (PIECES as readonly string[]).includes(token) && words.length === 1 && named(themes, words[0]!);
     if (eq < 0 && !typing) {
       words.push(token);
       continue;
@@ -60,7 +70,7 @@ export function parseThemeLine(text: string, col: number, line: number, themes: 
     }
   }
   const said = words.join(" ");
-  if (words.length === 1 && themes.themes.includes(said)) return { theme: { choice: { name: said, ...choice } }, problems };
+  if (words.length === 1 && named(themes, said)) return { theme: { choice: resolveTheme({ name: said, ...choice }, themes.aliases) }, problems };
   return { theme: { choice, ...(said ? { words: said } : {}) }, problems };
 }
 

@@ -7,6 +7,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rea
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hugoPath } from "../src/hugo.ts";
+import { load } from "../src/theme.ts";
 import { alive, readServing } from "../src/server/site-process.ts";
 import { copyTestingSite } from "./testing-site.ts";
 
@@ -331,7 +332,7 @@ test.skipIf(!nvim)("Neovim: the accept key on rubric.md's theme line opens the t
     .replace(/^theme = .*$/m, `theme = "universal"`));
   const rubric = join(site, "rubric.md");
   // The closer below is the one "::: " puts there; a theme line has none.
-  writeFileSync(rubric, ["::: theme solarized cream", ":::", "", "::: header", "- [Posts](/posts/)", ":::", ""].join("\n"));
+  writeFileSync(rubric, ["::: theme monospace text file", ":::", "", "::: header", "- [Posts](/posts/)", ":::", ""].join("\n"));
 
   const editor = Bun.spawn([nvim!, "--headless", "--listen", sock, "-u", join(repo, "test/nvim/init.lua"), "-i", "NONE", rubric], {
     cwd: site, env: { ...process.env, RUBRIC_REPO: repo }, stdout: "ignore", stderr: "ignore",
@@ -356,10 +357,11 @@ test.skipIf(!nvim)("Neovim: the accept key on rubric.md's theme line opens the t
     expect(expr("RubricTest.take_first()")).toBe("true");
     // The stub puts the theme sharing the most words first.
     keys(":call cursor(1, 1)<CR>A<M-l>");
-    expect(await until(() => expr("RubricTest.line(1)") === "::: theme solarized-light")).toBe(true);
+    expect(await until(() => expr("RubricTest.line(1)") === "::: theme risotto")).toBe(true);
     expect(expr("RubricTest.line(2)")).toBe("");
-    expect(Number(expr("RubricTest.offered"))).toBeGreaterThan(60);
-    expect(await until(() => frameTheme() === `{"name":"solarized-light"}`)).toBe(true);
+    // Every theme is offered, and no old name.
+    expect(Number(expr("RubricTest.offered"))).toBe(Object.keys(load(join(repo, "catalogs/universal")).themes).length);
+    expect(await until(() => frameTheme() === `{"name":"risotto"}`)).toBe(true);
     expect(await until(() => expr("RubricTest.codes()") === "")).toBe(true);
 
     // On a piece's key=, the accept key in normal mode opens that piece's

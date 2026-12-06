@@ -1,0 +1,14 @@
+# Exhibit's sizes, Rubric's own: a very large name, a short column of
+# writing, and pictures nearly as wide as the screen.
+description: 16 to 18px writing, a very large display size and wide pictures
+
+screen: [360, 1440]
+body: [16, 18]
+ratio: [1.25, 1.5]
+steps: [-1, 4]
+space: [0.5, 1, 1.5, [2, 3], [3, 6]]
+
+measure: 36rem
+wide: 96rem
+radius: 0px
+border: 1px

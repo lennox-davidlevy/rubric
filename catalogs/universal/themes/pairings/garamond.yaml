@@ -1,0 +1,29 @@
+# Marginalia's type, Rubric's own: one old-style book face for everything,
+# its italic for labels and notes, as a printed book sets them. EB Garamond
+# (Georg Duffner and Octavio Pardo) is SIL OFL, vendored from
+# @fontsource-variable/eb-garamond 5.3.0, the Latin subset, as variable
+# weights. Its Latin subset has no fleurons or asterism, so the ornament is
+# three asterisks. Code is in Fira Mono, already vendored for Risotto.
+description: EB Garamond for everything, an old-style book face with its italic for notes
+
+faces:
+  - { family: EB Garamond, file: eb-garamond-normal.woff2, style: normal, weight: [400, 800] }
+  - { family: EB Garamond, file: eb-garamond-italic.woff2, style: italic, weight: [400, 800] }
+  - { family: Fira Mono, file: fira-mono-400.woff2, style: normal, weight: 400 }
+  - { family: Fira Mono, file: fira-mono-700.woff2, style: normal, weight: 700 }
+preload: [eb-garamond-normal.woff2]
+
+body: [EB Garamond, Garamond, Iowan Old Style, Palatino Linotype, Georgia, serif]
+display: body
+mono: [Fira Mono, ui-monospace, SF Mono, Menlo, Consolas, monospace]
+
+weight: { body: 400, strong: 600, heading: 500, display: 500 }
+leading: { body: 1.55, heading: 1.2, display: 1.1 }
+tracking: { display: 0em, label: 0.01em }
+
+labels: none
+numerals: oldstyle
+quote: italic
+ornament: "* * *"
+code: 0.8em
+links: always

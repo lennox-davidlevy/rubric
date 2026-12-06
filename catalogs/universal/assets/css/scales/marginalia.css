@@ -1,0 +1,23 @@
+/* marginalia: 19 to 21px writing on a gentle scale in a narrow column, square corners. Body 19px to 21px, ratio 1.15 to 1.2, from a 360px to a 1240px screen.
+   Made by `bun scripts/theme.ts build` from themes/scales/marginalia.yaml.
+   Edit that file, not this one. */
+
+:root {
+  --step--1: clamp(1.0326rem, 1.008rem + 0.111vw, 1.0938rem);
+  --step-0: clamp(1.1875rem, 1.136rem + 0.227vw, 1.3125rem);
+  --step-1: clamp(1.3656rem, 1.28rem + 0.381vw, 1.575rem);
+  --step-2: clamp(1.5705rem, 1.44rem + 0.581vw, 1.89rem);
+  --step-3: clamp(1.806rem, 1.617rem + 0.84vw, 2.268rem);
+  --step-4: clamp(2.0769rem, 1.813rem + 1.172vw, 2.7216rem);
+  --space-1: 0.5rem;
+  --space-2: 1rem;
+  --space-3: 1.5rem;
+  --space-4: clamp(2rem, 1.795rem + 0.909vw, 2.5rem);
+  --space-5: clamp(3rem, 2.386rem + 2.727vw, 4.5rem);
+  --measure: 32rem;
+  --wide: 54rem;
+  --radius: 0px;
+  --border: 1px;
+  --control-radius: 0px;
+  --rule-style: solid;
+}

@@ -1,0 +1,63 @@
+/* newsreader-franklin: Newsreader for the writing and the headlines, with Libre Franklin for bylines and labels.
+   Made by `bun scripts/theme.ts build` from themes/pairings/newsreader-franklin.yaml.
+   Edit that file, not this one. */
+
+@font-face {
+  font-family: "Newsreader";
+  src: url("../fonts/newsreader-normal.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Newsreader";
+  src: url("../fonts/newsreader-italic.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Libre Franklin";
+  src: url("../fonts/libre-franklin-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Fira Mono";
+  src: url("../fonts/fira-mono-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Fira Mono";
+  src: url("../fonts/fira-mono-700.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --font-body: Newsreader, Charter, Georgia, "Times New Roman", serif;
+  --font-display: Newsreader, Charter, Georgia, "Times New Roman", serif;
+  --font-mono: "Fira Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-ui: "Libre Franklin", "Franklin Gothic Medium", "Arial Narrow", Arial, sans-serif;
+  --weight-body: 400;
+  --weight-strong: 650;
+  --weight-heading: 700;
+  --weight-display: 800;
+  --leading-body: 1.55;
+  --leading-heading: 1.15;
+  --leading-display: 1.02;
+  --tracking-body: 0em;
+  --tracking-display: -0.02em;
+  --tracking-label: 0.02em;
+  --label-case: none;
+  --numerals: oldstyle-nums;
+  --quote-style: italic;
+  --ornament: "* * *";
+  --code-size: 0.86em;
+  --heading-case: none;
+  --link-line: underline;
+}
