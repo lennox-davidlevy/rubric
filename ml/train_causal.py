@@ -153,7 +153,7 @@ class CausalDatasetBuilder:
         neg_part_prob: float = 0.35,
         lookless_prob: float = 0.20,
         lookless_subset_prob: float = 0.10,
-        max_themes: int = 24,
+        max_themes: int = 32,
     ) -> list[CausalSample]:
         rng = random.Random(seed)
         opt_rng = rng if shuffle_options else None
@@ -819,7 +819,7 @@ def main() -> int:
     pad_id = tok.pad_token_id
 
     builder = CausalDatasetBuilder(tok, catalogs, themes_reg)
-    val_samples = builder.build_samples(val_rows, seed=0, shuffle_options=False, neg_part_prob=0.5, max_themes=24)
+    val_samples = builder.build_samples(val_rows, seed=0, shuffle_options=False, neg_part_prob=0.5, max_themes=32)
     print(f"Prepared {len(val_samples)} deterministic val decision prompts.", flush=True)
 
     model = AutoModelForCausalLM.from_pretrained(
@@ -869,7 +869,7 @@ def main() -> int:
                 model.gradient_checkpointing_enable()
 
         print("\n=== Stage 2: Boundary sharpening (hard-negative refinement pass) ===", flush=True)
-        train_probe_samples = builder.build_samples(train_rows, seed=999, shuffle_options=False, neg_part_prob=0.25, max_themes=24)
+        train_probe_samples = builder.build_samples(train_rows, seed=999, shuffle_options=False, neg_part_prob=0.25, max_themes=32)
         hard_idx = mine_hard_train_rows(model, train_probe_samples, pad_id)
         print(f"Mined {len(hard_idx)} hard training rows out of {len(train_rows)}.", flush=True)
 

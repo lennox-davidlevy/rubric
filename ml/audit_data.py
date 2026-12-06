@@ -306,7 +306,8 @@ def main() -> int:
 
     # 4. Strict leakage scrub against EVERY line in probe/*.yaml and probe/local/*.yaml
     eval_texts, eval_sources = load_all_eval_texts()
-    print(f"4. Leakage scrub against {len(eval_texts)} eval lines across {len(set(eval_sources))} probe files...", flush=True)
+    unique_sources = sorted(set(eval_sources))
+    print(f"4. Leakage scrub against {len(eval_texts)} eval lines across {len(unique_sources)} probe files ({', '.join(unique_sources)})...", flush=True)
     eval_norms = {normalize_text(t) for t in eval_texts}
     eval_stems = {stemmed_form(t) for t in eval_texts}
     eval_4g = [four_grams(t) for t in eval_texts]
@@ -605,7 +606,8 @@ def main() -> int:
     if trait_rows:
         print(f"traits balance ({len(trait_rows)} rows): " + ", ".join(f"{k}={v}" for k, v in trait_pos_counts.items()))
     print(f"word length (words): min={audit['word_len_pcts']['min']}, p50={audit['word_len_pcts']['p50']:.1f}, p90={audit['word_len_pcts']['p90']:.1f}, max={audit['word_len_pcts']['max']}")
-    print(f"universal catalog parts covered (fits=1): {audit['universal_parts_covered']}/59 (min={audit['universal_part_min_count']}, max={audit['universal_part_max_count']})")
+    n_univ_parts = len((valid_catalogs.get("universal") or {}).get("parts") or {})
+    print(f"universal catalog parts covered (fits=1): {audit['universal_parts_covered']}/{n_univ_parts} (min={audit['universal_part_min_count']}, max={audit['universal_part_max_count']})")
 
     # 7. Print 50 random samples (15 poetic traps + 15 unseen parts + 20 across other strata) for manual inspection
     print("\n================ 50 RANDOM SAMPLES FOR QUALITY INSPECTION ================")

@@ -29,13 +29,12 @@ import random
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-# 85 ASCII symbols verified as single tokens in both Qwen3 and Qwen3.5 tokenizers.
-# Covers up to 85 parts or themes (universal writing=40, site=19, themes=72).
+# 62 alphanumeric ASCII symbols verified as single tokens in Qwen3 tokenizers.
+# Covers up to 62 parts or themes (universal writing=45, site=21, themes=29) with zero prompt delimiter collisions.
 OPTION_KEYS: tuple[str, ...] = tuple(
     [chr(c) for c in range(ord("A"), ord("Z") + 1)]
     + [chr(c) for c in range(ord("a"), ord("z") + 1)]
     + [str(d) for d in range(10)]
-    + list("!#$%&*+/<=>?@^~|;,.()[]")
 )
 
 YES_TOKEN_STR = "Yes"

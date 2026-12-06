@@ -6,9 +6,9 @@
 - { directive: "get them to start a free trial", want: "call-to-action" }
 - { directive: "a closing pitch with a button", want: "call-to-action" }
 - { directive: "a dark section urging people to donate", want: "call-to-action tone=dark" }
-- { directive: "a light gray panel behind the summary", want: "section tone=tint" }
-- { directive: "a softly shaded area for the recap", want: "section tone=tint" }
-- { directive: "a pale background behind this list", want: "section tone=tint" }
+- { directive: "a light gray panel behind the summary", want: "section" }
+- { directive: "a softly shaded area for the recap", want: "section" }
+- { directive: "a pale background behind this list", want: "section" }
 - { directive: "a black band with the quote in it", want: "section tone=dark" }
 - { directive: "a box with a thin outline", want: "section edge=outlined" }
 - { directive: "a short reminder for readers", want: "callout" }

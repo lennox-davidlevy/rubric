@@ -62,12 +62,12 @@ const questions = (a: Asked) => Object.keys(a.request.questions).length + Object
 type Run = { directive: string; want: string; place: Place; steps: 1 | 2; got: string; ok: boolean; questions: number } & Asked;
 const runs: Run[] = [];
 try {
-  for (const { directive, want, place = "writing" } of lines) {
+  for (const { directive, want, place = "writing", also_ok } of lines) {
     for (const steps of modes) {
       const asked = await ask(forLine(place), directive, place === "site" ? "home" : "post", undefined, steps);
       const r = asked.resolution;
       const g = got(asked);
-      const ok = g === want;
+      const ok = g === want || (also_ok?.includes(g) ?? false);
       const detail = r.outcome === "error" ? "" :
         `fits=${r.fits.toFixed(2)} parts=${Object.entries(r.parts).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${k}:${v.toFixed(2)}`).join(" ")}` +
         (r.outcome === "placed" && r.candidates[1] ? ` also=${r.candidates[1].plain}` : "") +

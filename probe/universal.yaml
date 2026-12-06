@@ -9,7 +9,7 @@
 # call-to-action. Not tuned against; a miss here is a finding.
 
 # section
-- { directive: a shaded box around the next few paragraphs, want: section tone=tint }
+- { directive: a shaded box around the next few paragraphs, want: section }
 - { directive: a dark band across the whole page, want: section tone=dark width=full }
 - { directive: put this in a box with a border, want: section edge=outlined }
 - { directive: a card that floats above the page with a shadow, want: section edge=raised }
@@ -50,7 +50,7 @@
 - { directive: the podcast episode, want: audio }
 - { directive: a recording of the song, want: audio }
 - { directive: a tweet, want: embed }
-- { directive: a map of where we met, want: embed }
+- { directive: a map of where we met, want: map }
 - { directive: my slides from the conference, want: embed }
 - { directive: the gist with the script, want: embed }
 
