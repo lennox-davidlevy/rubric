@@ -1,0 +1,15 @@
+name: post-meta--stamp
+description: A post's details next to its title as a small archive stamp, its date,
+  reading time or author each in a ruled cell beside a round seal.
+empty: true
+place: site
+children: false
+settings:
+  shows:
+    type: choice
+    default: date-and-time
+    values:
+      date: the date only
+      date-and-time: the date and how long it takes to read
+      everything: the date, the reading time and the author
+      updated: the date, the reading time and the date it last changed

@@ -59,7 +59,7 @@ export function takePrompt(change: string): string {
 // examples or the prompt do, or the catalog and theme it shows, so runs can
 // be compared brief against brief.
 export function briefVersion(site: Pick<Site, "theme"> & { catalog: { version: number } }): string {
-  return createHash("sha1").update(brief.toString()).update(JSON.stringify(EXAMPLE_LIBRARY)).update(JSON.stringify(FRAME_EXAMPLES)).update(PROMPT).update(takePrompt.toString())
+  return createHash("sha1").update(brief.toString()).update(JSON.stringify(EXAMPLE_LIBRARY)).update(JSON.stringify(FRAME_EXAMPLES)).update(JSON.stringify(CRAFT_RECIPES)).update(PROMPT).update(takePrompt.toString())
     .update(`${site.catalog.version} ${site.theme}`).digest("hex").slice(0, 8);
 }
 
@@ -191,25 +191,95 @@ export const EXAMPLE_LIBRARY: ExampleEntry[] = [
   },
 ];
 
-// Frame craft examples (`place: site`), shown when drafting a new frame part or variant.
-export const FRAME_EXAMPLES: { name: string; for: string; why: string }[] = [
+// Frame craft examples (`place: site`), shown when drafting a new frame part
+// or variant: the 1–2 that fit, by the built-in each stands for and by trait.
+export interface FrameExample {
+  name: string;
+  for: string;
+  why: string;
+  traits: string[];
+  gene: string;
+}
+
+export const FRAME_EXAMPLES: FrameExample[] = [
   {
     name: "footer--cookies",
     for: "footer",
     why: "A playful frame variant that preserves every required slot (`footer-extra`, `layout-simple`/`columns`) while using a pure Hugo inline partial to split HTML tags from text nodes safely and turn every letter `o` into an accessible CSS chocolate chip cookie.",
+    traits: ["moves", "ornament", "abstract"],
+    gene: "playful-footer",
+  },
+  {
+    name: "header--masthead",
+    for: "header",
+    why: "A broadsheet masthead: the site's name in display type between double rules over a ruled link bar, keeping `aria-current=\"page\"`, the `tools` slot, both `layout` values and the no-script `<details>` menu on phones.",
+    traits: ["typographic", "band"],
+    gene: "editorial-header",
+  },
+  {
+    name: "header--ribbon",
+    for: "header",
+    why: "A raised rounded bar floating inside the page's edge, marked `look-surface`, with a hover bar that scales in (gated by `prefers-reduced-motion`), the `tools` slot at its end and the phone menu in a raised panel.",
+    traits: ["moves", "surface"],
+    gene: "floating-header",
+  },
+  {
+    name: "sidebar--index",
+    for: "sidebar",
+    why: "An archive index: each `###` through `rubric/sections.html` becomes a numbered drawer between hairline rules, while the phone popover stays whole (`popovertarget`/`id=\"sidebar-{{ .s.side }}\"`, `popover`, the `part-sidebar` class) with its own popover CSS, since the built-in's is not loaded for a variant.",
+    traits: ["list", "typographic"],
+    gene: "dossier-sidebar",
+  },
+  {
+    name: "cover--plate",
+    for: "cover",
+    why: "An atmospheric hero plate on `dark-*` slots only: the cover image with `object-fit: cover` under a `color-mix()` scrim from `--dark-paper`, so the caption stays high-contrast in every theme, with a `scrim` setting.",
+    traits: ["picture", "band", "surface"],
+    gene: "editorial-cover",
+  },
+  {
+    name: "post-meta--stamp",
+    for: "post-meta",
+    why: "A compact catalog stamp: an inline SVG seal in `currentColor` beside ruled `<dl>` cells for the date, reading time, update and author, keeping every value of `shows` and wrapping cleanly at 360px.",
+    traits: ["surface", "ornament", "amount"],
+    gene: "catalog-stamp",
   },
 ];
 
-// Default fallback examples when no traits have been classified yet.
-export const EXAMPLES: [string, string][] = EXAMPLE_LIBRARY.slice(0, 4).map((e) => [e.name, e.why]);
+// A trait this sure is a request with a shape of its own: worth an example.
+const STRONG = 0.55;
 
-// Picks the 3 best-matching, genetically diverse craft examples for a draft
-// from trait scores and what the writer already put inside the block; falls
-// back to `EXAMPLES` when no traits are available or none clear the threshold.
-export function selectExamples(traits?: Record<string, number>, inside = ""): [string, string][] {
-  if (!traits || Object.keys(traits).length === 0) return EXAMPLES;
+// The 1–2 frame examples for a frame part standing for `framed` (or "" when
+// the words have not named one yet): the built-in's own first, then the best
+// trait match when a trait is strong; with no traits, the built-in's first
+// example, or the first of all.
+export function selectFrameExamples(framed: string | undefined, traits?: Record<string, number>): FrameExample[] {
+  const t = traits ?? {};
+  const affinity = (e: FrameExample) => e.traits.reduce((best, k) => Math.max(best, t[k] ?? 0), 0)
+    + e.traits.reduce((sum, k) => sum + Math.max(0, (t[k] ?? 0) - 0.5) * 0.2, 0);
+  const ranked = FRAME_EXAMPLES.map((e, idx) => ({ e, idx, fit: affinity(e), same: !!framed && e.for === framed }))
+    .sort((a, b) => Number(b.same) - Number(a.same) || b.fit - a.fit || a.idx - b.idx);
+  const first = ranked[0]!;
+  if (!first.same && first.fit < STRONG) return [FRAME_EXAMPLES.find((e) => e.for === framed) ?? FRAME_EXAMPLES[0]!];
+  // A second only for the same built-in, or any when none is named yet.
+  const second = ranked.slice(1).filter((r) => r.e.gene !== first.e.gene && r.fit >= STRONG && (!framed || r.e.for === framed)).sort((a, b) => b.fit - a.fit || a.idx - b.idx)[0];
+  return second ? [first.e, second.e] : [first.e];
+}
+
+// Default fallback examples when no traits have been classified yet.
+export const EXAMPLES: [string, string][] = EXAMPLE_LIBRARY.slice(0, 3).map((e) => [e.name, e.why]);
+
+// Picks the `count` best-matching, genetically diverse craft examples for a
+// draft from trait scores and what the writer already put inside the block;
+// falls back to `EXAMPLES` when no traits are available or none clear the
+// threshold. An example sharing a gene or a trait with one already picked
+// counts for less, so two examples teach two things.
+export function selectExamples(traits?: Record<string, number>, inside = "", count?: number): [string, string][] {
+  const fallback = count === undefined ? EXAMPLES : EXAMPLES.slice(0, count);
+  if (!traits || Object.keys(traits).length === 0) return fallback;
   const maxTrait = Math.max(0, ...Object.values(traits));
-  if (maxTrait < 0.45) return EXAMPLES;
+  if (maxTrait < 0.45) return fallback;
+  const limit = count ?? 2;
   const hasSections = /^###\s/m.test(inside);
   const baseScore = (entry: ExampleEntry) =>
     entry.traits.reduce((best, t) => Math.max(best, traits[t] ?? 0), 0)
@@ -218,21 +288,260 @@ export function selectExamples(traits?: Record<string, number>, inside = ""): [s
   const pool = EXAMPLE_LIBRARY.map((entry, idx) => ({ entry, score: baseScore(entry), idx }));
   const picked: ExampleEntry[] = [];
   const usedGenes = new Set<string>();
-  while (picked.length < 3 && pool.length > 0) {
-    pool.sort((a, b) => {
-      const sa = a.score - (usedGenes.has(a.entry.gene) ? 0.15 : 0);
-      const sb = b.score - (usedGenes.has(b.entry.gene) ? 0.15 : 0);
-      return sb - sa || a.idx - b.idx;
-    });
+  const usedTraits = new Set<string>();
+  const score = (s: (typeof pool)[number]) => s.score - (usedGenes.has(s.entry.gene) ? 0.15 : 0) - s.entry.traits.filter((t) => usedTraits.has(t)).length * 0.1;
+  while (picked.length < limit && pool.length > 0) {
+    pool.sort((a, b) => score(b) - score(a) || a.idx - b.idx);
     const next = pool.shift()!;
     picked.push(next.entry);
     usedGenes.add(next.entry.gene);
+    for (const t of next.entry.traits) usedTraits.add(t);
   }
   if (hasSections && !picked.some((e) => e.sections)) {
     const sec = pool.find((s) => s.entry.sections)?.entry;
     if (sec) picked[picked.length - 1] = sec;
   }
   return picked.map((e) => [e.name, e.why]);
+}
+
+// A craft technique, handed to the drafter when the request calls for it:
+// what it is for and a short, slot-safe snippet. `traits` turn it on by
+// score; `hasSections` (`###` in the block), `hasImages` (pictures in the
+// block) and `framed` (a frame part) by what the request is. `place` keeps
+// it to parts in the writing, frame parts, or both.
+export interface CraftRecipe {
+  name: string;
+  title: string;
+  when: string;
+  lang: "css" | "html";
+  snippet: string;
+  // The CSS that goes with an HTML snippet.
+  css?: string;
+  traits: string[];
+  place: "writing" | "site" | "both";
+  hasSections?: boolean;
+  hasImages?: boolean;
+  framed?: boolean;
+  // How much a trait's score counts for this one; 1 when left out.
+  weight?: number;
+}
+
+export const CRAFT_RECIPES: CraftRecipe[] = [
+  {
+    name: "frame-slot-preservation",
+    title: "Keep the frame's hooks",
+    when: "Every frame part. The built-in's CSS is not loaded for this part, so bring the rules its markup needs, such as a popover's resting state or a phone menu.",
+    lang: "html",
+    snippet: `{{- $here := printf \`href="%s"\` .page.RelPermalink -}}
+{{ replace (string .inner) $here (printf \`%s aria-current="page"\` $here) | safeHTML }}
+{{ partial "rubric/frame.html" (dict "page" .page "slot" "tools") }}
+<button type="button" popovertarget="sidebar-{{ .s.side }}" aria-label="Sidebar">…</button>
+<aside class="part part-x part-sidebar" id="sidebar-{{ .s.side }}" popover>…</aside>`,
+    css: `.part-x[popover] { position: static; inset: auto; display: block; width: auto; height: auto; margin: 0; border: 0; background: none; }`,
+    traits: [],
+    place: "site",
+    framed: true,
+  },
+  {
+    name: "sections-helper",
+    title: "Items from `###` headings",
+    when: "The block holds several labeled items. Parts placed inside arrive as items with no title.",
+    lang: "html",
+    snippet: `{{- $x := partial "rubric/sections.html" (dict "html" .inner "level" 3) -}}
+{{ with $x.before }}<div class="x-intro">{{ . }}</div>{{ end }}
+{{ range $i, $it := $x.items }}
+<section class="x-item">{{ with $it.title }}<h3>{{ . }}</h3>{{ end }}{{ $it.body }}</section>
+{{ end }}`,
+    traits: ["list"],
+    place: "both",
+    hasSections: true,
+  },
+  {
+    name: "css-only-toggle",
+    title: "Switch, flip or reveal without script",
+    when: "The reader clicks to change what shows. Names are unique per block, so two blocks on a page do not share state.",
+    lang: "html",
+    snippet: `{{- $id := printf "x-%s" (substr (md5 (printf "%s|%s" .page.RelPermalink .raw)) 0 8) -}}
+{{ range $i, $it := $x.items }}
+<input class="x-radio" type="radio" name="{{ $id }}" id="{{ $id }}-{{ $i }}"{{ if eq $i 0 }} checked{{ end }}>
+<label class="x-tab" for="{{ $id }}-{{ $i }}">{{ $it.title }}</label>
+<div class="x-panel">{{ $it.body }}</div>
+{{ end }}`,
+    css: `.part-x .x-radio { position: absolute; opacity: 0; }
+.part-x .x-panel { display: none; }
+.part-x .x-radio:checked + .x-tab + .x-panel { display: block; }
+.part-x .x-radio:focus-visible + .x-tab { outline: var(--border) solid var(--accent); outline-offset: 0.15em; }`,
+    traits: ["interactive"],
+    place: "writing",
+  },
+  {
+    name: "look-surface-framing",
+    title: "The object holds the writing",
+    when: "The writing sits on a drawn card, sheet, ticket or frame.",
+    lang: "html",
+    snippet: `<div class="part part-x tilt-{{ .s.tilt }}">
+  <div class="x-sheet look-surface">{{ .inner }}</div>
+</div>`,
+    css: `.part-x { display: grid; justify-items: center; }
+.part-x .x-sheet { width: min(100%, 34rem); padding: var(--space-3); background: var(--raised); color: var(--ink); border-radius: var(--radius); }`,
+    traits: ["surface"],
+    place: "writing",
+  },
+  {
+    name: "dark-band-contrast",
+    title: "A dark band that reads in every theme",
+    when: "A dramatic dark plate, banner or night scene.",
+    lang: "css",
+    snippet: `.part-x .x-band {
+  background: radial-gradient(ellipse 70% 60% at 50% 0%, color-mix(in srgb, var(--dark-accent) 18%, transparent), transparent 70%), var(--dark-paper);
+  color: var(--dark-ink);
+}
+.part-x .x-band :is(h2, h3) { color: var(--dark-heading); }
+.part-x .x-band a { color: var(--dark-link); }
+.part-x .x-scrim { background: linear-gradient(to top, color-mix(in srgb, var(--dark-paper) 80%, transparent), transparent 70%); }`,
+    traits: ["band"],
+    place: "both",
+  },
+  {
+    name: "inline-svg-craft",
+    title: "Marks drawn in inline SVG",
+    when: "A glyph, fleuron, seal, icon or line drawing.",
+    lang: "html",
+    snippet: `<svg class="x-mark" viewBox="0 0 24 24" aria-hidden="true">
+  <path d="M2 12h7M15 12h7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/>
+  <circle class="x-dot" cx="12" cy="12" r="2.5"/>
+</svg>`,
+    css: `.part-x .x-mark { width: 3em; height: auto; color: var(--rule); }
+.part-x .x-dot { fill: var(--accent); }`,
+    traits: ["ornament", "abstract"],
+    place: "both",
+  },
+  {
+    name: "hugo-indexed-arithmetic",
+    title: "Place, stagger or size items by their index",
+    when: "Bars, angles or delays that follow each item's place in the list.",
+    lang: "html",
+    snippet: `{{ $n := len $x.items }}
+{{ range $i, $it := $x.items }}<li class="x-item" style="--i: {{ $i }}; --n: {{ $n }}">{{ $it.body }}</li>{{ end }}`,
+    css: `.part-x .x-item { animation-delay: calc(var(--i) * 90ms); }
+.part-x .x-bar { inline-size: calc((var(--i) + 1) / var(--n) * 100%); }
+.part-x .x-spoke { transform: rotate(calc(360deg / var(--n) * var(--i))); }`,
+    traits: ["amount", "moves"],
+    place: "both",
+    weight: 0.9,
+  },
+  {
+    name: "reduced-motion-keyframes",
+    title: "Motion that can stop",
+    when: "Anything that moves. Animate transform and opacity only.",
+    lang: "css",
+    snippet: `@keyframes x-drift { from { transform: translateY(0); } to { transform: translateY(6em); } }
+.part-x .x-streak { animation: x-drift 4s linear infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .part-x .x-streak { animation: none; }
+}`,
+    traits: ["moves"],
+    place: "both",
+  },
+  {
+    name: "container-responsive-grid",
+    title: "A grid that fits any width",
+    when: "Several items or pictures side by side.",
+    lang: "css",
+    snippet: `.part-x { container-type: inline-size; }
+.part-x .x-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--space-3); }
+@container (max-width: 30rem) { .part-x .x-item { padding: var(--space-2); } }`,
+    traits: ["list", "picture"],
+    place: "writing",
+    weight: 0.85,
+  },
+  {
+    name: "editorial-hairline-type",
+    title: "Hierarchy from type and hairlines, no box",
+    when: "Typographic emphasis, a pull quote, a masthead or a quiet note.",
+    lang: "css",
+    snippet: `.part-x { padding-block: var(--space-3); border-block: var(--border) solid var(--rule); }
+.part-x .x-kicker { font-family: var(--font-ui); font-size: var(--step--1); letter-spacing: var(--tracking-label); text-transform: var(--label-case); color: var(--muted); }
+.part-x .x-display { font-family: var(--font-display); font-size: var(--step-3); font-weight: var(--weight-display); line-height: var(--leading-display); letter-spacing: var(--tracking-display); color: var(--heading); }`,
+    traits: ["typographic"],
+    place: "both",
+  },
+  {
+    name: "photo-caption-frame",
+    title: "Pictures cropped to their frame",
+    when: "Photos in the block, a cover, or a variant of figure or gallery. In a figure or gallery variant, keep the `a.part-figure-zoom` link around each picture: the lightbox opens from it.",
+    lang: "css",
+    snippet: `.part-x figure { margin: 0; }
+.part-x img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
+.part-x figcaption { margin-top: var(--space-1); font-family: var(--font-ui); font-size: var(--step--1); color: var(--muted); }`,
+    traits: ["picture"],
+    place: "both",
+    hasImages: true,
+  },
+  {
+    name: "hugo-text-node-partial",
+    title: "Change letters, never tags",
+    when: "Restyling characters inside the writing or the links, such as a letter drawn as a picture.",
+    lang: "html",
+    snippet: `{{- define "partials/inline/x-letters.html" -}}
+{{- $out := "" -}}
+{{- range $i, $p := split (string .) "<" -}}
+{{- $tag := cond (and (gt $i 0) (strings.Contains $p ">")) (printf "<%s" (replaceRE \`(?s)^([^>]*>).*$\` "$1" $p)) "" -}}
+{{- $text := cond (gt $i 0) (replaceRE \`(?s)^[^>]*>\` "" $p) $p -}}
+{{- $out = printf "%s%s%s" $out $tag ($text | htmlUnescape | htmlEscape | replaceRE "([oO])" \`<span class="x-o">$1</span>\`) -}}
+{{- end -}}
+{{- return ($out | safeHTML) -}}
+{{- end -}}
+{{ partial "inline/x-letters.html" .inner }}`,
+    traits: ["ornament"],
+    place: "site",
+    weight: 0.8,
+  },
+  {
+    name: "proportional-scale",
+    title: "One unit for the whole drawing",
+    when: "A size setting, or shapes that keep their proportions around the words.",
+    lang: "css",
+    snippet: `.part-x { --k: 1; --u: calc(var(--step-0) * var(--k)); font-size: var(--u); }
+.part-x.size-small { --k: 0.8; }
+.part-x.size-large { --k: 1.25; }
+.part-x .x-medal { width: calc(var(--u) * 6); border-width: calc(var(--u) * 0.1); }`,
+    traits: ["ornament", "amount", "abstract"],
+    place: "writing",
+    weight: 0.9,
+  },
+];
+
+// The craft recipes a request calls for, most relevant first, at most `max`:
+// by its trait scores, a frame part's own hooks, and `###` or pictures in
+// what the writer has written. A recipe below `min` is left out.
+export function selectRecipes(req: { traits?: Record<string, number>; inside?: string; framed?: boolean }, max = 4, min = 0.5): CraftRecipe[] {
+  const t = req.traits ?? {};
+  const inside = req.inside ?? "";
+  const hasSections = /^###\s/m.test(inside);
+  const hasImages = /!\[[^\]]*\]\(|<img\b|<figure\b/i.test(inside);
+  const framed = req.framed === true;
+  return CRAFT_RECIPES.map((r, idx) => ({
+    r, idx,
+    score: r.traits.reduce((best, k) => Math.max(best, t[k] ?? 0), 0) * (r.weight ?? 1)
+      + (hasSections && r.hasSections ? 0.5 : 0) + (hasImages && r.hasImages ? 0.5 : 0) + (framed && r.framed ? 1 : 0),
+  }))
+    .filter(({ r, score }) => score >= min && (r.place === "both" || r.place === (framed ? "site" : "writing")))
+    .sort((a, b) => b.score - a.score || a.idx - b.idx)
+    .slice(0, max)
+    .map(({ r }) => r);
+}
+
+// The recipes as the brief shows them, under one heading.
+function craftSection(recipes: CraftRecipe[]): string {
+  if (!recipes.length) return "";
+  return `## Craft techniques for this request
+
+Patterns to draw on where they suit the words, not a checklist. \`x\` stands for the part's name.
+
+${recipes.map((r) => `### ${r.title}\n\n${r.when}\n\n${fence(r.lang, r.snippet)}${r.css ? `\n${fence("css", r.css)}` : ""}`).join("\n\n")}
+
+`;
 }
 
 // An example's files: the catalog's own part, or one in its examples/.
@@ -321,7 +630,8 @@ function frameOf(site: Site, req: DraftRequest): string | undefined {
   return familyOf(catalog, of!);
 }
 
-// Concise structural/engineering hints derived from `traits` and `nearest`,
+// Concise structural hints from `nearest` and `traits` that no craft recipe
+// gives (the recipes cover sections, controls, motion, surfaces and bands),
 // handed to the drafter alongside the writer's verbatim prompt without
 // prescribing visual taste on poetic requests.
 function structuralNotes(site: Site, req: DraftRequest): string {
@@ -335,20 +645,6 @@ function structuralNotes(site: Site, req: DraftRequest): string {
   const high = (k: string) => (t[k] ?? 0) >= 0.65;
   if (high("ornament") && !req.inside.trim()) {
     notes.push("Content contract: likely `empty: true` and `children: false` (self-contained ornament/break with no body inside).");
-  } else if (high("list") || /^###\s/m.test(req.inside)) {
-    notes.push("Content contract: structured multi-item block using `###` headings via `partial \"rubric/sections.html\" (dict \"html\" .inner \"level\" 3)` with a matching `body` starter.");
-  }
-  if (high("interactive")) {
-    notes.push("Interactivity: implement in pure HTML/CSS (`<details>` or `:checked` radio tabs with `md5`-hashed per-block names and `:focus-visible`) — zero `<script>`.");
-  }
-  if (high("moves")) {
-    notes.push("Motion: CSS keyframes/transitions only, gated off under `@media (prefers-reduced-motion: reduce)`.");
-  }
-  if (high("surface") || high("picture")) {
-    notes.push("Surface: mark each drawn sheet/card/frame with `look-surface` so universal look settings land on the object itself.");
-  }
-  if (high("band")) {
-    notes.push("Dark/atmospheric band: use `dark-*` theme slots exclusively (`--dark-paper`, `--dark-ink`, `--dark-heading`, `--dark-accent`, `--dark-rule`) so legibility holds in every theme.");
   }
   return notes.length ? `\nStructure and craft notes (engineering invariants only — follow the writer's verbatim words above for visual craft):\n${notes.map((n) => `- ${n}`).join("\n")}\n` : "";
 }
@@ -399,16 +695,32 @@ export function brief(site: Site, req: DraftRequest, mode: Mode = "tools"): stri
   const theme = themes[site.theme] ?? {};
   const piece = (kind: string, name?: string) => (name ? readText(join(site.themeDir, "themes", kind, `${name}.yaml`)) : undefined);
   const parts = Object.entries(catalog.parts).filter(([, p]) => p.place === "writing" && p.origin !== "draft");
-  const examples = selectExamples(req.traits, req.inside).flatMap(([n, why]) => {
-    const files = example(site, n);
+  // Another take starts from the last one, whose files are already in the
+  // folder and shown here: the catalog's list and its examples would only
+  // say again what that take already settled. The first take of a new
+  // variant is the exception: a change that asks for a shape of its own (a
+  // trait this sure) gets the craft it calls for and one example; a small
+  // change, none.
+  const prev = req.previous;
+  const variant = req.variant;
+  const firstVariantTake = prev?.original === true && variant !== undefined;
+  const strong = Math.max(0, ...Object.values(req.traits ?? {})) >= STRONG;
+  const craft = craftSection(!prev ? selectRecipes({ traits: req.traits, inside: req.inside, framed: framed !== undefined })
+    : firstVariantTake && strong ? selectRecipes({ traits: req.traits, inside: req.inside, framed: framed !== undefined }, 3, STRONG) : []);
+  const shown = (name: string, why: string) => {
+    const files = example(site, name);
     return files ? [[
-      `### ${n}`,
+      `### ${name}`,
       why,
       "part.yaml:", fence("yaml", files.yaml),
       "part.html:", fence("html", files.html),
       "part.css:", fence("css", files.css),
     ].join("\n")] : [];
-  });
+  };
+  const examples = framed !== undefined ? []
+    : (!prev ? selectExamples(req.traits, req.inside) : firstVariantTake && strong ? selectExamples(req.traits, req.inside, 1) : []).flatMap(([n, why]) => shown(n, why));
+  const frameExamples = framed === undefined ? []
+    : (!prev ? selectFrameExamples(framed, req.traits) : firstVariantTake && strong ? selectFrameExamples(framed, req.traits).slice(0, 1) : []).flatMap((e) => shown(e.name, e.why));
 
   // Names a new part can't have, as the checks hold it to: the catalog's
   // parts and the site's, and other lines' drafts.
@@ -418,7 +730,6 @@ export function brief(site: Site, req: DraftRequest, mode: Mode = "tools"): stri
     ...Object.entries(site.own).filter(([, p]) => p.part.origin === "site").map(([n]) => n),
     ...readDrafts(site.root).filter((d) => d.status === "ready" && d.name !== undefined && draftKey(d) !== key).map((d) => d.name!),
   ])];
-  const variant = req.variant;
   const base = variant !== undefined && Object.hasOwn(catalog.parts, variant) ? catalog.parts[variant]! : undefined;
   const choices = frameChangeable(site.shared, site.themeDir);
   const builtIn = framed ? catalog.parts[framed] : undefined;
@@ -429,10 +740,6 @@ export function brief(site: Site, req: DraftRequest, mode: Mode = "tools"): stri
     : req.of
       ? `The writer has a part of their own, **${req.of}**, and wants another take of it. What it is:`
       : "The writer asked for a part the catalog does not have:";
-  // Another take starts from the last one, whose files are already in the
-  // folder and shown here: the catalog's list and its examples would only
-  // say again what that take already settled.
-  const prev = req.previous;
   const previousFiles = prev ? PART_FILES.map((f) => {
     const text = readText(join(prev.dir, f));
     return text === undefined ? "" : `${f}:\n${fence(f.split(".")[1]!, text.trim())}`;
@@ -536,30 +843,22 @@ ${[["palette", "palettes", theme.palette], ["pairing", "pairings", theme.pairing
     const text = piece(kind!, name);
     return text ? `\nIts ${label}, **${name}**:\n\n${fence("yaml", text.trim())}\n` : "";
   }).join("")}
-${prev ? "" : `## Examples from the catalog
+${craft}${examples.length ? `## Examples from the catalog
 
 These show how a part is put together and the care to take with one, not what to draw. The writer's part is its own idea, as well made as these: drawn for their words, with shape, detail and motion where they suit, never a plain box with a border.
 
 ${examples.join("\n\n")}
 
-`}`;
+` : ""}`;
 
-  const theSite = writingRest.slice(writingRest.indexOf("## The site it is for"));
-  const frameExamples = prev ? [] : FRAME_EXAMPLES.flatMap((e) => {
-    const files = example(site, e.name);
-    return files ? [[
-      `### ${e.name}`,
-      e.why,
-      "part.yaml:", fence("yaml", files.yaml),
-      "part.html:", fence("html", files.html),
-      "part.css:", fence("css", files.css),
-    ].join("\n")] : [];
-  });
+  const siteStart = writingRest.indexOf("## The site it is for");
+  const siteEnd = writingRest.indexOf("\n" + (craft || "## Examples from the catalog"), siteStart);
+  const theSite = (siteEnd >= 0 ? writingRest.slice(siteStart, siteEnd) : writingRest.slice(siteStart)).trimEnd();
   const frameExampleSection = frameExamples.length
-    ? `\n\n## Craft example for frame parts\n\nShows how to keep a frame part's required slots intact while transforming typography and visual craft in pure HTML and CSS:\n\n${frameExamples.join("\n\n")}`
+    ? `\n\n## Craft examples for frame parts\n\nHow a frame part keeps its required slots while its look changes, in HTML and CSS only:\n\n${frameExamples.join("\n\n")}`
     : "";
   const rest = framed === undefined ? writingRest
-    : `${frameSection}\n${frameRules}${theSite.slice(0, theSite.indexOf("## Examples from the catalog") >= 0 ? theSite.indexOf("## Examples from the catalog") : undefined).trimEnd()}${frameExampleSection}\n\n`;
+    : `${frameSection}\n${frameRules}${theSite}\n\n${craft}${frameExampleSection ? `${frameExampleSection.trimStart()}\n\n` : ""}`;
   const partFiles = framed === undefined ? files : frameFiles;
 
   // A fast draft: everything that is the same from one draft to the next

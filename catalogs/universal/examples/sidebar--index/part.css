@@ -1,0 +1,94 @@
+/* sidebar--index: an archive's index beside the writing, each heading a
+   numbered drawer between hairline rules. A popover by its markup, so it is
+   drawn as an ordinary column first; on a phone, a drawer from a button. */
+.part-sidebar--index[popover] {
+  position: static;
+  inset: auto;
+  display: block;
+  width: auto;
+  height: auto;
+  margin: 0;
+  border: 0;
+  overflow: visible;
+  color: inherit;
+  background: none;
+}
+.part-sidebar--index { padding: var(--space-4) var(--space-3); font-family: var(--font-ui); font-size: var(--step--1); }
+.part-sidebar--index .part-sidebar--index-card { border-top: var(--border) solid var(--ink); }
+.part-sidebar--index .part-sidebar--index-before { padding-block: var(--space-2); border-bottom: var(--border) solid var(--rule); color: var(--muted); }
+.part-sidebar--index .part-sidebar--index-before > * { margin: 0; }
+.part-sidebar--index .part-sidebar--index-drawers { margin: 0; padding: 0; list-style: none; counter-reset: drawer; }
+.part-sidebar--index .part-sidebar--index-drawer {
+  display: grid;
+  grid-template-columns: 2.25em minmax(0, 1fr);
+  gap: 0 var(--space-1);
+  margin: 0;
+  padding-block: var(--space-2);
+  border-bottom: var(--border) solid var(--rule);
+  counter-increment: drawer;
+}
+.part-sidebar--index .part-sidebar--index-drawer::before {
+  content: counter(drawer, decimal-leading-zero);
+  grid-row: 1 / span 2;
+  padding-top: 0.15em;
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
+.part-sidebar--index .part-sidebar--index-title {
+  margin: 0 0 var(--space-1);
+  font-family: var(--font-ui);
+  font-size: var(--step--1);
+  font-weight: var(--weight-strong);
+  letter-spacing: var(--tracking-label);
+  text-transform: var(--label-case);
+  color: var(--heading);
+}
+.part-sidebar--index .part-sidebar--index-body { grid-column: 2; min-width: 0; }
+.part-sidebar--index .part-sidebar--index-body > * { margin: 0; }
+.part-sidebar--index .part-sidebar--index-body > * + * { margin-top: var(--space-1); }
+.part-sidebar--index .part-sidebar--index-body ul { padding: 0; list-style: none; }
+.part-sidebar--index .part-sidebar--index-body li { margin: 0; padding-block: 0.2em; border-top: var(--border) dotted color-mix(in srgb, var(--rule) 60%, transparent); }
+.part-sidebar--index .part-sidebar--index-body li:first-child { border-top: 0; }
+.part-sidebar--index a { color: var(--ink); text-decoration: none; overflow-wrap: anywhere; }
+.part-sidebar--index a:hover { color: var(--accent); }
+.part-sidebar--index a:focus-visible { outline: var(--border) solid var(--accent); outline-offset: 0.125rem; }
+.part-sidebar--index-open { display: none; }
+@media (min-width: 64rem) {
+  .part-sidebar--index > .part-sidebar--index-card { position: sticky; top: var(--space-4); }
+}
+@media (max-width: 63.99rem) {
+  .part-sidebar--index:not(:popover-open) { display: none; }
+  .part-sidebar--index:popover-open {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(20rem, 85vw);
+    height: 100%;
+    box-sizing: border-box;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: var(--paper);
+    border-right: var(--border) solid var(--rule);
+    box-shadow: var(--shadow-deep);
+  }
+  .part-sidebar--index.side-right:popover-open { inset: 0 0 0 auto; border-right: 0; border-left: var(--border) solid var(--rule); }
+  .part-sidebar--index::backdrop { backdrop-filter: blur(6px); }
+  .part-sidebar--index-open {
+    position: fixed;
+    bottom: var(--space-3);
+    z-index: 20;
+    display: grid;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    padding: 0;
+    border: var(--border) solid var(--rule);
+    border-radius: var(--control-radius);
+    background: var(--raised);
+    color: var(--ink);
+  }
+  .part-sidebar--index-open.side-left { left: var(--space-3); }
+  .part-sidebar--index-open.side-right { right: var(--space-3); }
+  .part-sidebar--index-open svg { width: 1.25rem; height: 1.25rem; }
+}

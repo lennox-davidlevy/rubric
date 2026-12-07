@@ -1,0 +1,21 @@
+name: header--ribbon
+description: The top of every page as a raised rounded bar floating just inside the
+  edge, with the site's name, its links and its tools.
+place: site
+children: true
+body: |
+  - [Posts](/posts/)
+  - [About](/about/)
+settings:
+  layout:
+    type: choice
+    default: split
+    values:
+      split: the name on one side and the links on the other
+      centered: the name and the links gathered in the middle of the bar
+  sticky:
+    type: choice
+    default: scrolls
+    values:
+      scrolls: scrolls away with the page
+      stays: floats at the top while the page scrolls

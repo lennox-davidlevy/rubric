@@ -1,0 +1,24 @@
+{{- /* Index: the sidebar as an archive's index card. Each ### in the block
+     becomes a numbered drawer, its number counted from its place in the list,
+     over its links between fine rules. On a phone it waits behind a
+     button in the corner and opens over the page: the button's
+     popovertarget and the column's id, popover and part-sidebar class are
+     the built-in's, which its script finds to close the drawer when the
+     screen widens. */ -}}
+{{- $x := partial "rubric/sections.html" (dict "html" .inner "level" 3) -}}
+<button class="part-sidebar--index-open side-{{ .s.side }}" type="button" popovertarget="sidebar-{{ .s.side }}" aria-label="Sidebar"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5h12M4 10h12M4 15h8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></svg></button>
+<aside class="part part-sidebar--index part-sidebar side-{{ .s.side }}" id="sidebar-{{ .s.side }}" popover>
+<div class="part-sidebar--index-card">
+{{- with $x.before }}<div class="part-sidebar--index-before">{{ . }}</div>{{ end }}
+{{- if $x.items }}
+<ol class="part-sidebar--index-drawers">
+{{- range $i, $item := $x.items }}
+<li class="part-sidebar--index-drawer">
+{{- with $item.title }}<h3 class="part-sidebar--index-title">{{ . }}</h3>{{ end }}
+<div class="part-sidebar--index-body">{{ $item.body }}</div>
+</li>
+{{- end }}
+</ol>
+{{- end }}
+</div>
+</aside>

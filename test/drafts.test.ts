@@ -679,7 +679,7 @@ test("the folders Hugo mounts are there before any part is, so a Hugo started fi
 });
 
 test("the brief shows each curated example's own files, and what it is there to teach", async () => {
-  const { brief, EXAMPLES, EXAMPLE_LIBRARY, FRAME_EXAMPLES, selectExamples } = await import("../src/server/draft.ts");
+  const { brief, EXAMPLES, selectExamples } = await import("../src/server/draft.ts");
   const text = brief(ws.site, { words: "trail markers", inside: "" });
   for (const [name, why] of EXAMPLES) {
     expect(text).toContain(`### ${name}\n${why}`);
@@ -688,19 +688,7 @@ test("the brief shows each curated example's own files, and what it is there to 
     const html = readFileSync(existsSync(kept) ? kept : join(ws.site.themeDir, "layouts/_partials/parts", `${name}.html`), "utf8").trim();
     expect(text).toContain(html);
   }
-  // Every golden example in the full library obeys the brief's own rules (YAML, CSS lint, Hugo).
-  expect(EXAMPLE_LIBRARY.length).toBe(17);
-  for (const entry of EXAMPLE_LIBRARY) {
-    const keptDir = join(ws.site.themeDir, "examples", entry.name);
-    if (existsSync(join(keptDir, "part.html"))) {
-      expect((await checkDraft(ws.site, keptDir, undefined, entry.name)).problems).toEqual([]);
-    }
-  }
-  expect(FRAME_EXAMPLES.length).toBe(1);
-  for (const entry of FRAME_EXAMPLES) {
-    const keptDir = join(ws.site.themeDir, "examples", entry.name);
-    expect((await checkDraft(ws.site, keptDir, undefined, undefined, entry.for, true)).problems).toEqual([]);
-  }
+  // That every example passes a draft's checks is test/draft-craft.test.ts's.
   // Dynamic routing picks the matching craft archetypes and injects structural invariants alongside verbatim words.
   expect(selectExamples({ interactive: 0.92, list: 0.8 }).map(([n]) => n)).toContain("tab-folio");
   expect(selectExamples({ interactive: 0.92, surface: 0.85, picture: 0.8 }).map(([n]) => n)[0]).toBe("flip-cards");
@@ -717,7 +705,7 @@ test("the brief shows each curated example's own files, and what it is there to 
   expect(routed).toContain("Closest catalog ancestor: **quote**");
   expect(routed).toContain("look-surface");
   expect(routed).toContain("a quote scribbled on a boarding pass");
-  // Poetic frame requests resolve their built-in frame slot via `nearest` and include the frame craft example.
+  // Poetic frame requests resolve their built-in frame slot via `nearest` and include a header's frame example, not another frame's.
   const poeticFrame = brief(ws.site, {
     words: "a top strip like an old ferry timetable",
     inside: "",
@@ -725,7 +713,8 @@ test("the brief shows each curated example's own files, and what it is there to 
     nearest: "header",
   });
   expect(poeticFrame).toContain("in place of the built-in **header**");
-  expect(poeticFrame).toContain("### footer--cookies");
+  expect(poeticFrame).toContain("### header--masthead");
+  expect(poeticFrame).not.toContain("### footer--cookies");
 });
 
 describe("another take of the site's own part", () => {
@@ -921,6 +910,13 @@ describe("variants", () => {
     await ws.build(page(), 4, { variant: true });
     await ws.drafted();
     expect(ws.draft(page(), 4)).toMatchObject({ status: "ready", of: "quote", catalog: true, newVariant: "quote", name: "quote--torn-paper", take: 2, takes: 2 });
+    // The change is asked what it calls for, once, and its first take is
+    // briefed with the craft that routes to and kept with its traits.
+    expect(traitsAsked.filter((w) => w === "a torn paper edge")).toHaveLength(1);
+    const take = draftsOnDisk().map((id) => ({ id, state: JSON.parse(readFileSync(join(dir, DRAFTS, id, "state.json"), "utf8")) }))
+      .find((d) => d.state.variant === "quote" && d.state.name === "quote--torn-paper" && !d.state.original)!;
+    expect(take.state.traits).toEqual({ moves: 0.9 });
+    expect(readFileSync(join(dir, DRAFTS, take.id, "brief.md"), "utf8")).toContain("## Craft techniques for this request");
     expect(content()).toContain(`{{< quote--torn-paper size="large" >}}`);
     expect(content()).toContain("{{< quote >}}");
     expect(readFileSync(join(dir, HUGO_TREE, "layouts/_partials/parts/quote--torn-paper.html"), "utf8")).toContain(`data-change="a torn paper edge"`);

@@ -1406,14 +1406,20 @@ export class Workspace {
     })();
     // What the words ask for: asked once beside the first draft (carried by
     // takes), awaited briefly (<= 350 ms) to route curated craft examples and
-    // structural brief hints without noticeably delaying the draft.
+    // structural brief hints without noticeably delaying the draft. A new
+    // variant's first take asks the same of its change, on the same budget;
+    // its later takes carry the answer.
     const carried = (previous ?? this.#shown(key))?.traits;
+    const firstVariantTake = variant !== undefined && previous?.original === true && !!change?.trim();
     const traits: Promise<Record<string, number> | undefined> = carried ? Promise.resolve(carried)
-      : of === undefined && this.#traits ? this.#traits(words).catch(() => undefined) : Promise.resolve(undefined);
+      : !this.#traits ? Promise.resolve(undefined)
+      : of === undefined ? this.#traits(words).catch(() => undefined)
+      : firstVariantTake ? this.#traits(change!).catch(() => undefined)
+      : Promise.resolve(undefined);
     run.done = (async () => {
       let end: DraftState;
       try {
-        const routedTraits = carried ?? (previous ? undefined : await Promise.race([
+        const routedTraits = carried ?? (previous && !firstVariantTake ? undefined : await Promise.race([
           traits,
           new Promise<undefined>((r) => setTimeout(() => r(undefined), 350)),
         ]));
