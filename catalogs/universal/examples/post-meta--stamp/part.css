@@ -1,0 +1,46 @@
+/* post-meta--stamp: a post's details as a small archive stamp, a round seal
+   beside ruled cells of label and value. */
+.part-post-meta--stamp {
+  display: inline-flex;
+  align-items: stretch;
+  max-width: 100%;
+  box-sizing: border-box;
+  font-family: var(--font-ui);
+  font-size: var(--step--1);
+  color: var(--ink);
+  border: var(--border) solid var(--rule);
+  border-radius: var(--control-radius);
+  background: color-mix(in srgb, var(--tint) 60%, transparent);
+}
+.part-post-meta--stamp .part-post-meta--stamp-seal {
+  flex: none;
+  align-self: center;
+  width: 2.25em;
+  height: 2.25em;
+  margin: var(--space-1);
+  color: var(--accent);
+  transform: rotate(-12deg);
+}
+/* Each cell draws a hairline on its top and left; the row clips the ones
+   on its outer edge, so only the rules between cells show, however they wrap. */
+.part-post-meta--stamp .part-post-meta--stamp-cells { display: flex; flex-wrap: wrap; min-width: 0; margin: 0; overflow: hidden; border-left: var(--border) solid var(--rule); }
+.part-post-meta--stamp .part-post-meta--stamp-cell {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.1em;
+  padding: var(--space-1) var(--space-2);
+  box-shadow: calc(-1 * var(--border)) calc(-1 * var(--border)) 0 0 var(--rule);
+}
+.part-post-meta--stamp .part-post-meta--stamp-cell dt {
+  font-size: 0.75em;
+  letter-spacing: var(--tracking-label);
+  text-transform: var(--label-case);
+  color: var(--muted);
+}
+.part-post-meta--stamp .part-post-meta--stamp-cell dd { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 30rem) {
+  .part-post-meta--stamp { display: flex; }
+  .part-post-meta--stamp .part-post-meta--stamp-cells { flex: 1 1 auto; }
+  .part-post-meta--stamp .part-post-meta--stamp-cell { flex: 1 1 auto; }
+}

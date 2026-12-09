@@ -4,7 +4,7 @@
 import { readFile } from "node:fs/promises";
 import { parse } from "yaml";
 import { SCOPE, SCOPE_SETTING } from "./scope.ts";
-import { PLAIN, VARIANT } from "./variant.ts";
+import { MEDIA, MEDIA_PART, PLAIN, VARIANT } from "./variant.ts";
 
 // Choice, level and flag settings are asked of Jev; `question` overrides the
 // generated wording when it reads badly. Choice and level need a default,
@@ -262,6 +262,19 @@ export function withOwn(catalog: Catalog, own: Record<string, Part>): Catalog {
   };
 }
 
+// The catalog with the site's altered pictures (static/media/) as a choice
+// on the figure: the picture as it is, or one of them. Never in
+// catalog.yaml and never asked of Jev (questions.ts), so a variant of the
+// figure kept before it is not missing it.
+export function withMedia(catalog: Catalog, names: readonly string[]): Catalog {
+  const figure = Object.hasOwn(catalog.parts, MEDIA_PART) ? catalog.parts[MEDIA_PART]! : undefined;
+  if (!figure || names.length === 0) return catalog;
+  const values: Record<string, string> = { original: "the picture as it is" };
+  for (const n of [...names].sort()) values[n] = n;
+  const setting: Setting = { type: "choice", default: "original", values };
+  return { ...catalog, parts: { ...catalog.parts, [MEDIA_PART]: { ...figure, settings: { ...figure.settings, [MEDIA]: setting } } } };
+}
+
 // What `part` lacks of `was`: each setting it dropped or made another kind,
 // and each value of a choice or level it dropped, as `setting` or
 // `setting=value`. A change may add settings, never take one away, since
@@ -269,6 +282,7 @@ export function withOwn(catalog: Catalog, own: Record<string, Part>): Catalog {
 export function missingSettings(was: Part, part: Part): string[] {
   const missing: string[] = [];
   for (const [key, def] of Object.entries(was.settings)) {
+    if (key === MEDIA) continue;
     const now = part.settings[key];
     if (!now || now.type !== def.type) {
       missing.push(key);

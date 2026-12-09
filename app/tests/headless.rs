@@ -12612,3 +12612,109 @@ fn another_site_starts_with_no_page_address_or_waiting_link() {
     std::fs::remove_dir_all(&dir).unwrap();
     std::fs::remove_dir_all(&other).unwrap();
 }
+
+const FIGURE: &str = "before\n::: figure\n![A plate](/images/plate.jpg)\n:::\nafter";
+
+fn figure(alter: Value) -> Value {
+    json!({ "name": "figure", "kind": "catalog", "close": 3,
+        "settings": [ { "name": "width", "type": "choice", "values": ["prose", "wide", "full"], "default": "prose" } ],
+        "look": [], "alter": alter })
+}
+
+#[test]
+fn alter_image_sends_its_mode_and_words_and_the_status_line_counts_while_it_runs() {
+    let (mut rt, sent) = part_menu(FIGURE, 1, figure(json!({ "status": "none", "photo": false, "takes": 0, "take": 0 })), json!({ "words": "A figure", "of": "figure", "catalog": true }));
+    rt.update(|s, _| { s.panels[0].focus("alter"); });
+    press(&mut rt, Key::Enter);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(top(&rt).as_deref(), Some("alter"));
+    // No Antigravity: Motion first. Right moves to Vector.
+    let mode = |rt: &Runtime<State>| rt.state.panels[1].rows.iter().find_map(|r| match r { rubric_app::panel::Row::Seg { id, on, .. } if id == "alter-mode" => Some(*on), _ => None });
+    assert_eq!(mode(&rt), Some(1));
+    rt.ime(Ime::Commit("steam rising".into()));
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, Key::Enter);
+    let asked = requests(&sent, "rubric/alter");
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    let p = &asked[0]["params"];
+    assert_eq!((p["action"].as_str(), p["mode"].as_str(), p["prompt"].as_str(), p["line"].as_u64()), (Some("build"), Some("motion"), Some("steam rising"), Some(1)));
+    assert!(rt.state.panels.is_empty(), "the menu closes as it starts");
+    // The server's note on the line: the status line counts from its start.
+    let started = rubric_app::draft::now_ms() - 72_000;
+    diagnostics(&mut rt, json!([{ "source": "rubric", "code": "altering", "range": { "start": { "line": 1, "character": 0 } }, "data": { "started": started } }]));
+    assert_eq!(rt.state.altering, [(1, started)]);
+    rt.frame(1.0 / 60.0);
+    let said = rubric_app::draft::line(&rt.state).expect("the status line says it");
+    assert!(said.label.contains("1:1"), "{}", said.label);
+}
+
+#[test]
+fn a_ready_take_switches_and_keep_puts_the_servers_line_in_place() {
+    let ready = json!({ "status": "ready", "photo": true, "takes": 2, "take": 2, "of": "plate" });
+    let (mut rt, sent) = part_menu(FIGURE, 1, figure(ready), json!({ "words": "A figure", "of": "figure", "catalog": true }));
+    rt.update(|s, _| { s.panels[0].focus("alter-take"); });
+    press(&mut rt, Key::Left);
+    let take = requests(&sent, "rubric/alter");
+    assert_eq!((take[0]["params"]["action"].as_str(), take[0]["params"]["to"].as_u64()), (Some("take"), Some(1)));
+    rt.update(|s, _| { s.panels[0].focus("alter-keep-new"); });
+    press(&mut rt, Key::Enter);
+    let keep = requests(&sent, "rubric/alter");
+    assert_eq!((keep[0]["params"]["action"].as_str(), keep[0]["params"]["asNew"].as_bool()), (Some("keep"), Some(true)));
+    answer(&mut rt, &keep[0], json!({ "replace": "::: figure media=plate-steam", "name": "plate-steam", "view": { "status": "none", "takes": 0, "take": 0 } }));
+    assert_eq!(rt.state.edit.text, "before\n::: figure media=plate-steam\n![A plate](/images/plate.jpg)\n:::\nafter");
+}
+
+#[test]
+fn drafting_and_altering_loaders_spin_and_rest_when_done() {
+    let mut rt = runtime(FIGURE, 8);
+    // Altering spins the gutter and status-bar loaders continuously.
+    let started = rubric_app::draft::now_ms() - 5_000;
+    diagnostics(&mut rt, json!([{ "source": "rubric", "code": "altering", "range": { "start": { "line": 1, "character": 0 } }, "data": { "started": started } }]));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.animating, "altering loader must animate");
+    let phase_at = |rt: &Runtime<State>, key: &str| {
+        let mut elems = Vec::new();
+        rt.motion_elements(&mut elems);
+        elems.into_iter().find(|e| rt.element_path(e.id).and_then(|(_, k)| k) == Some(key)).map(|e| e.loop_phase)
+    };
+    let p0 = phase_at(&rt, "draft-edge-spin-1").expect("gutter spinner present");
+    rt.frame(0.25);
+    let p1 = phase_at(&rt, "draft-edge-spin-1").expect("gutter spinner still present");
+    assert!((p1 - p0).abs() > 0.1, "spinner phase must advance: {p0} -> {p1}");
+
+    // Clearing the altering note stops the spinner and lets the runtime rest.
+    diagnostics(&mut rt, json!([]));
+    for _ in 0..120 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(!rt.animating, "runtime must rest once altering finishes");
+}
+
+#[test]
+fn ready_and_failed_image_alterations_signal_in_gutter_and_status_line() {
+    let (mut rt, sent) = on_line(FIGURE, 1);
+    // Ready alteration: solid accent gutter bar, Ready + Keep + More, and Keep sends rubric/alter keep.
+    diagnostics(&mut rt, json!([{ "source": "rubric", "code": "alter-ready", "range": { "start": { "line": 1, "character": 0 } }, "data": { "takes": 1 } }]));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.elements().into_iter().any(|e| e.key.as_deref() == Some("draft-edge-1")), "gutter bar must show for alter-ready");
+    let said = rubric_app::draft::line(&rt.state).expect("status line says Ready");
+    assert_eq!(said.label, "Ready");
+    assert_eq!(said.actions.iter().map(|(l, _)| l.as_str()).collect::<Vec<_>>(), ["Keep", "More"]);
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods { cmd: true, ..Mods::default() } });
+    rt.frame(1.0 / 60.0);
+    let kept = requests(&sent, "rubric/alter");
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(kept[0]["params"]["action"].as_str(), Some("keep"));
+
+    // Failed alteration: fail gutter bar + Retry sends rubric/alter reroll.
+    diagnostics(&mut rt, json!([{ "source": "rubric", "code": "alter-failed", "range": { "start": { "line": 1, "character": 0 } }, "data": { "message": "script timed out" } }]));
+    rt.frame(1.0 / 60.0);
+    let said = rubric_app::draft::line(&rt.state).expect("status line says Failed");
+    assert_eq!(said.label, "Failed");
+    assert_eq!(said.fact, "Script timed out");
+    rt.key(KeyEvent { key: Key::Command('r'), mods: Mods { cmd: true, ..Mods::default() } });
+    rt.frame(1.0 / 60.0);
+    let retry = requests(&sent, "rubric/alter");
+    assert_eq!(retry.len(), 1, "{retry:?}");
+    assert_eq!(retry[0]["params"]["action"].as_str(), Some("reroll"));
+}

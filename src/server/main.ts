@@ -219,6 +219,15 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
         : { full: describe(running(chosen)), short: `${shortName(chosen)}${withTools(chosen)}`, tool: TOOL_NAMES[chosen.harness], note: noteOf(chosen), drafter: chosen };
     },
     onDraft: (state) => toAll((c) => void c.sendNotification("rubric/drafted", state)),
+    // Alter image…: the same tools, or the stand-in's takes at no cost.
+    alter: {
+      stub: opts.stub,
+      harness: toolHarness(() => drafter ?? DEFAULT_DRAFTER),
+      drafter: () => drafter,
+      mode: (d) => modeFor(d, mode),
+      agy: () => Boolean(Bun.which("agy")),
+    },
+    onAlter: () => toAll((c) => void c.sendNotification("rubric/altered", {})),
     onWrote: (rel, lines, changed) => {
       opts.wrote?.(rel, lines, changed);
       schedulePublishStatus();
@@ -593,6 +602,20 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
         case "everywhere": return workspace.everywhere(f, params.line, params.on !== false);
         default: return (await workspace.look(f, params.line)) ?? null;
       }
+    });
+
+    // Alter image… on a figure line: its takes, or an action on them. Keep
+    // answers with the line to put in its place, as a draft's keep does.
+    connection.onRequest("rubric/alter", async (params: { uri: string; line: number; action?: "build" | "reroll" | "take" | "keep" | "cancel"; mode?: string; prompt?: string; to?: number; asNew?: boolean; drafter?: { harness: HarnessName; model?: string | null; effort?: string | null } }): Promise<object | null> => {
+      const f = file(params.uri);
+      if (!f || !workspace) return null;
+      let use: Drafter | undefined;
+      if (params.drafter && !opts.stub) {
+        const d = params.drafter;
+        if (!HARNESSES.includes(d.harness)) return { error: `no harness "${d.harness}"` };
+        use = { harness: d.harness, ...(d.model ? { model: d.model } : {}), ...(d.effort ? { effort: d.effort } : {}) };
+      }
+      return (await workspace.alterLine(f, params.line, { ...params, ...(use ? { drafter: use } : { drafter: undefined }) })) ?? null;
     });
 
     // The part a line places, for the editor's menu on it: its settings with

@@ -1,0 +1,15 @@
+{{- /* Plate: the post's own picture, from `cover` (or `image`) in its front
+     matter, set in a dark plate. A shadow mixed from the dark slots rises
+     over its lower part, so the caption (`caption`, or the post's
+     description) reads in every theme, light or dark. No picture, no
+     plate. */ -}}
+{{- with .page.Params.cover | default .page.Params.image }}
+<figure class="part part-cover--plate scrim-{{ $.s.scrim }}">
+<div class="part-cover--plate-frame look-surface">
+<img class="part-cover--plate-image" src="{{ . | relURL }}" alt="">
+{{- with $.page.Params.caption | default $.page.Description }}
+<figcaption class="part-cover--plate-caption"><svg class="part-cover--plate-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h12M8 2v12" stroke="currentColor" stroke-width="1.25" fill="none"/><circle cx="8" cy="8" r="3.5" stroke="currentColor" stroke-width="1.25" fill="none"/></svg><span>{{ . }}</span></figcaption>
+{{- end }}
+</div>
+</figure>
+{{- end -}}

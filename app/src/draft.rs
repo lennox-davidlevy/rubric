@@ -26,6 +26,9 @@ pub const NOTES: &str = "notes";
 pub enum Status {
     None { earlier: u32, no_tool: bool },
     Drafting { started_ms: u64, shown: Option<String> },
+    Altering { started_ms: u64 },
+    AlterReady,
+    AlterFailed { message: Option<String> },
     Ready { name: String, settings: Vec<String> },
     Failed { message: Option<String> },
 }
@@ -45,8 +48,8 @@ impl Status {
         match self {
             Status::None { no_tool: true, .. } => Tone::Warn,
             Status::None { .. } => Tone::Dim,
-            Status::Drafting { .. } | Status::Ready { .. } => Tone::Accent,
-            Status::Failed { .. } => Tone::Warn,
+            Status::Drafting { .. } | Status::Altering { .. } | Status::Ready { .. } | Status::AlterReady => Tone::Accent,
+            Status::Failed { .. } | Status::AlterFailed { .. } => Tone::Warn,
         }
     }
 }
@@ -81,6 +84,54 @@ pub fn statuses(params: &Value) -> Vec<(u32, Status)> {
         };
         Some((line, status))
     }).collect()
+}
+
+/// Each figure line whose picture is being altered, and when it started, from the server's
+/// `altering` notes.
+pub fn altering(params: &Value) -> Vec<(u32, u64)> {
+    let Some(list) = params.get("diagnostics").and_then(Value::as_array) else { return Vec::new() };
+    list.iter().filter_map(|d| {
+        if d.get("source").and_then(Value::as_str) != Some("rubric") || d.get("code").and_then(Value::as_str) != Some("altering") {
+            return None;
+        }
+        let line = d.get("range")?.get("start")?.get("line")?.as_u64()? as u32;
+        Some((line, d.get("data").and_then(|v| v.get("started")).and_then(Value::as_u64).unwrap_or(0)))
+    }).collect()
+}
+
+/// Each figure line with a ready or failed picture alteration, from the server's
+/// `alter-ready` and `alter-failed` notes.
+pub fn alter_marks(params: &Value) -> Vec<(u32, Status)> {
+    let Some(list) = params.get("diagnostics").and_then(Value::as_array) else { return Vec::new() };
+    list.iter().filter_map(|d| {
+        if d.get("source").and_then(Value::as_str) != Some("rubric") {
+            return None;
+        }
+        let line = d.get("range")?.get("start")?.get("line")?.as_u64()? as u32;
+        let data = d.get("data");
+        let status = match d.get("code")?.as_str()? {
+            "alter-ready" => Status::AlterReady,
+            "alter-failed" => Status::AlterFailed {
+                message: data.and_then(|v| v.get("message")).and_then(Value::as_str).map(str::to_string),
+            },
+            _ => return None,
+        };
+        Some((line, status))
+    }).collect()
+}
+
+/// "Altering · 0:42": a figure's picture being altered, and for how long.
+pub fn altering_label(started_ms: u64, now_ms: u64) -> String {
+    if timer_hidden(std::env::var("RUBRIC_DRAFT_TIMER").ok().as_deref()) {
+        return "Altering".into();
+    }
+    format!("Altering · {}", clock(now_ms.saturating_sub(started_ms)))
+}
+
+/// When the picture of the caret's figure line started being altered, if it is.
+pub fn caret_altering(s: &State) -> Option<u64> {
+    let (line, _) = caret_line(s);
+    s.altering.iter().find(|(l, _)| *l == line).map(|(_, t)| *t)
 }
 
 /// Parses `jev-error` diagnostics from `textDocument/publishDiagnostics`, returning
@@ -169,8 +220,9 @@ pub fn actions(status: &Status) -> &'static [&'static str] {
         Status::None { no_tool: true, .. } => &["settings"],
         Status::None { .. } => &["build"],
         Status::Drafting { .. } => &["stop"],
-        Status::Ready { .. } => &["keep", "more"],
-        Status::Failed { .. } => &["retry"],
+        Status::Altering { .. } => &[],
+        Status::Ready { .. } | Status::AlterReady => &["keep", "more"],
+        Status::Failed { .. } | Status::AlterFailed { .. } => &["retry"],
     }
 }
 
@@ -213,8 +265,9 @@ fn said(status: &Status, now_ms: u64) -> (Said, &'static [&'static str]) {
     let (label, fact) = match status {
         Status::None { .. } => ("Not started".to_string(), String::new()),
         Status::Drafting { started_ms, .. } => (drafting(*started_ms, now_ms), String::new()),
-        Status::Ready { .. } => ("Ready".into(), String::new()),
-        Status::Failed { message } => ("Failed".into(), message.as_deref().map_or_else(|| "No reason given".into(), readable)),
+        Status::Altering { started_ms } => (altering_label(*started_ms, now_ms), String::new()),
+        Status::Ready { .. } | Status::AlterReady => ("Ready".into(), String::new()),
+        Status::Failed { message } | Status::AlterFailed { message } => ("Failed".into(), message.as_deref().map_or_else(|| "No reason given".into(), readable)),
     };
     (Said { words: true, label, tone: status.tone(), fact, actions: ids.iter().filter_map(|id| action(id)).collect() }, ids)
 }
@@ -625,6 +678,8 @@ pub enum What {
     Parts,
     /// `rubric/part` for the settings offered as a setting is typed (`inline`).
     Complete,
+    /// `rubric/alter`: a figure's picture's takes, or the line to put in place.
+    Alter,
 }
 
 pub fn params(action: Option<&str>, uri: &str, line: u32) -> Value {
@@ -714,7 +769,13 @@ fn caret_status(s: &State) -> Option<(u32, String, Said, &'static [&'static str]
     let (said, ids) = match new_words(text) {
         Some(words) if words.is_empty() => return None,
         Some(_) => says(&status_of(s, line), s.now_ms),
-        None if crate::part::names_something(text) => says_for_part(&status_of(s, line), s.now_ms)?,
+        None if crate::part::names_something(text) => {
+            if let Some((_, st)) = s.alter_marks.iter().find(|(l, _)| *l == line) {
+                said(st, s.now_ms)
+            } else {
+                says_for_part(&status_of(s, line), s.now_ms)?
+            }
+        }
         None => return None,
     };
     Some((line, text.to_string(), said, ids))
@@ -760,6 +821,9 @@ pub fn line(s: &State) -> Option<Said> {
     }
     if s.page_life.stopped {
         return Some(Said { words: false, label: "Page stopped".into(), tone: Tone::Warn, fact: String::new(), actions: vec![("Reload".into(), Some(reload_chord()))] });
+    }
+    if let Some(started) = caret_altering(s) {
+        return Some(Said { words: false, label: altering_label(started, s.now_ms), tone: Tone::Accent, fact: String::new(), actions: Vec::new() });
     }
     if let Some(said) = caret_jev_error(s) {
         return Some(said);
@@ -870,7 +934,7 @@ pub fn tick(s: &mut State) -> bool {
     if s.flash.as_ref().is_some_and(|f| f.1 <= s.now_ms) {
         s.flash = None;
     }
-    let drafting = s.drafts.iter().any(|(_, st)| matches!(st, Status::Drafting { .. }));
+    let drafting = s.drafts.iter().any(|(_, st)| matches!(st, Status::Drafting { .. })) || !s.altering.is_empty();
     if drafting {
         refresh_menu(s);
     }
@@ -913,6 +977,10 @@ pub fn marks(s: &State) -> Vec<Mark> {
                 && let Some((_, st)) = s.drafts.iter().find(|(l, st)| *l == n && !matches!(st, Status::None { .. }))
             {
                 out.push(Mark { line: n, start, end, status: st.clone() });
+            } else if let Some((_, started)) = s.altering.iter().find(|(l, _)| *l == n) {
+                out.push(Mark { line: n, start, end, status: Status::Altering { started_ms: *started } });
+            } else if let Some((_, st)) = s.alter_marks.iter().find(|(l, _)| *l == n) {
+                out.push(Mark { line: n, start, end, status: st.clone() });
             }
         }
         start = end + 1;
@@ -936,8 +1004,9 @@ pub fn mark_label(status: &Status, now_ms: u64) -> String {
         Status::None { no_tool: true, .. } => "No drafting tool".into(),
         Status::None { .. } => String::new(),
         Status::Drafting { started_ms, .. } => drafting(*started_ms, now_ms),
-        Status::Ready { .. } => "Ready".into(),
-        Status::Failed { message } => message.as_deref().map_or_else(|| "Failed".into(), readable),
+        Status::Altering { .. } => String::new(),
+        Status::Ready { .. } | Status::AlterReady => "Ready".into(),
+        Status::Failed { message } | Status::AlterFailed { message } => message.as_deref().map_or_else(|| "Failed".into(), readable),
     }
 }
 
@@ -946,8 +1015,8 @@ pub fn mark_color(status: &Status, p: &crate::theme::Palette) -> rune::Color {
     match status {
         Status::None { no_tool: true, .. } => p.fail,
         Status::None { .. } => p.ink3,
-        Status::Drafting { .. } | Status::Ready { .. } => p.accent,
-        Status::Failed { .. } => p.fail,
+        Status::Drafting { .. } | Status::Altering { .. } | Status::Ready { .. } | Status::AlterReady => p.accent,
+        Status::Failed { .. } | Status::AlterFailed { .. } => p.fail,
     }
 }
 
@@ -1009,6 +1078,9 @@ pub fn diagnostics(s: &mut State, params: &Value) {
         return;
     }
     s.drafts = statuses(params);
+    let was_altering = !s.altering.is_empty();
+    s.altering = altering(params);
+    s.alter_marks = alter_marks(params);
     s.jev_errors = jev_errors(params);
     if s.jev_errors.iter().any(|(_, k, _)| *k == state::JevErrorKind::Refused) {
         s.jev_refused = true;
@@ -1023,9 +1095,10 @@ pub fn diagnostics(s: &mut State, params: &Value) {
     {
         let (status, name) = match st {
             Status::None { .. } => (None, None),
-            Status::Drafting { .. } => (Some("drafting"), None),
+            Status::Drafting { .. } | Status::Altering { .. } => (Some("drafting"), None),
             Status::Ready { name, .. } => (Some("ready"), Some(name.clone())),
-            Status::Failed { .. } => (Some("failed"), None),
+            Status::AlterReady => (Some("ready"), None),
+            Status::Failed { .. } | Status::AlterFailed { .. } => (Some("failed"), None),
         };
         if open.view.status.as_deref() != status {
             open.view.status = status.map(str::to_string);
@@ -1038,8 +1111,12 @@ pub fn diagnostics(s: &mut State, params: &Value) {
             refresh_menu(s);
         }
     }
-    if s.drafts.iter().any(|(_, st)| matches!(st, Status::Drafting { .. })) {
+    if s.drafts.iter().any(|(_, st)| matches!(st, Status::Drafting { .. })) || !s.altering.is_empty() {
         state::wake(s);
+    }
+    // A take that finished while the figure's menu was open: it shows Keep.
+    if was_altering && s.altering.is_empty() {
+        crate::part::refresh_alter(s);
     }
 }
 
@@ -1286,6 +1363,7 @@ fn answer(s: &mut State, id: i64, asked: Asked, result: Result<Value, String>) {
             }
         }
         What::Part(_) | What::PartLook(_) | What::Set | What::Parts => crate::part::answered(s, id, asked, answer),
+        What::Alter => crate::part::altered(s, asked, answer),
         What::Complete => {}
         What::Take => {
             let Some(open) = s.view.as_mut().filter(|o| o.asked.text == asked.text) else { return };
@@ -1436,8 +1514,10 @@ pub fn status_key(s: &mut State, ev: &KeyEvent) -> bool {
         act_on(s, ids[n], line, text);
         return true;
     }
-    // A ready draft's Reroll is in its menu, and its key still works.
-    if matches!(status_of(s, line), Status::Ready { .. }) && action("reroll").and_then(|(_, k)| k).is_some_and(|k| k.matches(ev)) {
+    // A ready draft's (or ready altered image's) Reroll is in its menu, and its key still works.
+    let is_ready = matches!(status_of(s, line), Status::Ready { .. })
+        || s.alter_marks.iter().any(|(l, st)| *l == line && matches!(st, Status::AlterReady));
+    if is_ready && action("reroll").and_then(|(_, k)| k).is_some_and(|k| k.matches(ev)) {
         act_on(s, "reroll", line, text);
         return true;
     }
@@ -1448,6 +1528,14 @@ pub fn status_key(s: &mut State, ev: &KeyEvent) -> bool {
 fn act_on(s: &mut State, id: &str, line: u32, text: String) {
     if id == "settings" {
         state::open_settings(s);
+    } else if s.alter_marks.iter().any(|(l, _)| *l == line) {
+        let p = match id {
+            "keep" => json!({ "uri": s.uri, "line": line, "action": "keep", "asNew": false }),
+            "reroll" | "retry" => json!({ "uri": s.uri, "line": line, "action": "reroll" }),
+            "cancel" | "stop" => json!({ "uri": s.uri, "line": line, "action": "cancel" }),
+            _ => return,
+        };
+        send(s, "rubric/alter", What::Alter, line, text, p);
     } else {
         perform(s, id, line, text);
     }
@@ -2201,5 +2289,14 @@ mod tests {
         e.set_caret(16);
         replace(&mut e, &asked(0, "::: new: a clock"), &json!({ "replace": "::: a clock" }));
         assert_eq!(e.range(), (11, 11));
+    }
+
+    #[test]
+    fn altering_notes_name_their_lines_and_start() {
+        let p = serde_json::json!({ "diagnostics": [
+            { "source": "rubric", "code": "altering", "range": { "start": { "line": 4 } }, "data": { "started": 1000 } },
+            { "source": "rubric", "code": "drafting", "range": { "start": { "line": 6 } } } ] });
+        assert_eq!(altering(&p), [(4, 1000)]);
+        assert!(altering_label(1000, 13_000).contains("0:12"));
     }
 }

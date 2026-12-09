@@ -1,0 +1,21 @@
+name: header--masthead
+description: The top of every page as a newspaper masthead, the site's name set large
+  between double rules over a ruled bar of links.
+place: site
+children: true
+body: |
+  - [Posts](/posts/)
+  - [About](/about/)
+settings:
+  layout:
+    type: choice
+    default: split
+    values:
+      split: the name on one side, the tools on the other, the links under it
+      centered: the name centered over the links, as on a front page
+  sticky:
+    type: choice
+    default: scrolls
+    values:
+      scrolls: scrolls away with the page
+      stays: stays at the top while the page scrolls

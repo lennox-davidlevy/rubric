@@ -126,7 +126,13 @@ def export_modernbert(ckpt_dir: Path, cal_path: Path, out_dir: Path) -> dict[str
     return {"fp32": fp32_path, "int8_matmul": int8_mm_path, "int8": int8_full_path}
 
 
-def export_causal_gguf(ckpt_dir: Path, cal_path: Path, out_dir: Path, name: str) -> dict[str, Path]:
+def export_causal_gguf(
+    ckpt_dir: Path,
+    cal_path: Path,
+    out_dir: Path,
+    name: str,
+    quants: tuple[str, ...] = ("Q8_0", "Q5_K_M", "Q4_K_M"),
+) -> dict[str, Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     f16_path = out_dir / f"{name}-f16.gguf"
     subprocess.run(
@@ -134,7 +140,7 @@ def export_causal_gguf(ckpt_dir: Path, cal_path: Path, out_dir: Path, name: str)
         check=True,
     )
     out_paths: dict[str, Path] = {}
-    for q in ("Q8_0", "Q5_K_M", "Q4_K_M"):
+    for q in quants:
         qp = out_dir / f"{name}-{q}.gguf"
         subprocess.run([str(LLAMA_QUANTIZE), str(f16_path), str(qp), q], check=True)
         print(f"Quantized {qp.name}: {qp.stat().st_size/1e6:.1f} MB", flush=True)
@@ -856,6 +862,7 @@ def main() -> int:
     ap.add_argument("--cal", required=True)
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--name", default="model")
+    ap.add_argument("--quants", default="Q8_0,Q5_K_M,Q4_K_M", help="Comma-separated GGUF quantizations for causal export")
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--data-dir", default=str(ARTIFACTS / "data"))
     args = ap.parse_args()
@@ -869,7 +876,8 @@ def main() -> int:
     if args.kind == "encoder":
         exported = export_modernbert(Path(args.ckpt), cal_path, out_dir)
     else:
-        exported = export_causal_gguf(Path(args.ckpt), cal_path, out_dir, args.name)
+        quants = tuple(q.strip() for q in args.quants.split(",") if q.strip())
+        exported = export_causal_gguf(Path(args.ckpt), cal_path, out_dir, args.name, quants=quants)
 
     report: dict[str, Any] = {}
     with ResolveBridge() as bridge:

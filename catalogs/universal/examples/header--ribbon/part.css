@@ -1,0 +1,99 @@
+/* header--ribbon: a raised rounded bar floating inside the page's edge, its
+   links marked by a short bar that rises under them. */
+.part-header--ribbon { --pill: calc(var(--step-0) * 3); font-family: var(--font-ui); padding: var(--space-2) var(--space-2) 0; }
+.part-header--ribbon .part-header--ribbon-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  box-sizing: border-box;
+  max-width: calc(var(--wide) + 2 * var(--space-3));
+  min-height: var(--pill);
+  margin-inline: auto;
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+  background: var(--raised);
+  color: var(--ink);
+  border: var(--border) solid color-mix(in srgb, var(--rule) 70%, transparent);
+  border-radius: calc(var(--pill) / 2);
+  box-shadow: var(--shadow-soft);
+}
+.part-header--ribbon .part-header--ribbon-title { font-weight: var(--weight-strong); color: var(--heading); text-decoration: none; overflow-wrap: anywhere; }
+.part-header--ribbon .part-header--ribbon-nav { display: flex; }
+.part-header--ribbon .part-header--ribbon-nav ul { display: flex; flex-wrap: wrap; gap: 0 var(--space-1); margin: 0; padding: 0; list-style: none; font-size: var(--step--1); }
+.part-header--ribbon .part-header--ribbon-nav li { margin: 0; }
+.part-header--ribbon .part-header--ribbon-nav a {
+  position: relative;
+  display: block;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--control-radius);
+  color: var(--muted);
+  text-decoration: none;
+}
+.part-header--ribbon .part-header--ribbon-nav a::after {
+  content: "";
+  position: absolute;
+  left: var(--space-2);
+  right: var(--space-2);
+  bottom: 0.2em;
+  height: max(0.125rem, var(--border));
+  border-radius: var(--border);
+  background: var(--accent);
+  transform: scaleX(0);
+  transition: transform 160ms ease-out;
+}
+.part-header--ribbon .part-header--ribbon-nav a:hover { color: var(--ink); background: var(--tint); }
+.part-header--ribbon .part-header--ribbon-nav a:hover::after,
+.part-header--ribbon .part-header--ribbon-nav a[aria-current]::after { transform: scaleX(1); }
+.part-header--ribbon .part-header--ribbon-nav a[aria-current] { color: var(--ink); }
+.part-header--ribbon .part-header--ribbon-nav a:focus-visible { outline: var(--border) solid var(--accent); outline-offset: 0.125rem; }
+.part-header--ribbon .part-header--ribbon-tools { display: flex; align-items: center; gap: var(--space-1); margin-left: auto; }
+.part-header--ribbon .part-header--ribbon-tools:empty { display: none; }
+.part-header--ribbon.layout-split .part-header--ribbon-nav { margin-left: auto; }
+.part-header--ribbon.layout-split .part-header--ribbon-nav + .part-header--ribbon-tools { margin-left: 0; }
+.part-header--ribbon.layout-centered .part-header--ribbon-bar { justify-content: center; padding-inline: var(--space-3); }
+.part-header--ribbon.layout-centered .part-header--ribbon-tools { margin-left: 0; }
+.part-header--ribbon.sticky-stays { position: sticky; top: 0; z-index: 10; }
+@media (prefers-reduced-motion: reduce) {
+  .part-header--ribbon .part-header--ribbon-nav a::after { transition: none; }
+}
+
+/* The menu: under 40rem a ribbon with more than two links shows a button
+   that opens them in a raised panel under the bar; wider, the plain list. */
+.part-header--ribbon .part-header--ribbon-menu { display: none; }
+.part-header--ribbon .part-header--ribbon-menu > summary {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  list-style: none;
+  border-radius: 50%;
+  color: var(--ink);
+  cursor: pointer;
+}
+.part-header--ribbon .part-header--ribbon-menu > summary::-webkit-details-marker { display: none; }
+.part-header--ribbon .part-header--ribbon-menu > summary:hover,
+.part-header--ribbon .part-header--ribbon-menu[open] > summary { background: var(--tint); }
+@media (max-width: 40rem) {
+  .part-header--ribbon { padding-inline: var(--space-1); }
+  .part-header--ribbon:has(.part-header--ribbon-nav.has-menu) .part-header--ribbon-bar { position: relative; }
+  .part-header--ribbon:has(.part-header--ribbon-menu[open]) { z-index: 30; }
+  .part-header--ribbon .part-header--ribbon-nav.has-menu { margin-left: auto; }
+  .part-header--ribbon .part-header--ribbon-nav.has-menu > ul { display: none; }
+  .part-header--ribbon .part-header--ribbon-nav.has-menu > .part-header--ribbon-menu { display: block; }
+  .part-header--ribbon .part-header--ribbon-menu > ul {
+    position: absolute;
+    top: calc(100% + var(--space-1));
+    left: 0;
+    right: 0;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    padding: var(--space-1);
+    background: var(--raised);
+    border: var(--border) solid color-mix(in srgb, var(--rule) 70%, transparent);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-deep);
+    font-size: var(--step-0);
+  }
+}

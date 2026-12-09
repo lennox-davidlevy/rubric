@@ -181,13 +181,15 @@ export function fixesFor(text: string, catalog: Catalog, place: Place, d: Diagno
       return [remove];
     }
 
-    case "gone-variant": {
+    case "gone-variant":
+    case "gone-media": {
+      const key = d.code === "gone-media" ? "media" : "variant";
       const plain = parseDirectivePlain(line);
       if (!plain) return [];
-      const setting = plain.settings.find((s) => s.key === "variant" && s.valueSpan.start === d.start && s.valueSpan.end === d.end);
+      const setting = plain.settings.find((s) => s.key === key && s.valueSpan.start === d.start && s.valueSpan.end === d.end);
       if (!setting) return [];
       return [{
-        title: "Remove variant",
+        title: `Remove ${key}`,
         preferred: true,
         edit: deleteSpanWithLeadSpace(line, d.line, setting.keySpan.start, setting.valueSpan.end),
       }];

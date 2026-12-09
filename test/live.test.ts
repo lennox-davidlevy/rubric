@@ -14,6 +14,9 @@ class FakeNode {
   childNodes: FakeNode[] = [];
   attrs = new Map<string, string>();
   parentNode: FakeNode | null = null;
+  muted = false;
+  loads = 0;
+  plays = 0;
 
   constructor(type: number, name: string, value: string | null = null) {
     this.nodeType = type;
@@ -66,6 +69,22 @@ class FakeNode {
     this.parentNode = null;
   }
 
+  load() { this.loads++; }
+  play() { this.plays++; return Promise.resolve(); }
+
+  querySelectorAll(sel: string): FakeNode[] {
+    const tag = sel.toUpperCase();
+    const out: FakeNode[] = [];
+    const walk = (n: FakeNode) => {
+      for (const ch of n.childNodes) {
+        if (ch.nodeType === 1 && ch.nodeName === tag) out.push(ch);
+        walk(ch);
+      }
+    };
+    walk(this);
+    return out;
+  }
+
   clone(): FakeNode {
     const c = new FakeNode(this.nodeType, this.nodeName, this.nodeValue);
     for (const [k, v] of this.attrs) c.attrs.set(k, v);
@@ -74,12 +93,30 @@ class FakeNode {
   }
 }
 
-function makeDoc(paragraphs: string[]) {
+interface NodeSpec {
+  tag: string;
+  attrs?: Record<string, string>;
+  children?: (string | NodeSpec)[];
+}
+
+function buildNode(spec: string | NodeSpec): FakeNode {
+  if (typeof spec === "string") return new FakeNode(3, "#text", spec);
+  const el = new FakeNode(1, spec.tag.toUpperCase());
+  for (const [k, v] of Object.entries(spec.attrs ?? {})) el.setAttribute(k, v);
+  for (const ch of spec.children ?? []) el.append(buildNode(ch));
+  return el;
+}
+
+function makeDoc(items: (string | NodeSpec)[]) {
   const body = new FakeNode(1, "BODY");
-  for (const text of paragraphs) {
-    const p = new FakeNode(1, "P");
-    p.append(new FakeNode(3, "#text", text));
-    body.append(p);
+  for (const item of items) {
+    if (typeof item === "string") {
+      const p = new FakeNode(1, "P");
+      p.append(new FakeNode(3, "#text", item));
+      body.append(p);
+    } else {
+      body.append(buildNode(item));
+    }
   }
   return {
     title: "Post",
@@ -166,7 +203,7 @@ function mount(opts: HarnessOptions) {
 
   class FakeDOMParser {
     parseFromString(html: string) {
-      return makeDoc(JSON.parse(html) as string[]);
+      return makeDoc(JSON.parse(html) as (string | NodeSpec)[]);
     }
   }
 
@@ -253,6 +290,7 @@ function mount(opts: HarnessOptions) {
   return {
     plugin: new Plugin(),
     sse: () => sse,
+    body: doc.body,
     bodyText: () => doc.body.childNodes.map((n) => n.outerHTML),
     reloads: () => reloads,
     drawn: () => drawn,
@@ -542,4 +580,61 @@ test("a page opened at an anchor keeps it against the first cursor for itself", 
   expect(h.scrolls).toEqual([]);
   say(h, { source: "posts/long.md", url: "/posts/long/", line: 9, run: "r1", show: 1 });
   expect(h.scrolls.length).toBe(1);
+});
+
+test("changing a part setting keeps its video node alive; changing the video source replaces and plays it", async () => {
+  const figure = (cls: string, src: string): NodeSpec => ({
+    tag: "figure",
+    attrs: { class: cls },
+    children: [{
+      tag: "div",
+      attrs: { class: "gx-frame" },
+      children: [{
+        tag: "video",
+        attrs: { class: "part-figure-motion", autoplay: "", loop: "", muted: "", playsinline: "" },
+        children: [{ tag: "source", attrs: { src, type: "video/mp4" } }],
+      }],
+    }],
+  });
+  const pages = [
+    JSON.stringify(["initial"]),
+    JSON.stringify([figure("part part-figure--gothic-aquila part-figure metal-iron", "/media/a/media.mp4")]),
+    JSON.stringify([figure("part part-figure--gothic-aquila part-figure metal-brass", "/media/a/media.mp4")]),
+    JSON.stringify([figure("part part-figure--gothic-aquila part-figure metal-brass", "/media/b/media.mp4")]),
+  ];
+  let step = 0;
+  const h = mount({
+    relay: "http://127.0.0.1:1416",
+    fetchImpl: async () => ({ ok: true, status: 200, text: async () => pages[Math.min(step++, pages.length - 1)]! }),
+  });
+  await Promise.resolve();
+  await new Promise((r) => setTimeout(r, 10));
+
+  // Initial SSE revision primes seenBuilt; next revision inserts the figure + video.
+  say(h, { built: 1 });
+  say(h, { built: 2 });
+  await new Promise((r) => setTimeout(r, 20));
+  const v1 = h.body.querySelectorAll("video")[0]!;
+  expect(v1).toBeDefined();
+  expect(v1.muted).toBe(true);
+  expect(v1.loads).toBe(1);
+  expect(v1.plays).toBe(1);
+
+  // Toggling metal-iron -> metal-brass updates <figure>'s class in place and keeps v1 alive.
+  say(h, { built: 3 });
+  await new Promise((r) => setTimeout(r, 20));
+  const fig = h.body.childNodes[0]!;
+  expect(fig.getAttribute("class")).toContain("metal-brass");
+  expect(h.body.querySelectorAll("video")[0]).toBe(v1);
+  expect(v1.loads).toBe(1);
+
+  // Switching media=a -> media=b replaces the <video> node and starts the new source playing.
+  say(h, { built: 4 });
+  await new Promise((r) => setTimeout(r, 20));
+  const v2 = h.body.querySelectorAll("video")[0]!;
+  expect(v2).not.toBe(v1);
+  expect(v2.childNodes[0]!.getAttribute("src")).toBe("/media/b/media.mp4");
+  expect(v2.muted).toBe(true);
+  expect(v2.loads).toBe(1);
+  expect(v2.plays).toBe(1);
 });

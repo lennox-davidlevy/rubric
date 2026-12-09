@@ -68,9 +68,45 @@
   // playing and a diagram stays drawn. Between them, a node of the same kind
   // is changed in place, and the rest are removed or added.
   const key = (n) => (n.nodeType === Node.ELEMENT_NODE ? n.outerHTML : `${n.nodeType}:${n.nodeValue}`);
-  const kind = (a, b) =>
-    a.nodeType === b.nodeType && a.nodeName === b.nodeName &&
-    (a.nodeType !== Node.ELEMENT_NODE || a.getAttribute("class") === b.getAttribute("class"));
+  const partKind = (el) => {
+    const cls = (el.getAttribute("class") || "").trim().split(/\s+/);
+    if (!cls.includes("part")) return null;
+    const parts = cls.filter((c) => c.startsWith("part-"));
+    return parts.length ? parts.sort().join(" ") : null;
+  };
+  const kind = (a, b) => {
+    if (a.nodeType !== b.nodeType || a.nodeName !== b.nodeName) return false;
+    if (a.nodeType !== Node.ELEMENT_NODE) return true;
+    if (a.getAttribute("class") === b.getAttribute("class")) return true;
+    const pa = partKind(a);
+    return pa !== null && pa === partKind(b);
+  };
+  // A `<video>` imported from DOMParser needs `muted` synced as a property and
+  // `load()`/`play()` kicked off so WebKitGTK never leaves an autoplaying loop
+  // blank or paused after a live redraw.
+  const hydrate = (node) => {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) return;
+    const videos = node.nodeName === "VIDEO"
+      ? [node]
+      : typeof node.querySelectorAll === "function" ? [...node.querySelectorAll("video")] : [];
+    for (const v of videos) {
+      if (v.hasAttribute("muted")) v.muted = true;
+      if (v.hasAttribute("autoplay")) {
+        try { v.load?.(); } catch {}
+        try { v.play?.()?.catch?.(() => {}); } catch {}
+      }
+    }
+  };
+  const insert = (parent, node, before) => {
+    const imported = document.importNode(node, true);
+    parent.insertBefore(imported, before);
+    hydrate(imported);
+  };
+  const swap = (live, next) => {
+    const imported = document.importNode(next, true);
+    live.replaceWith(imported);
+    hydrate(imported);
+  };
 
   const morph = (live, was, next) => {
     const L = [...live.childNodes], W = [...was.childNodes], N = [...next.childNodes];
@@ -101,7 +137,7 @@
           for (; i < q; i++) L[i].remove();
           patch(L[i], W[i], N[j]);
           i++;
-        } else live.insertBefore(document.importNode(N[j], true), i < ki ? L[i] : anchor);
+        } else insert(live, N[j], i < ki ? L[i] : anchor);
       }
       for (; i < ki; i++) L[i].remove();
       i = ki + 1;
@@ -115,17 +151,17 @@
       live.nodeValue = next.nodeValue;
       return;
     }
-    // An object (a PDF) loads its file once: Chrome keeps the fallback after a
-    // missing file even when `data` changes to one that's there. A new one
-    // loads afresh. Only when it changed, so an unchanged PDF keeps its place.
-    if (/^(OBJECT|EMBED)$/.test(live.nodeName)) {
-      live.replaceWith(document.importNode(next, true));
+    // Media elements (PDFs, videos, audio) load their `<source>` / `data` once:
+    // changing child `<source src>` in place never reloads them. Replace when
+    // changed, leaving unchanged elements playing untouched.
+    if (/^(OBJECT|EMBED|VIDEO|AUDIO)$/.test(live.nodeName)) {
+      swap(live, next);
       return;
     }
     // Only what the page itself changed: an attribute a script set stays.
     for (const { name, value } of next.attributes) if (was.getAttribute(name) !== value) live.setAttribute(name, value);
     for (const { name } of was.attributes) if (!next.hasAttribute(name)) live.removeAttribute(name);
-    if (!morph(live, was, next)) live.replaceWith(document.importNode(next, true));
+    if (!morph(live, was, next)) swap(live, next);
   };
 
   // The head: new stylesheets in before old ones go, so nothing flashes

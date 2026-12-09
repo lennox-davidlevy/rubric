@@ -350,6 +350,10 @@ pub struct State {
     pub choice: Option<(String, draft::Choice)>,
     /// Each `new:` line's status, from the server's diagnostics: line, status.
     pub drafts: Vec<(u32, draft::Status)>,
+    /// Each figure line whose picture is being altered, and when it started, in ms.
+    pub altering: Vec<(u32, u64)>,
+    /// Figure lines with unkept ready or failed picture alterations, for the gutter and status bar.
+    pub alter_marks: Vec<(u32, draft::Status)>,
     /// `jev-error` diagnostics from the server: `(body_line, kind, message)`.
     pub jev_errors: Vec<(u32, JevErrorKind, String)>,
     /// Writing problems from `textDocument/publishDiagnostics`, tracked through local edits.
@@ -649,7 +653,7 @@ impl State {
             drawer: crate::drawer::Drawer::default(), site_theme: crate::site_theme::Picker::default(), rubric: crate::rubric::Rubric::default(), parts: crate::parts::Parts::default(), publish: crate::publish::Publish::default(), switched: std::cell::Cell::new(None),
             page: None, width: 0.0,
             bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_at: None, link_pending: None, page_url: None, page_problem: None, hugo_retrying: false, page_path: None, ghost: None, starters: Vec::new(), links: crate::links::Sync::default(), asked: None, height: 0.0,
-            view: None, choice: None, drafts: Vec::new(), jev_errors: Vec::new(), problems: Vec::new(), problems_len, problems_typing_line: None, spell: crate::spell::Spell { misses_len: problems_len, ..Default::default() }, jev_refused: false, flash: None, now_ms: draft::now_ms(),
+            view: None, choice: None, drafts: Vec::new(), altering: Vec::new(), alter_marks: Vec::new(), jev_errors: Vec::new(), problems: Vec::new(), problems_len, problems_typing_line: None, spell: crate::spell::Spell { misses_len: problems_len, ..Default::default() }, jev_refused: false, flash: None, now_ms: draft::now_ms(),
             pending: HashMap::new(), looked: std::cell::Cell::new(None), looked_sent: None, looked_server_ms: 0.0, sent_at: HashMap::new(), ticker: None, look, title, pane: [0.0; 4],
             panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, inline: crate::inline::Inline::default(), setting: false, insert: None, drafter: None, drafter_tool: None, drafter_note: None, chooser_filter: TextEdit::new(""), chooser_filter_live: false, prompt_back: None, chooser_reveal: false, focus_field: false, focus_editor: false, reveal_caret: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, band_synced: false, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_scale: 1.0, page_zoom_sent: std::cell::Cell::new(1.0), page_frame_sent: std::cell::Cell::new((0.0, 1.0)), page_free: None, page_colors_sent: std::cell::RefCell::new(None), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, vim_on: false, vim: crate::vim::Vim::default(), system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_models_loading: false, tool_models: HashMap::new(), tool_models_reqs: HashMap::new(), tool_errors: HashMap::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_close_settings: None, settings_open: false, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
             view_btn_rect: [0.0; 4], toolbar_hover: None, tips: crate::tip::Tips::default(),
@@ -1113,7 +1117,7 @@ pub fn line_shift(s: &State) -> u32 {
 /// is the `vimrc`.
 fn for_document(s: &State, method: &str) -> bool {
     s.post.is_vimrc()
-        && (method.starts_with("textDocument/") || matches!(method, "rubric/cursor" | "rubric/part" | "rubric/parts" | "rubric/draft" | "rubric/peek" | "rubric/choose"))
+        && (method.starts_with("textDocument/") || matches!(method, "rubric/cursor" | "rubric/part" | "rubric/parts" | "rubric/draft" | "rubric/alter" | "rubric/peek" | "rubric/choose"))
 }
 
 /// Tells the site server the open document is closed (never the `vimrc`, which it never had).
@@ -2676,6 +2680,11 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
                 return false;
             }
             s.starters = next;
+            true
+        }
+        // A take of a figure's picture finished: its menu, if open, asks again.
+        Incoming::Notification { method, .. } if method == "rubric/altered" => {
+            crate::part::refresh_alter(s);
             true
         }
         Incoming::Notification { method, params } if method == "rubric/drafted" => {

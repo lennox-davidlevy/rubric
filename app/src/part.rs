@@ -19,6 +19,11 @@ pub const CHANGE: &str = "change";
 pub const REMOVE: &str = "remove";
 /// A frame part's `On`: the kinds of page it shows on.
 pub const ON: &str = "part-on";
+/// A figure's Alter image…: its mode and words; and its takes, when they do not fit a row.
+pub const ALTER: &str = "alter";
+pub const ALTER_TAKES: &str = "alter-takes";
+/// Alter image…'s modes, as the server names them.
+const ALTER_MODES: [&str; 3] = ["photo", "motion", "vector"];
 
 /// A choice with more values than this is a second panel of items, not a row of segments.
 const SEGMENTS: usize = 4;
@@ -44,7 +49,7 @@ fn fits_segments(label: &str, choices: &[String]) -> bool {
 }
 
 pub fn owns(id: &str) -> bool {
-    matches!(id, PART | CHOICES | CHANGE | REMOVE | ON)
+    matches!(id, PART | CHOICES | CHANGE | REMOVE | ON | ALTER | ALTER_TAKES)
 }
 
 /// What `rubric/part` answers.
@@ -66,6 +71,66 @@ pub struct Part {
     pub scope: Option<Scope>,
     /// The header: its `sticky` reads `Position`, and `Contents` opens its links.
     pub contents: bool,
+    /// A figure: its picture's takes in Alter image….
+    pub alter: Option<Alter>,
+}
+
+/// What `rubric/part` and `rubric/alter` say of a figure's picture.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Alter {
+    /// Why it cannot be altered.
+    pub why: Option<String>,
+    /// Antigravity is there for Photo.
+    pub photo: bool,
+    /// "none", "running", "ready" or "failed".
+    pub status: String,
+    pub started: u64,
+    pub message: Option<String>,
+    pub mode: Option<String>,
+    /// The takes ready, and the one on screen (0: the original).
+    pub takes: u32,
+    pub take: u32,
+    /// The kept media it changes.
+    pub of: Option<String>,
+}
+
+impl Alter {
+    pub fn parse(v: &Value) -> Option<Alter> {
+        let text = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+        let num = |k: &str| v.get(k).and_then(Value::as_u64).unwrap_or(0);
+        Some(Alter {
+            why: text("why"),
+            photo: v.get("photo").and_then(Value::as_bool).unwrap_or(false),
+            status: text("status")?,
+            started: num("started"),
+            message: text("message"),
+            mode: text("mode"),
+            takes: num("takes") as u32,
+            take: num("take") as u32,
+            of: text("of"),
+        })
+    }
+
+    /// The mode Alter image… opens on: the last one used, else Photo when there is a way to.
+    fn mode(&self) -> usize {
+        let last = self.mode.as_deref().and_then(|m| ALTER_MODES.iter().position(|x| *x == m));
+        last.unwrap_or(if self.photo { 0 } else { 1 })
+    }
+
+    /// Its takes as a row: Original and each take, as segments when they fit.
+    fn takes_row(&self) -> Row {
+        let choices: Vec<String> = std::iter::once("Original".to_string()).chain((1..=self.takes).map(|n| n.to_string())).collect();
+        if fits_segments("Take", &choices) {
+            Row::Seg { id: "alter-take".into(), label: "Take".into(), choices, on: self.take as usize }
+        } else {
+            Row::Item(Item::new("alter-takes", "Take").note(take_name(self.take)).more())
+        }
+    }
+}
+
+/// "Original", or "Take 2".
+fn take_name(n: u32) -> String {
+    if n == 0 { "Original".into() } else { format!("Take {n}") }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -155,6 +220,7 @@ impl Part {
                 Scope { value: kinds("value"), default: kinds("default"), allowed: kinds("allowed") }
             }),
             contents: false,
+            alter: v.get("alter").and_then(Alter::parse),
         })
     }
 
@@ -433,6 +499,33 @@ pub fn rows(part: &Part, view: &View, chip: Option<&draft::Note>) -> (Vec<Row>, 
         }
         _ => {}
     }
+    // A take of the figure's picture being made, or ready to look at and keep.
+    if let Some(a) = &part.alter {
+        let cancel = || Row::Item(Item::new("alter-cancel", "Cancel"));
+        match a.status.as_str() {
+            "running" => return (vec![cancel()], 250.0),
+            "ready" => {
+                let mut rows = vec![Row::Item(Item::new("alter-keep", "Keep").key(Key::Enter))];
+                if a.of.is_some() {
+                    rows.push(Row::Item(Item::new("alter-keep-new", "Keep as new")));
+                }
+                rows.push(Row::Item(Item::new("alter-reroll", "Reroll").key(Key::Command('r'))));
+                rows.extend([a.takes_row(), Row::Sep, cancel()]);
+                return (rows, WIDTH);
+            }
+            "failed" => {
+                let why = a.message.as_deref().map_or_else(|| "No reason given".into(), readable);
+                return (vec![
+                    Row::Title("Picture not altered".into()),
+                    Row::Text(why),
+                    Row::Item(Item::new("alter-reroll", "Retry").key(Key::Command('r'))),
+                    Row::Sep,
+                    cancel(),
+                ], 270.0);
+            }
+            _ => {}
+        }
+    }
     // The header's sticky is where it sits as the page scrolls.
     let mut rows: Vec<Row> = part.settings.iter().map(|x| if part.contents && x.name == "sticky" { x.row_as("Position".into()) } else { x.row() }).collect();
     // A hairline only between groups: none at the menu's top.
@@ -452,11 +545,18 @@ pub fn rows(part: &Part, view: &View, chip: Option<&draft::Note>) -> (Vec<Row>, 
     rows.extend([Row::Field { id: "words".into(), label: None, placeholder: "In words: bigger, centered".into(), value: String::new(), prompt: false }]);
     let changes = view.of.is_some();
     let own = part.kind != "catalog";
-    if changes || own {
+    if changes || own || part.alter.is_some() {
         rows.push(Row::Sep);
     }
     if changes {
         rows.push(Row::Item(Item::new("change", "Change…").more()));
+    }
+    if let Some(a) = &part.alter {
+        let item = Item::new("alter", "Alter image…");
+        rows.push(Row::Item(match &a.why {
+            Some(why) => item.note(why.clone()).off(),
+            None => item.more(),
+        }));
     }
     if own && changes {
         if view.takes >= 2 {
@@ -493,6 +593,8 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
         return draft::closed(s, false);
     };
     match (id, taken) {
+        (PART, Taken::Set(row, n)) if row == "alter-take" => send_alter(s, "take", json!({ "to": n })),
+        (ALTER, Taken::Set(..)) => {}
         (PART, Taken::Set(row, n)) => {
             let Some(name) = row.strip_prefix("set:") else { return };
             let Some(value) = part.setting(name).and_then(|x| x.values.get(n)).map(|v| v.to_string()) else { return };
@@ -514,6 +616,21 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
         }
         (PART, Taken::Chose(row)) => match row.as_str() {
             "change" => open_change(s, None),
+            "alter" => open_alter(s),
+            "alter-keep" | "alter-keep-new" => {
+                send_alter(s, "keep", json!({ "asNew": row == "alter-keep-new" }));
+                close(s);
+            }
+            "alter-reroll" => send_alter(s, "reroll", json!({})),
+            "alter-cancel" => {
+                send_alter(s, "cancel", json!({}));
+                close(s);
+            }
+            "alter-takes" => {
+                let Some(a) = &part.alter else { return };
+                let rows = (0..=a.takes).map(|n| Row::Item(Item::new(n.to_string(), take_name(n)).check(n == a.take))).collect();
+                draft::second(s, Panel::new(ALTER_TAKES, "Takes", 220.0, rows), "alter-takes");
+            }
             "on" => {
                 let Some(sc) = &part.scope else { return };
                 draft::second(s, Panel::new(ON, "On", crate::rubric::SCOPE_WIDTH, crate::rubric::scope_rows(&sc.value, &sc.allowed)), "on");
@@ -559,7 +676,7 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
             // The draft's own rows: as on a `new:` line.
             _ => draft::act(s, draft::MENU, Taken::Chose(row), tx),
         },
-        (PART | CHANGE, Taken::Chip(row)) => draft::act(s, draft::MENU, Taken::Chip(row), tx),
+        (PART | CHANGE | ALTER, Taken::Chip(row)) => draft::act(s, draft::MENU, Taken::Chip(row), tx),
         (ON, Taken::Chose(row)) => {
             let Some(sc) = part.scope.clone() else { return };
             let next = crate::rubric::toggled(&sc.value, &sc.allowed, &sc.default, &row);
@@ -576,6 +693,31 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
         }
         (ON, Taken::Back) => {
             s.panels.truncate(1);
+        }
+        (ALTER_TAKES, Taken::Chose(n)) => {
+            s.panels.truncate(1);
+            if let Ok(n) = n.parse::<u32>() {
+                send_alter(s, "take", json!({ "to": n }));
+            }
+        }
+        (ALTER | ALTER_TAKES, Taken::Back) => {
+            s.panels.truncate(1);
+        }
+        (ALTER, Taken::Submitted(..) | Taken::Chose(_)) => {
+            let words = crate::post::sanitize_single_line(&s.field.text).trim().to_string();
+            if words.is_empty() {
+                return;
+            }
+            let mode = s.panels.get(1).and_then(|p| p.rows.iter().find_map(|r| match r {
+                Row::Seg { id, on, .. } if id == "alter-mode" => Some(*on),
+                _ => None,
+            })).unwrap_or(0);
+            let mut extra = json!({ "mode": ALTER_MODES[mode.min(2)], "prompt": words });
+            if let Some(c) = draft::choice_for(s, &open.asked.text) {
+                extra["drafter"] = c.json();
+            }
+            send_alter(s, "build", extra);
+            close(s);
         }
         (CHOICES, Taken::Chose(value)) => {
             let Some(row) = s.panels.first().and_then(|p| second_from(s, p)) else { return };
@@ -659,6 +801,73 @@ pub fn open_change(s: &mut State, words: Option<String>) {
     draft::second(s, Panel::new(CHANGE, "Change", crate::panel::PROMPT_WIDTH, rows), "change");
 }
 
+/// Alter image…: Photo, Motion or Vector, the words, and "Alter" with the drafter.
+pub fn open_alter(s: &mut State) {
+    let Some(open) = &s.view else { return };
+    let Some(a) = open.part.as_ref().and_then(|p| p.alter.as_ref()) else { return };
+    let go = Item::new("alter-go", "Alter").key(Key::Enter);
+    let go = match draft::chip(s, open) {
+        Some(c) => go.drafter(&c),
+        None => go,
+    };
+    let rows = vec![
+        Row::Seg { id: "alter-mode".into(), label: "Mode".into(), choices: vec!["Photo".into(), "Motion".into(), "Vector".into()], on: a.mode() },
+        Row::Field { id: "alter-words".into(), label: None, placeholder: "What to change".into(), value: String::new(), prompt: true },
+        Row::Sep,
+        Row::Item(go),
+    ];
+    let mut p = Panel::new(ALTER, "Alter image", crate::panel::PROMPT_WIDTH, rows);
+    p.focus("alter-words");
+    draft::second(s, p, "alter");
+    s.focus_field = true;
+}
+
+/// Asks `rubric/alter` with `action` on the menu's line; the answer is the picture's takes,
+/// or the line to put in place on Keep.
+fn send_alter(s: &mut State, action: &str, extra: Value) {
+    let Some(open) = &s.view else { return };
+    let Some(line) = find(&s.edit.text, open.asked.line, &open.asked.text) else { return };
+    let text = open.asked.text.clone();
+    let mut p = json!({ "uri": s.uri, "line": line });
+    if !action.is_empty() {
+        p["action"] = json!(action);
+    }
+    if let (Some(p), Some(e)) = (p.as_object_mut(), extra.as_object()) {
+        p.extend(e.clone());
+    }
+    draft::send(s, "rubric/alter", What::Alter, line, text, p);
+}
+
+/// The figure's takes as `rubric/alter` says them: the open menu shows them; a keep's line
+/// goes in place.
+pub fn altered(s: &mut State, asked: Asked, answer: Value) {
+    if let Some(err) = answer.get("error").and_then(Value::as_str) {
+        draft::flash(s, "Picture not altered", draft::Tone::Warn, readable(err));
+        return;
+    }
+    if answer.get("replace").is_some() {
+        if draft::replace(&mut s.edit, &asked, &answer) {
+            state::changed(s);
+        }
+        let name = answer.get("name").and_then(Value::as_str).map(readable).unwrap_or_default();
+        draft::flash(s, "Kept", draft::Tone::Ink, name);
+        return;
+    }
+    let Some(a) = Alter::parse(answer.get("view").unwrap_or(&answer)) else { return };
+    let Some(open) = s.view.as_mut().filter(|o| o.asked.text == asked.text) else { return };
+    if let Some(p) = open.part.as_mut() {
+        p.alter = Some(a);
+    }
+    draft::refresh_menu(s);
+}
+
+/// The server says a take of a picture finished: the open figure's menu asks again.
+pub fn refresh_alter(s: &mut State) {
+    if s.view.as_ref().and_then(|o| o.part.as_ref()).is_some_and(|p| p.alter.is_some()) {
+        send_alter(s, "", json!({}));
+    }
+}
+
 /// Sends a setting's change, or holds it until the one on its way is answered; the menu shows
 /// it at once.
 fn send_set(s: &mut State, name: &str, value: &str) {
@@ -700,6 +909,7 @@ mod tests {
             frame: false,
             scope: None,
             contents: false,
+            alter: None,
         }
     }
 
@@ -919,5 +1129,42 @@ mod tests {
         let ids_of = |p: &Part| rows(p, &view, None).0.iter().filter_map(|r| r.id().map(str::to_string)).collect::<Vec<_>>();
         assert!(ids_of(&own).contains(&"global".to_string()));
         assert!(!ids_of(&Part { frame: true, ..own.clone() }).contains(&"global".to_string()));
+    }
+
+    fn figure(alter: Alter) -> Part {
+        Part { alter: Some(alter), ..part("catalog", None) }
+    }
+
+    #[test]
+    fn a_figure_offers_alter_image_beside_change_and_says_why_when_it_cannot() {
+        let ok = ids(&figure(Alter { status: "none".into(), ..Alter::default() }), &changeable());
+        let at = |id: &str| ok.iter().position(|x| x == id).unwrap();
+        assert_eq!(at("alter"), at("change") + 1);
+        let (rows, _) = rows(&figure(Alter { status: "none".into(), why: Some("No local image".into()), ..Alter::default() }), &changeable(), None);
+        let item = rows.iter().find_map(|r| match r { Row::Item(i) if i.id == "alter" => Some(i), _ => None }).unwrap();
+        assert!(item.off && !item.more && item.note.is_some() && item.icon.is_none());
+        assert!(!ids(&part("catalog", None), &changeable()).contains(&"alter".to_string()), "only figures alter");
+    }
+
+    #[test]
+    fn a_take_running_offers_only_cancel_and_a_ready_one_keep_reroll_takes_and_cancel() {
+        assert_eq!(ids(&figure(Alter { status: "running".into(), ..Alter::default() }), &changeable()), ["alter-cancel"]);
+        let ready = Alter { status: "ready".into(), takes: 2, take: 2, ..Alter::default() };
+        assert_eq!(ids(&figure(ready.clone()), &changeable()), ["alter-keep", "alter-reroll", "alter-take", "alter-cancel"]);
+        let of = ids(&figure(Alter { of: Some("plate".into()), ..ready.clone() }), &changeable());
+        assert!(of.contains(&"alter-keep-new".to_string()), "an update can keep as new");
+        let (r, _) = rows(&figure(ready), &changeable(), None);
+        assert!(r.iter().any(|r| matches!(r, Row::Seg { id, on: 2, choices, .. } if id == "alter-take" && choices.len() == 3)));
+        let many = ids(&figure(Alter { status: "ready".into(), takes: 9, take: 1, ..Alter::default() }), &changeable());
+        assert!(many.contains(&"alter-takes".to_string()), "too many takes open a list");
+        assert!(ids(&figure(Alter { status: "failed".into(), ..Alter::default() }), &changeable()).contains(&"alter-reroll".to_string()));
+    }
+
+    #[test]
+    fn alter_image_opens_on_photo_with_antigravity_else_motion_else_the_last_mode() {
+        assert_eq!(Alter { photo: true, ..Alter::default() }.mode(), 0);
+        assert_eq!(Alter::default().mode(), 1);
+        assert_eq!(Alter { photo: true, mode: Some("vector".into()), ..Alter::default() }.mode(), 2);
+        assert!(Alter::parse(&json!({ "photo": true })).is_none(), "no status, no takes");
     }
 }

@@ -9,10 +9,10 @@
 // Everything one tool does differently is its entry in TOOLS; the rest of
 // this file is the same for every tool.
 
-import { existsSync } from "node:fs";
-import { appendFile, chmod, cp, mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
+import { appendFile, chmod, copyFile, cp, mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join, sep } from "node:path";
+import { basename, dirname, extname, join, sep } from "node:path";
 import type { Harness } from "./draft.ts";
 
 export const HARNESSES = ["claude", "opencode", "codex", "antigravity", "pi"] as const;
@@ -94,7 +94,23 @@ export const FAST_SYSTEM = "You draft one part for a Rubric website: a few small
 export const FAST_QUICK = " The writer is waiting and can ask for another take, so do not plan or weigh alternatives first: take the first good design that comes to mind and write the files at once.";
 
 type Event = Record<string, any>;
-type Command = { args: string[]; env: Record<string, string> };
+// `stdin`, when given, is written to the tool's input.
+type Command = { args: string[]; env: Record<string, string>; stdin?: string };
+
+// More a run may be asked for than a part's draft: pictures shown to the
+// model with the prompt (names of files in the draft's folder), files
+// copied back from a run with tools in place of a part's, and, for a Photo
+// on Antigravity, its image-generator alone, with the picture it made
+// copied back as media.<ext>.
+export interface RunExtra {
+  images?: string[];
+  files?: string[];
+  photo?: boolean;
+}
+
+// The one thing every tool says when it cannot be shown a picture the way
+// the writer chose to draft.
+export const NO_IMAGES = "This drafter cannot read images";
 
 // One tool: everything about it that differs from the others.
 interface Tool {
@@ -107,6 +123,10 @@ interface Tool {
   modes: readonly Mode[];
   // How hard a model can be asked to think; no model is the tool's default.
   efforts(model?: string): string[];
+  // The ways a picture can be shown to it headless with no more access than
+  // the way allows: on its command line or input in a fast draft, or read
+  // with its own read tool, held to the folder, in a draft with tools.
+  images: readonly Mode[];
   // The models to offer first, best first, from the bench.
   suggested: string[];
   // Its models, for the editor's list: asked once, while it answers.
@@ -120,12 +140,13 @@ interface Tool {
   // removed after it, named `rubric-<tool>-config-…`.
   ownFolder?: boolean;
   // What goes in that folder (or the run's folder) before the run starts.
-  prepare?(own: string, work: string, mode: Mode): Promise<void>;
+  prepare?(own: string, work: string, mode: Mode, extra?: RunExtra): Promise<void>;
   // Variables naming more of the writer's own config, kept from a run.
   ownEnv?: string[];
   // Its command line and what is added to its environment; `own` is the
   // run's own folder, when the tool has one.
-  command(d: Drafter, prompt: string, resume: string | undefined, mode: Mode, own?: string): Command;
+  // `images` are absolute paths of pictures in the run's folder.
+  command(d: Drafter, prompt: string, resume: string | undefined, mode: Mode, own?: string, images?: string[]): Command;
   // Whether it still has a conversation; a tool that makes a new, empty one
   // for an id it doesn't have is asked before going on with one.
   has?(id: string): Promise<boolean>;
@@ -192,16 +213,27 @@ export function readOpenCodeAuth(out: string, code: number): string | undefined 
   return undefined;
 }
 
+// A Claude Code prompt with pictures, as one stream-json user message: the
+// text and each picture as an image block, read from disk here.
+export function claudeInput(prompt: string, images: string[]): string {
+  const mime = (p: string) => (/\.png$/i.test(p) ? "image/png" : /\.webp$/i.test(p) ? "image/webp" : /\.gif$/i.test(p) ? "image/gif" : "image/jpeg");
+  const blocks = images.map((p) => ({ type: "image", source: { type: "base64", media_type: mime(p), data: readFileSync(p).toString("base64") } }));
+  return JSON.stringify({ type: "user", message: { role: "user", content: [...blocks, { type: "text", text: prompt }] } }) + "\n";
+}
+
 const claude: Tool = {
   label: "Claude Code",
   modes: ["fast", "tools"],
+  // In a fast draft as image blocks on its input; with tools, its Read tool
+  // reads a picture in the folder.
+  images: ["fast", "tools"],
   // Its --effort levels, for any model.
   efforts: () => ["low", "medium", "high", "xhigh", "max"],
   suggested: [],
   list: () => Promise.resolve(CLAUDE_ALIASES),
   listFirst: false,
   noModel: (model) => (CLAUDE_ALIASES.includes(model) || /^claude-[\w.-]+$/.test(model) ? undefined : `Claude Code has no model "${model}"`),
-  command(d, prompt, resume, mode) {
+  command(d, prompt, resume, mode, _own, images) {
     // No CLAUDE.md or AGENTS.md of the writer's, no memory of its own, and
     // none of the bundled skills and agents a draft has no use for.
     const env = {
@@ -211,9 +243,12 @@ const claude: Tool = {
       CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS: "1",
     };
     if (mode === "fast") {
+      const pictures = images?.length ? images : undefined;
       return {
+        ...(pictures ? { stdin: claudeInput(prompt, pictures) } : {}),
         args: [
-          "claude", "-p", prompt,
+          // With pictures, the prompt comes on its input with them.
+          "claude", "-p", ...(pictures ? ["--input-format", "stream-json"] : [prompt]),
           // The reply as it is written, so the log can say which file it is on.
           "--output-format", "stream-json", "--verbose", "--include-partial-messages",
           // The same isolation as a draft with tools, and no tools at all: the
@@ -349,6 +384,8 @@ async function withOpenCodeAlone<T>(f: (env: Record<string, string | undefined>)
 const opencode: Tool = {
   label: "OpenCode",
   modes: ["fast", "tools"],
+  // Attached with --file, read by OpenCode itself, whatever the tools.
+  images: ["fast", "tools"],
   // Its built-in variants, which differ by provider (opencode.ai/docs/models).
   // An unlisted provider offers none.
   efforts(model) {
@@ -390,7 +427,7 @@ const opencode: Tool = {
   // in its data folder, which stays.
   ownFolder: true,
   ownEnv: OPENCODE_OWN,
-  command(d, prompt, resume, mode, own) {
+  command(d, prompt, resume, mode, own, images) {
     // Every tool denied but reading and writing in its folder; a private
     // server, so this environment is the one it runs with.
     // A fast draft is denied those too, and is told what it is in the prompt,
@@ -404,6 +441,7 @@ const opencode: Tool = {
         "opencode", "run", "--standalone", "--archived", "--format", "json",
         ...(d.model ? ["--model", d.effort ? `${d.model}#${d.effort}` : d.model] : []),
         ...(resume ? ["--session", resume, "--fork"] : []),
+        ...(images ?? []).flatMap((p) => ["--file", p]),
         mode === "fast" ? `${fastSystem(d)}\n\n${prompt}` : prompt,
       ],
       env: {
@@ -510,6 +548,8 @@ export function toolless(catalog: Event[]): { models: Event[] } {
 const codex: Tool = {
   label: "Codex",
   modes: ["fast"],
+  // Attached with --image to the first prompt; its view_image tool stays off.
+  images: ["fast"],
   efforts: (model) => (model ? codexEfforts.get(model) : undefined) ?? CODEX_EFFORTS,
   // The bench's best through OpenCode, which Codex offers too.
   suggested: ["gpt-6.1-terra", "gpt-6.1-sol"],
@@ -536,10 +576,11 @@ const codex: Tool = {
     if (!codexCatalog) throw new Error("its model list could not be read");
     await Bun.write(join(own, "models.json"), JSON.stringify(toolless(codexCatalog)));
   },
-  command(d, prompt, _resume, _mode, own) {
+  command(d, prompt, _resume, _mode, own, images) {
     return {
       args: [
         "codex", "exec", "--json",
+        ...(images ?? []).flatMap((p) => ["--image", p]),
         // Outside any repository, nothing kept, none of the writer's config
         // (MCP servers, profiles) or command rules; reading only, though no
         // tool is left to read with. Sign-in stays in CODEX_HOME.
@@ -687,10 +728,35 @@ try {
 }
 `;
 
+// The gate for a Photo: reading the picture in the folder, handing it to
+// the image-generator subagent, and that subagent's generate_image with
+// input pictures from the folder only. Nothing else runs: no shell, no
+// writing, no web. Its picture lands in the conversation's artifacts, in
+// the run's own HOME, and Rubric copies it back (pickPhoto).
+export const AGY_PHOTO_GATE = AGY_GATE
+  .replace(
+    "const ALLOWED = new Set([\"read_file\", \"write_file\", \"edit_file\"]);",
+    "const ALLOWED = new Set([\"read_file\", \"view_file\"]);\nconst SUBAGENT = \"image-generator\";",
+  )
+  .replace(
+    "  if (ALLOWED.has(name) && paths.length > 0 && paths.every((p) => inside(cwd, p))) console.log(JSON.stringify({ decision: \"allow\" }));",
+    [
+      "  const typeName = Object.entries(args).find(([k]) => /^type_?name$/i.test(k))?.[1];",
+      "  const pictures = Object.entries(args).filter(([k]) => /^image_?paths$/i.test(k)).flatMap(([, v]) => (Array.isArray(v) ? v : [v]));",
+      "  const ok =",
+      "    (ALLOWED.has(name) && paths.length > 0 && paths.every((p) => inside(cwd, p))) ||",
+      "    (name === \"invoke_subagent\" && typeName === SUBAGENT) ||",
+      "    (name === \"generate_image\" && pictures.every((p) => typeof p === \"string\" && inside(cwd, p)));",
+      "  if (ok) console.log(JSON.stringify({ decision: \"allow\" }));",
+    ].join("\n"),
+  );
+
 const antigravity: Tool = {
   label: "Antigravity",
   bin: "agy",
   modes: ["fast", "tools"],
+  // No flag for a picture: only its read tool, inside the folder, with tools.
+  images: ["tools"],
   efforts: (model) => (model ? agyEfforts.get(model) : undefined) ?? AGY_EFFORTS,
   suggested: [],
   async list() {
@@ -712,7 +778,7 @@ const antigravity: Tool = {
   // hooks, MCP) and ~/.gemini/antigravity-cli/settings.json out while sign-in
   // still holds; in tools mode it also holds the gate script outside `work`.
   ownFolder: true,
-  async prepare(own, work, mode) {
+  async prepare(own, work, mode, extra) {
     const agents = join(work, ".agents");
     await mkdir(agents, { recursive: true });
     const hooksPath = join(agents, "hooks.json");
@@ -728,7 +794,7 @@ const antigravity: Tool = {
       return;
     }
     const gate = join(own, "gate.ts");
-    await Bun.write(gate, AGY_GATE);
+    await Bun.write(gate, extra?.photo ? AGY_PHOTO_GATE : AGY_GATE);
     await Bun.write(hooksPath, JSON.stringify({
       "rubric-allowlist": {
         PreToolUse: [{
@@ -868,6 +934,8 @@ export function providerMessage(text: string): string {
 const pi: Tool = {
   label: "Pi",
   modes: ["fast"],
+  // Named with @ on its command line, read by Pi itself before the model.
+  images: ["fast"],
   efforts(model) {
     if (model && piThinking.has(model)) return piThinking.get(model) ? PI_EFFORTS : [];
     return PI_EFFORTS;
@@ -884,10 +952,11 @@ const pi: Tool = {
   listFirst: true,
   // When signed out, `pi --list-models` returns no models; let `ready()` report that.
   noModel: (model, listed) => (!listed || listed.length === 0 || listed.includes(model) ? undefined : `pi has no model "${model}"; pi --list-models lists them`),
-  command(d, prompt) {
+  command(d, prompt, _resume, _mode, _own, images) {
     return {
       args: [
         "pi", "-p", "--mode", "json",
+        ...(images ?? []).map((p) => `@${p}`),
         "--no-session", "--no-tools", "--no-mcp", "--no-extensions",
         "--no-skills", "--no-prompt-templates", "--no-themes",
         "--no-context-files", "--no-approve", "--offline",
@@ -1051,8 +1120,21 @@ const RESULT = ["part.yaml", "part.html", "part.css"];
 
 // What the tool is started with: its command line and what is added to its
 // environment.
-export function command(d: Drafter, prompt: string, resume?: string, mode: Mode = "tools", own?: string): Command {
-  return TOOLS[d.harness].command(d, prompt, resume, mode, own);
+export function command(d: Drafter, prompt: string, resume?: string, mode: Mode = "tools", own?: string, images?: string[]): Command {
+  return TOOLS[d.harness].command(d, prompt, resume, mode, own, images);
+}
+
+// Whether a drafter's tool can be shown a picture when drafting this way.
+export function seesImages(d: Pick<Drafter, "harness">, mode: Mode): boolean {
+  return TOOLS[d.harness].images.includes(mode);
+}
+
+// The way a drafter is asked for a run with a picture: the way chosen when
+// its tool can be shown one so, else another way it can; none when it can't.
+export function imageMode(d: Pick<Drafter, "harness">, chosen: Mode): Mode | undefined {
+  const t = TOOLS[d.harness];
+  if (t.modes.includes(chosen) && t.images.includes(chosen)) return chosen;
+  return t.modes.find((m) => t.images.includes(m));
 }
 
 // The models the tool offers, for the editor's list. Models rejected by the
@@ -1108,13 +1190,15 @@ export function toolHarness(drafter: () => Drafter, limitMs = 10 * 60_000): Harn
   // One draft keeps the drafter it started with, through its second try,
   // even if the writer chooses another meanwhile.
   const kept = new Map<string, Drafter>();
-  return async (dir, prompt, signal, log = () => {}, use, resume, mode = "tools") => {
+  return async (dir, prompt, signal, log = () => {}, use, resume, mode = "tools", extra) => {
     const chosen = kept.get(dir) ?? use ?? drafter();
     const d = mode === "fast" ? fastDrafter(chosen) : chosen;
     kept.set(dir, chosen);
     setTimeout(() => kept.delete(dir), limitMs * 2).unref?.();
     const t = TOOLS[d.harness];
     if (!t.modes.includes(mode)) return { error: `${t.label} drafts ${t.modes.join(" or ")} only` };
+    if (extra?.images?.length && !t.images.includes(mode)) return { error: NO_IMAGES };
+    if (extra?.photo && d.harness !== "antigravity") return { error: "Install Antigravity to edit photos" };
     const bin = t.bin ?? d.harness;
     if (!Bun.which(bin)) return { error: `${bin} is not installed, or not on the PATH` };
     const problem = await modelProblem(d);
@@ -1126,7 +1210,12 @@ export function toolHarness(drafter: () => Drafter, limitMs = 10 * 60_000): Harn
     // A fast draft is one call that stands alone: the brief has the last
     // take's files, and no conversation is kept or gone on with.
     if (mode === "fast") {
-      const only = await run(d, dir, prompt, signal, log, limitMs, undefined, mode);
+      const only = await run(d, dir, prompt, signal, log, limitMs, undefined, mode, extra);
+      return { ...drafted, ...only.result, resumed: false };
+    }
+    // A picture's run stands alone too: each take starts from the picture.
+    if (extra) {
+      const only = await run(d, dir, prompt, signal, log, limitMs, undefined, mode, extra);
       return { ...drafted, ...only.result, resumed: false };
     }
     if (resume && (resume.harness !== d.harness || (resume.model ?? "") !== (d.model ?? ""))) {
@@ -1176,7 +1265,7 @@ type Ran = { error?: string; timedOut?: boolean; started?: boolean; inUse?: bool
 
 // One run of the tool, in a folder of its own: a new one, or the session's,
 // claimed whole, so two runs never share one.
-async function run(d: Drafter, dir: string, prompt: string, signal: AbortSignal, log: (line: string) => void, limitMs: number, resume?: Session, mode: Mode = "tools"): Promise<Ran> {
+async function run(d: Drafter, dir: string, prompt: string, signal: AbortSignal, log: (line: string) => void, limitMs: number, resume?: Session, mode: Mode = "tools", extra?: RunExtra): Promise<Ran> {
   const t = TOOLS[d.harness];
   const fast = mode === "fast";
   let work: string;
@@ -1192,24 +1281,28 @@ async function run(d: Drafter, dir: string, prompt: string, signal: AbortSignal,
   try {
     // A fast draft's folder stays empty: there is nothing for it to read.
     if (!fast) await cp(dir, work, { recursive: true, filter: (src) => !/(state\.json|harness\.log|draft\.log)$/.test(src) && !/(^|[\\/])\.agents([\\/]|$)/.test(src) });
+    // Except the pictures it is shown, which its tool reads from there.
+    else for (const f of extra?.images ?? []) await copyFile(join(dir, f), join(work, f));
+    const images = (extra?.images ?? []).map((f) => join(work, f));
     if (t.ownFolder) {
       own = await mkdtemp(join(tmpdir(), `rubric-${d.harness}-config-`));
       try {
-        await t.prepare?.(own, work, mode);
+        await t.prepare?.(own, work, mode, extra);
       } catch (e) {
         // Its config couldn't be made ready: nothing ran.
         const error = `${t.label} could not start: ${(e as Error).message}`;
         return { error, result: { error } };
       }
     }
-    const { args, env: extra } = command(d, prompt, resume?.id, mode, own);
+    const { args, env: added, stdin } = command(d, prompt, resume?.id, mode, own, images);
+    const begun = Date.now();
     const env = toolEnv();
     // Nor a config file or folder named in the environment.
     for (const v of t.ownEnv ?? []) delete env[v];
     const stop = AbortSignal.any([signal, AbortSignal.timeout(limitMs)]);
     log(`started ${describe(d)}${resume ? ", going on with the last take's conversation" : ""}`);
     // PWD too: OpenCode takes its folder from it, not from where it starts.
-    const proc = Bun.spawn(args, { cwd: work, env: { ...env, ...extra, PWD: work }, stdout: "pipe", stderr: "pipe", stdin: "ignore", signal: stop });
+    const proc = Bun.spawn(args, { cwd: work, env: { ...env, ...added, PWD: work }, stdout: "pipe", stderr: "pipe", stdin: stdin !== undefined ? new Blob([stdin]) : "ignore", signal: stop });
     const writing = fast ? progress(log) : undefined;
     const [out, err, code] = await Promise.all([
       lines(proc.stdout, (line) => {
@@ -1250,9 +1343,14 @@ async function run(d: Drafter, dir: string, prompt: string, signal: AbortSignal,
     }
     if (fast && t.ranTool?.(parsed)) return fail(`${t.label} ran a tool`);
     if (fast) return { started, result: { stats: measured.stats, reply: replyText(d.harness, out) } };
-    for (const f of RESULT) {
+    for (const f of extra?.files ?? RESULT) {
       if (existsSync(join(work, f))) await cp(join(work, f), join(dir, f));
       else await rm(join(dir, f), { force: true });
+    }
+    if (extra?.photo) {
+      const made = await pickPhoto([own, work].filter((x): x is string => !!x), begun, out, extra.images ?? []);
+      if (!made) return fail("Antigravity made no picture");
+      await copyFile(made, join(dir, `media${extname(made).toLowerCase()}`));
     }
     const session: Session | undefined = measured.session ? { id: measured.session, harness: d.harness, ...(d.model ? { model: d.model } : {}), cwd: work } : undefined;
     return { started, result: { stats: measured.stats, ...(session ? { session } : {}) } };
@@ -1260,6 +1358,30 @@ async function run(d: Drafter, dir: string, prompt: string, signal: AbortSignal,
     await rm(work, { recursive: true, force: true });
     if (own) await rm(own, { recursive: true, force: true });
   }
+}
+
+// The picture a Photo run made: the newest one written in its folders since
+// it began (agy saves generate_image's to the conversation's artifacts, in
+// the run's own HOME), or the one its output names, when that is there.
+// Never one of the pictures it was shown.
+export async function pickPhoto(folders: string[], since: number, out: string, shown: string[]): Promise<string | undefined> {
+  const isPicture = (p: string) => /\.(png|jpe?g|webp)$/i.test(p);
+  const named = [...out.matchAll(/saved at ([^\s"\\]+\.(?:png|jpe?g|webp))/gi)].map((m) => m[1]!);
+  const within = (p: string) => folders.some((f) => p.startsWith(f + sep));
+  for (const p of named.reverse()) if (within(p) && existsSync(p)) return p;
+  let best: { path: string; at: number } | undefined;
+  for (const f of folders) {
+    const all = await readdir(f, { recursive: true, withFileTypes: true }).catch(() => []);
+    for (const e of all) {
+      if (!e.isFile() || !isPicture(e.name)) continue;
+      const path = join(e.parentPath, e.name);
+      if (path.split(sep).includes(".system_generated")) continue;
+      if (shown.includes(e.name) && dirname(path) === f) continue;
+      const s = await stat(path).catch(() => undefined);
+      if (s && s.mtimeMs >= since - 1000 && (!best || s.mtimeMs > best.at)) best = { path, at: s.mtimeMs };
+    }
+  }
+  return best?.path;
 }
 
 // Each line of a tool's output that is a JSON object.

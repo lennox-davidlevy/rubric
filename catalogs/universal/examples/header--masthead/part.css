@@ -1,0 +1,89 @@
+/* header--masthead: the site's name between double rules over a ruled bar
+   of links, a broadsheet's front page in the theme's own type. */
+.part-header--masthead { --rule-heavy: max(0.1875rem, calc(var(--border) * 3)); font-family: var(--font-ui); background: var(--paper); color: var(--ink); }
+.part-header--masthead .part-header--masthead-inner { max-width: calc(var(--wide) + 2 * var(--space-3)); margin-inline: auto; padding: var(--space-3) var(--space-3) 0; }
+.part-header--masthead .part-header--masthead-plate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  padding-block: var(--space-2);
+  border-block: var(--rule-heavy) double var(--rule);
+}
+.part-header--masthead .part-header--masthead-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--font-display);
+  font-size: clamp(var(--step-2), 7vw, var(--step-4));
+  font-weight: var(--weight-display);
+  line-height: var(--leading-display);
+  letter-spacing: var(--tracking-display);
+  color: var(--heading);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.part-header--masthead .part-header--masthead-tools { display: flex; align-items: center; gap: var(--space-2); }
+.part-header--masthead .part-header--masthead-tools:empty { display: none; }
+.part-header--masthead .part-header--masthead-nav { display: flex; border-bottom: var(--border) solid var(--rule); }
+.part-header--masthead .part-header--masthead-nav ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  padding: var(--space-1) 0;
+  list-style: none;
+  font-size: var(--step--1);
+  letter-spacing: var(--tracking-label);
+  text-transform: var(--label-case);
+}
+.part-header--masthead .part-header--masthead-nav li { margin: 0; }
+.part-header--masthead .part-header--masthead-nav a { color: var(--muted); text-decoration: none; }
+.part-header--masthead .part-header--masthead-nav a:hover { color: var(--ink); }
+.part-header--masthead .part-header--masthead-nav a[aria-current] { color: var(--ink); text-decoration: underline; text-decoration-thickness: var(--border); text-underline-offset: 0.4em; }
+.part-header--masthead.layout-centered .part-header--masthead-plate { flex-direction: column; text-align: center; }
+.part-header--masthead.layout-centered .part-header--masthead-title { flex: none; }
+.part-header--masthead.layout-centered .part-header--masthead-nav { justify-content: center; }
+.part-header--masthead.layout-centered .part-header--masthead-nav ul { justify-content: center; }
+.part-header--masthead.sticky-stays { position: sticky; top: 0; z-index: 10; }
+
+/* The menu: under 40rem a masthead with more than two links shows a button
+   that opens them in a panel under the bar; wider, the plain list. */
+.part-header--masthead .part-header--masthead-menu { display: none; }
+.part-header--masthead .part-header--masthead-menu > summary {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  list-style: none;
+  border-radius: var(--control-radius);
+  color: var(--ink);
+  cursor: pointer;
+}
+.part-header--masthead .part-header--masthead-menu > summary::-webkit-details-marker { display: none; }
+.part-header--masthead .part-header--masthead-menu > summary:hover,
+.part-header--masthead .part-header--masthead-menu[open] > summary { background: color-mix(in srgb, currentColor 10%, transparent); }
+@media (max-width: 40rem) {
+  .part-header--masthead:has(.part-header--masthead-nav.has-menu) { position: relative; }
+  .part-header--masthead.sticky-stays:has(.part-header--masthead-nav.has-menu) { position: sticky; }
+  .part-header--masthead:has(.part-header--masthead-menu[open]) { z-index: 30; }
+  .part-header--masthead .part-header--masthead-nav.has-menu { justify-content: flex-end; }
+  .part-header--masthead .part-header--masthead-nav.has-menu > ul { display: none; }
+  .part-header--masthead .part-header--masthead-nav.has-menu > .part-header--masthead-menu { display: block; }
+  .part-header--masthead .part-header--masthead-menu > ul {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    padding: var(--space-1) var(--space-3) var(--space-2);
+    background: var(--paper);
+    border-bottom: var(--rule-heavy) double var(--rule);
+    box-shadow: var(--shadow-soft);
+    font-size: var(--step-0);
+    text-align: left;
+  }
+  .part-header--masthead .part-header--masthead-menu > ul a { display: block; padding: var(--space-1) 0; }
+}

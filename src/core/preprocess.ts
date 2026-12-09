@@ -10,7 +10,7 @@ import { hideProblems } from "./frontmatter.ts";
 import { aloneShortcode, closeShortcode, formatPlain, openShortcode, resolveAlias, validatePlain, type PlainForm } from "./plain.ts";
 import { scan, type Directive, type Kind } from "./scan.ts";
 import { formatThemeLine, type ThemeChoice } from "./theme-line.ts";
-import { drawnForm, PLAIN, VARIANT } from "./variant.ts";
+import { drawnForm, MEDIA, PLAIN, VARIANT } from "./variant.ts";
 
 // Why a directive was left as text. "unresolved" is a words line with no
 // answer yet; the others carry a diagnostic.
@@ -105,14 +105,16 @@ export function preprocess(text: string, catalog: Catalog, resolve: Resolve = ()
     // page, with a note; the part still draws. A part another skin adds
     // does not draw at all.
     // A variant the site no longer has draws as its part, with a note too.
-    const notes = problems.filter((p) => p.code === "other-skin" || p.code === "gone-variant");
+    // So does an altered picture it no longer has, which is left out.
+    const notes = problems.filter((p) => p.code === "other-skin" || p.code === "gone-variant" || p.code === "gone-media");
     if (form && notes.length > 0 && notes.length === problems.length && Object.hasOwn(catalog.parts, form.part)) {
       const elsewhere = catalog.elsewhere.settings[form.part] ?? {};
       const gone = notes.some((p) => p.code === "gone-variant");
+      const goneMedia = notes.some((p) => p.code === "gone-media");
       // The part itself, even when another variant is every line's default.
       form = {
         ...form,
-        settings: form.settings.filter((s) => !Object.hasOwn(elsewhere, s.key)).map((s) => (gone && s.key === VARIANT ? { ...s, value: PLAIN } : s)),
+        settings: form.settings.filter((s) => !Object.hasOwn(elsewhere, s.key) && !(goneMedia && s.key === MEDIA)).map((s) => (gone && s.key === VARIANT ? { ...s, value: PLAIN } : s)),
       };
       diagnostics.push(...notes);
       problems = [];

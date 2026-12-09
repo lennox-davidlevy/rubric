@@ -1,0 +1,21 @@
+{{- /* Stamp: the post's details as an archive's catalog stamp, a round seal
+     drawn in inline SVG beside ruled cells, each a small label over its
+     value. The cells are the built-in's: the date, then by `shows` the
+     reading time, the date it last changed (its `lastmod`, when that is a
+     later day) and the author. */ -}}
+{{- $p := .page -}}
+<div class="part part-post-meta--stamp byline shows-{{ .s.shows }}">
+<svg class="part-post-meta--stamp-seal" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" stroke="currentColor" stroke-width="1.5" fill="none"/><circle cx="16" cy="16" r="10.5" stroke="currentColor" stroke-width="0.75" stroke-dasharray="1.5 1.5" fill="none"/><path d="M16 10.5l1.6 3.6 3.9.4-2.9 2.6.8 3.9-3.4-2-3.4 2 .8-3.9-2.9-2.6 3.9-.4z" fill="currentColor"/></svg>
+<dl class="part-post-meta--stamp-cells">
+<div class="part-post-meta--stamp-cell"><dt>Filed</dt><dd><time datetime="{{ $p.Date.Format "2006-01-02" }}">{{ $p.Date.Format "Jan 2, 2006" }}</time></dd></div>
+{{- if ne .s.shows "date" }}
+<div class="part-post-meta--stamp-cell"><dt>Reading</dt><dd>{{ $p.ReadingTime }} min</dd></div>
+{{- end }}
+{{- if and (eq .s.shows "updated") (gt ($p.Lastmod.Format "2006-01-02") ($p.Date.Format "2006-01-02")) }}
+<div class="part-post-meta--stamp-cell"><dt>Updated</dt><dd><time datetime="{{ $p.Lastmod.Format "2006-01-02" }}">{{ $p.Lastmod.Format "Jan 2, 2006" }}</time></dd></div>
+{{- end }}
+{{- if eq .s.shows "everything" }}{{ with $p.Params.author | default site.Params.author }}
+<div class="part-post-meta--stamp-cell"><dt>By</dt><dd>{{ . }}</dd></div>
+{{- end }}{{ end }}
+</dl>
+</div>

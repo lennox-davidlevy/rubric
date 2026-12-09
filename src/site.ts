@@ -6,8 +6,9 @@ import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { parse } from "yaml";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { loadCatalog, parseSkin, PIECES, resolveTheme, withOwn, withSkin, type Catalog, type PageKind, type Skin, type ThemeAlias, type ThemeChoice } from "./core/index.ts";
+import { loadCatalog, parseSkin, PIECES, resolveTheme, withMedia, withOwn, withSkin, type Catalog, type PageKind, type Skin, type ThemeAlias, type ThemeChoice } from "./core/index.ts";
 import { readConfig, siteThemeDir } from "./hugo-config.ts";
+import { readMedia, type MediaEntry } from "./media.ts";
 import { readOwn, type Own } from "./parts.ts";
 
 export interface Site {
@@ -36,6 +37,9 @@ export interface Site {
   // catalog too, and what was wrong with any that are not.
   own: Record<string, Own>;
   ownProblems: string[];
+  // The altered pictures kept in static/media/, which the figure's media
+  // setting lists.
+  media: Record<string, MediaEntry>;
   // The catalog as catalog.yaml has it, without the skin's additions or the
   // site's parts: what a site's own drawing of a catalog part starts from.
   shared: Catalog;
@@ -54,6 +58,7 @@ export async function openSite(root: string, theme?: string, drafts = true): Pro
   }, aliases);
   const skin = await skinned(themeDir, resolveTheme({ name: theme ?? fallback.name }, aliases).name!, aliases);
   const { own, problems } = readOwn(root, skin.catalog, skin.shared, themeDir, drafts);
+  const media = readMedia(root);
   return {
     root,
     pages: join(root, "pages"),
@@ -61,12 +66,13 @@ export async function openSite(root: string, theme?: string, drafts = true): Pro
     cache: join(root, ".rubric/cache.json"),
     static: [join(root, "static"), join(themeDir, "static")],
     ...skin,
-    catalog: withOwn(skin.catalog, Object.fromEntries(Object.entries(own).map(([n, o]) => [n, o.part]))),
+    catalog: withMedia(withOwn(skin.catalog, Object.fromEntries(Object.entries(own).map(([n, o]) => [n, o.part]))), Object.keys(media.kept)),
     themeDir,
     params,
     fallback,
     own,
-    ownProblems: problems,
+    ownProblems: [...problems, ...media.problems],
+    media: media.kept,
   };
 }
 

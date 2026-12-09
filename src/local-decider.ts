@@ -9,7 +9,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { cpus } from "node:os";
 import { dirname, join } from "node:path";
 import {
-  BEYOND, fitsId, lookId, lookSaidId, PART, saidId, settingId, THEME_CHOICE, THRESHOLDS, toldId, TRAITS,
+  BEYOND, fitsId, MEDIA, lookId, lookSaidId, PART, saidId, settingId, THEME_CHOICE, THRESHOLDS, toldId, TRAITS,
   type Answer, type Answers, type Catalog, type PageKind, type Part, type Place, type Setting,
 } from "./core/index.ts";
 
@@ -93,7 +93,7 @@ function trimDesc(s: string, maxChars: number): string {
 
 function askedSettings(partDef: Part): [string, Setting][] {
   return Object.entries(partDef.settings).filter(
-    ([, s]) => s.type === "choice" || s.type === "level" || s.type === "flag",
+    ([name, s]) => name !== MEDIA && (s.type === "choice" || s.type === "level" || s.type === "flag"),
   );
 }
 

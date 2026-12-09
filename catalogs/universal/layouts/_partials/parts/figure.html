@@ -1,9 +1,10 @@
 {{- /* The block holds a Markdown image and, after it, the caption. The
      picture links to itself, so it opens larger on a press: in the lightbox
      with js/lightbox.js, on its own without it. A picture the writer linked
-     somewhere keeps its link. */ -}}
+     somewhere keeps its link, and a moving one (media=, shortcode.html)
+     none, since it plays where it is. */ -}}
 {{- $html := string .inner -}}
-{{- if not (findRE `<a[^>]*>\s*<img` $html) }}
+{{- if not (or (findRE `<a[^>]*>\s*<img` $html) (findRE `data-media-kind="(svg|video)"` $html)) }}
   {{- $html = replaceRE `(<img[^>]*\ssrc="([^"]*)"[^>]*>)` `<a class="part-figure-zoom" href="$2">$1</a>` $html 1 }}
 {{- end -}}
 <figure class="part part-figure width-{{ .s.width }}">

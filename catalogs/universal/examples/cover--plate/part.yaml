@@ -1,0 +1,13 @@
+name: cover--plate
+description: A post's own picture above its title as a dark plate, the picture fading
+  into shadow under its caption.
+empty: true
+place: site
+children: false
+settings:
+  scrim:
+    type: choice
+    default: soft
+    values:
+      soft: a light shadow over the lower part of the picture
+      deep: a heavy shadow over most of the picture, for a moody plate

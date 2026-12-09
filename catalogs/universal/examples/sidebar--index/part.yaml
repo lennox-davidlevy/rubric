@@ -1,0 +1,17 @@
+name: sidebar--index
+description: A column beside the writing drawn as a numbered archive index, each
+  heading a numbered drawer over its links, between fine rules.
+place: site
+children: true
+body: |
+  ### A heading
+
+  - [A page](/)
+  - [Another page](/)
+settings:
+  side:
+    type: choice
+    default: left
+    values:
+      left: on the left of the writing
+      right: on the right of the writing

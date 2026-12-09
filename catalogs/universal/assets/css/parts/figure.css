@@ -2,7 +2,7 @@
 .part-figure > p { margin: 0; }
 .part-figure img { width: 100%; border-radius: var(--radius); }
 .part-figure-zoom { display: block; cursor: zoom-in; }
-.part-figure > p:not(:has(img)) {
+.part-figure > p:not(:has(img, .part-figure-media)) {
   margin-top: var(--space-2);
   font-size: var(--step--1);
   line-height: 1.5;
@@ -15,11 +15,14 @@
   grid-template-columns: subgrid;
 }
 .part-figure.width-full > p { grid-column: prose; }
-.part-figure.width-full > p:has(img) { grid-column: full; }
-.part-figure.width-full img { border-radius: 0; max-height: 85svh; object-fit: cover; }
+.part-figure.width-full > p:has(img, .part-figure-media),
+.part-figure.width-full > .part-figure-media { grid-column: full; }
+.part-figure.width-full img,
+.part-figure.width-full video { border-radius: 0; max-height: 85svh; object-fit: cover; }
 
 @media (max-width: 40rem) {
   .part-figure.width-wide { grid-column: full; }
-  .part-figure.width-wide img { border-radius: 0; }
-  .part-figure.width-wide > p:not(:has(img)) { padding-inline: var(--space-3); }
+  .part-figure.width-wide img,
+  .part-figure.width-wide video { border-radius: 0; }
+  .part-figure.width-wide > p:not(:has(img, .part-figure-media)) { padding-inline: var(--space-3); }
 }

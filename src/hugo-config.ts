@@ -65,9 +65,10 @@ export function rubricHugoConfig(themeDir: string, opts: { tree?: string; addres
   const q = (s: string) => JSON.stringify(s);
   const tree = opts.tree ?? HUGO_TREE;
   // The site's own parts and the draft being looked at are written into
-  // .rubric/hugo/ (src/parts.ts), beside the site's own folders. A mount
+  // .rubric/hugo/ (src/parts.ts), beside the site's own folders, and the
+  // altered picture being looked at into its static/ (src/media.ts). A mount
   // replaces Hugo's default for its folder, so each is named.
-  const mounts = ["layouts", "assets", "data"]
+  const mounts = ["layouts", "assets", "data", "static"]
     .flatMap((f) => [`[[module.mounts]]\nsource = "${f}"\ntarget = "${f}"`, `[[module.mounts]]\nsource = "${tree}/${f}"\ntarget = "${f}"`])
     .join("\n");
   return `# Written by Rubric each time it runs Hugo. Change hugo.toml instead: it

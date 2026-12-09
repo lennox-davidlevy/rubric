@@ -10,6 +10,10 @@ import type { PlainForm } from "./plain.ts";
 // The setting, and its value for the part with no variant.
 export const VARIANT = "variant";
 export const PLAIN = "plain";
+// The figure's altered picture (static/media/<name>/): Rubric's, like
+// variant, filled from the site's folders and never asked of Jev.
+export const MEDIA = "media";
+export const MEDIA_PART = "figure";
 const SEP = "--";
 
 export function variantName(part: string, variant: string): string {
