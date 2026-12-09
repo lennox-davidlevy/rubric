@@ -71,7 +71,9 @@ export type Palette = {
 
 // An oblique face is a variable font with a slant axis, standing in for an
 // italic: `slant` is how far it leans, in degrees.
-export type Face = { family: string; file: string; style: "normal" | "italic" | "oblique"; weight: [number, number]; slant?: number };
+// `range`: the characters the file draws (a font split by script, as Google
+// serves one), when it is not every one.
+export type Face = { family: string; file: string; style: "normal" | "italic" | "oblique"; weight: [number, number]; slant?: number; range?: string };
 
 export type Pairing = {
   name: string;
@@ -245,7 +247,7 @@ export function parsePairing(name: string, raw: Raw): Pairing {
     const w = `${where} faces[${i}]`;
     const weight = typeof f.weight === "number" ? [f.weight, f.weight] as [number, number] : pair(f, "weight", w);
     const style = oneOf(f, "style", w, ["normal", "italic", "oblique"] as const);
-    return { family: str(f, "family", w), file: str(f, "file", w), style, weight, ...(style === "oblique" ? { slant: num(f, "slant", w) } : {}) };
+    return { family: str(f, "family", w), file: str(f, "file", w), style, weight, ...(style === "oblique" ? { slant: num(f, "slant", w) } : {}), ...(f.range === undefined ? {} : { range: str(f, "range", w) }) };
   });
   const weight = section(raw, "weight", where), leading = section(raw, "leading", where), tracking = section(raw, "tracking", where);
   return {
@@ -398,9 +400,12 @@ export function paletteCss(p: Palette, twin?: Palette): string {
   return css;
 }
 
-export function pairingCss(p: Pairing): string {
+// `base`: where the font files are, from the CSS. A site's own theme keeps
+// its fonts in a folder of its own.
+export function pairingCss(p: Pairing, base = "../fonts/"): string {
+  const format = (file: string) => (/\.ttf$/i.test(file) ? "truetype" : /\.otf$/i.test(file) ? "opentype" : "woff2");
   const faces = p.faces.map((f) =>
-    `@font-face {\n  font-family: "${f.family}";\n  src: url("../fonts/${f.file}") format("woff2");\n  font-weight: ${f.weight[0] === f.weight[1] ? f.weight[0] : f.weight.join(" ")};\n  font-style: ${f.style === "oblique" ? `oblique 0deg ${f.slant}deg` : f.style};\n  font-display: swap;\n}\n`).join("");
+    `@font-face {\n  font-family: "${f.family}";\n  src: url("${base}${f.file}") format("${format(f.file)}");\n  font-weight: ${f.weight[0] === f.weight[1] ? f.weight[0] : f.weight.join(" ")};\n  font-style: ${f.style === "oblique" ? `oblique 0deg ${f.slant}deg` : f.style};\n${f.range ? `  unicode-range: ${f.range};\n` : ""}  font-display: swap;\n}\n`).join("");
   const vars: [string, string][] = [
     ["font-body", family(p.body)],
     ["font-display", family(p.display)],
@@ -573,6 +578,113 @@ export function checkPalette(p: Palette): Problem[] {
   return out;
 }
 
+// ── the solver ──────────────────────────────────────────────────────────
+
+// OKLab, for moving a color's lightness and nothing else.
+const lin = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+const gam = (v: number) => (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055);
+
+function toOklch(c: RGB): [number, number, number] {
+  const [r, g, b] = c.map((v) => lin(v / 255)) as RGB;
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  const L = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
+  const A = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+  const B = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+  return [L, Math.hypot(A, B), Math.atan2(B, A)];
+}
+
+function fromOklab(L: number, A: number, B: number): [number, number, number] {
+  const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3;
+  const m = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3;
+  const s = (L - 0.0894841775 * A - 1.291485548 * B) ** 3;
+  return [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ];
+}
+
+// The color at lightness L with the hue kept, and as much of the chroma as
+// fits in sRGB.
+function fromOklch(L: number, C: number, h: number): RGB {
+  const at = (c: number) => fromOklab(L, c * Math.cos(h), c * Math.sin(h));
+  const fits = (v: number[]) => v.every((x) => x >= -1e-6 && x <= 1 + 1e-6);
+  let lo = 0, hi = C;
+  if (!fits(at(C))) {
+    for (let i = 0; i < 24; i++) {
+      const mid = (lo + hi) / 2;
+      if (fits(at(mid))) lo = mid;
+      else hi = mid;
+    }
+  } else lo = C;
+  return at(lo).map((v) => Math.round(gam(Math.min(1, Math.max(0, v))) * 255)) as RGB;
+}
+
+// What a slot is worked out from, when the palette does not give it: the
+// given color that moves it. Grounds (paper, tint) are never moved.
+const SOURCE: Record<string, string> = {
+  link: "ink", heading: "ink", "code-ink": "ink", positive: "ink", "code-muted": "muted", "code-accent": "accent", warning: "accent", danger: "accent",
+  "dark-link": "dark.ink", "dark-heading": "dark.ink", "band-ink": "dark.ink", "dark-muted": "dark.ink", "dark-positive": "dark.ink",
+  "dark-warning": "dark.accent", "dark-danger": "dark.accent",
+};
+const GROUNDS = new Set(["paper", "tint", "raised", "code-paper", "accent-tint", "positive-tint", "warning-tint", "danger-tint", "dark-paper", "dark-tint", "dark-raised", "dark-accent-tint", "dark-positive-tint", "dark-warning-tint", "dark-danger-tint", "band"]);
+// The order colors are moved in: the writing first, then notices, then the dark band.
+const MOVE_ORDER = ["ink", "muted", "accent", "link", "heading", "code-ink", "code-muted", "code-accent", "positive", "warning", "danger", "dark.ink", "dark.muted", "dark.accent", "dark.link", "dark.heading", "dark.positive", "dark.warning", "dark.danger", "band-ink"];
+
+// A palette's given colors, nudged until checkPalette finds no error: each
+// failing text color is made lighter or darker, its hue kept, one small step
+// at a time, in a fixed order. No model, and the same answer every time. A
+// palette with no error comes back as it was given.
+export function solvePalette(raw: Raw, name = "draft"): Raw {
+  const errors = (r: Raw) => checkPalette(parsePalette(name, r)).filter((p) => p.level === "error");
+  if (errors(raw).length === 0) return raw;
+  const out: Raw = structuredClone(raw);
+  const dark = () => (out.dark ?? {}) as Raw;
+  const get = (key: string): string | undefined => (key.startsWith("dark.") ? dark()[key.slice(5)] : out[key]) as string | undefined;
+  const set = (key: string, v: string) => {
+    if (key.startsWith("dark.")) out.dark = { ...dark(), [key.slice(5)]: v };
+    else out[key] = v;
+  };
+  // A slot as given: a dark one is dark.<key>.
+  const given = (slot: string): string | undefined => {
+    const key = slot.startsWith("dark-") ? `dark.${slot.slice(5)}` : slot;
+    if (get(key) !== undefined) return key;
+    return SOURCE[slot] && get(SOURCE[slot]!) !== undefined ? SOURCE[slot] : undefined;
+  };
+  const stuck = new Set<string>();
+  for (let step = 0; step < 400; step++) {
+    const left = errors(out);
+    if (left.length === 0) return out;
+    // Each error, as the color to move and the one to move away from.
+    const moves = left.flatMap((p) => {
+      const m = /^(\S+) on (\S+) /.exec(p.message);
+      if (!m) return [];
+      const [fg, bg] = [m[1]!, m[2]!];
+      const colors = parsePalette(name, out).colors;
+      // Paper on ink or on the accent (a filled button): the button moves.
+      const mover = GROUNDS.has(fg) && !GROUNDS.has(bg) ? given(bg) : given(fg);
+      if (!mover || stuck.has(mover)) return [];
+      const other = mover === given(bg) && GROUNDS.has(fg) ? colors[fg]! : colors[bg]!;
+      return [{ mover, away: other }];
+    }).sort((a, b) => MOVE_ORDER.indexOf(a.mover) - MOVE_ORDER.indexOf(b.mover));
+    const next = moves[0];
+    if (!next) return out;
+    const c = hex(get(next.mover)!);
+    const [L, C, h] = toOklch(c);
+    const darker = luminance(c) <= luminance(hex(next.away));
+    const L2 = Math.min(1, Math.max(0, L + (darker ? -0.015 : 0.015)));
+    const moved = toHex(fromOklch(L2, C, h));
+    if (moved === toHex(c) && (L2 === 0 || L2 === 1)) {
+      stuck.add(next.mover);
+      continue;
+    }
+    set(next.mover, moved === toHex(c) ? toHex(fromOklch(L2 + (darker ? -0.01 : 0.01), C, h)) : moved);
+  }
+  return out;
+}
+
 export function checkPairing(p: Pairing, fontsDir: string): Problem[] {
   const out: Problem[] = [];
   const where = `pairings/${p.name}.yaml`;
@@ -667,7 +779,50 @@ function selectors(css: string): { line: number; selector: string }[] {
   return out;
 }
 
-export function lint(cat: Catalog, files: Record<string, string>, also: Iterable<string> = []): Problem[] {
+// An SVG ornament in a site's own theme: a mask filled with a slot, so it
+// follows the palette and the dark band. Its picture is a data address, at
+// most this long, that reaches nothing.
+export const MASK_CAP = 4096;
+
+// Why a mask's data address is refused, or undefined when it may stay.
+export function maskProblem(address: string): string | undefined {
+  const m = /^data:image\/svg\+xml(;(?:utf8|charset=utf-8))?,([\s\S]*)$/i.exec(address);
+  if (!m) return "a mask's picture is a data:image/svg+xml address, not base64";
+  if (address.length > MASK_CAP) return `an SVG mask over ${MASK_CAP} characters`;
+  let svg: string;
+  try {
+    svg = decodeURIComponent(m[2]!);
+  } catch {
+    svg = m[2]!;
+  }
+  const bad = ["<image", "<script", "href", "url("].find((w) => svg.toLowerCase().includes(w));
+  return bad ? `an SVG mask holding ${bad.replace(/^</, "")}` : undefined;
+}
+
+// The CSS with each mask's SVG data address blanked, keeping lines and
+// columns: the colors that draw a mask's shape are not the page's. One that
+// may not stay is blanked too, and said instead.
+function withoutMasks(css: string, path: string, out: Problem[]): string {
+  let text = css;
+  const re = /url\(\s*("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')\s*\)/g;
+  for (const m of [...css.matchAll(re)]) {
+    const address = m[1]!.slice(1, -1);
+    if (!/^data:image\/svg\+xml/i.test(address)) continue;
+    // The property the address is the value of: back to the last ; { or }.
+    const before = text.slice(0, m.index);
+    const from = Math.max(before.lastIndexOf(";"), before.lastIndexOf("{"), before.lastIndexOf("}")) + 1;
+    const property = /^\s*([a-z-]+)\s*:/i.exec(before.slice(from))?.[1]?.toLowerCase();
+    if (!property || !["mask", "mask-image", "-webkit-mask", "-webkit-mask-image"].includes(property)) continue;
+    const problem = maskProblem(address);
+    if (problem) out.push({ where: `${path}:${css.slice(0, m.index).split("\n").length}`, level: "error", message: problem });
+    text = text.slice(0, m.index) + m[0].replace(/[^\n]/g, " ") + text.slice(m.index + m[0].length);
+  }
+  return text;
+}
+
+// `masks`: a site's own theme may draw ornaments as SVG masks (withoutMasks);
+// the catalog's CSS may not.
+export function lint(cat: Catalog, files: Record<string, string>, also: Iterable<string> = [], opts: { masks?: boolean } = {}): Problem[] {
   const out: Problem[] = [];
   const slots = new Set(cat.slots);
   for (const [path, css] of Object.entries(files)) {
@@ -675,9 +830,11 @@ export function lint(cat: Catalog, files: Record<string, string>, also: Iterable
     // Comments are blanked whole, over as many lines as they run, keeping
     // the line numbers: "a solid black band" in one is not a color.
     // Strings are matched too, so a "/*" inside one starts no comment.
-    const blanked = css.replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\*[\s\S]*?\*\//g, (m) => (m.startsWith("/*") ? m.replace(/[^\n]/g, " ") : m));
+    const uncommented = css.replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\*[\s\S]*?\*\//g, (m) => (m.startsWith("/*") ? m.replace(/[^\n]/g, " ") : m));
+    const blanked = opts.masks ? withoutMasks(uncommented, path, out) : uncommented;
     const lines = blanked.split("\n");
-    if (/(^|\/)assets\/css\/skins\//.test(path)) {
+    // A skin, or a slice of a site's own theme's skin.
+    if (/(^|\/)(assets\/css\/skins|slices)\//.test(path)) {
       const bare = blanked.replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g, (m) => m[0] + " ".repeat(m.length - 2) + m[0]);
       for (const { line, selector } of selectors(bare)) {
         if (/[.#[]/.test(selector)) continue;

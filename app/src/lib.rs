@@ -29,6 +29,7 @@ pub mod problems;
 pub mod publish;
 pub mod settings;
 pub mod site_theme;
+pub mod studio;
 pub mod site_window;
 pub mod sites;
 pub mod split;

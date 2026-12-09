@@ -7,8 +7,8 @@
   },
   "scripts": {
     "test": "bun test",
-    "test:slow": "bun test ./test/nvim.slow.ts",
-    "test:all": "bun test ./test/nvim.slow.ts ./test",
+    "test:slow": "bun test ./test/nvim.slow.ts ./test/custom-themes.slow.ts",
+    "test:all": "bun test ./test/nvim.slow.ts ./test/custom-themes.slow.ts ./test",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

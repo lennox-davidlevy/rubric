@@ -53,6 +53,8 @@ pub struct Theme {
     pub colors: [Color; 3],
     /// Its own palette's name.
     pub palette: String,
+    /// The site's own (`themes/<name>/`), not the catalog's.
+    pub custom: bool,
 }
 
 /// One palette of the catalog, as the `Colors` list draws it.
@@ -173,6 +175,7 @@ pub fn parse_themes(v: &Value) -> Vec<Theme> {
                     sentence: t.get("description").and_then(Value::as_str).unwrap_or_default().to_string(),
                     colors: [color(&colors, "paper", none), color(&colors, "ink", none), color(&colors, "accent", none)],
                     palette: t.get("palette").and_then(Value::as_str).unwrap_or_default().to_string(),
+                    custom: t.get("custom").and_then(Value::as_bool).unwrap_or(false),
                     name,
                 })
             })
@@ -453,6 +456,16 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     tx.focus(FIELD, false);
 }
 
+/// The list asked again: a theme of the site's own was kept or the studio left.
+pub fn reload(s: &mut State) {
+    if !s.site_theme.open {
+        return;
+    }
+    s.site_theme.list_req = state::request(s, "rubric/themes", json!({ "site": true }));
+    s.site_theme.list_writes = s.site_theme.writes;
+    refresh(s, false);
+}
+
 /// Whether the picker takes a column at the left over the page (page-only view).
 pub fn in_column(s: &State) -> bool {
     s.site_theme.open && s.split <= 0.0
@@ -466,6 +479,7 @@ pub fn leave(s: &mut State, tx: &mut Tx) {
         return;
     }
     tx.color_motion(Spring::NONE);
+    crate::studio::closed(s);
     // The server reads rubric.md as it draws the site again, so a choice just written is drawn.
     state::notify(s, "rubric/previewTheme", json!({}));
     show_post(s);
@@ -620,6 +634,9 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             }
         };
     }
+    if s.studio.open {
+        return crate::studio::key(s, ev, tx);
+    }
     if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
         return false;
     }
@@ -741,7 +758,7 @@ pub fn answered(s: &mut State, id: i64, result: &Result<Value, String>) -> bool 
 
 /// The page shows the sample while the picker is open, when the list gave one. With no address
 /// or web view yet (a new site), the sample is loaded when they come (`sample_url`).
-fn show_sample(s: &mut State) {
+pub fn show_sample(s: &mut State) {
     let p = &s.site_theme;
     if !p.open || p.sample_shown || p.sample.is_none() {
         return;
@@ -820,6 +837,11 @@ fn revealer(s: &State) -> Option<El> {
 /// The picker over the writing pane (or in page-only view's column): the switch, the sample's
 /// control when there is a sample, and the close; the field, the line under it when it says something, and the list.
 pub fn view(s: &State) -> El {
+    if s.studio.open {
+        return place(s, col().key("site-theme").preserve_focus_on_press(true).on_press(|_: &mut State| {})
+            .on_layout(|s: &mut State, rect| s.site_theme.width = rect[2])
+            .child(crate::studio::view(s)));
+    }
     let c = s.look.palette;
     let kit = crate::kit(&c);
     let p = &s.site_theme;
@@ -836,6 +858,9 @@ pub fn view(s: &State) -> El {
     let close = crate::chrome::close("site-theme-close", false, &c).on_press_tx(leave);
     let close = tip::with::<State>(close, "site-theme-close", Tip::new("Close").side(rune::Side::Bottom));
     let mut buttons = Vec::new();
+    if p.mode == Mode::Theme {
+        buttons.push(crate::studio::quiet("site-theme-new", "New theme…", &c).on_press_tx(crate::studio::open));
+    }
     if p.sample.is_some() {
         let sample = crate::chrome::icon_button("site-theme-sample", "Sample", &icons::FILE_TEXT, p.sample_shown, &c).on_press_tx(flip_sample);
         buttons.push(tip::with::<State>(sample, "site-theme-sample", Tip::new("Sample").side(rune::Side::Bottom)));
@@ -867,11 +892,7 @@ pub fn view(s: &State) -> El {
         .on_layout(|s: &mut State, rect| s.site_theme.width = rect[2])
         .child(top)
         .child(row().w_full().px(8.0).pb(8.0).child(field));
-    body = if in_column(s) {
-        body.absolute(0.0, crate::TITLE).w(COLUMN.min(s.width)).h((s.height - crate::TITLE).max(0.0)).border_sides([0.0, 1.0, 0.0, 0.0], c.line)
-    } else {
-        body.absolute(0.0, 0.0).w_full().h_full()
-    };
+    body = place(s, body);
     if let Some(n) = note(p) {
         let (words, ink) = match n {
             Note::NoMatch => ("No match", c.ink3),
@@ -887,7 +908,18 @@ pub fn view(s: &State) -> El {
     }
     let mut list = col().w_full().px(8.0);
     let rule = own_on_top(p);
+    let headed = headed(p);
+    let mut last_custom = None;
     for (n, &i) in p.rows.iter().enumerate() {
+        if headed
+            && let Some(t) = p.themes.get(i).filter(|_| !(rule && n == 0))
+            && last_custom != Some(t.custom)
+        {
+            last_custom = Some(t.custom);
+            let words = if t.custom { "Custom" } else { "Built-in" };
+            list = list.child(row().key(format!("site-theme-heading-{}", if t.custom { "custom" } else { "built-in" })).w_full().h(26.0).pl(10.0).items_end().pb(4.0)
+                .child(text(words).font(fonts::caption(400.0)).color(c.ink3)));
+        }
         let item = match p.mode {
             Mode::Theme => p.themes.get(i).map(|t| row_view(s, t, n, narrow)),
             Mode::Colors => p.palettes.get(i).map(|pal| palette_view(s, pal, n)),
@@ -905,6 +937,23 @@ pub fn view(s: &State) -> El {
         body = body.child(r);
     }
     body
+}
+
+/// The picker in the writing pane's place, or as a column over the page in page-only view.
+fn place(s: &State, body: El) -> El {
+    let c = s.look.palette;
+    let body = body.fill(c.pane);
+    if in_column(s) {
+        body.absolute(0.0, crate::TITLE).w(COLUMN.min(s.width)).h((s.height - crate::TITLE).max(0.0)).border_sides([0.0, 1.0, 0.0, 0.0], c.line)
+    } else {
+        body.absolute(0.0, 0.0).w_full().h_full()
+    }
+}
+
+/// Whether the theme list is in two parts under `Custom` and `Built-in`: the site has a theme of
+/// its own, and the list is the whole catalog's, in its order.
+pub fn headed(p: &Picker) -> bool {
+    p.mode == Mode::Theme && query(p).is_empty() && p.themes.iter().any(|t| t.custom)
 }
 
 /// A row's color blocks, each 8 by 14 points, in a hairline.

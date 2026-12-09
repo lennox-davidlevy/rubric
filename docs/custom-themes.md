@@ -34,16 +34,15 @@ Read from the 14 cards and their markup. What is kept is built as drawn.
 - `New theme…` as a quiet button in the picker's header; `Custom` above `Built-in`; the row's `ellipsis`.
 - The studio in the writing pane's place, `‹ Themes` back, the page untouched beside it.
 - Brief: one multiline field, reference rows with a kind icon and an `x`, a PDF's `Pages` field, `Fonts` and `Ornaments` as segmented switches, `Create theme` beside the drafter note.
-- Generating: one line (phase, clock, `Stop`) with the brief greyed under it. The clock is `draft::drafting`'s.
-- Review: the name as a field, takes, `Keep` / `Reroll` / `Discard`, six swatches, the fonts line, a whole-theme note with `Apply`, components as rows that open in place.
+- Generating: one line (spinning `loader-circle` via `LoopSpec::rotation(1.0)` matching `app/src/lib.rs`, phase, clock, `Stop`) with the brief greyed under it. The clock is `draft::drafting`'s.
+- Review: the name as a field, takes, `Keep` / `Reroll` / `Discard`, six swatches, the fonts line, a whole-theme note with `Apply`, and (in Sitting 2) components as rows that open in place.
 
 **Trim or change**
 
 | On the screens | Problem | Do instead |
 |---|---|---|
 | The page dims under a busy overlay with a spinner on it | The page is a native web view above everything the app draws; the app cannot draw on it | No overlay. The left column says it is drafting; the page stays as it was |
-| Quote lit on the Specimen by a hairline | Same: only the page can draw it | Sitting 2, through the page's own script and `rubric/highlight`, or left out if that proves awkward |
-| `loader-circle` spinning | Nothing loops in the app | Still, as the drafting glyph already is (`app/src/lib.rs`) |
+| Quote lit on the Specimen by a hairline | Drawn by the page itself, not Rune | Sitting 2, through `rubric-live.js` and SSE `highlight` (`[data-rubric-lit]`, already built for frame parts) |
 | `AA contrast` with a check | Always true: the solver makes it so. A fact the writer cannot act on | Cut. How contrast is kept belongs on the one page that says how Rubric works |
 | `3 of 9` | A number nobody acts on | Cut |
 | `More parts (35)`, `References (3)` | Counts nobody acts on; the first is also wrong (the catalog has 66 parts) | `More parts`. Cut `References` from Review: `‹` to the brief shows them |
@@ -116,7 +115,7 @@ Done when: with the stub, `New theme…` → words and one picture → `Create t
 
 | File | Change |
 |---|---|
-| `src/theme.ts` | `solvePalette(raw)`: nudges the given colors until `checkPalette` has no error, lightness only, hue kept, in a fixed order (ink, muted, accent against paper and tint; then notices; then the dark band). Deterministic, no model. `pairingCss(p, base = "../fonts/")` picks `format()` by extension. `lint(cat, files, also, { masks: true })` lets one thing through: `url("data:image/svg+xml,…")` as the value of `mask` / `mask-image` / `-webkit-mask-image`, under a size cap, with no `<image>`, `<script>`, `href` or `url(` inside. Catalog calls pass nothing and behave as before |
+| `src/theme.ts` | `solvePalette(raw)`: nudges the given colors until `checkPalette` has no error, lightness only, hue kept, in a fixed order (ink, muted, accent against paper and tint; then notices; then the dark band). Deterministic, no model. `pairingCss(p, base = "../fonts/")` picks `format()` by extension. `lint(cat, files, also, { masks: true })` lets one thing through: `url("data:image/svg+xml,…")` as the value of `mask` / `mask-image` / `-webkit-mask-image`, under a size cap, with no `<image>`, `<script>`, `href` or `url(` inside; strip validated mask data-URIs before both the `url(` check and the literal-color check (`fill='black'` / `fill='%23000'` inside an SVG mask is required for alpha). Catalog calls pass nothing and behave as before |
 | `src/site-themes.ts` (new) | Read and check `themes/*/` (`readSiteThemes(root, cat)` → themes and problems), `siteThemeFiles()` → the tree's text files and font copies, `keepTheme`, `slugFor(name, taken)`, `themeName(words)` (the fallback: fillers and stop words out, two or three content words, sentence case) |
 | `src/parts.ts` | `writeHugoTree` takes the site themes' files and copies beside the parts'. Nothing else |
 | `src/site.ts` | `Site.themes`; `skinned()` adds the slugs to `catalog.themes.themes` so the theme line and its completion accept them; problems join `ownProblems` |
@@ -137,13 +136,13 @@ Not touched: `ml/`, `catalog.yaml`, `themes.yaml`, `scripts/theme.ts` (it must p
 
 ### References (`src/server/references.ts`)
 
-`bundle(refs, dir, tools)` → `{ images: string[]; dna?: object; problems: Problem[] }`. At most 6 PNGs, long edge 1568 px, into `dir/refs/`. `tools` is injected (which binaries exist, how to spawn, how to fetch) so tests run without any of them.
+`bundle(refs, dir, tools)` → `{ images: string[]; dna?: object; problems: Problem[] }`. At most 4 PNGs, long edge 1024 px, into `dir/refs/`. `tools` is injected (which binaries exist, how to spawn, how to fetch) so tests run without any of them.
 
 | Kind | How | When it cannot |
 |---|---|---|
 | Picture | PNG, JPEG, WebP read as they are when within the size; larger ones through `magick`, else `ffmpeg` (already used by `alter.ts`) | Too large and neither tool: the row says so; the rest go on |
-| PDF | `pdfinfo` for the count, then `pdftoppm -png -scale-to 1568 -f N -l N`; `mutool draw`, then `gs`, when it is missing. No pages given: the first, and the pages a third and two thirds through | None installed: `PDF pages need Poppler` and its fix `Install poppler-utils`. A page past the end is named |
-| Website | `http` and `https` only. The found Chromium (`RUBRIC_CHROMIUM`, then `chromium`, `chromium-browser`, `google-chrome-stable`, `brave`) run headless with `--screenshot`, at 1280 wide: the first screen and one tall shot. 20 s limit. Style DNA is find-out 4 | None found: `Website needs Chromium`, `Install Chromium`. A page that does not load is named |
+| PDF | `pdfinfo` for the count, then `pdftoppm -png -scale-to 1024 -f N -l N`; `mutool draw`, then `gs`, when it is missing. No pages given: deduplicated `[1, floor(n/3), floor(2n/3)]` clamped to `1..n` | None installed: `PDF pages need Poppler` and its fix `Install poppler-utils`. A page past the end is named |
+| Website | `http` and `https` only. The found Chromium (`RUBRIC_CHROMIUM`, then `chromium`, `chromium-browser`, `google-chrome-stable`, `brave`) run with `--headless=new`, a fresh temp `--user-data-dir` (removed after, so an open browser never hijacks the run), `--hide-scrollbars`, `--virtual-time-budget=5000`, and `--screenshot`, at 1280 wide: the first screen and one tall shot. 20 s limit. Style DNA is find-out 4 | None found: `Website needs Chromium`, `Install Chromium`. A page that does not load is named |
 | Words | Into the brief as they are | |
 
 A reference that fails is a problem on its own row; `Create theme` goes on with the rest and refuses only when nothing is left and there are no words. Nothing of the page is kept but the pictures and the measured numbers: no HTML, CSS, fonts or files of the site.
@@ -152,9 +151,9 @@ A reference that fails is a problem on its own row; `Create theme` goes on with 
 
 `resolveFonts(wanted, dir, fetch)` where `wanted` is what the model's `pairing.yaml` names for body, display, mono and ui.
 
-- **Auto:** for each family not already a built-in file, ask `fonts.googleapis.com/css2` with a current browser's `User-Agent` (which is what returns woff2), take the `latin` and `latin-ext` blocks, download their files into `fonts/`, and write the `faces` from the blocks' own weight and style. A family Google does not have, or any failure, falls back to the nearest built-in pairing by class (serif, sans, mono, display), named in the take's `log`. Each download is capped at 2 MB and a theme at 8 files.
-- **Built-in:** the model picks one of the catalog's pairings by name from a list in the brief; its yaml and files are copied in.
-- **Files:** the writer's files are copied into `fonts/`; family, weight and style are read from the font's `name` and `OS/2` tables (a small reader; no dependency). `.ttf` is served as it is.
+- **Auto:** the model names font families (`body`, `display`, `mono`, `ui`) and typographic settings in `pairing.yaml` without `faces` (or `faces: []`). Before `parsePairing`, `resolveFonts` asks `fonts.googleapis.com/css2` with a current browser's `User-Agent` (which returns woff2) for each family not already a built-in file, takes the `latin` and `latin-ext` blocks, downloads their files into `fonts/`, and writes `faces` and `preload` from the blocks' own weight and style. A family Google does not have, or any failure, falls back to the nearest built-in pairing by class (serif, sans, mono, display), named in the take's `log`. Each download is capped at 2 MB and a theme at 8 files.
+- **Built-in:** the model picks one of the catalog's pairings by name in `theme.yaml` (`pairing: <name>`) from a list in the brief (never duplicating `pairing.yaml` in its reply); its yaml and files are copied in.
+- **Files:** the writer's files are copied into `fonts/`; family, weight and style are read from the font's `name` and `OS/2` tables (a small reader; no dependency) and written into `faces` before `parsePairing`. `.ttf` is served as it is.
 
 `checkPairing(p, fontsDir)` is run on the result, unchanged.
 
@@ -164,7 +163,7 @@ One call, fast mode, no tools (`imageMode` decides for a drafter that sees pictu
 
 1. `bundle()`; phase `Reading reference`.
 2. `brief.md`: the words; the ornament level; the font mode and, for built-in, the pairings by name; the slot list from `catalog.yaml`; a fixed cheat sheet (the palette's given keys, a scale's keys, the nine components' class names read from the catalog's parts, the prose scoping rule, the mask rule). Reply as `=== <file>` blocks, parsed by `parseReply`: `theme.yaml` (name, description), `palette.yaml`, `pairing.yaml`, `scale.yaml`, `slices/<part>.css`. Phase `Drafting theme`.
-3. Local, in order: parse → `solvePalette` → `resolveFonts` → `lint` with `masks` → `checkScale`. Errors left: one fix call with `fixPrompt`'s pattern, once. Still wrong: the take fails with the first problem as its message.
+3. Local, in order: `resolveFonts` (populating `faces`/`preload` or copying the chosen built-in pairing) → parse (`parsePalette`, `parsePairing`, `parseScale`) → `solvePalette` → `checkPairing` → `lint` with `masks` → `checkScale`. Errors left: one fix call with `fixPrompt`'s pattern, once. Still wrong: the take fails with the first problem as its message.
 4. Name: the reply's, if it is two to four words and not the prompt's opening; else `themeName(words)`; else `Custom theme`.
 5. Write `takes/<n>/`, write the tree with it as `rubric-draft`, `previewTheme({ name: "rubric-draft" })`.
 
@@ -176,7 +175,7 @@ One call, fast mode, no tools (`imageMode` decides for a drafter that sees pictu
 |---|---|---|
 | (none) | | The state as it is, or `null` with no draft |
 | `create` | `words`, `refs: [{ kind: "url" \| "pdf" \| "image", value, pages? }]`, `fonts`, `fontFiles?`, `ornaments`, `drafter?` | Starts take 1; answers at once with `status: "drafting"` |
-| `reroll` | `drafter?` | The same brief, a new take |
+| `reroll` | `note?`, `drafter?` | The same brief (with an optional whole-theme change note against the shown take), a new take |
 | `take` | `to` | Shows that take |
 | `name` | `name` | Renames the shown take |
 | `stop` | | Aborts the run; earlier takes stay |
@@ -194,7 +193,7 @@ State: `{ status: "drafting" | "ready" | "failed", phase?, started?, message?, b
 Server, everyday suite, each under 100 ms unless said:
 
 - `solvePalette`: a palette with ink too pale comes back with no `checkPalette` error and its hue unchanged; every catalog palette comes back untouched; the same input twice gives the same bytes.
-- `lint` with `masks`: a data-SVG mask passes; a data-SVG `background`, a remote `url(`, an SVG holding `href`, and an oversize one are refused; without the option the mask is refused (catalog behavior holds).
+- `lint` with `masks`: a data-SVG mask with `fill="black"` / `fill="%23000"` passes; a data-SVG `background`, a remote `url(`, an SVG holding `href`, an oversize one, and a literal color outside the mask are refused; without the option the mask is refused (catalog behavior holds).
 - `pairingCss`: a `.ttf` face says truetype; an existing pairing's output is byte-identical to the generated file.
 - `fonts.ts` with an injected fetch: the latin block is taken and the Cyrillic one is not; a 404 falls back to a built-in pairing; a too-large answer is refused.
 - `references.ts` with injected tools: pages `1, 14, 22` ask for exactly those; no pages asks for three spread ones; no PDF tool gives the Poppler problem and still returns the picture references; a `file:` address is refused.
@@ -217,6 +216,7 @@ App: `cargo test` unit tests for the studio's state (a failed reference keeps it
 5. What Google's CSS answer says about a family's license, if anything, and whether its metadata does. Report; build nothing (Open 7).
 6. Does the portal's file dialog take a filter and several files (`tx.open_file`)?
 7. Does the theme line's completion and its problem tip behave for a slug with a hyphen and a digit?
+8. Multi-image passing (`images.length > 1`) across all five harnesses in `src/server/harness.ts`: confirm Claude stdin, Codex `--image`, OpenCode `--file`, Pi `@file`, and Antigravity tools all accept 2–4 reference PNGs cleanly (fix or cap per harness if any takes only one).
 
 ## Sitting 2: refine, the Specimen, and the shelf
 
@@ -224,7 +224,7 @@ Done when: on a made theme, a note on Quote and `Reroll` changes only `slices/qu
 
 ### What is built
 
-- **Slices as the unit.** `rubric/studio` gains `component` (`{ part, action: "reroll" | "accept" | "note" | "clear", note? }`), `apply` (every queued note, one call a component, run two at a time), `whole` (`{ note }`: one call that may rewrite the palette, the pairing's settings and any slice not accepted). A slice call sends the palette, pairing and scale in short, the part's markup and classes, its slice, the note and the anchor; it returns one file, linted alone.
+- **Slices as the unit.** `rubric/studio` gains `component` (`{ part, action: "reroll" | "accept" | "note" | "clear", note? }`) and `apply` (every queued note, one call a component, run two at a time), and extends `reroll` (`{ note? }`) so it rewrites only the palette, pairing settings, and slices not marked `accepted`. A slice call sends the palette, pairing and scale in short, the part's markup and classes, its slice, the note and the anchor; it returns one file, linted alone.
 - **The coherence anchor.** `theme.yaml` gains `anchor`: two or three lines (corners, rules, shadows, labels, alignment) that the first pass writes and each `Accept` may revise. It is worked out by the model in the same reply as the slice, never by a call of its own.
 - **Accepted** components are left alone by `whole` and by `Reroll` of the theme. State per component: `accepted`, `note`, `status`.
 - **More parts.** Every other part with CSS, listed under one row that opens; a slice is made the first time one is rerolled or noted.

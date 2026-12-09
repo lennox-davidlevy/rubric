@@ -16,6 +16,10 @@ import {
 } from "../core/index.ts";
 import { builtInUndrawable, catalogFiles, changeable, DRAFT_INDEX, frameChangeable, DRAFT_LOGS, draftKey, DRAFTS, keepLocal, keepTake, makeGlobal, ownKey, putAway, readDrafts, setEverywhere, shownTake, takesFor, variantKey, variantsOf, wrapperHtml, writeHugoTree, type DraftState } from "../parts.ts";
 import { openSite, pageKind, pagePath, type Site } from "../site.ts";
+import { DRAFT_THEME, siteThemeFiles, withThemeLine } from "../site-themes.ts";
+import { Studio } from "./studio.ts";
+import type { Ref, RefTools } from "./references.ts";
+import type { FontFetch } from "./fonts.ts";
 import { LOG, newDraft, runDraft, saveState, type Harness } from "./draft.ts";
 import { ALTER_MODES, Alterations, previewKey, type AlterMode, type AlterOptions, type AlterView, type FigurePicture } from "./alter.ts";
 import { brief as shortDrafter, type Drafter, type HarnessName, type Mode, type DrafterNote } from "./harness.ts";
@@ -273,6 +277,9 @@ export interface Options {
   // started, finished or went away.
   alter?: AlterOptions;
   onAlter?: () => void;
+  // The Theme Studio (studio.ts): its drafter, how references and fonts are
+  // had, and when its state changed.
+  studio?: { harness: Harness; refTools: RefTools | "stub"; fontFetch?: FontFetch; onChange?: () => void };
 }
 
 // Only shown, before the pick in the ghost text: accepting replaces the words.
@@ -312,6 +319,8 @@ export class Workspace {
   #onAlter: Options["onAlter"];
   // The takes of figures' pictures being altered.
   alter: Alterations;
+  // The theme being made in the Theme Studio, if any.
+  #studio: Studio | undefined;
   // Every draft on disk, by id, and the runs in flight, by words.
   #drafts = new Map<string, DraftState>();
   #running = new Map<string, { id: string; stop: AbortController; started: Promise<void>; done: Promise<void> }>();
@@ -347,6 +356,22 @@ export class Workspace {
     this.#traits = opts.traits;
     this.#onAlter = opts.onAlter;
     this.alter = new Alterations(site.root, { ...opts.alter, onChange: () => void this.#altered() });
+    const studio = opts.studio;
+    if (studio) {
+      this.#studio = new Studio({
+        site: () => this.site,
+        harness: studio.harness,
+        drafter: (use) => this.#drafter?.(use)?.drafter,
+        mode: (use) => this.#mode?.(use) ?? "fast",
+        refTools: studio.refTools,
+        ...(studio.fontFetch ? { fontFetch: studio.fontFetch } : {}),
+        changed: () => studio.onChange?.(),
+        show: async (take) => {
+          await this.#tree(true);
+          await this.previewTheme(take ? { name: DRAFT_THEME } : undefined);
+        },
+      });
+    }
     // A draft left half made by a server that stopped will never finish.
     for (const d of readDrafts(site.root)) {
       this.#drafts.set(d.id, d.status === "drafting" ? { ...d, status: "failed", message: "the editor closed while it was being drafted" } : d);
@@ -409,7 +434,7 @@ export class Workspace {
   // A page open in another editor is that editor's server's to draw.
   async buildAll(): Promise<void> {
     // What's going is taken away once the pages are drawn without it.
-    await writeHugoTree(this.site.root, this.site.own, false, undefined, this.alter.previews()).catch(() => {});
+    await this.#tree(false);
     const elsewhere = await this.#openElsewhere();
     const mine = (file: string) => !this.#docs.has(file) && !elsewhere.has(file);
     const files = (await readdir(this.site.pages, { recursive: true })).filter((f) => f.endsWith(".md"));
@@ -473,6 +498,7 @@ export class Workspace {
   // drafts stop, and the sample post and the part's preview go with it.
   dispose(): void {
     for (const r of this.#running.values()) r.stop.abort();
+    this.#studio?.dispose();
     if (this.#sampleWrite) {
       const open = [...this.#docs.keys()];
       removeSample(this.site, open);
@@ -504,7 +530,49 @@ export class Workspace {
       await this.#render(file);
       this.#askAll(file);
     }
-    await writeHugoTree(this.site.root, this.site.own, true, undefined, this.alter.previews()).catch(() => {});
+    await this.#tree(true);
+  }
+
+  // .rubric/hugo/ for the site as it is: its parts, the pictures being
+  // altered, its own themes and the studio's take being looked at.
+  async #tree(prune: boolean): Promise<void> {
+    const take = this.#studio?.shownTake();
+    const themes = siteThemeFiles([
+      ...Object.values(this.site.themes).map((t) => ({ as: t.slug, theme: t })),
+      ...(take ? [{ as: DRAFT_THEME, theme: take.theme, fonts: take.fonts }] : []),
+    ]);
+    await writeHugoTree(this.site.root, this.site.own, prune, undefined, this.alter.previews(), themes).catch(() => {});
+  }
+
+  // The Theme Studio: the draft's state, or an action on it (rubric/studio).
+  async studio(p: { action?: string; words?: string; refs?: Ref[]; fonts?: string; fontFiles?: string[]; ornaments?: string; note?: string; to?: number; name?: string; drafter?: Drafter }): Promise<object | null> {
+    const studio = this.#studio;
+    if (!studio) return { error: "No studio" };
+    switch (p.action) {
+      case undefined: return studio.state();
+      case "create": return studio.create(p);
+      case "reroll": return studio.reroll(p);
+      case "take": return typeof p.to === "number" ? studio.take(p.to) : { error: "No take named" };
+      case "name": return typeof p.name === "string" ? studio.name(p.name) : { error: "No name" };
+      case "stop": return studio.stop();
+      case "discard": return studio.discard();
+      case "keep": {
+        const kept = await studio.keep();
+        if ("error" in kept) return kept;
+        // The line names the theme: written here unless an editor holds
+        // rubric.md, which then puts it in its own text.
+        const held = this.#docs.has(this.#rubric) || (await this.#openElsewhere()).has(this.#rubric);
+        if (!held) {
+          const text = await readFile(this.#rubric, "utf8").catch(() => "");
+          await writeWhole(this.#rubric, withThemeLine(text, kept.slug, this.site.catalog), join(this.site.root, ".rubric/tmp"));
+        }
+        this.lineTheme = kept.slug;
+        await this.#reopen();
+        await this.previewTheme(undefined);
+        return { kept: kept.slug, name: kept.name, ...(held ? { line: `theme ${kept.slug}` } : {}) };
+      }
+      default: return { error: `No action "${p.action}"` };
+    }
   }
 
   // The count of lines in a page's text as the editor has it.
@@ -2425,7 +2493,7 @@ export class Workspace {
 
   // A take started, finished or went away: the preview draws it.
   async #altered(skip?: string): Promise<void> {
-    await writeHugoTree(this.site.root, this.site.own, true, undefined, this.alter.previews()).catch(() => {});
+    await this.#tree(true);
     for (const f of this.#docs.keys()) if (f !== skip) this.#drawSoon(f);
     this.#onAlter?.();
   }
@@ -2594,8 +2662,10 @@ export class Workspace {
   async #ordered(list: ThemeList, words: string | undefined, rank?: ThemeRanker): Promise<ThemeList> {
     if (!words || !rank) return list;
     try {
-      const order = await rank(words, list.themes);
-      list.themes.sort((a, b) => (order[b.name] ?? 0) - (order[a.name] ?? 0));
+      // The site's own themes stay first, unranked: the ranker knows the catalog's only.
+      const own = list.themes.filter((t) => t.custom);
+      const order = await rank(words, list.themes.filter((t) => !t.custom));
+      list.themes = [...own, ...list.themes.filter((t) => !t.custom).sort((a, b) => (order[b.name] ?? 0) - (order[a.name] ?? 0))];
       list.ranked = words;
     } catch (err) {
       list.error = (err as Error).message;

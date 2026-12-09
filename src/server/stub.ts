@@ -149,3 +149,69 @@ export function stubHarness(catalog: Catalog, delayMs = 50): Harness {
     return done();
   };
 }
+
+// The Theme Studio's drafter, without one: a theme made from the brief's
+// words at once. "slow" takes a while, "failing" fails like a harness that
+// could not run, "broken" puts a literal color in a slice until the fix
+// call, "dim" gives a palette the solver has to correct, a CSS color's name
+// becomes the accent, and each take turns the accent's hue a fixed step so
+// takes differ. A change note is said in the prose slice. The name is left
+// for themeName(words); fonts are named for stubFontFetch.
+export function stubStudio(delayMs = 50): Harness {
+  return async (_dir, prompt, signal) => {
+    const words = (/^> (.*)$/m.exec(prompt)?.[1] ?? "").toLowerCase();
+    const said = words.split(/[^a-z0-9]+/).filter(Boolean);
+    await new Promise((r) => setTimeout(r, said.includes("slow") ? delayMs * 30 : delayMs));
+    if (signal.aborted) return { error: "stopped" };
+    if (said.includes("failing")) return { error: "the harness could not run (stub)" };
+    const take = Number(/^This is take (\d+)\./m.exec(prompt)?.[1] ?? "1");
+    const fixing = /## The checks refused your theme/.test(prompt);
+    const note = /asks for this change to the whole theme: "([^"]*)"/.exec(prompt)?.[1];
+    const named = Object.keys(CSS_HUES).find((c) => said.includes(c));
+    const hue = ((named ? CSS_HUES[named]! : 20) + (take - 1) * 47) % 360;
+    const dim = said.includes("dim");
+    const builtIn = /`pairing: <name>`/.test(prompt);
+    const files: Record<string, string> = {
+      "theme.yaml": `name: ${JSON.stringify(words.split(" ").slice(0, 6).join(" "))}\ndescription: A theme made by the stub for "${words.replace(/"/g, "")}".\n${builtIn ? "pairing: source-serif\n" : ""}`,
+      "palette.yaml": [
+        "scheme: light", `paper: "#f8f4ec"`, `ink: "${dim ? "#bdb6aa" : "#221f1a"}"`, `accent: "${hsl(hue, 0.62, 0.34)}"`, `muted: "${dim ? "#d3ccc0" : "#635c52"}"`,
+        `rule: "#dcd4c4"`, `tint: "#f0e9db"`, "dark:", `  paper: "#211e1a"`, `  ink: "#efe8dc"`, `  accent: "${hsl(hue, 0.6, 0.72)}"`, "",
+      ].join("\n"),
+      "scale.yaml": "screen: [360, 1240]\nbody: [18, 20]\nratio: [1.2, 1.25]\nsteps: [-1, 5]\nspace: [0.5, 1, 1.5, [2, 2.5], [3, 4.5]]\nmeasure: 36rem\nwide: 56rem\nradius: 3px\n",
+      "slices/prose.css": `${note ? `/* ${note.replace(/\*\//g, "")} */\n` : ""}:where(.flow, .prose) > h2 {\n  color: var(--accent);\n  border-bottom: var(--border) solid var(--rule);\n}\n`,
+      "slices/quote.css": `.part-quote, :where(.flow, .prose) > blockquote {\n  border-left-color: ${said.includes("broken") && !fixing ? "#ff0000" : "var(--accent)"};\n}\n:where(.flow, .prose) > blockquote::before {\n  content: "";\n  display: block;\n  width: 1rem;\n  height: 1rem;\n  background: var(--accent);\n  -webkit-mask-image: url("${STUB_MASK}");\n  mask-image: url("${STUB_MASK}");\n}\n`,
+    };
+    if (!builtIn) {
+      files["pairing.yaml"] = "body: [Stub Serif, Georgia, serif]\ndisplay: body\nmono: [ui-monospace, monospace]\nweight: { body: 400, strong: 700, heading: 600, display: 500 }\nleading: { body: 1.6, heading: 1.2, display: 1.1 }\ntracking: { display: -0.01em, label: 0.08em }\nlabels: uppercase\nnumerals: oldstyle\nquote: italic\nornament: \"* * *\"\ncode: 0.85em\n";
+    }
+    // A fix sends only the file it changes.
+    const sent = fixing ? { "slices/quote.css": files["slices/quote.css"]! } : files;
+    return { reply: Object.entries(sent).map(([f, text]) => `=== ${f}\n${text}`).join("\n") };
+  };
+}
+
+const STUB_MASK = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath fill='black' d='M5 0L10 5L5 10L0 5z'/%3E%3C/svg%3E";
+const CSS_HUES: Record<string, number> = { red: 0, crimson: 348, orange: 28, gold: 45, olive: 66, green: 120, teal: 180, blue: 215, navy: 230, purple: 275, plum: 300, pink: 330, brown: 25, maroon: 355 };
+
+function hsl(h: number, s: number, l: number): string {
+  const k = (n: number) => (n + h / 30) % 12;
+  const a = s * Math.min(l, 1 - l);
+  const f = (n: number) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+  return "#" + [f(0), f(8), f(4)].map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("");
+}
+
+// Google Fonts, without the network: any family is answered with a latin, a
+// latin-ext and a Cyrillic block, each a catalog font file, served from here.
+// "Missing" in a family's name is a family Google does not have.
+export function stubFontFetch(catalogDir: string): (url: string) => Promise<Response> {
+  return async (url) => {
+    if (url.startsWith("stub-font:")) return new Response(Bun.file(join(catalogDir, "static/fonts", url.slice(10).split("?")[0]!)));
+    const family = decodeURIComponent(/family=([^:&]+)/.exec(url)?.[1] ?? "").replace(/\+/g, " ");
+    if (!family || /missing/i.test(family)) return new Response("not found", { status: 400 });
+    // Each subset its own file and characters, as Google splits a family.
+    const ranges: Record<string, string> = { cyrillic: "U+0400-045F", "latin-ext": "U+0100-024F", latin: "U+0000-00FF" };
+    const block = (subset: string, style: string, file: string) =>
+      `/* ${subset} */\n@font-face {\n  font-family: '${family}';\n  font-style: ${style};\n  font-weight: 200 900;\n  font-display: swap;\n  src: url(stub-font:${file}?${subset}) format('woff2');\n  unicode-range: ${ranges[subset]};\n}\n`;
+    return new Response(["cyrillic", "latin-ext", "latin"].flatMap((s) => [block(s, "normal", "source-serif-4-normal.woff2"), block(s, "italic", "source-serif-4-italic.woff2")]).join(""));
+  };
+}

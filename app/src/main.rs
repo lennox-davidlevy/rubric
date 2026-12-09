@@ -189,6 +189,46 @@ fn theme_scene(s: &mut State, sample: bool) {
     p.sample_shown = sample;
 }
 
+/// For `--snap`: the Theme Studio over the picker, at `stage`: `empty`, `brief` (words and one
+/// reference of each kind), `problem` (the website failed), `drafting`, `review` (take 2 of 2)
+/// or `failed`.
+fn studio_scene(s: &mut State, stage: &str) {
+    use rubric_app::studio::{Draft, Kind, Reference, Status, Take};
+    theme_scene(s, true);
+    s.drafter = Some("opus, low, tools".into());
+    let st = &mut s.studio;
+    st.open = true;
+    if stage == "empty" {
+        return;
+    }
+    st.words = rune::TextEdit::new("A gothic rulebook: crimson rules, black-letter headings, wide margins and small caps.");
+    st.refs = vec![Reference::new(Kind::Url, "https://example.com/codex"), Reference::new(Kind::Pdf, "/home/x/rulebook.pdf"), Reference::new(Kind::Image, "/home/x/cover.png")];
+    st.refs[1].pages = rune::TextEdit::new("1, 14, 22");
+    if stage == "problem" {
+        st.refs[0].problem = Some("Website needs Chromium".into());
+        st.refs[0].fix = Some("Install Chromium".into());
+    }
+    let rgb = |h: &str| rubric_app::theme::Rgb::parse(h).unwrap().color();
+    let take = |n: u32, name: &str, c: [&str; 6]| Take { n, name: name.into(), colors: c.map(rgb), fonts: "UnifrakturCook · EB Garamond · JetBrains Mono".into() };
+    let draft = |status, takes: Vec<Take>, shown| Draft { status, phase: "Drafting theme".into(), started: rubric_app::draft::now_ms() - 42_000, message: None, takes, shown, problems: Vec::new() };
+    match stage {
+        "drafting" => st.draft = Some(draft(Status::Drafting, Vec::new(), None)),
+        "review" => {
+            st.draft = Some(draft(Status::Ready, vec![
+                take(1, "Gothic rulebook", ["#f3ecdc", "#1f1a14", "#9c1c1c", "#6b5f4f", "#d9ccb4", "#ebe1cc"]),
+                take(2, "Gothic rulebook", ["#efe6d2", "#231c16", "#7d1420", "#665a4a", "#d2c4aa", "#e6dac2"]),
+            ], Some(2)));
+            st.name = rune::TextEdit::new("Gothic rulebook");
+        }
+        "failed" => {
+            let mut d = draft(Status::Failed, Vec::new(), None);
+            d.message = Some("Theme not drafted".into());
+            st.draft = Some(d);
+        }
+        _ => {}
+    }
+}
+
 fn parts_scene(s: &mut State) {
     site_scene(s, false);
     s.drawer.open = false;
@@ -702,6 +742,23 @@ fn main() {
             }),
             ("site-theme", |s: &mut State| theme_scene(s, false)),
             ("site-theme-sample", |s: &mut State| theme_scene(s, true)),
+            ("site-theme-custom", |s: &mut State| {
+                theme_scene(s, false);
+                let mut v = serde_json::json!({ "name": "gothic-rulebook", "description": "A gothic rulebook: crimson rules, black-letter headings.", "palette": "gothic-rulebook", "custom": true,
+                    "colors": { "paper": "#efe6d2", "ink": "#231c16", "accent": "#7d1420" } });
+                let mut list = rubric_app::site_theme::parse_themes(&serde_json::json!({ "themes": [v.take()] }));
+                list.extend(std::mem::take(&mut s.site_theme.themes));
+                s.site_theme.themes = list;
+                s.site_theme.rows = (0..s.site_theme.themes.len()).collect();
+                s.site_theme.current = Some("gothic-rulebook".into());
+                s.site_theme.at = Some(0);
+            }),
+            ("studio-empty", |s: &mut State| studio_scene(s, "empty")),
+            ("studio-brief", |s: &mut State| studio_scene(s, "brief")),
+            ("studio-brief-problem", |s: &mut State| studio_scene(s, "problem")),
+            ("studio-drafting", |s: &mut State| studio_scene(s, "drafting")),
+            ("studio-review", |s: &mut State| studio_scene(s, "review")),
+            ("studio-failed", |s: &mut State| studio_scene(s, "failed")),
             ("view", |s: &mut State| {
                 s.site_failed = false;
                 s.panels = vec![rubric_app::toolbar::view_panel(s)];

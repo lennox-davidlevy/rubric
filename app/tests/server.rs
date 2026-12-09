@@ -1537,3 +1537,56 @@ fn a_figures_picture_is_altered_shown_as_a_take_and_kept_as_media_with_the_stub(
     assert!(alive(pid));
     client.stop();
 }
+
+#[test]
+#[ignore = "starts Bun, a site process and Hugo"]
+fn a_theme_is_made_rerolled_stepped_and_kept_with_the_stub() {
+    let site = std::env::temp_dir().join(format!("rubric-app-studio-{}", std::process::id()));
+    std::fs::create_dir_all(&site).unwrap();
+    let _cleanup = Cleanup(site.clone());
+    copy_site(&site);
+
+    let (tx, rx) = mpsc::channel::<Incoming>();
+    let client = Client::start(&repo(), &site, true, move |m| {
+        let _ = tx.send(m);
+    })
+    .expect("the server starts");
+    let pid = client.pid().unwrap();
+    let ask = |params: serde_json::Value| {
+        let id = client.request("rubric/studio", params);
+        next(&rx, "an answer to rubric/studio", |m| match m {
+            Incoming::Response { id: got, result } if *got == id => Some(result.clone().unwrap()),
+            _ => None,
+        })
+    };
+    let settled = || loop {
+        let d = rubric_app::studio::parse(&ask(json!({}))).expect("a draft");
+        if d.status != rubric_app::studio::Status::Drafting {
+            break d;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+
+    let started = ask(json!({ "action": "create", "words": "a teal ledger", "refs": [{ "kind": "image", "value": "/x/ledger.png" }], "fonts": "auto", "ornaments": "subtle" }));
+    assert_eq!(started["status"], json!("drafting"), "{started}");
+    let one = settled();
+    assert_eq!((one.status, one.takes.len(), one.shown), (rubric_app::studio::Status::Ready, 1, Some(1)));
+    assert!(site.join(".rubric/hugo/data/sitethemes.json").is_file());
+
+    ask(json!({ "action": "reroll", "note": "wider margins" }));
+    let two = settled();
+    assert_eq!((two.takes.len(), two.shown), (2, Some(2)));
+    let back = rubric_app::studio::parse(&ask(json!({ "action": "take", "to": 1 }))).unwrap();
+    assert_eq!(back.shown, Some(1));
+
+    ask(json!({ "action": "name", "name": "Teal ledger" }));
+    let kept = ask(json!({ "action": "keep" }));
+    assert_eq!(kept["kept"], json!("teal-ledger"), "{kept}");
+    assert!(site.join("themes/teal-ledger/palette.yaml").is_file());
+    let rubric = std::fs::read_to_string(site.join("rubric.md")).unwrap();
+    assert!(rubric.lines().any(|l| l == "::: theme teal-ledger"), "{rubric}");
+    assert!(ask(json!({})).is_null(), "the draft is gone once kept");
+
+    client.stop();
+    wait_for("the server's process to end", || !alive(pid));
+}
