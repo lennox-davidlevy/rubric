@@ -287,7 +287,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             // The state and its actions at the line's right end; a line that wraps or has no
             // room for them shows none, and the bottom line says it.
             let (status, w) = line_status(s, m.line, &m.status, &p);
-            if !b.wrapped && b.text_w + 12.0 + w <= ed[2] {
+            if w > 0.0 && !b.wrapped && b.text_w + 12.0 + w <= ed[2] {
                 let lx = (ed[0] + ed[2] - w).max(ed[0]);
                 window = window.child(status.absolute(lx, y).h(h).center_y());
             }
@@ -1158,9 +1158,13 @@ pub mod date_picker {
 /// An item's row: its label, then any note, chip, check and "more" mark. Its key acts but is
 /// not drawn (David, 2026-11-29).
 fn item_view(c: &Palette, item: &Item, depth: usize, i: usize) -> El {
-    let mut r = row().w_full().h(panel::ITEM).pl(10.0).pr(8.0).gap(8.0).center_y().radius(5.0)
+    let mut r = row().w_full().h(panel::ITEM).pl(10.0).pr(8.0).gap(8.0).center_y().radius(5.0);
+    if let Some(ic) = item.icon.and_then(icons::named) {
+        r = r.child(rune::icon(ic, icons::PANEL).color(if item.off { c.ink3 } else { c.ink2 }));
+    }
+    let r = r
         .child(text(item.label.clone()).font(fonts::ui(400.0)).color(if item.off { c.ink3 } else if item.danger { c.fail } else { c.ink }));
-    r = r.child(el().grow(1.0));
+    let mut r = r.child(el().grow(1.0));
     if let Some(n) = &item.note {
         r = r.child(text(n.clone()).font(fonts::caption(400.0)).color(if item.quiet { c.ink3 } else { c.ink2 }).truncate().shrink());
     }
@@ -1206,15 +1210,24 @@ fn item_view(c: &Palette, item: &Item, depth: usize, i: usize) -> El {
     r
 }
 
-/// The 2-point bar 18 points left of a draft line: dashed in `ink3` before a draft and in
-/// `accent` while drafting, solid in `accent` when ready, solid in `fail` when failed.
+/// The gutter indicator left of a draft or alter line: a loader icon while drafting or altering,
+/// a dashed `ink3` bar before a draft, solid `accent` when ready, solid `fail` when failed.
 fn draft_edge(line: u32, status: &draft::Status, p: &Palette, x: f32, y: f32, h: f32) -> El {
     let color = draft::mark_color(status, p);
     let top = y + 3.0;
     let bar_h = (h - 6.0).max(4.0);
     let key = format!("draft-edge-{line}");
     match status {
-        draft::Status::None { .. } | draft::Status::Drafting { .. } => {
+        draft::Status::Drafting { .. } | draft::Status::Altering { .. } => {
+            col().key(key).absolute((x - 5.0).max(2.0), y).h(h).justify_center()
+                .child(
+                    rune::icon(&icons::LOADER_CIRCLE, icons::LINE_STATUS)
+                        .key(format!("draft-edge-spin-{line}"))
+                        .color(color)
+                        .looping(rune::LoopSpec::rotation(1.0)),
+                )
+        }
+        draft::Status::None { .. } => {
             let n = ((bar_h + 3.0) / 8.0).floor().max(1.0) as usize;
             let mut c = col().key(key).absolute(x, top).w(2.0).h(bar_h).gap(3.0).justify_center();
             for i in 0..n {
@@ -1222,7 +1235,7 @@ fn draft_edge(line: u32, status: &draft::Status, p: &Palette, x: f32, y: f32, h:
             }
             c
         }
-        draft::Status::Ready { .. } | draft::Status::Failed { .. } => {
+        draft::Status::Ready { .. } | draft::Status::AlterReady | draft::Status::Failed { .. } | draft::Status::AlterFailed { .. } => {
             el().key(key).absolute(x, top).w(2.0).h(bar_h).radius(1.0).fill(color)
         }
     }
@@ -1238,12 +1251,12 @@ fn line_status(s: &State, line: u32, st: &draft::Status, p: &Palette) -> (El, f3
     let label = draft::mark_label(st, s.now_ms);
     let glyph: Option<(&'static rune::Icon, rune::Color)> = match st {
         draft::Status::Drafting { .. } => Some((&icons::LOADER_CIRCLE, p.ink2)),
-        draft::Status::Failed { .. } => Some((&icons::CIRCLE_ALERT, p.fail)),
+        draft::Status::Failed { .. } | draft::Status::AlterFailed { .. } => Some((&icons::CIRCLE_ALERT, p.fail)),
         _ => None,
     };
     let color = match st {
         draft::Status::None { no_tool: true, .. } => p.fail,
-        draft::Status::Ready { .. } => p.accent,
+        draft::Status::Ready { .. } | draft::Status::AlterReady => p.accent,
         _ => p.ink2,
     };
     let icon_w = icons::LINE_STATUS + 5.0;
@@ -1253,7 +1266,11 @@ fn line_status(s: &State, line: u32, st: &draft::Status, p: &Palette) -> (El, f3
     if !label.is_empty() {
         let mut words = row().gap(5.0).center_y();
         if let Some((g, c)) = glyph {
-            words = words.child(rune::icon(g, icons::LINE_STATUS).color(c));
+            let mut icon = rune::icon(g, icons::LINE_STATUS).color(c);
+            if matches!(st, draft::Status::Drafting { .. }) {
+                icon = icon.key(format!("draft-label-spin-{line}")).looping(rune::LoopSpec::rotation(1.0));
+            }
+            words = words.child(icon);
             w += icon_w;
         }
         w += draft::caption_width(&label);
@@ -1311,7 +1328,17 @@ fn status(s: &State) -> Option<El> {
         if said.fact.is_empty() { t.shrink().truncate() } else { t }
     };
     let mut line = row().key("status").w_full().h(STATUS).gap(10.0).center_y().pl(20.0).pr(12.0)
-        .fill(p.pane).border_sides([1.0, 0.0, 0.0, 0.0], p.line)
+        .fill(p.pane).border_sides([1.0, 0.0, 0.0, 0.0], p.line);
+    // A figure's picture being altered: the loader before its clock.
+    if draft::caret_altering(s).is_some() {
+        line = line.child(
+            rune::icon(&icons::LOADER_CIRCLE, icons::STATUS)
+                .color(color)
+                .key("status-altering")
+                .looping(rune::LoopSpec::rotation(1.0)),
+        );
+    }
+    let mut line = line
         .child(label_el)
         .child(text(said.fact).key("status-words").font(fonts::caption(400.0)).color(p.ink2).shrink().truncate())
         .child(el().grow(1.0));

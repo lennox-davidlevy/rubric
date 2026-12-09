@@ -7,9 +7,63 @@
 {{- $s := partial "rubric/settings.html" (dict "part" .Name "sc" .) -}}
 {{- $inner := "" -}}
 {{- with .Inner }}{{ $inner = . | $.Page.RenderString (dict "display" "block") }}{{ end -}}
+{{- /* A figure, or any variant of it, with an altered picture
+     (static/media/<name>/, data/media.json): when the block has a picture,
+     draw the part or variant first so its own framing (boards, spikes,
+     captions) wraps the picture untouched, then swap the rendered picture
+     for the altered one. When the block has no picture of its own, put the
+     altered one first so the figure still draws it. */ -}}
+{{- $m := false -}}
+{{- $hasImg := false -}}
+{{- $mediaHtml := "" -}}
+{{- $mediaFile := "" -}}
+{{- if and $s (or (eq .Name "figure") (hasPrefix .Name "figure--")) -}}
+  {{- with index (hugo.Data.media | default dict) (index $s "media" | default "") -}}
+    {{- $m = . -}}
+    {{- $img := "" }}{{ with findRE `<img[^>]*>` $inner 1 }}{{ $img = index . 0 }}{{ end -}}
+    {{- $hasImg = ne $img "" -}}
+    {{- $alt := "" -}}
+    {{- $src := "" -}}
+    {{- with $img -}}
+      {{- with findRESubmatch `\salt="([^"]*)"` . 1 }}{{ $alt = index (index . 0) 1 }}{{ end -}}
+      {{- with findRESubmatch `\ssrc="([^"]*)"` . 1 }}{{ $src = index (index . 0) 1 }}{{ end -}}
+    {{- end -}}
+    {{- $orig := "" -}}
+    {{- with $m.original }}{{ $orig = . | relURL }}{{ else }}{{ $orig = $src }}{{ end -}}
+    {{- $mediaFile = $m.file | relURL -}}
+    {{- $still := "" -}}
+    {{- with $orig }}{{ $still = printf `<img class="part-figure-still" src="%s" alt="%s">` . $alt }}{{ end -}}
+    {{- $body := "" -}}
+    {{- if eq $m.kind "video" -}}
+      {{- $poster := "" }}{{ with $orig }}{{ $poster = printf ` poster="%s"` . }}{{ end -}}
+      {{- $body = printf `<video class="part-figure-motion" autoplay loop muted playsinline%s aria-label="%s"><source src="%s" type="%s"></video>%s` $poster $alt $mediaFile $m.mime $still -}}
+    {{- else if eq $m.kind "svg" -}}
+      {{- $body = printf `<img class="part-figure-motion" src="%s" alt="%s">%s` $mediaFile $alt $still -}}
+    {{- else -}}
+      {{- $body = printf `<img class="part-figure-altered" src="%s" alt="%s">` $mediaFile $alt -}}
+    {{- end -}}
+    {{- $pending := cond (eq ($m.pending | default false) true) ` data-pending="true"` "" -}}
+    {{- $mediaHtml = printf `<span class="part-figure-media" data-media-kind="%s"%s>%s</span>` $m.kind $pending $body -}}
+    {{- if not $hasImg }}{{ $inner = printf "%s\n%s" $mediaHtml $inner | safeHTML }}{{ end -}}
+  {{- end -}}
+{{- end -}}
 {{- /* A part another skin brings: only its writing (settings.html). */ -}}
 {{- if $s -}}
-  {{- partial "rubric/draw.html" (dict "name" .Name "args" (dict "s" $s "inner" $inner "raw" (.Inner | default "") "page" .Page)) -}}
+  {{- $drawn := partial "rubric/draw.html" (dict "name" .Name "args" (dict "s" $s "inner" $inner "raw" (.Inner | default "") "page" .Page)) -}}
+  {{- if and $m $hasImg -}}
+    {{- $out := string $drawn -}}
+    {{- if eq $m.kind "image" -}}
+      {{- $out = replaceRE `(<a[^>]*class="[^"]*part-figure-zoom[^"]*"[^>]*\shref=")[^"]*(")` (printf `${1}%s${2}` $mediaFile) $out 1 -}}
+      {{- $out = replaceRE `<img[^>]*>` $mediaHtml $out 1 -}}
+    {{- else if findRE `<a[^>]*class="[^"]*part-figure-zoom[^"]*"[^>]*>\s*<img[^>]*>\s*</a>` $out -}}
+      {{- $out = replaceRE `<a[^>]*class="[^"]*part-figure-zoom[^"]*"[^>]*>\s*<img[^>]*>\s*</a>` $mediaHtml $out 1 -}}
+    {{- else -}}
+      {{- $out = replaceRE `<img[^>]*>` $mediaHtml $out 1 -}}
+    {{- end -}}
+    {{- $out | safeHTML -}}
+  {{- else -}}
+    {{- $drawn -}}
+  {{- end -}}
 {{- else -}}
   {{- $inner | safeHTML -}}
 {{- end -}}

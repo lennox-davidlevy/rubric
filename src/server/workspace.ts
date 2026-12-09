@@ -10,13 +10,14 @@ import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   applyRefine, atPlace, Cache, isPlain, resolveAlias, splitRefine, SCOPE, scopeAllowed, scopeDefault, scopeOf, scopeValue, scopeWords, fixesFor, frontMatterProblem, liveContent, settingsOf, formatPlain, frame, FRAME_PAGE, framePage, parsePlain, preprocess, refineWords, scan, lines as splitLines,
-  formatThemeLine, PIECES, THEME, THRESHOLDS, writeWhole, type Fix, type Piece, drawnForm, partOrVariant, PLAIN, VARIANT, variantOf, type DrawAs,
+  formatThemeLine, PIECES, THEME, THRESHOLDS, writeWhole, MEDIA, MEDIA_PART, type Fix, type Piece, drawnForm, partOrVariant, PLAIN, VARIANT, variantOf, type DrawAs,
   headerLines, linkProblems, makeRoutes, type RoutePage, type Routes,
   type Catalog, type Code, type Diagnostic, type Directive, type PlainForm, type Refine, type Entry, type JevErrorKind, type PageKind, type Part, type Place, type Refined, type Resolution, type Resolve, type Setting, type ThemeChoice,
 } from "../core/index.ts";
 import { builtInUndrawable, catalogFiles, changeable, DRAFT_INDEX, frameChangeable, DRAFT_LOGS, draftKey, DRAFTS, keepLocal, keepTake, makeGlobal, ownKey, putAway, readDrafts, setEverywhere, shownTake, takesFor, variantKey, variantsOf, wrapperHtml, writeHugoTree, type DraftState } from "../parts.ts";
 import { openSite, pageKind, pagePath, type Site } from "../site.ts";
 import { LOG, newDraft, runDraft, saveState, type Harness } from "./draft.ts";
+import { ALTER_MODES, Alterations, previewKey, type AlterMode, type AlterOptions, type AlterView, type FigurePicture } from "./alter.ts";
 import { brief as shortDrafter, type Drafter, type HarnessName, type Mode, type DrafterNote } from "./harness.ts";
 import { themeList, type SiteThemeList, type ThemeList, type ThemeRanker } from "./themes.ts";
 import { removeSample, SAMPLE_URL, writeSample } from "./sample.ts";
@@ -268,6 +269,10 @@ export interface Options {
   // What a request for a new part needs, asked of Jev beside its first
   // draft, for the record only.
   traits?: (words: string) => Promise<Record<string, number>>;
+  // How a figure's picture is altered (alter.ts), and when a take of one
+  // started, finished or went away.
+  alter?: AlterOptions;
+  onAlter?: () => void;
 }
 
 // Only shown, before the pick in the ghost text: accepting replaces the words.
@@ -304,6 +309,9 @@ export class Workspace {
   #hasDrafter: Options["hasDrafter"];
   #mode: Options["mode"];
   #traits: Options["traits"];
+  #onAlter: Options["onAlter"];
+  // The takes of figures' pictures being altered.
+  alter: Alterations;
   // Every draft on disk, by id, and the runs in flight, by words.
   #drafts = new Map<string, DraftState>();
   #running = new Map<string, { id: string; stop: AbortController; started: Promise<void>; done: Promise<void> }>();
@@ -337,6 +345,8 @@ export class Workspace {
     this.#hasDrafter = opts.hasDrafter;
     this.#mode = opts.mode;
     this.#traits = opts.traits;
+    this.#onAlter = opts.onAlter;
+    this.alter = new Alterations(site.root, { ...opts.alter, onChange: () => void this.#altered() });
     // A draft left half made by a server that stopped will never finish.
     for (const d of readDrafts(site.root)) {
       this.#drafts.set(d.id, d.status === "drafting" ? { ...d, status: "failed", message: "the editor closed while it was being drafted" } : d);
@@ -399,7 +409,7 @@ export class Workspace {
   // A page open in another editor is that editor's server's to draw.
   async buildAll(): Promise<void> {
     // What's going is taken away once the pages are drawn without it.
-    await writeHugoTree(this.site.root, this.site.own, false).catch(() => {});
+    await writeHugoTree(this.site.root, this.site.own, false, undefined, this.alter.previews()).catch(() => {});
     const elsewhere = await this.#openElsewhere();
     const mine = (file: string) => !this.#docs.has(file) && !elsewhere.has(file);
     const files = (await readdir(this.site.pages, { recursive: true })).filter((f) => f.endsWith(".md"));
@@ -494,7 +504,7 @@ export class Workspace {
       await this.#render(file);
       this.#askAll(file);
     }
-    await writeHugoTree(this.site.root, this.site.own).catch(() => {});
+    await writeHugoTree(this.site.root, this.site.own, true, undefined, this.alter.previews()).catch(() => {});
   }
 
   // The count of lines in a page's text as the editor has it.
@@ -1123,6 +1133,10 @@ export class Workspace {
       } : {}),
       settings: own.map(([k, x]) => view(k, x)),
       look: look.map(([k, x]) => view(k, x)),
+      ...(form.part === MEDIA_PART && d.plain ? (() => {
+        const picture = this.figure(file, line);
+        return picture ? { alter: this.alter.view(picture) } : {};
+      })() : {}),
       ...(d.close !== undefined ? { close: d.close } : {}),
     };
   }
@@ -1734,6 +1748,32 @@ export class Workspace {
     } catch {}
   }
 
+  // A note on each figure line with an active, ready, or failed picture
+  // alteration, for the editor's gutter, status bar, and clock.
+  #alterNotes(doc: Doc): Note[] {
+    const src = splitLines(doc.text);
+    return scan(doc.text, this.site.catalog).directives.flatMap((d): Note[] => {
+      if (d.plain?.part !== MEDIA_PART) return [];
+      const key = this.#pictureKey(d.plain, d.close === undefined ? "" : src.slice(d.line + 1, d.close).join("\n"));
+      if (!key) return [];
+      const takes = this.alter.takes(key);
+      if (takes.length === 0) return [];
+      const last = takes.at(-1)!;
+      const at = { line: d.line, start: 0, end: src[d.line]!.length };
+      if (last.status === "running") {
+        return [{ ...at, code: "altering" as const, severity: "information" as const, message: "altering", data: { started: last.started } }];
+      }
+      const ready = takes.filter((t) => t.status === "ready");
+      if (ready.length > 0) {
+        return [{ ...at, code: "alter-ready" as const, severity: "information" as const, message: "altered image ready", data: { takes: ready.length } }];
+      }
+      if (last.status === "failed") {
+        return [{ ...at, code: "alter-failed" as const, severity: "warning" as const, message: last.message ?? "alter failed", data: { status: "failed", ...(last.message ? { message: last.message } : {}) } }];
+      }
+      return [];
+    });
+  }
+
   // A note on each `new:` line saying where its draft is.
   #newNotes(doc: Doc): Note[] {
     const src = splitLines(doc.text);
@@ -2180,6 +2220,7 @@ export class Workspace {
       ...this.#fileNotes(doc),
       ...this.#linkNotes(doc, routes),
       ...this.#newNotes(doc),
+      ...this.#alterNotes(doc),
     ].sort((a, b) => a.line - b.line || a.start - b.start), version);
   }
 
@@ -2190,7 +2231,7 @@ export class Workspace {
     const place = this.#place(doc.page);
     const out = doc.page === "site"
       ? frame(doc.text, this.site.catalog, this.#resolve("site", doc.chosen), this.#drawAs).output
-      : preprocess(doc.text, this.site.catalog, this.#resolve(doc.page, doc.chosen, doc.cancelled), "writing", this.#drawAs);
+      : preprocess(doc.text, this.site.catalog, this.#resolve(doc.page, doc.chosen, doc.cancelled), "writing", this.#drawIn(doc.text));
     const actions: Fix[] = [];
     for (const d of out.diagnostics) {
       if (d.line < range.start.line || d.line > range.end.line) continue;
@@ -2272,6 +2313,123 @@ export class Workspace {
     return shown?.name && !shown.original ? { ...form, part: shown.name, settings: form.settings.filter((s) => s.key !== VARIANT) } : undefined;
   };
 
+  // The same, for drawing the page `text` into content/: a figure with a
+  // take of its picture on screen draws that too.
+  #drawIn(text: string): DrawAs {
+    return (d, form) => this.#drawAs(d, form) ?? this.#mediaTake(d, form, text);
+  }
+
+  // A figure whose picture has a take on screen draws that take, as the
+  // variant it draws.
+  #mediaTake(d: Directive, form: PlainForm, text: string): PlainForm | undefined {
+    if (form.part !== MEDIA_PART) return undefined;
+    const src = splitLines(text);
+    const key = this.#pictureKey(form, d.close === undefined ? "" : src.slice(d.line + 1, d.close).join("\n"));
+    const take = key ? this.alter.drawn(key) : undefined;
+    if (!take?.file && take?.status !== "running") return undefined;
+    const settings = form.settings.filter((s) => s.key !== MEDIA).map((s) => ({ ...s }));
+    return drawnForm({ ...form, settings: [...settings, { key: MEDIA, value: previewKey(take.id), keySpan: form.partSpan, valueSpan: form.partSpan }] as PlainForm["settings"] }, this.site.catalog);
+  }
+
+  // The first Markdown image address inside a block, with or without <…> for spaces.
+  #firstImage(inside: string): string | undefined {
+    const m = /!\[[^\]]*\]\(\s*(?:<([^>]+)>|([^)\s]+))/.exec(inside);
+    return m ? (m[1] ?? m[2]) : undefined;
+  }
+
+  // The key a figure's takes are found by: its kept media, else its picture.
+  #pictureKey(form: PlainForm, inside: string): string | undefined {
+    const media = form.settings.find((s) => s.key === MEDIA)?.value;
+    if (media && Object.hasOwn(this.site.media, media)) return `media:${media}`;
+    const src = this.#firstImage(inside);
+    return src ? `src:${src}` : undefined;
+  }
+
+  // A figure line's picture: what a take of it starts from and keeps as
+  // its original. Undefined for a line that is no figure.
+  figure(file: string, line: number): FigurePicture | undefined {
+    const doc = this.#docs.get(file);
+    const d = doc && this.#directiveAt(doc, line);
+    if (!doc || !d?.plain || d.plain.part !== MEDIA_PART) return undefined;
+    const src = splitLines(doc.text);
+    const inside = d.close === undefined ? "" : src.slice(d.line + 1, d.close).join("\n");
+    const key = this.#pictureKey(d.plain, inside);
+    const address = this.#firstImage(inside);
+    const onDisk = (a: string | undefined) => {
+      if (!a || !a.startsWith("/")) return undefined;
+      let path = a.replace(/[?#].*$/, "");
+      try {
+        path = decodeURIComponent(path);
+      } catch {}
+      for (const dir of this.site.static) {
+        const at = join(dir, path);
+        try {
+          if (statSync(at).isFile()) return at;
+        } catch {}
+      }
+      return undefined;
+    };
+    const media = d.plain.settings.find((s) => s.key === MEDIA)?.value;
+    const kept = media && Object.hasOwn(this.site.media, media) ? this.site.media[media]! : undefined;
+    const picture = onDisk(address);
+    if (kept) {
+      // An edited photo is edited again; a moving one starts from its original.
+      const source = kept.kind === "image" ? kept.file : kept.original ?? picture;
+      return { key: key!, ...(source ? { source } : {}), ...(kept.original ?? picture ? { original: kept.original ?? picture } : {}), of: kept.name };
+    }
+    if (!key) return { key: `line:${file}:${line}` };
+    return { key, ...(picture ? { source: picture, original: picture } : {}) };
+  }
+
+  // Alter image… on a figure line: its takes as they are, or an action on
+  // them. Keep answers with the line to put in its place.
+  async alterLine(file: string, line: number, p: { action?: "build" | "reroll" | "take" | "keep" | "cancel"; mode?: string; prompt?: string; to?: number; asNew?: boolean; drafter?: Drafter }): Promise<AlterView | { replace: string; name: string; view: AlterView } | { error: string } | undefined> {
+    const picture = this.figure(file, line);
+    if (!picture) return undefined;
+    switch (p.action) {
+      case "build":
+      case "reroll": {
+        const last = this.alter.takes(picture.key).at(-1);
+        const mode = (ALTER_MODES as readonly string[]).includes(p.mode ?? "") ? p.mode as AlterMode : last?.mode;
+        const prompt = p.prompt?.trim() || last?.prompt || "";
+        if (!mode) return { error: "No mode" };
+        const started = await this.alter.start(picture, mode, prompt, p.drafter);
+        if ("error" in started) return started;
+        break;
+      }
+      case "take":
+        this.alter.take(picture.key, Number.isInteger(p.to) ? Math.max(0, p.to!) : 0);
+        break;
+      case "cancel":
+        await this.alter.cancel(picture.key);
+        break;
+      case undefined:
+        return this.alter.view(picture);
+      case "keep": {
+        const kept = await this.alter.keep(picture.key, p.asNew === true);
+        if ("error" in kept) return kept;
+        await this.#reopen();
+        const set = await this.part(file, line, { name: MEDIA, value: kept.name });
+        const view = this.alter.view(this.figure(file, line) ?? picture);
+        const ok = set && "replace" in set;
+        // Write data/media.json now so the kept media exists before the editor
+        // applies `replace`, but skip redrawing `file` itself while its line
+        // still lacks `media=<name>` (the editor's didChange draws it once).
+        await this.#altered(ok ? file : undefined);
+        return ok ? { replace: set.replace, name: kept.name, view } : { error: "The line could not take it" };
+      }
+    }
+    await this.#altered();
+    return this.alter.view(picture);
+  }
+
+  // A take started, finished or went away: the preview draws it.
+  async #altered(skip?: string): Promise<void> {
+    await writeHugoTree(this.site.root, this.site.own, true, undefined, this.alter.previews()).catch(() => {});
+    for (const f of this.#docs.keys()) if (f !== skip) this.#drawSoon(f);
+    this.#onAlter?.();
+  }
+
   // The cache's lookup, with the pick the writer has moved to in its place,
   // and nothing for words whose draft was cancelled.
   #resolve(page: PageKind, chosen: Doc["chosen"], cancelled?: Set<string>): Resolve {
@@ -2289,7 +2447,7 @@ export class Workspace {
 
   async #write(rel: string, page: PageKind, text: string, chosen?: Doc["chosen"], cancelled?: Set<string>, lines?: number) {
     if (page === "site") return this.#writeFrame(text, chosen);
-    const out = preprocess(text, this.site.catalog, this.#resolve(page, chosen, cancelled), "writing", this.#drawAs);
+    const out = preprocess(text, this.site.catalog, this.#resolve(page, chosen, cancelled), "writing", this.#drawIn(text));
     // Half-typed front matter is never handed to Hugo; the page it last read
     // stays until the front matter parses again.
     const broken = frontMatterProblem(text);
@@ -2305,6 +2463,11 @@ export class Workspace {
     const running = (key: string) => this.#draftsFor(key)[0]?.status === "drafting";
     const content = liveContent(text, out, this.site.catalog, running, (d) => {
       if (d.kind === "new") return running(d.words ?? "");
+      if (d.plain?.part === MEDIA_PART) {
+        const src = splitLines(text);
+        const key = this.#pictureKey(d.plain, d.close === undefined ? "" : src.slice(d.line + 1, d.close).join("\n"));
+        if (key && this.alter.takes(key).some((t) => t.status === "running")) return true;
+      }
       const own = this.#lineDrafts({ page }, d);
       return own !== undefined && running(own.key);
     });
@@ -2632,6 +2795,8 @@ export interface PartView {
   // The block's closing line, when it has one: removing the part takes it
   // with the opening line and leaves the writing between.
   close?: number;
+  // A figure's picture: its takes in Alter image….
+  alter?: AlterView;
 }
 
 // A part to put on a line (`rubric/parts`): a site's own has no group.

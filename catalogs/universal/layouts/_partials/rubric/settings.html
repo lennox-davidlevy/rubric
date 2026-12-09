@@ -24,7 +24,11 @@
   {{- errorf "rubric: %s takes key=value settings only (%s)" .part .sc.Position -}}
 {{- end -}}
 
+{{- /* The figure's altered picture (static/media/) is Rubric's own, like
+     a variant: any name, which shortcode.html looks up in data/media.json. */ -}}
+{{- $figure := or (eq .part "figure") (hasPrefix .part "figure--") -}}
 {{- range $key, $value := $params -}}
+  {{- if and $figure (eq $key "media") }}{{ continue }}{{ end -}}
   {{- $def := index $defs $key -}}
   {{- if not $def -}}
     {{- $elsewhere := false -}}
@@ -54,4 +58,5 @@
 {{- range $key, $def := $defs -}}
   {{- $out = merge $out (dict $key (index $params $key | default $def.default | default "")) -}}
 {{- end -}}
+{{- with and $figure (index $params "media") }}{{ $out = merge $out (dict "media" (string .)) }}{{ end -}}
 {{- return $out -}}

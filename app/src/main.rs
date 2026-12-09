@@ -336,6 +336,62 @@ fn cramped_scene(s: &mut State, open: bool) {
     }
 }
 
+/// For `--snap`: a placed figure's menu with its kept media and Alter image…, at `stage`:
+/// "menu", "open" (the mode and words), "running" or "ready".
+fn alter_scene(s: &mut State, stage: &str) {
+    use rubric_app::draft::{Asked, Open, View, What};
+    s.site_failed = false;
+    s.uri = "file:///scene/figure.md".into();
+    let line = "::: figure media=plate-garnished";
+    let text = format!("Dinner was late, and worth it.\n\n{line}\n![A plate](/images/plate.jpg)\n:::\n");
+    s.edit = rune::TextEdit::new(&text);
+    s.edit.set_caret("Dinner was late, and worth it.\n\n".len() + line.len());
+    s.edit.focused = true;
+    s.spans = state::spans(s);
+    let choice = |name: &str, values: &[&str], value: Option<&str>| serde_json::json!({ "name": name, "type": "choice", "values": values, "default": values[0], "value": value });
+    let (status, takes, take) = match stage {
+        "running" => ("running", 1, 1),
+        "ready" => ("ready", 2, 2),
+        _ => ("none", 0, 0),
+    };
+    let part = rubric_app::part::Part::parse(&serde_json::json!({ "name": "figure", "kind": "catalog",
+        "settings": [
+            choice("width", &["prose", "wide", "full"], None),
+            choice("media", &["original", "plate-garnished", "emperor-flames"], Some("plate-garnished")) ],
+        "look": [
+            choice("shadow", &["none", "soft", "deep"], None),
+            choice("corners", &["theme", "square", "round"], None) ],
+        "alter": { "status": status, "photo": true, "takes": takes, "take": take, "of": "plate-garnished", "mode": "motion", "started": draft_now() - 14_000 } })).unwrap();
+    let view = View { words: "a figure".into(), of: Some("figure".into()), ..View::default() };
+    let open_part = Open { view, asked: Asked { line: 2, text: line.into(), what: What::Look }, take_before: None, tools: None, offer: None, offer_for: None, part: Some(part) };
+    s.panels = rubric_app::part::panel(s, &open_part).into_iter().collect();
+    s.view = Some(open_part);
+    if stage == "running" {
+        s.altering = vec![(2, draft_now() - 14_000)];
+        s.draft_marks = rubric_app::draft::marks(s);
+        s.now_ms = draft_now();
+    }
+    if stage == "open" {
+        rubric_app::part::open_alter(s);
+        s.field.text = "subtle steam rising from the plate".into();
+        if let Some(p) = s.panels.get_mut(1) {
+            for r in &mut p.rows {
+                if let rubric_app::panel::Row::Field { value, .. } = r {
+                    *value = "subtle steam rising from the plate".into();
+                }
+            }
+        }
+        rubric_app::look::sync_field(s);
+        s.field_live = true;
+        s.field.focused = true;
+        s.edit.focused = false;
+    }
+}
+
+fn draft_now() -> u64 {
+    rubric_app::draft::now_ms()
+}
+
 /// For `--snap`: Change… open on a placed part's line, `words` typed in it.
 fn prompt_scene(s: &mut State, words: &str) {
     ready_scene(s, true);
@@ -701,6 +757,10 @@ fn main() {
             ("part-ready", |s: &mut State| ready_scene(s, true)),
             ("part-cramped", |s: &mut State| cramped_scene(s, false)),
             ("part-cramped-choices", |s: &mut State| cramped_scene(s, true)),
+            ("alter-menu", |s: &mut State| alter_scene(s, "menu")),
+            ("alter-open", |s: &mut State| alter_scene(s, "open")),
+            ("alter-running", |s: &mut State| alter_scene(s, "running")),
+            ("alter-ready", |s: &mut State| alter_scene(s, "ready")),
             ("prompt-empty", |s: &mut State| prompt_scene(s, "")),
             ("prompt-grown", |s: &mut State| prompt_scene(s, KITTEN)),
             ("prompt-capped", |s: &mut State| prompt_scene(s, &[KITTEN; 3].join(" "))),

@@ -1485,3 +1485,55 @@ fn the_publish_dot_stays_lit_after_a_saved_edit_and_clears_on_republish_to_verce
     state::shut(&mut rt.state);
     wait_for("the server's process to end", || !alive(pid));
 }
+
+#[test]
+#[ignore = "starts Bun, a site process and Hugo"]
+fn a_figures_picture_is_altered_shown_as_a_take_and_kept_as_media_with_the_stub() {
+    let site = std::env::temp_dir().join(format!("rubric-app-alter-{}", std::process::id()));
+    std::fs::create_dir_all(site.join("static/images")).unwrap();
+    let _cleanup = Cleanup(site.clone());
+    copy_site(&site);
+    let made = Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=64x48", "-frames:v", "1"])
+        .arg(site.join("static/images/plate.png")).status().expect("ffmpeg runs");
+    assert!(made.success());
+    let post = site.join("pages/posts/long.md");
+    let uri = rubric_app::state::file_uri(&post);
+    let text = format!("{}\n\n::: figure\n![A plate](/images/plate.png)\n:::\n", std::fs::read_to_string(&post).unwrap());
+
+    let (tx, rx) = mpsc::channel::<Incoming>();
+    let client = Client::start(&repo(), &site, true, move |m| {
+        let _ = tx.send(m);
+    })
+    .expect("the server starts");
+    let pid = client.pid().unwrap();
+    client.notify("textDocument/didOpen", json!({ "textDocument": { "uri": uri, "languageId": "markdown", "version": 1, "text": text } }));
+    let line = text.lines().position(|l| l == "::: figure").unwrap() as u32;
+    let call = |method: &str, p: serde_json::Value| {
+        let id = client.request(method, p);
+        next(&rx, method, |m| match m {
+            Incoming::Response { id: got, result } if *got == id => Some(result.clone().expect("no error")),
+            _ => None,
+        })
+    };
+
+    let part = call("rubric/part", json!({ "uri": uri, "line": line }));
+    let alter = rubric_app::part::Part::parse(&part).and_then(|p| p.alter).expect("a figure offers Alter image…");
+    assert!(alter.why.is_none(), "its picture is on disk: {alter:?}");
+    assert_eq!(alter.status, "none");
+
+    let started = call("rubric/alter", json!({ "uri": uri, "line": line, "action": "build", "mode": "vector", "prompt": "hills at dusk" }));
+    assert_eq!(started["status"], "running", "{started}");
+    next(&rx, "rubric/altered", |m| matches!(m, Incoming::Notification { method, .. } if method == "rubric/altered").then_some(()));
+    let view = call("rubric/alter", json!({ "uri": uri, "line": line }));
+    let ready = rubric_app::part::Alter::parse(&view).expect("a view");
+    assert_eq!((ready.status.as_str(), ready.takes, ready.take), ("ready", 1, 1));
+
+    let kept = call("rubric/alter", json!({ "uri": uri, "line": line, "action": "keep" }));
+    let replace = kept["replace"].as_str().expect("the line to put in place");
+    let name = kept["name"].as_str().unwrap();
+    assert_eq!(replace, format!("::: figure media={name}"));
+    assert!(site.join(format!("static/media/{name}/media.svg")).is_file(), "kept in static/media");
+    assert!(site.join(format!("static/media/{name}/original.png")).is_file(), "with its original");
+    assert!(alive(pid));
+    client.stop();
+}

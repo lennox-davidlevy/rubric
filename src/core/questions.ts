@@ -4,6 +4,7 @@
 
 import type { ChoiceQuestion, NoulQuestion, ScoreQuestion } from "@typesafe-ai/sdk";
 import { settingsOf, type Catalog, type Setting } from "./catalog.ts";
+import { MEDIA } from "./variant.ts";
 
 // Pinned to a versioned id, never an alias: an alias can move and change
 // answers with no change here, which would break the cache and the promise
@@ -237,6 +238,8 @@ export function buildQuestions(catalog: Catalog): Record<string, Question> {
 }
 
 function settingQuestion(part: string, name: string, s: Setting): Question | undefined {
+  // The figure's altered picture is chosen in the editor, never from words.
+  if (name === MEDIA) return undefined;
   switch (s.type) {
     case "choice":
       return { type: "choice", instructions: s.question ?? `Which ${name} does \`directive\` ask the ${part} to have?`, criteria: s.values };

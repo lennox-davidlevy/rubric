@@ -118,6 +118,8 @@ pub struct Item {
     pub danger: bool,
     /// Cannot be chosen: drawn dim, passed over by the keys and the pointer.
     pub off: bool,
+    /// An icon before the label (a name in `icons::named`).
+    pub icon: Option<&'static str>,
 }
 
 impl Item {
@@ -174,6 +176,10 @@ impl Item {
     }
     pub fn off(mut self) -> Item {
         self.off = true;
+        self
+    }
+    pub fn icon(mut self, name: &'static str) -> Item {
+        self.icon = Some(name);
         self
     }
 }

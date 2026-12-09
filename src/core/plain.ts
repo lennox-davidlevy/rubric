@@ -4,7 +4,7 @@
 
 import { NAME, settingsOf, type Catalog } from "./catalog.ts";
 import { SCOPE, scopeProblems } from "./scope.ts";
-import { PLAIN, VARIANT } from "./variant.ts";
+import { MEDIA, MEDIA_PART, PLAIN, VARIANT } from "./variant.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 
 export interface Span {
@@ -112,6 +112,11 @@ export function validatePlain(form: PlainForm, catalog: Catalog, line: number, d
     // A variant the site doesn't have, as once one is removed: the part draws.
     if (s.key === VARIANT && (!def || (def.type === "choice" && !Object.hasOwn(def.values, s.value)))) {
       out.push({ line, ...s.valueSpan, code: "gone-variant", message: `No ${form.part} variant "${s.value}"` });
+      continue;
+    }
+    // An altered picture the site no longer has: the figure draws its own.
+    if (s.key === MEDIA && form.part === MEDIA_PART && (!def || (def.type === "choice" && !Object.hasOwn(def.values, s.value)))) {
+      out.push({ line, ...s.valueSpan, code: "gone-media", message: `No media named ${s.value}` });
       continue;
     }
     if (!def) {

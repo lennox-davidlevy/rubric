@@ -19,6 +19,9 @@ export type Code =
   // A variant the site no longer has (removed, or never made): the line
   // draws as its part, and keeps the setting.
   | "gone-variant"
+  // An altered picture (`media=`) the site no longer has in static/media/:
+  // the figure draws its own picture.
+  | "gone-media"
   // A `::: theme` line with no theme chosen yet: the list opens on it.
   | "theme-unpicked"
   // A second `::: theme` line in rubric.md; the first is the one used.
@@ -35,6 +38,10 @@ export type Code =
   | "drafting"
   | "draft-ready"
   | "draft-failed"
+  // A figure whose picture is being altered, ready to keep, or failed (Alter image…).
+  | "altering"
+  | "alter-ready"
+  | "alter-failed"
   | "missing-file"
   // A site address (`/about/`) the site has no page or file at.
   | "broken-link"

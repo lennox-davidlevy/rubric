@@ -13,6 +13,7 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { hugoPath } from "./hugo.ts";
+import { mediaHugoFiles, readMedia, type MediaPreview } from "./media.ts";
 import type { HarnessName } from "./server/harness.ts";
 import { copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -109,7 +110,7 @@ export const DRAFTS = ".rubric/drafts";
 export const DRAFT_LOGS = ".rubric/logs/drafts";
 export const DRAFT_INDEX = ".rubric/logs/drafts.jsonl";
 export const HUGO_TREE = ".rubric/hugo";
-const HUGO_DIRS = ["layouts/_shortcodes", "layouts/_partials/parts", "assets/css/parts", "assets/js/parts", "data"];
+const HUGO_DIRS = ["layouts/_shortcodes", "layouts/_partials/parts", "assets/css/parts", "assets/js/parts", "data", "static"];
 
 // What a part's drawing may not do, as the checks hold a draft to it.
 export function drawingProblems(html: string): string[] {
@@ -265,23 +266,33 @@ export function hugoFiles(own: Record<string, Own>): Record<string, string> {
 // whole, and takes away what is no longer there unless `prune` is false: a
 // page may still call a part that's going until it is drawn again. Unchanged
 // files are left alone, so Hugo rebuilds only for a real change.
-export async function writeHugoTree(root: string, own: Record<string, Own>, prune = true, tree = HUGO_TREE): Promise<void> {
+// The site's kept altered pictures go in data/media.json, with `previews`,
+// the takes being looked at, copied in beside them (src/media.ts).
+export async function writeHugoTree(root: string, own: Record<string, Own>, prune = true, tree = HUGO_TREE, previews: readonly MediaPreview[] = []): Promise<void> {
   const base = join(root, tree);
   const tmp = join(root, ".rubric/tmp");
   // Every folder, even empty: Hugo leaves out a mounted folder that isn't
   // there when it starts, and never sees what is written there later.
   for (const dir of HUGO_DIRS) await mkdir(join(base, dir), { recursive: true });
-  const files = hugoFiles(own);
+  const media = mediaHugoFiles(readMedia(root).kept, previews);
+  const files: Record<string, string> = { ...hugoFiles(own), ...media.text };
   for (const [path, text] of Object.entries(files)) {
     const target = join(base, path);
     const was = await readFile(target, "utf8").catch(() => undefined);
     if (was !== text) await writeWhole(target, text, tmp);
   }
+  // A take's files never change under its id, so one copied is done.
+  for (const [path, from] of Object.entries(media.copies)) {
+    const target = join(base, path);
+    if (existsSync(target)) continue;
+    await mkdir(join(target, ".."), { recursive: true });
+    await copyFile(from, `${target}.tmp`).then(() => rename(`${target}.tmp`, target)).catch(() => {});
+  }
   if (!prune) return;
   const there = existsSync(base) ? (await readdir(base, { recursive: true, withFileTypes: true })).filter((e) => e.isFile()) : [];
   for (const e of there) {
     const path = relative(base, join(e.parentPath, e.name));
-    if (!Object.hasOwn(files, path)) await rm(join(base, path), { force: true });
+    if (!Object.hasOwn(files, path) && !Object.hasOwn(media.copies, path)) await rm(join(base, path), { force: true });
   }
 }
 

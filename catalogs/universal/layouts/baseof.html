@@ -63,6 +63,8 @@
     {{- end }}
   {{- end }}
   {{- if and (in (slice "gallery" "figure") $name) (not $lightboxCSS) (or $catalog ($.HasShortcode $name) (in $framed $name) (in $families $name)) }}{{ $lightboxCSS = true }}{{ $css = $css | append (resources.Get "css/lightbox.css") }}{{ end }}
+  {{- /* A figure's altered picture, in the figure or a variant of it. */}}
+  {{- if and (eq $name "figure") (or $catalog ($.HasShortcode $name) (in $families $name)) }}{{ $css = $css | append (resources.Get "css/figure-media.css") }}{{ $js = $js | append (resources.Get "js/figure-media.js") }}{{ end }}
   {{- if and $part.script (or $catalog ($.HasShortcode $name) (in $framed $name) (in $families $name)) }}
     {{- with resources.Get (printf "js/parts/%s.js" $name) }}{{ $js = $js | append . }}{{ end }}
     {{- /* The gallery and the figure share one lightbox, loaded once. */}}

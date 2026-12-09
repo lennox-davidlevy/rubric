@@ -17,7 +17,7 @@ import { familyOf, FRAME_PAGE, framePage, missingSettings, NAME, parseOwnPart, P
 import { builtInUndrawable, catalogFiles, draftKey, drawingProblems, DRAFTS, frameChangeable, hugoFiles, readDrafts, variantKey, wrapperHtml, type DraftState } from "../parts.ts";
 import type { Site } from "../site.ts";
 import { lint } from "../theme.ts";
-import { FILE_LINE, type Drafter, type Mode, type RunStats, type Session } from "./harness.ts";
+import { FILE_LINE, type Drafter, type Mode, type RunExtra, type RunStats, type Session } from "./harness.ts";
 
 // Runs the harness in `dir` with `prompt`; resolves when it is done. The
 // files it wrote are the answer; an error is why there are none. What it
@@ -29,7 +29,7 @@ import { FILE_LINE, type Drafter, type Mode, type RunStats, type Session } from 
 // no tools: the prompt is the whole brief, and `reply` what the model said,
 // with the files in it.
 export type Harness = (
-  dir: string, prompt: string, signal: AbortSignal, log?: (line: string) => void, use?: Drafter, resume?: Session, mode?: Mode,
+  dir: string, prompt: string, signal: AbortSignal, log?: (line: string) => void, use?: Drafter, resume?: Session, mode?: Mode, extra?: RunExtra,
 ) => Promise<{ error?: string; stats?: RunStats; session?: Session; drafter?: Drafter; resumed?: boolean; runs?: number; reply?: string }>;
 
 // What a draft did, as it happens, for the writer to read: in the draft's

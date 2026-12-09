@@ -1,0 +1,32 @@
+/* A figure's altered picture (media=), in the figure and every variant of it.
+   A moving video keeps its still picture stacked underneath so a browser's
+   loop seek never flashes black, and shows the still alone to anyone who asks
+   for less motion. */
+.part-figure-media { position: relative; display: block; overflow: hidden; }
+.part-figure-media .part-figure-altered,
+.part-figure-media .part-figure-motion { display: block; width: 100%; height: auto; }
+.part-figure-media .part-figure-still { display: none; width: 100%; height: auto; }
+.part-figure-media[data-media-kind="video"]:has(.part-figure-still) .part-figure-still {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: 0;
+  pointer-events: none;
+}
+.part-figure-media[data-media-kind="video"] .part-figure-motion {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+}
+.part-figure-media[data-media-kind="video"] .part-figure-motion.is-seeking {
+  opacity: 0;
+}
+.part-figure:not([class*="part-figure--"]) .part-figure-media > * { border-radius: var(--radius); }
+.width-full .part-figure-media > * { border-radius: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .part-figure-media:has(.part-figure-still) .part-figure-motion { display: none; }
+  .part-figure-media:has(.part-figure-still) .part-figure-still { position: static; height: auto; display: block; }
+}
