@@ -141,18 +141,17 @@ const everything = (dir: string) =>
     .map((f) => `${join(f.parentPath, f.name)}\n${readFileSync(join(f.parentPath, f.name), "utf8")}`)
     .join("\n");
 
-test.skipIf(!hugo)("a site with posts gets the catalog's sample: served in the theme looked at, never listed, in the feed, built or kept", async () => {
+test.skipIf(!hugo)("a site with posts gets the sample: every component in its own frame, served in the theme looked at, never listed, in the feed, built or kept", async () => {
   const { root, ws } = await workspace("with-post");
   const sample = join(root, "content", SAMPLE_DIR);
   expect(existsSync(sample)).toBe(false);
   const list = await ws.siteThemes();
   expect(list.post).toBe(true);
   expect(list.sample).toBe("/posts/rubric-sample/");
-  // The catalog's own sample page, with its parts, marked as the sample.
+  // The sample page, marked as the sample, with a frame of its own.
   const text = readFileSync(join(sample, "index.md"), "utf8");
-  expect(text).toContain("{{< callout");
-  expect(text).toContain("{{< quote");
   expect(text).toMatch(/^rubric:\n {2}sample: true$/m);
+  expect(text).toMatch(/^ {2}frames:$/m);
   expect((await ws.pages()).pages.some((p) => p.uri.includes("rubric-sample"))).toBe(false);
   expect(existsSync(join(root, "pages/posts/rubric-sample.md")) || existsSync(join(root, "pages", SAMPLE_DIR))).toBe(false);
 
@@ -163,8 +162,26 @@ test.skipIf(!hugo)("a site with posts gets the catalog's sample: served in the t
   expect(r.stderr.toString()).toBe("");
   const page = readFileSync(join(root, "served/posts/rubric-sample/index.html"), "utf8");
   expect(page).toMatch(/dracula-[^"]*\.css/);
+  // Dracula is dark with no light twin: no switch.
+  expect(page).not.toContain("part-theme-switch");
   expect(page).not.toContain("{{&lt;");
   expect(page).not.toContain("{{<");
+  // Every component a theme styles, and the picture beside it.
+  for (const part of ["header", "lead", "quote", "callout", "figure", "cards", "table", "code", "footer"]) expect(page).toContain(`part-${part}`);
+  // And the surfaces and controls around them: the dark band, every callout
+  // kind, highlighted code, the post's own frame parts, buttons and the rest.
+  for (const part of ["banner", "post-meta", "author", "section", "stats", "buttons", "call-to-action", "steps", "timeline", "tabs", "glossary", "testimonial", "review"]) expect(page).toContain(`part-${part}`);
+  expect(page).toMatch(/part-section[^"]*tone-dark/);
+  for (const kind of ["note", "tip", "warning", "danger"]) expect(page).toContain(`kind-${kind}`);
+  expect(page).toMatch(/class="(chroma|highlight)"/);
+  for (const el of ["<h2", "<h3", "<code>", "<ul", "<hr", "sample.jpg"]) expect(page).toContain(el);
+  expect(existsSync(join(root, "served/posts/rubric-sample/sample.jpg"))).toBe(true);
+  // Its own header and footer, not rubric.md's: the site's frame is changed
+  // and the sample's is still drawn.
+  const ownLinks = (html: string) => [...html.matchAll(/class="part part-(header|footer)[^"]*"[\s\S]*?<\/(header|footer)>/g)].map((m) => m[0]);
+  const frame = ownLinks(page).join("\n");
+  expect(frame).toContain('href="#"');
+  expect(ownLinks(readFileSync(join(root, "served/posts/first/index.html"), "utf8")).join("\n")).not.toContain('href="#"');
   for (const listing of ["index.html", "index.xml", "posts/index.html", "posts/index.xml"]) {
     const out = readFileSync(join(root, "served", listing), "utf8");
     expect(out).toContain("/posts/first/");
@@ -205,8 +222,8 @@ test("a sample a crashed server left is replaced; a current one is left alone", 
   expect(text).not.toContain("An older sample.");
   expect(text).toMatch(/^rubric:\n {2}sample: true$/m);
   expect(text).toContain("{{< callout");
-  // The catalog's sample has no picture: an old one is not kept.
-  expect(existsSync(join(sample, "sample.jpg"))).toBe(false);
+  // The old picture is the catalog's again.
+  expect(readFileSync(join(sample, "sample.jpg"))).toEqual(readFileSync(join(import.meta.dir, "../catalogs/universal/page/static/images/sample.jpg")));
   // Asked again, the page is not written again (Hugo would redraw it).
   const written = statSync(join(sample, "index.md")).mtimeMs;
   await Bun.sleep(20);
@@ -214,7 +231,7 @@ test("a sample a crashed server left is replaced; a current one is left alone", 
   expect(statSync(join(sample, "index.md")).mtimeMs).toBe(written);
 });
 
-test("a catalog with no sample page gets the built-in sample with the catalog page's picture", async () => {
+test("a catalog's sample page is not the theme sample: the theme sample is drawn with the catalog page's picture", async () => {
   const root = join(tmp, "no-catalog-sample");
   const themeDir = join(root, "catalog");
   mkdirSync(join(themeDir, "page/static/images"), { recursive: true });

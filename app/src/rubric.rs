@@ -534,7 +534,8 @@ pub fn poll(s: &mut State, _tx: &mut Tx) -> bool {
         refresh(s);
     }
     let want = if doc { lit_part(s) } else { None };
-    if s.client.is_some() && s.rubric.lit.as_ref() != Some(&want) && (doc || s.rubric.lit.is_some()) {
+    // The Theme Studio lights its own component while it is open.
+    if s.client.is_some() && !s.studio.open && s.rubric.lit.as_ref() != Some(&want) && (doc || s.rubric.lit.is_some()) {
         state::notify(s, "rubric/highlight", json!({ "part": want }));
         s.rubric.lit = Some(want);
     }
@@ -1566,4 +1567,10 @@ mod tests {
         assert_eq!(kind_of(&cands, "/tags/cooking"), Kind::Tag);
         assert_eq!(kind_of(&cands, "https://instagram.com/x"), Kind::Address);
     }
+}
+
+/// Another lit a part in the page (the Theme Studio): the Layout's own is sent again when it next
+/// looks.
+pub fn forget_lit(s: &mut State) {
+    s.rubric.lit = None;
 }

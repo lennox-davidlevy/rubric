@@ -300,6 +300,8 @@ pub struct State {
     pub drawer: crate::drawer::Drawer,
     /// The site's theme picker (`site_theme.rs`).
     pub site_theme: crate::site_theme::Picker,
+    /// The Theme Studio, a page of the picker.
+    pub studio: crate::studio::Studio,
     /// Layout: what is around the writing (`layout.rs`).
     pub rubric: crate::rubric::Rubric,
     /// Parts: every part the site can use (`parts.rs`).
@@ -650,7 +652,7 @@ impl State {
             path, post, title_edit, edit, quiet_rect: [0.0; 4], quiet_hover: false, req_shift: HashMap::new(),
             version: 1, saved: text, disk, disk_conflict: false, unsaved_kept, unsaved_remove_on_save: None, split: 0.5, left_cover: 0.0, last_range: (0, 0), uri, spans,
             save_error: None, save_arm: false, save_due: None, shut_done: false, waiting_for_page: false, pages_req: None, site_pages: None,
-            drawer: crate::drawer::Drawer::default(), site_theme: crate::site_theme::Picker::default(), rubric: crate::rubric::Rubric::default(), parts: crate::parts::Parts::default(), publish: crate::publish::Publish::default(), switched: std::cell::Cell::new(None),
+            drawer: crate::drawer::Drawer::default(), site_theme: crate::site_theme::Picker::default(), studio: crate::studio::Studio::default(), rubric: crate::rubric::Rubric::default(), parts: crate::parts::Parts::default(), publish: crate::publish::Publish::default(), switched: std::cell::Cell::new(None),
             page: None, width: 0.0,
             bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_at: None, link_pending: None, page_url: None, page_problem: None, hugo_retrying: false, page_path: None, ghost: None, starters: Vec::new(), links: crate::links::Sync::default(), asked: None, height: 0.0,
             view: None, choice: None, drafts: Vec::new(), altering: Vec::new(), alter_marks: Vec::new(), jev_errors: Vec::new(), problems: Vec::new(), problems_len, problems_typing_line: None, spell: crate::spell::Spell { misses_len: problems_len, ..Default::default() }, jev_refused: false, flash: None, now_ms: draft::now_ms(),
@@ -1879,6 +1881,7 @@ pub fn schedule_save(s: &mut State, tx: &mut Tx) {
 pub fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     let mut changed = crate::insert::poll(s, clock, tx);
     changed |= crate::site_theme::poll(s, clock, tx);
+    changed |= crate::studio::poll(s, tx);
     changed |= crate::rubric::poll(s, tx);
     changed |= crate::parts::poll(s, clock, tx);
     changed |= crate::drawer::left(s, clock, tx);
@@ -2122,6 +2125,7 @@ pub fn follow_up(s: &mut State, tx: &mut Tx) {
     if std::mem::take(&mut s.reveal_caret) {
         reveal_caret(tx, s.edit.range().1);
     }
+    crate::studio::reveal(s, tx);
     if std::mem::take(&mut s.focus_key_sheet) && s.jev_key_sheet.is_some() {
         tx.focus("key-sheet-input", false);
     } else if std::mem::take(&mut s.focus_field) {
@@ -2374,6 +2378,9 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
         // Only the answer to the last question, for the version and line it was asked about.
         Incoming::Response { id, result } => {
             let shift = s.req_shift.remove(&id).unwrap_or_else(|| line_shift(s));
+            if crate::studio::answered(s, id, &result) {
+                return true;
+            }
             if crate::site_theme::answered(s, id, &result) {
                 return true;
             }
@@ -2648,6 +2655,10 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
             false
         }
         Incoming::Notification { method, params } if method == "rubric/clicked" => {
+            // A component on the sample page: the Theme Studio opens it. No file's.
+            if params.get("sample").and_then(serde_json::Value::as_bool) == Some(true) {
+                return params.get("part").and_then(serde_json::Value::as_str).is_some_and(|part| crate::studio::clicked_part(s, part));
+            }
             let for_me = params.get("uri").and_then(|u| u.as_str()).map(unescaped) == Some(unescaped(&s.uri));
             let line = params.get("line").and_then(serde_json::Value::as_u64).map(|l| u32::try_from(l).unwrap_or(u32::MAX));
             // A frame part clicked: Rubric takes it, its row lit in List.
@@ -2683,6 +2694,10 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
             true
         }
         // A take of a figure's picture finished: its menu, if open, asks again.
+        Incoming::Notification { method, .. } if method == "rubric/studioChanged" => {
+            crate::studio::changed(s);
+            false
+        }
         Incoming::Notification { method, .. } if method == "rubric/altered" => {
             crate::part::refresh_alter(s);
             true
@@ -3806,10 +3821,11 @@ pub fn attached_bounds(s: &State, scale: f32) -> Option<(i32, i32, u32, u32)> {
 
 /// Something is open over the window that a press outside it closes: Settings, a menu or panel,
 /// the drawer, its post menu or the site's form. The page swallows its press then. The site's
-/// theme picker and Parts too, though a press in the page leaves them open: the page is their
-/// preview.
+/// theme picker (while browsing its list) and Parts too, though a press in the page leaves them
+/// open: the page is their preview. In the Theme Studio the page takes presses so clicking a
+/// component on the sample opens it in the studio.
 pub fn covered(s: &State) -> bool {
-    s.settings_open || s.publish.open || s.site_settings.open || s.jev_key_sheet.is_some() || !(s.panels.is_empty() || crate::inline::showing(s)) || s.drawer.open || s.sites.sheet.is_some() || s.site_theme.open || s.parts.open
+    s.settings_open || s.publish.open || s.site_settings.open || s.jev_key_sheet.is_some() || !(s.panels.is_empty() || crate::inline::showing(s)) || s.drawer.open || s.sites.sheet.is_some() || (s.site_theme.open && !s.studio.open) || s.parts.open
 }
 
 /// A press outside what is open: it closes, as its Esc closes it, and the press goes no further.

@@ -15,6 +15,7 @@ import { basename, dirname, join } from "node:path";
 import { parse } from "yaml";
 import { familyOf, FRAME_PAGE, framePage, missingSettings, NAME, parseOwnPart, PLAIN, splitVariant, writeWhole, type Part } from "../core/index.ts";
 import { builtInUndrawable, catalogFiles, draftKey, drawingProblems, DRAFTS, frameChangeable, hugoFiles, readDrafts, variantKey, wrapperHtml, type DraftState } from "../parts.ts";
+import { siteThemeFiles } from "../site-themes.ts";
 import type { Site } from "../site.ts";
 import { lint } from "../theme.ts";
 import { FILE_LINE, type Drafter, type Mode, type RunExtra, type RunStats, type Session } from "./harness.ts";
@@ -692,8 +693,9 @@ export function brief(site: Site, req: DraftRequest, mode: Mode = "tools"): stri
   const catalog = site.catalog;
   const framed = frameOf(site, req);
   const themes = (readYaml(join(site.themeDir, "themes.yaml")) ?? {}) as Record<string, { description?: string; palette?: string; pairing?: string; scale?: string; skin?: string }>;
-  const theme = themes[site.theme] ?? {};
-  const piece = (kind: string, name?: string) => (name ? readText(join(site.themeDir, "themes", kind, `${name}.yaml`)) : undefined);
+  const ownTheme = site.themes[site.theme];
+  const theme = ownTheme ? { description: ownTheme.description, palette: site.theme, pairing: site.theme, scale: site.theme } : (themes[site.theme] ?? {});
+  const piece = (kind: string, name?: string) => (ownTheme ? readText(join(ownTheme.dir, `${kind.slice(0, -1)}.yaml`)) : name ? readText(join(site.themeDir, "themes", kind, `${name}.yaml`)) : undefined);
   const parts = Object.entries(catalog.parts).filter(([, p]) => p.place === "writing" && p.origin !== "draft");
   // Another take starts from the last one, whose files are already in the
   // folder and shown here: the catalog's list and its examples would only
@@ -1046,9 +1048,12 @@ async function hugoCheck(site: Site, dir: string, name: string, part: ReturnType
     const config = `theme = ${JSON.stringify(basename(site.themeDir))}\nthemesDir = ${JSON.stringify(dirname(site.themeDir))}\n${withoutTopLevel(readConfig(site.root), ["theme", "themesDir", ...(family !== undefined ? ["disableKinds"] : [])])}`;
     await mkdir(join(tmp, "content"), { recursive: true });
     await writeFile(join(tmp, "hugo.toml"), config);
-    // The site's own parts and this draft, as the server would mount them.
+    // The site's own parts, this draft, and its custom theme (if active), as
+    // the server would mount them.
     const own = Object.fromEntries(Object.entries(site.own).filter(([n, o]) => n !== name && o.part.origin === "site"));
-    for (const [path, body] of Object.entries(hugoFiles({ ...own, [name]: { part, dir } }))) {
+    const ownTheme = site.themes[site.theme];
+    const themeFiles = ownTheme ? siteThemeFiles([{ as: ownTheme.slug, theme: ownTheme }]).text : {};
+    for (const [path, body] of Object.entries({ ...hugoFiles({ ...own, [name]: { part, dir } }), ...themeFiles })) {
       await mkdir(join(tmp, ".rubric/hugo", path, ".."), { recursive: true });
       await writeFile(join(tmp, ".rubric/hugo", path), body);
     }

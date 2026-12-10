@@ -870,6 +870,30 @@ fn ids(view: &rubric_app::draft::View) -> Vec<String> {
     rubric_app::draft::menu_rows(view, None).0.iter().filter(|r| r.takes_focus()).filter_map(|r| r.id().map(str::to_string)).collect()
 }
 
+/// The servers these tests start keep themes on the shared shelf
+/// (`$XDG_CONFIG_HOME/rubric/themes`): a config folder of the run's own, never the writer's.
+/// Set once, before the first server that could keep one starts.
+fn isolated_config() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // An earlier run's, its process gone, is swept: a run has no end to remove its own at.
+        for e in std::fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if let Some(pid) = name.strip_prefix("rubric-app-config-").and_then(|p| p.parse::<u32>().ok())
+                && pid != std::process::id()
+                && !alive(pid)
+            {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("rubric-app-config-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // SAFETY: std's own environment lock covers its reads and the servers' spawns; these
+        // tests read no environment through libc while it is set.
+        unsafe { std::env::set_var("XDG_CONFIG_HOME", &dir) };
+    });
+}
+
 struct Cleanup(PathBuf);
 
 impl Drop for Cleanup {
@@ -1536,4 +1560,120 @@ fn a_figures_picture_is_altered_shown_as_a_take_and_kept_as_media_with_the_stub(
     assert!(site.join(format!("static/media/{name}/original.png")).is_file(), "with its original");
     assert!(alive(pid));
     client.stop();
+}
+
+#[test]
+#[ignore = "starts Bun, a site process and Hugo"]
+fn a_theme_is_made_rerolled_stepped_and_kept_with_the_stub() {
+    isolated_config();
+    let site = std::env::temp_dir().join(format!("rubric-app-studio-{}", std::process::id()));
+    std::fs::create_dir_all(&site).unwrap();
+    let _cleanup = Cleanup(site.clone());
+    copy_site(&site);
+
+    let (tx, rx) = mpsc::channel::<Incoming>();
+    let client = Client::start(&repo(), &site, true, move |m| {
+        let _ = tx.send(m);
+    })
+    .expect("the server starts");
+    let pid = client.pid().unwrap();
+    let ask = |params: serde_json::Value| {
+        let id = client.request("rubric/studio", params);
+        next(&rx, "an answer to rubric/studio", |m| match m {
+            Incoming::Response { id: got, result } if *got == id => Some(result.clone().unwrap()),
+            _ => None,
+        })
+    };
+    let settled = || loop {
+        let d = rubric_app::studio::parse(&ask(json!({}))).expect("a draft");
+        if d.status != rubric_app::studio::Status::Drafting {
+            break d;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+
+    let started = ask(json!({ "action": "create", "words": "a teal ledger", "refs": [{ "kind": "image", "value": "/x/ledger.png" }], "fonts": "auto", "ornaments": "subtle" }));
+    assert_eq!(started["status"], json!("drafting"), "{started}");
+    let one = settled();
+    assert_eq!((one.status, one.takes.len(), one.shown), (rubric_app::studio::Status::Ready, 1, Some(1)));
+    assert!(site.join(".rubric/hugo/data/sitethemes.json").is_file());
+
+    ask(json!({ "action": "reroll", "note": "wider margins" }));
+    let two = settled();
+    assert_eq!((two.takes.len(), two.shown), (2, Some(2)));
+    let back = rubric_app::studio::parse(&ask(json!({ "action": "take", "to": 1 }))).unwrap();
+    assert_eq!(back.shown, Some(1));
+
+    ask(json!({ "action": "name", "name": "Teal ledger" }));
+    let kept = ask(json!({ "action": "keep" }));
+    assert_eq!(kept["kept"], json!("teal-ledger"), "{kept}");
+    assert!(site.join("themes/teal-ledger/palette.yaml").is_file());
+    let rubric = std::fs::read_to_string(site.join("rubric.md")).unwrap();
+    assert!(rubric.lines().any(|l| l == "::: theme teal-ledger"), "{rubric}");
+    assert!(ask(json!({})).is_null(), "the draft is gone once kept");
+
+    client.stop();
+    wait_for("the server's process to end", || !alive(pid));
+}
+
+#[test]
+#[ignore = "starts the stub server"]
+fn a_component_is_rerolled_and_a_kept_theme_edited_and_removed_with_the_stub() {
+    isolated_config();
+    let site = std::env::temp_dir().join(format!("rubric-app-studio-parts-{}", std::process::id()));
+    std::fs::create_dir_all(&site).unwrap();
+    let _cleanup = Cleanup(site.clone());
+    copy_site(&site);
+
+    let (tx, rx) = mpsc::channel::<Incoming>();
+    let client = Client::start(&repo(), &site, true, move |m| {
+        let _ = tx.send(m);
+    })
+    .expect("the server starts");
+    let pid = client.pid().unwrap();
+    let ask = |params: serde_json::Value| {
+        let id = client.request("rubric/studio", params);
+        next(&rx, "an answer to rubric/studio", |m| match m {
+            Incoming::Response { id: got, result } if *got == id => Some(result.clone().unwrap()),
+            _ => None,
+        })
+    };
+    let settled = || loop {
+        let d = rubric_app::studio::parse(&ask(json!({}))).expect("a draft");
+        let busy = d.status == rubric_app::studio::Status::Drafting
+            || d.components.iter().any(|(_, c)| c.status == Some(rubric_app::studio::PartStatus::Rerolling));
+        if !busy {
+            break d;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+
+    ask(json!({ "action": "create", "words": "a plum ledger", "fonts": "built-in", "ornaments": "none" }));
+    let one = settled();
+    assert!(one.more.iter().any(|p| p == "timeline"), "More parts come with the draft");
+    let take = site.join(".rubric/themes/draft/takes/1");
+    ask(json!({ "action": "component", "component": { "part": "table", "action": "reroll", "note": "thinner rules" } }));
+    settled();
+    assert!(std::fs::read_to_string(take.join("slices/table.css")).unwrap().contains("thinner rules"));
+    ask(json!({ "action": "component", "component": { "part": "table", "action": "accept" } }));
+    let accepted = settled();
+    assert!(accepted.component("table").is_some_and(|c| c.accepted));
+
+    ask(json!({ "action": "name", "name": "Plum ledger" }));
+    assert_eq!(ask(json!({ "action": "keep" }))["kept"], json!("plum-ledger"));
+    let kept = site.join("themes/plum-ledger");
+    let before = std::fs::read(kept.join("slices/table.css")).unwrap();
+
+    // Edit…: the theme as take 1, and Keep writes it back where it was.
+    let edited = rubric_app::studio::parse(&ask(json!({ "action": "edit", "slug": "plum-ledger" }))).unwrap();
+    assert_eq!((edited.shown, edited.editing.as_deref()), (Some(1), Some("plum-ledger")));
+    assert_eq!(ask(json!({ "action": "keep" }))["kept"], json!("plum-ledger"));
+    assert_eq!(std::fs::read(kept.join("slices/table.css")).unwrap(), before);
+
+    // Remove…: refused while the line names it.
+    assert!(ask(json!({ "action": "remove", "slug": "plum-ledger" })).get("error").is_some());
+    assert!(kept.is_dir());
+
+    client.stop();
+    wait_for("the server's process to end", || !alive(pid));
 }

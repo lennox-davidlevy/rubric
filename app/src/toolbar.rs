@@ -310,7 +310,9 @@ pub fn set_panes(s: &mut State, mode: Panes, tx: &mut Tx) {
 /// What has the keys in the writing pane's place: the theme picker's field while it is open, else
 /// the writing.
 pub fn writing_keys(s: &State) -> &'static str {
-    if s.site_theme.open {
+    if s.site_theme.open && s.studio.open {
+        crate::studio::WORDS
+    } else if s.site_theme.open {
         crate::site_theme::FIELD
     } else if s.rubric.open && crate::rubric::is_doc(s) {
         if s.rubric.links_from.is_some() { crate::rubric::LINKS } else { crate::rubric::LIST }

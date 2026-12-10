@@ -74,6 +74,13 @@ const TOOL_DEFAULTS: Record<HarnessName, Drafter> = {
   pi: { harness: "pi", effort: "low" },
 };
 
+// How many runs of each tool may go at once (the Theme Studio's component
+// calls). Claude, Codex and Pi keep nothing between runs (no session, an
+// ephemeral thread); OpenCode keeps sessions and sign-in in one data folder
+// every run shares, and Antigravity its sign-in outside the run's own HOME,
+// so each runs alone.
+export const PARALLEL: Record<HarnessName, number> = { claude: 2, codex: 2, pi: 2, opencode: 1, antigravity: 1 };
+
 // First installed drafting tool in DEFAULT_ORDER, or undefined when none is installed.
 export function defaultDrafter(has: (h: HarnessName) => boolean = (h) => Boolean(Bun.which(TOOLS[h].bin ?? h))): Drafter | undefined {
   const found = DEFAULT_ORDER.find(has);

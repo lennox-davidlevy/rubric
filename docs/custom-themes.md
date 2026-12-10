@@ -7,23 +7,17 @@ A writer describes a theme, or points at a website, a PDF, pictures or words, an
 ## Decided (David, 2026-12-09)
 
 1. **References:** any mix of website, PDF (chosen pages, or picked for the writer), pictures and words, collapsed into one bundle of downscaled PNGs (plus a compact Style DNA JSON for a website) and given to the existing harness with its picture support.
-2. **Fonts:** matching Google Fonts downloaded into `themes/<name>/fonts/` when the theme is made, the built-in pairings, or the writer's own `.woff2`/`.ttf`. A built site makes no request to anyone.
+2. **Fonts:** matching Google Fonts downloaded into `themes/<name>/fonts/` (with `SOURCES.txt` noting family, fetched address, and date) when the theme is made, the built-in pairings, or the writer's own `.woff2`/`.ttf`. A built site makes no request to anyone.
 3. **Surface:** CSS and inline SVG ornaments only (`None`, `Subtle`, `Rich`). No generated textures. The writer's own files in `themes/<name>/assets/` are allowed.
 4. **Flow:** a Theme Studio view in the left column, from `New theme…` in the picker and `Edit…` on a custom theme, with the page beside it. Brief, Generating, Review and refine.
 5. **Names:** chosen by the model, short and descriptive; a filler-stripping fallback; never a cut-off prompt.
-
-## Open, David's to decide
-
-Each has a recommendation. Nothing below is built as decided until David says so; the first two touch Sitting 1.
-
-1. **`Start` (`From scratch` | `Based on Paper`).** Recommended: leave it out. Words can say "like Paper", and `Edit…` on a custom theme is the real "based on".
-2. **Takes.** The design shows `1 2 3` at once. Recommended: one take a call, and `Reroll` adds a take, as parts do. Three at once triples the wait and the output for the first look.
-3. **`Light | Dark` beside the swatches.** A palette has a dark band, not a dark mode; a dark side is a second palette (a twin). Recommended: not in these two sittings.
-4. **`Add to every site`: copy or share.** Recommended: copy to a shelf (`$XDG_CONFIG_HOME/rubric/themes/<name>/`); a site that chooses it from the shelf gets its own copy, so a site folder always builds alone. Never into `catalogs/universal/`: that is read-only once packaged, and `themes.yaml` wording is Neon's.
-5. **`Remove…` on a theme the site is drawn in.** Recommended: refused while `rubric.md` names it; otherwise `Remove` / `Keep`, the folder put away in `.rubric/logs/removed/` as parts are.
-6. **Leaving with unkept takes.** Recommended: they stay (one unfinished theme a site), and `New theme…` opens it again; `Discard` asks nothing.
-7. **A font's license.** Google's CSS answer names no license. Recommended: write `fonts/SOURCES.txt` (family, address fetched, date) in Sitting 1 and settle license text when the find-out below is answered.
-8. **The server's writing rule.** `CLAUDE.md` says the server writes only `content/`, `.rubric/`, and `parts/<name>/` on keep. Keeping a theme adds `themes/<name>/`. The line changes when Sitting 1 merges.
+6. **One comprehensive Sample view (no separate Specimen):** the Theme picker and Theme Studio share the exact same upgraded **Sample** page — a comprehensive, self-contained showcase of all 9 components (`header`, `prose`, `quote`, `callout`, `figure`, `cards`, `table`, `code`, `footer`) with its own built-in header and footer (independent of whatever is in `rubric.md`). Keep the existing Sample/Post toggle; do not add a 3-way `Post | Sample | Specimen` switch.
+7. **Custom themes are always shared across Rubric:** keeping (or editing and keeping) a custom theme writes it both into `<site>/themes/<slug>/` and into the user's shared theme shelf (`$XDG_CONFIG_HOME/rubric/themes/<slug>/`). Every site sees all shelf themes under `Custom` in the picker, can live-preview them, and copies one into its own `themes/<slug>/` when chosen so every site folder stays self-contained for `rubric build` and publishing. No `Add to every site` action is needed.
+8. **Per-component refinement is for this custom theme only:** accepting, noting, or rerolling individual components (including `More parts`) only edits CSS slices in that custom theme (`themes/<slug>/slices/<part>.css`). New parts stay in the standard editor/Parts flow.
+9. **`Remove…` on a custom theme:** refused while the site's `rubric.md` names it; otherwise `Remove` / `Keep`, moving the site's copy to `.rubric/logs/removed/` and removing it from the shared shelf (other sites that already copied it keep working).
+10. **Leaving with unkept takes:** they stay (one unfinished theme a site), and `New theme…` reattaches to it; `Discard` asks nothing.
+11. **Not in these two sittings:** `Start` (`From scratch` | `Based on Paper`), and multiple takes per call. A dark theme gets a light twin (`light.yaml`, the reply's or `lightTwin`), so `theme-switch` is drawn for every theme.
+12. **The server's writing rule:** `CLAUDE.md` updates to include `themes/<slug>/` (and the shared shelf) when `custom-themes` merges to `main`.
 
 ## The design, judged
 
@@ -34,21 +28,20 @@ Read from the 14 cards and their markup. What is kept is built as drawn.
 - `New theme…` as a quiet button in the picker's header; `Custom` above `Built-in`; the row's `ellipsis`.
 - The studio in the writing pane's place, `‹ Themes` back, the page untouched beside it.
 - Brief: one multiline field, reference rows with a kind icon and an `x`, a PDF's `Pages` field, `Fonts` and `Ornaments` as segmented switches, `Create theme` beside the drafter note.
-- Generating: one line (phase, clock, `Stop`) with the brief greyed under it. The clock is `draft::drafting`'s.
-- Review: the name as a field, takes, `Keep` / `Reroll` / `Discard`, six swatches, the fonts line, a whole-theme note with `Apply`, components as rows that open in place.
+- Generating: one line (spinning `loader-circle` via `LoopSpec::rotation(1.0)` matching `app/src/lib.rs`, phase, clock, `Stop`) with the brief greyed under it. The clock is `draft::drafting`'s.
+- Review: the name as a field, takes, `Keep` / `Reroll` / `Discard`, six swatches, the fonts line, a whole-theme note with `Apply`, and (in Sitting 2) components as rows that open in place.
 
 **Trim or change**
 
 | On the screens | Problem | Do instead |
 |---|---|---|
 | The page dims under a busy overlay with a spinner on it | The page is a native web view above everything the app draws; the app cannot draw on it | No overlay. The left column says it is drafting; the page stays as it was |
-| Quote lit on the Specimen by a hairline | Same: only the page can draw it | Sitting 2, through the page's own script and `rubric/highlight`, or left out if that proves awkward |
-| `loader-circle` spinning | Nothing loops in the app | Still, as the drafting glyph already is (`app/src/lib.rs`) |
+| Quote lit on the Specimen by a hairline | Drawn by the page itself, not Rune | Sitting 2, through `rubric-live.js` and SSE `highlight` (`[data-rubric-lit]`, already built for frame parts) |
 | `AA contrast` with a check | Always true: the solver makes it so. A fact the writer cannot act on | Cut. How contrast is kept belongs on the one page that says how Rubric works |
 | `3 of 9` | A number nobody acts on | Cut |
 | `More parts (35)`, `References (3)` | Counts nobody acts on; the first is also wrong (the catalog has 66 parts) | `More parts`. Cut `References` from Review: `‹` to the brief shows them |
-| `Light | Dark` | Open 3 | Not built |
-| `Start` | Open 1 | Not built |
+| `Light | Dark` | Not in these two sittings | Not built |
+| `Start` | Not in these two sittings | Not built |
 | `replace` beside the fonts line | Not in the vendored Lucide set, and what it opens is not drawn | Cut. A whole-theme note changes fonts |
 | A picture's thumbnail in its row | The app draws no pictures in rows today | The `image` icon, as the other kinds have theirs |
 | Dropping files on the window | The app takes no drops | The three icons open the portal's file dialog (`tx.open_file`); a website is typed into a row |
@@ -100,7 +93,7 @@ Written to the Hugo tree for every kept theme, and for the take being looked at 
 
 ```
 data/sitethemes.json                    { "<slug>": { description, palette, pairing, scale, skin } }
-data/palettes/<slug>.yaml               scheme (and twin, never set here)
+data/palettes/<slug>.yaml               scheme, and twin: <slug>-light for a dark theme with light.yaml
 data/pairings/<slug>.yaml               preload
 assets/css/{palettes,pairings,scales,skins}/<slug>.css
 static/fonts/custom/<slug>/…            copied, as media takes are
@@ -116,7 +109,7 @@ Done when: with the stub, `New theme…` → words and one picture → `Create t
 
 | File | Change |
 |---|---|
-| `src/theme.ts` | `solvePalette(raw)`: nudges the given colors until `checkPalette` has no error, lightness only, hue kept, in a fixed order (ink, muted, accent against paper and tint; then notices; then the dark band). Deterministic, no model. `pairingCss(p, base = "../fonts/")` picks `format()` by extension. `lint(cat, files, also, { masks: true })` lets one thing through: `url("data:image/svg+xml,…")` as the value of `mask` / `mask-image` / `-webkit-mask-image`, under a size cap, with no `<image>`, `<script>`, `href` or `url(` inside. Catalog calls pass nothing and behave as before |
+| `src/theme.ts` | `solvePalette(raw)`: nudges the given colors until `checkPalette` has no error, lightness only, hue kept, in a fixed order (ink, muted, accent against paper and tint; then notices; then the dark band). Deterministic, no model. `pairingCss(p, base = "../fonts/")` picks `format()` by extension. `lint(cat, files, also, { masks: true })` lets one thing through: `url("data:image/svg+xml,…")` as the value of `mask` / `mask-image` / `-webkit-mask-image`, under a size cap, with no `<image>`, `<script>`, `href` or `url(` inside; strip validated mask data-URIs before both the `url(` check and the literal-color check (`fill='black'` / `fill='%23000'` inside an SVG mask is required for alpha). Catalog calls pass nothing and behave as before |
 | `src/site-themes.ts` (new) | Read and check `themes/*/` (`readSiteThemes(root, cat)` → themes and problems), `siteThemeFiles()` → the tree's text files and font copies, `keepTheme`, `slugFor(name, taken)`, `themeName(words)` (the fallback: fillers and stop words out, two or three content words, sentence case) |
 | `src/parts.ts` | `writeHugoTree` takes the site themes' files and copies beside the parts'. Nothing else |
 | `src/site.ts` | `Site.themes`; `skinned()` adds the slugs to `catalog.themes.themes` so the theme line and its completion accept them; problems join `ownProblems` |
@@ -137,13 +130,13 @@ Not touched: `ml/`, `catalog.yaml`, `themes.yaml`, `scripts/theme.ts` (it must p
 
 ### References (`src/server/references.ts`)
 
-`bundle(refs, dir, tools)` → `{ images: string[]; dna?: object; problems: Problem[] }`. At most 6 PNGs, long edge 1568 px, into `dir/refs/`. `tools` is injected (which binaries exist, how to spawn, how to fetch) so tests run without any of them.
+`bundle(refs, dir, tools)` → `{ images: string[]; dna?: object; problems: Problem[] }`. At most 4 PNGs, long edge 1024 px, into `dir/refs/`. `tools` is injected (which binaries exist, how to spawn, how to fetch) so tests run without any of them.
 
 | Kind | How | When it cannot |
 |---|---|---|
 | Picture | PNG, JPEG, WebP read as they are when within the size; larger ones through `magick`, else `ffmpeg` (already used by `alter.ts`) | Too large and neither tool: the row says so; the rest go on |
-| PDF | `pdfinfo` for the count, then `pdftoppm -png -scale-to 1568 -f N -l N`; `mutool draw`, then `gs`, when it is missing. No pages given: the first, and the pages a third and two thirds through | None installed: `PDF pages need Poppler` and its fix `Install poppler-utils`. A page past the end is named |
-| Website | `http` and `https` only. The found Chromium (`RUBRIC_CHROMIUM`, then `chromium`, `chromium-browser`, `google-chrome-stable`, `brave`) run headless with `--screenshot`, at 1280 wide: the first screen and one tall shot. 20 s limit. Style DNA is find-out 4 | None found: `Website needs Chromium`, `Install Chromium`. A page that does not load is named |
+| PDF | `pdfinfo` for the count, then `pdftoppm -png -scale-to 1024 -f N -l N`; `mutool draw`, then `gs`, when it is missing. No pages given: deduplicated `[1, floor(n/3), floor(2n/3)]` clamped to `1..n` | None installed: `PDF pages need Poppler` and its fix `Install poppler-utils`. A page past the end is named |
+| Website | `http` and `https` only. The found Chromium (`RUBRIC_CHROMIUM`, then `chromium`, `chromium-browser`, `google-chrome-stable`, `brave`) run with `--headless=new`, a fresh temp `--user-data-dir` (removed after, so an open browser never hijacks the run), `--hide-scrollbars`, `--virtual-time-budget=5000`, and `--screenshot`, at 1280 wide: the first screen and one tall shot. 20 s limit. Style DNA is find-out 4 | None found: `Website needs Chromium`, `Install Chromium`. A page that does not load is named |
 | Words | Into the brief as they are | |
 
 A reference that fails is a problem on its own row; `Create theme` goes on with the rest and refuses only when nothing is left and there are no words. Nothing of the page is kept but the pictures and the measured numbers: no HTML, CSS, fonts or files of the site.
@@ -152,9 +145,9 @@ A reference that fails is a problem on its own row; `Create theme` goes on with 
 
 `resolveFonts(wanted, dir, fetch)` where `wanted` is what the model's `pairing.yaml` names for body, display, mono and ui.
 
-- **Auto:** for each family not already a built-in file, ask `fonts.googleapis.com/css2` with a current browser's `User-Agent` (which is what returns woff2), take the `latin` and `latin-ext` blocks, download their files into `fonts/`, and write the `faces` from the blocks' own weight and style. A family Google does not have, or any failure, falls back to the nearest built-in pairing by class (serif, sans, mono, display), named in the take's `log`. Each download is capped at 2 MB and a theme at 8 files.
-- **Built-in:** the model picks one of the catalog's pairings by name from a list in the brief; its yaml and files are copied in.
-- **Files:** the writer's files are copied into `fonts/`; family, weight and style are read from the font's `name` and `OS/2` tables (a small reader; no dependency). `.ttf` is served as it is.
+- **Auto:** the model names font families (`body`, `display`, `mono`, `ui`) and typographic settings in `pairing.yaml` without `faces` (or `faces: []`). Before `parsePairing`, `resolveFonts` asks `fonts.googleapis.com/css2` with a current browser's `User-Agent` (which returns woff2) for each family not already a built-in file, takes the `latin` and `latin-ext` blocks, downloads their files into `fonts/`, and writes `faces` and `preload` from the blocks' own weight and style. A family Google does not have, or any failure, falls back to the nearest built-in pairing by class (serif, sans, mono, display), named in the take's `log`. Each download is capped at 2 MB and a theme at 8 files.
+- **Built-in:** the model picks one of the catalog's pairings by name in `theme.yaml` (`pairing: <name>`) from a list in the brief (never duplicating `pairing.yaml` in its reply); its yaml and files are copied in.
+- **Files:** the writer's files are copied into `fonts/`; family, weight and style are read from the font's `name` and `OS/2` tables (a small reader; no dependency) and written into `faces` before `parsePairing`. `.ttf` is served as it is.
 
 `checkPairing(p, fontsDir)` is run on the result, unchanged.
 
@@ -164,7 +157,7 @@ One call, fast mode, no tools (`imageMode` decides for a drafter that sees pictu
 
 1. `bundle()`; phase `Reading reference`.
 2. `brief.md`: the words; the ornament level; the font mode and, for built-in, the pairings by name; the slot list from `catalog.yaml`; a fixed cheat sheet (the palette's given keys, a scale's keys, the nine components' class names read from the catalog's parts, the prose scoping rule, the mask rule). Reply as `=== <file>` blocks, parsed by `parseReply`: `theme.yaml` (name, description), `palette.yaml`, `pairing.yaml`, `scale.yaml`, `slices/<part>.css`. Phase `Drafting theme`.
-3. Local, in order: parse → `solvePalette` → `resolveFonts` → `lint` with `masks` → `checkScale`. Errors left: one fix call with `fixPrompt`'s pattern, once. Still wrong: the take fails with the first problem as its message.
+3. Local, in order: `resolveFonts` (populating `faces`/`preload` or copying the chosen built-in pairing) → parse (`parsePalette`, `parsePairing`, `parseScale`) → `solvePalette` → `checkPairing` → `lint` with `masks` → `checkScale`. Errors left: one fix call with `fixPrompt`'s pattern, once. Still wrong: the take fails with the first problem as its message.
 4. Name: the reply's, if it is two to four words and not the prompt's opening; else `themeName(words)`; else `Custom theme`.
 5. Write `takes/<n>/`, write the tree with it as `rubric-draft`, `previewTheme({ name: "rubric-draft" })`.
 
@@ -176,7 +169,7 @@ One call, fast mode, no tools (`imageMode` decides for a drafter that sees pictu
 |---|---|---|
 | (none) | | The state as it is, or `null` with no draft |
 | `create` | `words`, `refs: [{ kind: "url" \| "pdf" \| "image", value, pages? }]`, `fonts`, `fontFiles?`, `ornaments`, `drafter?` | Starts take 1; answers at once with `status: "drafting"` |
-| `reroll` | `drafter?` | The same brief, a new take |
+| `reroll` | `note?`, `drafter?` | The same brief (with an optional whole-theme change note against the shown take), a new take |
 | `take` | `to` | Shows that take |
 | `name` | `name` | Renames the shown take |
 | `stop` | | Aborts the run; earlier takes stay |
@@ -194,7 +187,7 @@ State: `{ status: "drafting" | "ready" | "failed", phase?, started?, message?, b
 Server, everyday suite, each under 100 ms unless said:
 
 - `solvePalette`: a palette with ink too pale comes back with no `checkPalette` error and its hue unchanged; every catalog palette comes back untouched; the same input twice gives the same bytes.
-- `lint` with `masks`: a data-SVG mask passes; a data-SVG `background`, a remote `url(`, an SVG holding `href`, and an oversize one are refused; without the option the mask is refused (catalog behavior holds).
+- `lint` with `masks`: a data-SVG mask with `fill="black"` / `fill="%23000"` passes; a data-SVG `background`, a remote `url(`, an SVG holding `href`, an oversize one, and a literal color outside the mask are refused; without the option the mask is refused (catalog behavior holds).
 - `pairingCss`: a `.ttf` face says truetype; an existing pairing's output is byte-identical to the generated file.
 - `fonts.ts` with an injected fetch: the latin block is taken and the Cyrillic one is not; a 404 falls back to a built-in pairing; a too-large answer is refused.
 - `references.ts` with injected tools: pages `1, 14, 22` ask for exactly those; no pages asks for three spread ones; no PDF tool gives the Poppler problem and still returns the picture references; a `file:` address is refused.
@@ -217,27 +210,29 @@ App: `cargo test` unit tests for the studio's state (a failed reference keeps it
 5. What Google's CSS answer says about a family's license, if anything, and whether its metadata does. Report; build nothing (Open 7).
 6. Does the portal's file dialog take a filter and several files (`tx.open_file`)?
 7. Does the theme line's completion and its problem tip behave for a slug with a hyphen and a digit?
+8. Multi-image passing (`images.length > 1`) across all five harnesses in `src/server/harness.ts`: confirm Claude stdin, Codex `--image`, OpenCode `--file`, Pi `@file`, and Antigravity tools all accept 2–4 reference PNGs cleanly (fix or cap per harness if any takes only one).
 
-## Sitting 2: refine, the Specimen, and the shelf
+## Sitting 2: refine, the shared Sample, and always-shared themes
 
-Done when: on a made theme, a note on Quote and `Reroll` changes only `slices/quote.css` and the page shows it; `Apply notes` runs the queued ones; the Specimen shows every component; `Edit…` reopens a kept theme; `Add to every site` and `Remove…` do what David decided (Open 4, 5).
+Done when: on a made theme, a note on Quote and `Reroll` changes only `slices/quote.css` and the page shows it; `Apply notes` runs the queued ones; both the Theme picker and Theme Studio share one comprehensive Sample view showing all 9 components with its own built-in header and footer (independent of `rubric.md`); `Edit…` reopens a kept theme; kept custom themes are automatically shared across all sites via `$XDG_CONFIG_HOME/rubric/themes/<slug>/` (and copied into a site when chosen); `Remove…` refuses an active theme and otherwise removes it cleanly.
 
 ### What is built
 
-- **Slices as the unit.** `rubric/studio` gains `component` (`{ part, action: "reroll" | "accept" | "note" | "clear", note? }`), `apply` (every queued note, one call a component, run two at a time), `whole` (`{ note }`: one call that may rewrite the palette, the pairing's settings and any slice not accepted). A slice call sends the palette, pairing and scale in short, the part's markup and classes, its slice, the note and the anchor; it returns one file, linted alone.
+- **Comprehensive shared Sample view (replaces separate Specimen).** Upgrade `writeSample` in `src/server/sample.ts` to write one rich showcase page into `content/` only (never in `pages/`, `rubric/pages`, or `rubric build`'s output) containing all 9 components (`header`, `prose` with lead/headings/links/inline code/list/rule, `quote`, `callout`, `figure` with `sample.jpg`, `cards`, `table`, `code`, `footer`). Extend `catalogs/universal/layouts/_partials/rubric/frame-list.html` so a page with `rubric.frames` in front matter renders its own built-in `header` and `footer` instead of the site's `rubric.md` frame. Both the Theme picker and Theme Studio use this exact same Sample view with the existing Sample/Post toggle (no 3-way `Post | Sample | Specimen` switch); leave `catalogSampleText` (used by Parts preview) and `catalogs/universal/page/sample.md` untouched.
+- **Slices as the unit (this custom theme only).** `rubric/studio` gains `component` (`{ part, action: "reroll" | "accept" | "note" | "clear", note? }`) and `apply` (every queued note, one call a component, run two at a time), and extends `reroll` (`{ note? }`) so it rewrites only the palette, pairing settings, and slices not marked `accepted`. A slice call sends the palette, pairing and scale in short, the part's markup and classes, its slice, the note and the anchor; it returns one file, linted alone.
 - **The coherence anchor.** `theme.yaml` gains `anchor`: two or three lines (corners, rules, shadows, labels, alignment) that the first pass writes and each `Accept` may revise. It is worked out by the model in the same reply as the slice, never by a call of its own.
 - **Accepted** components are left alone by `whole` and by `Reroll` of the theme. State per component: `accepted`, `note`, `status`.
-- **More parts.** Every other part with CSS, listed under one row that opens; a slice is made the first time one is rerolled or noted.
-- **The Specimen.** A page drawn into `content/` only, as the sample is (`src/server/sample.ts`: never in `pages/`, lists or a build), holding the nine components with fixed writing from the catalog's `samples.yaml`. `Post | Sample | Specimen` in the studio's bar; the picker keeps its own flip.
-- **The lit component**, if find-out 1 allows.
-- **`Edit…`** copies a kept theme into the draft as take 1 with its components as they were; `Keep` writes back over it.
-- **`Add to every site`, `Remove…`**, the `ellipsis` menu, as decided.
-- **The writer's assets.** `themes/<slug>/assets/` copied to `static/theme-assets/<slug>/`; the lint allows `url("/theme-assets/<slug>/…")` for files that are there, SVG, PNG, JPEG, WebP, under a size cap.
+- **More parts.** Every other catalog part with CSS, listed under one row that opens; a slice is made in this custom theme's `slices/` the first time one is rerolled or noted.
+- **The lit component**, if find-out 1 allows (`rubric/highlight` lighting the open component on the Sample page).
+- **Always-shared custom themes.** User shelf at `$XDG_CONFIG_HOME/rubric/themes/<slug>/` (default `~/.config/rubric/themes/<slug>/`). `Keep` (and `Edit…` → `Keep`) writes both `<site>/themes/<slug>/` and the shelf copy. `openSite` / `themeList` / `previewTheme` include shelf themes under `Custom` alongside the site's own; choosing a shelf theme in another site copies it into `<site>/themes/<slug>/` so every site stays standalone for `rubric build` and publishing. No `Add to every site` button.
+- **`Edit…` and `Remove…` (`ellipsis` menu on custom themes in the picker).** `Edit…` copies the custom theme into `.rubric/themes/draft/` as take 1 with its components as they were and opens Review; `Keep` writes back over it (both site and shelf). `Remove…` is refused while `rubric.md` names it; otherwise `Remove` / `Keep` moves `<site>/themes/<slug>/` into `.rubric/logs/removed/` and removes the shelf copy.
+- **The writer's assets.** `themes/<slug>/assets/` copied to `static/theme-assets/<slug>/`; the lint allows `url("/theme-assets/<slug>/…")` only for files inside that theme's `assets/` folder (SVG, PNG, JPEG, WebP, under a size cap; path traversal refused).
 - **Ornaments `Rich`** gets its own cheat-sheet lines (corner pieces, dividers, drop capitals) once `Subtle` is seen to hold.
+- **Font provenance.** `src/server/fonts.ts` writes `fonts/SOURCES.txt` (family, fetched URL, ISO date) when downloading Google Fonts.
 
 ### Files
 
-`src/server/studio.ts`, `src/server/sample.ts` (or `specimen.ts` beside it), `src/site-themes.ts`, `src/theme.ts` (the asset allowance in `lint`), `src/server/stub.ts`, `app/src/studio.rs`, `app/src/site_theme.rs`, `app/src/icons.rs` (`message-square`), and for the lit component `catalogs/universal/assets/js/rubric-live.js`.
+`src/server/studio.ts`, `src/server/sample.ts`, `catalogs/universal/layouts/_partials/rubric/frame-list.html`, `src/site-themes.ts`, `src/server/themes.ts`, `src/server/workspace.ts`, `src/server/fonts.ts`, `src/theme.ts` (the asset allowance in `lint`), `src/server/stub.ts`, `app/src/studio.rs`, `app/src/site_theme.rs`, `app/src/icons.rs` (`message-square`, `ellipsis` if needed), and for the lit component `catalogs/universal/assets/js/rubric-live.js`.
 
 ### Stub
 
@@ -248,10 +243,12 @@ A component's reroll writes a slice whose one rule carries the note's words in a
 - A component reroll changes that slice's file and no other file in the take.
 - `whole` leaves an accepted slice byte-identical.
 - `apply` with two notes, one `failing`: one slice changes, the other component is `failed` with its note still there.
-- The Specimen is not in `rubric build`'s output or in `rubric/pages`.
+- The comprehensive Sample page has all 9 components + its own header/footer frame, and is not in `rubric build`'s output or in `rubric/pages`.
 - `Edit…` then `Keep` with nothing changed leaves `themes/<slug>/` byte-identical.
+- Always-shared shelf (isolated with temp `XDG_CONFIG_HOME`): a theme kept in site A appears under `Custom` in site B, previews in site B, and choosing it copies it into site B's `themes/` so site B builds standalone; `Remove…` refuses an active theme and moves an inactive one to `.rubric/logs/removed/` + removes it from the shelf.
 - An asset path outside the theme's folder is refused by the lint.
-- App: opening a component closes the other; `Apply notes` is absent with no notes.
+- `fonts/SOURCES.txt` is written on Google Fonts downloads.
+- App: opening a component closes the other; `Apply notes` is absent with no notes; `ellipsis` menu shows `Edit…` and `Remove…` (no `Add to every site`) and stays inside the left column (even at `NARROW`).
 
 ### Scenes
 
@@ -259,7 +256,7 @@ A component's reroll writes a slice whose one rule carries the note's words in a
 
 ### Find-outs
 
-1. Can the page light one component from `rubric/highlight` as it lights a part today, on the Specimen, without a new message?
+1. Can the page light one component from `rubric/highlight` as it lights a part today, on the Sample page, without a new message?
 2. Tokens and seconds for a slice call and for `whole` with the stub's sizes; the real numbers wait for a paid check David allows.
 3. Whether two slice calls at once are safe for each of the five harnesses.
 

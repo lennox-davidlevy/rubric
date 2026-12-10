@@ -8,7 +8,7 @@ import { appendFileSync, existsSync, readFileSync, watch } from "node:fs";
 import { appendFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import type { Readable, Writable } from "node:stream";
+import { Writable, type Readable } from "node:stream";
 import { createConnection as connectionFor, type Connection } from "vscode-languageserver";
 import {
   CodeActionKind, CompletionItemKind, createProtocolConnection, DiagnosticSeverity, type Logger, MarkupKind, ProposedFeatures, StreamMessageReader, StreamMessageWriter, TextDocuments, TextDocumentSyncKind,
@@ -22,7 +22,9 @@ import { PUBLISH_DIR, readConfig, siteAddress } from "../hugo-config.ts";
 import { vercelDeployer, vercelProjectName, type VercelDeployer } from "../vercel.ts";
 import { openSite, type Site } from "../site.ts";
 import { brief as shortName, DEFAULT_DRAFTER, defaultDrafter, describe, efforts, fastDrafter, HARNESSES, installed, modelProblem, modeFor, models, MODES, note, steps, STUB_NAME, suggested, TOOL_NAMES, toolHarness, tools, type Drafter, type HarnessName, type Mode } from "./harness.ts";
-import { stubCheckKey, stubVercel, stubHarness, stubRefiner, stubResolver, stubThemeRanker } from "./stub.ts";
+import { samplePart, studioParts } from "./studio.ts";
+import { stubCheckKey, stubFontFetch, stubVercel, stubHarness, stubRefiner, stubResolver, stubStudio, stubThemeRanker } from "./stub.ts";
+import { machineTools } from "./references.ts";
 import type { FrameEditRequest } from "./frame.ts";
 import type { ThemeRanker } from "./themes.ts";
 import { Workspace, type Refiner, type Resolver, type Severity } from "./workspace.ts";
@@ -67,6 +69,10 @@ export interface SiteServer {
   // A plain click on a frame part in a page, by family: the editors with rubric.md open are
   // told its line (`rubric/clicked`).
   clickFrame(family: string): Promise<boolean>;
+  // A plain click on the sample page, by the part classes around it: every
+  // editor is told the component (`rubric/clicked` with `sample`), for the
+  // Theme Studio to open. The sample is no editor's file. Gives the component.
+  clickSample(parts: string[]): string;
   dispose(): void;
 }
 
@@ -228,6 +234,13 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       agy: () => Boolean(Bun.which("agy")),
     },
     onAlter: () => toAll((c) => void c.sendNotification("rubric/altered", {})),
+    // The Theme Studio: the same drafter, or the stand-ins with no network.
+    studio: {
+      harness: opts.stub ? stubStudio() : toolHarness(() => drafter ?? DEFAULT_DRAFTER),
+      refTools: opts.stub ? "stub" : machineTools(),
+      ...(opts.stub ? { fontFetch: stubFontFetch(current().themeDir) } : {}),
+      onChange: () => toAll((c) => void c.sendNotification("rubric/studioChanged", {})),
+    },
     onWrote: (rel, lines, changed) => {
       opts.wrote?.(rel, lines, changed);
       schedulePublishStatus();
@@ -320,7 +333,14 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
         info: (m) => { if (!left) logger.info(m); },
         log: (m) => { if (!left) logger.log(m); },
       });
-      const connection = connectionFor((logger) => createProtocolConnection(new StreamMessageReader(input), new StreamMessageWriter(output), quiet(logger)), {
+      // What is written once it has left, or its stream is gone, is dropped.
+      const toEditor = new Writable({
+        write(chunk, encoding, done) {
+          if (left || output.destroyed || output.writableEnded) return done();
+          output.write(chunk, encoding, () => done());
+        },
+      });
+      const connection = connectionFor((logger) => createProtocolConnection(new StreamMessageReader(input), new StreamMessageWriter(toEditor), quiet(logger)), {
         initialize: () => {},
         get shutdownReceived() { return shutdown; },
         set shutdownReceived(v: boolean) { shutdown = v; },
@@ -604,6 +624,22 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       }
     });
 
+    // The Theme Studio: the draft theme's state, or an action on it (create,
+    // reroll, take, name, stop, keep, discard, component, apply, edit,
+    // remove). `rubric/studioChanged` says when to ask again.
+    connection.onRequest("rubric/studio", async (params: Parameters<Workspace["studio"]>[0] & { drafter?: { harness: HarnessName; model?: string | null; effort?: string | null } } = {}): Promise<object | null> => {
+      if (!workspace) return null;
+      let use: Drafter | undefined;
+      if (params.drafter && !opts.stub && ["create", "reroll", "component", "apply"].includes(params.action ?? "")) {
+        const d = params.drafter;
+        if (!HARNESSES.includes(d.harness)) return { error: `no harness "${d.harness}"` };
+        use = { harness: d.harness, ...(d.model ? { model: d.model } : {}), ...(d.effort ? { effort: d.effort } : {}) };
+        const problem = await modelProblem(use);
+        if (problem) return { error: problem };
+      }
+      return workspace.studio({ ...params, ...(use ? { drafter: use } : { drafter: undefined }) });
+    });
+
     // Alter image… on a figure line: its takes, or an action on them. Keep
     // answers with the line to put in its place, as a draft's keep does.
     connection.onRequest("rubric/alter", async (params: { uri: string; line: number; action?: "build" | "reroll" | "take" | "keep" | "cancel"; mode?: string; prompt?: string; to?: number; asNew?: boolean; drafter?: { harness: HarnessName; model?: string | null; effort?: string | null } }): Promise<object | null> => {
@@ -766,7 +802,8 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       const ghosts = await workspace.ghost(f, params.position.line);
       // Neovim shows how many picks there are only once the writer moves to
       // the next, so the plugin is told, and says so beside the first.
-      void connection.sendNotification("rubric/picks", { uri: params.textDocument.uri, line: params.position.line, count: ghosts.length });
+      // An editor that left while the picks were asked is told nothing.
+      if (clients.has(me)) sendTo(me, (c) => void c.sendNotification("rubric/picks", { uri: params.textDocument.uri, line: params.position.line, count: ghosts.length }));
       // A refinement changes the pin mid-line, so the ghost text only shows
       // what changes and the editor's rubric.pin command writes the whole line.
       return ghosts.map((g) => ({
@@ -843,6 +880,11 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       const f = fileURLToPath(frame.uri);
       toOpen(f, (c) => void c.sendNotification("rubric/clicked", { uri: frame.uri, line: part.line, part: family }));
       return true;
+    },
+    clickSample: (parts) => {
+      const part = samplePart(parts, studioParts(workspace.site.themeDir));
+      toAll((c) => void c.sendNotification("rubric/clicked", { sample: true, part }));
+      return part;
     },
     dispose: () => {
       clearTimeout(publishStatusTimer);

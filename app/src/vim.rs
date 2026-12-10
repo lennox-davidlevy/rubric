@@ -314,6 +314,8 @@ struct Repeat {
 pub struct Vim {
     pub mode: Mode,
     pub register: Option<Register>,
+    /// Text taken by the last yank/delete/change, for the app to mirror to the OS clipboard.
+    copied: Option<String>,
     count: usize,
     op: Option<(Op, usize)>,
     wait: Wait,
@@ -843,6 +845,179 @@ impl Vim {
     /// may have been opened under them).
     fn visual_fits(&self, e: &TextEdit) -> bool {
         e.text.is_char_boundary(self.anchor) && e.text.is_char_boundary(self.cursor)
+    }
+
+    /// Text yanked, deleted or changed since the last check, for the OS clipboard.
+    pub fn take_copied(&mut self) -> Option<String> {
+        self.copied.take()
+    }
+
+    /// Whether `k` is a bare Normal/Visual `p` or `P` (no pending wait, operator, or map) that
+    /// should read from the OS clipboard. Answers `(after, count)`.
+    pub fn wants_paste(&self, k: &Input) -> Option<(bool, usize)> {
+        if self.mode == Mode::Insert || self.wait != Wait::None || self.op.is_some() || !self.held.is_empty() {
+            return None;
+        }
+        let Input::Char(c @ ('p' | 'P')) = *k else { return None };
+        let maps = if self.mode == Mode::Normal { &self.keymap.normal } else { &self.keymap.visual };
+        let one = [k.clone()];
+        if exact(maps, &one).is_some() || longer(maps, &one) {
+            return None;
+        }
+        Some((c == 'p', self.take_count()))
+    }
+
+    /// Whether `k` is explicitly mapped in the current command mode (`vimrc`).
+    pub fn has_command_map(&self, k: &Input) -> bool {
+        if self.mode == Mode::Insert {
+            return false;
+        }
+        let maps = if self.mode == Mode::Normal { &self.keymap.normal } else { &self.keymap.visual };
+        let one = [k.clone()];
+        exact(maps, &one).is_some() || longer(maps, &one)
+    }
+
+    /// Clears pending count/keys before an asynchronous clipboard read for `p`/`P`.
+    pub fn begin_paste(&mut self) {
+        self.reset();
+    }
+
+    /// Pastes OS clipboard text (or falls back to the unnamed register when empty) for `p`/`P`.
+    /// Preserves `linewise` when the clipboard still holds our own last yank/delete.
+    pub fn paste_clip(&mut self, e: &mut TextEdit, clip: &str, after: bool, count: usize) -> Out {
+        let reg = if !clip.is_empty() {
+            let norm = clip.replace("\r\n", "\n").replace('\r', "\n");
+            if self.register.as_ref().is_some_and(|r| r.text == norm) {
+                self.register.clone().unwrap()
+            } else {
+                let linewise = norm.ends_with('\n');
+                let r = Register { text: norm, linewise };
+                self.register = Some(r.clone());
+                r
+            }
+        } else if let Some(r) = self.register.clone() {
+            r
+        } else {
+            return Out { took: true, changed: false };
+        };
+        if self.mode == Mode::Insert {
+            let body = reg.text.repeat(count.max(1));
+            let (a, b) = e.range();
+            replace(e, a, b, &body, a + body.len());
+            return Out { took: true, changed: true };
+        }
+        if matches!(self.mode, Mode::Visual | Mode::VisualLine) {
+            return self.paste_visual(e, &reg, count.max(1));
+        }
+        self.lead = if count > 1 { count } else { 0 };
+        self.keys = vec![Input::Char(if after { 'p' } else { 'P' })];
+        self.paste_reg(e, &reg, after, count.max(1))
+    }
+
+    /// Direct paste (`Ctrl+V` / `Super+V`) in Normal or Visual mode: replaces any selection, or
+    /// inserts at the caret, in one undo step.
+    pub fn paste_direct(&mut self, e: &mut TextEdit, clip: &str) -> Out {
+        if clip.is_empty() {
+            return Out { took: true, changed: false };
+        }
+        let norm = clip.replace("\r\n", "\n").replace('\r', "\n");
+        if matches!(self.mode, Mode::Visual | Mode::VisualLine) {
+            let reg = Register { text: norm, linewise: false };
+            return self.paste_visual(e, &reg, 1);
+        }
+        let (a, b) = e.range();
+        let caret = clamp(&norm, norm.len());
+        let target = a + caret;
+        replace(e, a, b, &norm, target);
+        e.set_caret(clamp(&e.text, target));
+        self.reset();
+        Out { took: true, changed: true }
+    }
+
+    /// Copies the current Visual (or mouse) selection without leaving Visual mode (`Ctrl+C`).
+    pub fn copy_selection(&mut self, e: &TextEdit) -> Option<String> {
+        let (a, b) = if matches!(self.mode, Mode::Visual | Mode::VisualLine) && self.visual_fits(e) {
+            self.visual_selection(&e.text)
+        } else {
+            e.range()
+        };
+        if a == b {
+            return None;
+        }
+        let text = e.text[a..b].to_string();
+        let linewise = self.mode == Mode::VisualLine;
+        self.register = Some(Register { text: text.clone(), linewise });
+        Some(text)
+    }
+
+    /// Cuts the current Visual (or mouse) selection (`Ctrl+X`), copying it to the register and
+    /// returning to Normal mode.
+    pub fn cut_selection(&mut self, e: &mut TextEdit) -> Out {
+        if matches!(self.mode, Mode::Visual | Mode::VisualLine) && self.visual_fits(e) {
+            let t = e.text.clone();
+            let line = self.mode == Mode::VisualLine;
+            let (lo, hi) = self.visual_range(&t);
+            self.mode = Mode::Normal;
+            self.reset();
+            e.set_caret(lo);
+            return self.range_op(e, Op::Delete, lo, hi, line, lo);
+        }
+        let (a, b) = e.range();
+        if a == b {
+            return Out { took: true, changed: false };
+        }
+        self.range_op(e, Op::Delete, a, b, false, a)
+    }
+
+    fn paste_reg(&mut self, e: &mut TextEdit, reg: &Register, after: bool, n: usize) -> Out {
+        let t = e.text.clone();
+        let at = e.range().1;
+        let body = reg.text.repeat(n);
+        if body.is_empty() {
+            self.reset();
+            return Out { took: true, changed: false };
+        }
+        if reg.linewise {
+            if after {
+                let end = eol(&t, at);
+                if end >= t.len() {
+                    let with = format!("\n{}", body.strip_suffix('\n').unwrap_or(&body));
+                    replace(e, end, end, &with, end + 1);
+                    let b = end + 1;
+                    e.set_caret(first_blank_not(&e.text, b));
+                } else {
+                    replace(e, end + 1, end + 1, &body, end + 1);
+                    e.set_caret(first_blank_not(&e.text, end + 1));
+                }
+            } else {
+                let b = bol(&t, at);
+                replace(e, b, b, &body, b);
+                e.set_caret(first_blank_not(&e.text, b));
+            }
+        } else {
+            let to = if after && at < eol(&t, at) { next(&t, at) } else { at };
+            let last = to + body.len() - body.chars().next_back().map_or(0, char::len_utf8);
+            replace(e, to, to, &body, last);
+        }
+        self.done(true)
+    }
+
+    fn paste_visual(&mut self, e: &mut TextEdit, reg: &Register, n: usize) -> Out {
+        let t = e.text.clone();
+        let line = self.mode == Mode::VisualLine;
+        let (lo, hi) = self.visual_range(&t);
+        self.mode = Mode::Normal;
+        self.reset();
+        let body = reg.text.repeat(n);
+        let with = if line { body.strip_suffix('\n').unwrap_or(&body) } else { body.as_str() };
+        let last = if with.is_empty() {
+            lo
+        } else {
+            lo + with.len() - with.chars().next_back().map_or(0, char::len_utf8)
+        };
+        replace(e, lo, hi, with, last);
+        e.set_caret(clamp(&e.text, last));
+        Out { took: true, changed: true }
     }
 
     /// Whether typed text goes into the writing as it is (Insert).
@@ -1385,30 +1560,7 @@ impl Vim {
                     self.reset();
                     return took;
                 };
-                let body = reg.text.repeat(n);
-                if reg.linewise {
-                    if c == 'p' {
-                        let end = eol(&t, at);
-                        if end >= t.len() {
-                            let with = format!("\n{}", body.strip_suffix('\n').unwrap_or(&body));
-                            replace(e, end, end, &with, end + 1);
-                            let b = end + 1;
-                            e.set_caret(first_blank_not(&e.text, b));
-                        } else {
-                            replace(e, end + 1, end + 1, &body, end + 1);
-                            e.set_caret(first_blank_not(&e.text, end + 1));
-                        }
-                    } else {
-                        let b = bol(&t, at);
-                        replace(e, b, b, &body, b);
-                        e.set_caret(first_blank_not(&e.text, b));
-                    }
-                } else {
-                    let to = if c == 'p' && at < eol(&t, at) { next(&t, at) } else { at };
-                    let last = to + body.len() - body.chars().next_back().map_or(0, char::len_utf8);
-                    replace(e, to, to, &body, last);
-                }
-                self.done(true)
+                self.paste_reg(e, &reg, c == 'p', n)
             }
             Input::Char(c @ ('o' | 'O')) => {
                 self.begin_insert(e);
@@ -1553,6 +1705,9 @@ impl Vim {
     fn range_op(&mut self, e: &mut TextEdit, op: Op, lo: usize, hi: usize, linewise: bool, at: usize) -> Out {
         let t = e.text.clone();
         let taken = if linewise { format!("{}\n", &t[lo..hi]) } else { t[lo..hi].to_string() };
+        if !taken.is_empty() {
+            self.copied = Some(taken.clone());
+        }
         self.register = Some(Register { text: taken, linewise });
         match op {
             Op::Yank => {
@@ -1761,6 +1916,15 @@ impl Vim {
                 let at = lo;
                 e.set_caret(at);
                 return self.range_op(e, op, lo, hi, line, at);
+            }
+            Input::Char('p' | 'P') if self.wait == Wait::None => {
+                if let Some(reg) = self.register.clone() {
+                    let n = self.take_count();
+                    return self.paste_visual(e, &reg, n);
+                }
+                self.mode = Mode::Normal;
+                self.reset();
+                return took;
             }
             _ => {}
         }
@@ -2719,5 +2883,40 @@ mod tests {
         let (mut v, mut e) = mapped("a|b", "nnoremap ,d dd");
         keys(&mut v, &mut e, ",");
         assert_eq!(v.pending(), ",", "a key held for a map");
+    }
+
+    #[test]
+    fn yank_delete_copy_and_external_clipboard_paste_work_in_normal_and_visual() {
+        let (mut v, mut e) = at("one\n|two\nthree");
+        keys(&mut v, &mut e, "yy");
+        assert_eq!(v.take_copied().as_deref(), Some("two\n"));
+        // Same clipboard text as register preserves linewise paste.
+        let out = v.paste_clip(&mut e, "two\n", true, 1);
+        assert!(out.changed);
+        assert_eq!(e.text, "one\ntwo\ntwo\nthree");
+
+        // External clipboard text overrides the internal register.
+        let out = v.paste_clip(&mut e, "EXTERNAL", true, 1);
+        assert!(out.changed);
+        assert_eq!(e.text, "one\ntwo\ntEXTERNALwo\nthree");
+
+        // Direct Ctrl+V paste in Normal mode inserts at caret.
+        let (mut v, mut e) = at("|hello");
+        assert!(v.paste_direct(&mut e, "say ").changed);
+        assert_eq!(e.text, "say hello");
+
+        // Visual selection copy, cut, and paste replace selection cleanly.
+        let (mut v, mut e) = at("one |two three");
+        keys(&mut v, &mut e, "vee");
+        assert_eq!(v.copy_selection(&e).as_deref(), Some("two three"));
+        assert!(v.paste_direct(&mut e, "FOUR").changed);
+        assert_eq!((v.mode, e.text.as_str()), (Mode::Normal, "one FOUR"));
+
+        let (mut v, mut e) = at("one |two three");
+        keys(&mut v, &mut e, "ve");
+        let out = v.cut_selection(&mut e);
+        assert!(out.changed);
+        assert_eq!(v.take_copied().as_deref(), Some("two"));
+        assert_eq!((v.mode, e.text.as_str()), (Mode::Normal, "one  three"));
     }
 }

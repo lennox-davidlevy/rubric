@@ -10,6 +10,10 @@
 {{- $p := . -}}
 {{- $all := slice -}}
 {{- with site.GetPage "/rubric-frame" }}{{ $all = .Params.frame | default slice }}{{ end -}}
+{{- /* A page with a frame of its own (the sample post every theme is looked
+     at on, src/server/sample.ts): its `rubric.frames` in the place of
+     rubric.md's, so it looks the same on every site. */ -}}
+{{- with $p.Params.rubric }}{{ with .frames }}{{ $all = . }}{{ end }}{{ end -}}
 {{- /* The Parts screen's preview of a frame part (src/server/library.ts):
      its page alone carries one entry, drawn in the place of its family's. */ -}}
 {{- with $p.Params.rubric }}{{ with .frame -}}

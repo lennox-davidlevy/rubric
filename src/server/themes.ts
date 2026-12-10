@@ -29,6 +29,8 @@ export interface ThemeItem extends Look {
   scale: string;
   // The first screen of a sample post in the theme, when there is one.
   picture?: string;
+  // The site's own (themes/), made in the studio: always first, never ranked.
+  custom?: boolean;
 }
 
 export interface PieceItem {
@@ -67,9 +69,15 @@ export type ThemeRanker = (words: string, themes: ThemeItem[]) => Promise<Record
 
 const swatches = (p: Palette) => Object.fromEntries(SWATCHES.map((k) => [k, p.colors[k]!]));
 
+// A pairing's fonts by name, display first: `Cinzel · IM Fell English · JetBrains Mono`.
+export const fontNames = (p: Pairing) => [...new Set([p.display[0], p.body[0], p.mono[0]].filter((f): f is string => !!f))].join(" · ");
+
 export function themeList(site: Site): ThemeList {
   const cat = load(site.themeDir);
-  const themes: ThemeItem[] = [];
+  const themes: ThemeItem[] = Object.values(site.themes).map((t) => ({
+    name: t.slug, description: t.description, skin: t.slug, palette: t.slug, pairing: t.slug, scale: t.slug,
+    scheme: t.palette.scheme, colors: swatches(t.palette), type: fontNames(t.pairing), size: t.scale.description, custom: true,
+  }));
   for (const t of Object.values(cat.themes)) {
     const palette = cat.palettes[t.palette], pairing = cat.pairings[t.pairing], scale = cat.scales[t.scale];
     if (!palette || !pairing || !scale) continue;

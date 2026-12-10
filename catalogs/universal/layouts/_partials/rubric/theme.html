@@ -28,7 +28,8 @@
 {{- with index hugo.Data "theme-aliases" }}{{ with index . $name }}
   {{- $name = .theme }}{{ with .palette }}{{ $base = dict "palette" . }}{{ end }}
 {{- end }}{{ end -}}
-{{- $t := index hugo.Data.themes $name -}}
+{{- /* A site's own theme (themes/, made in the studio) is in sitethemes.json. */ -}}
+{{- $t := index hugo.Data.themes $name | default (index (hugo.Data.sitethemes | default dict) $name) -}}
 {{- if not $t }}{{ errorf "rubric: %q is not a theme in this catalog" $name }}{{ end -}}
 {{- $fromSite := and $own (not $line.name) site.Params.rubric -}}
 {{- $out := dict "name" $name "skin" ($t.skin | default "") -}}

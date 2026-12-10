@@ -14,6 +14,7 @@ import { accepts, Cache, classifyLink, dropHeaderLinks, frame, FRAME_PAGE, frame
 import { hugoSiteArgs, PUBLISH_DIR, readConfig, siteAddress } from "./hugo-config.ts";
 import { ensureHugo } from "./hugo.ts";
 import { HUGO_TREE, writeHugoTree } from "./parts.ts";
+import { adoptTheme, keptThemeFiles } from "./site-themes.ts";
 import { parsePageMeta } from "./server/pages.ts";
 import { readRoutePages, routeOptions, staticFile } from "./server/routes.ts";
 import { PREVIEW_DIR } from "./server/library.ts";
@@ -199,6 +200,7 @@ export async function publishOutline(site: Site, cache: Cache, include?: string)
     }
   }
   await hashFolder(hasher, site.root, "parts", outline);
+  await hashFolder(hasher, site.root, "themes", outline);
   await hashFolder(hasher, site.root, "static", outline);
   outline.hash = hasher.digest("hex");
   return outline;
@@ -218,7 +220,7 @@ async function writeFrame(site: Site, cache: Cache, content: string, p: Publishe
 // `hugo server` watching nothing. Gives the pages with problems.
 export async function writeContent(site: Site, cache: Cache, say: Say = console.log, content = site.content, tree = HUGO_TREE): Promise<PageProblem[]> {
   // The site's own parts, where Hugo looks for them.
-  await writeHugoTree(site.root, site.own, true, tree);
+  await writeHugoTree(site.root, site.own, true, tree, [], keptThemeFiles(site));
   for (const p of site.ownProblems) say(`left out: ${p}`);
   const files = await pageFiles(site);
   const p = await published(site);
@@ -313,7 +315,9 @@ export async function buildSite(given: Site, opts: { out?: string; cache?: Cache
   const out = resolve(opts.out ?? join(root, "public"));
   const refused = await refusal(root, out);
   if (refused) return { error: refused, refused: true };
-  const site = await openSite(root, given.theme, false);
+  let site = await openSite(root, given.theme, false);
+  // A theme from the shared shelf the line names: the site's own from now on.
+  if (site.themes[site.theme]?.shelf && (await adoptTheme(root, site.theme))) site = await openSite(root, given.theme, false);
   const cache = opts.cache ?? (await Cache.load(site.cache));
   // What goes, taken before it is built: a save during the build is not in it.
   const { hash } = await publishOutline(site, cache);

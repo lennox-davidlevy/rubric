@@ -53,6 +53,8 @@ pub struct Theme {
     pub colors: [Color; 3],
     /// Its own palette's name.
     pub palette: String,
+    /// The site's own (`themes/<name>/`), not the catalog's.
+    pub custom: bool,
 }
 
 /// One palette of the catalog, as the `Colors` list draws it.
@@ -134,7 +136,15 @@ pub struct Picker {
     pub width: f32,
     /// Whether the title line had the keys when the picker opened.
     pub title_had_focus: bool,
+    /// The custom theme whose `···` menu (or Remove's confirmation) is open.
+    pub menu: Option<String>,
+    /// Each custom row's `···` as laid out, by theme, for its menu to hang from.
+    pub more_rects: std::collections::HashMap<String, [f32; 4]>,
 }
+
+pub const MENU: &str = "site-theme-menu";
+pub const CONFIRM: &str = "site-theme-confirm";
+pub const MENU_WIDTH: f32 = 180.0;
 
 /// Whether `ev` is the key that opens and closes the picker.
 pub fn is_key(ev: &KeyEvent) -> bool {
@@ -173,6 +183,7 @@ pub fn parse_themes(v: &Value) -> Vec<Theme> {
                     sentence: t.get("description").and_then(Value::as_str).unwrap_or_default().to_string(),
                     colors: [color(&colors, "paper", none), color(&colors, "ink", none), color(&colors, "accent", none)],
                     palette: t.get("palette").and_then(Value::as_str).unwrap_or_default().to_string(),
+                    custom: t.get("custom").and_then(Value::as_bool).unwrap_or(false),
                     name,
                 })
             })
@@ -453,6 +464,16 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     tx.focus(FIELD, false);
 }
 
+/// The list asked again: a theme of the site's own was kept or the studio left.
+pub fn reload(s: &mut State) {
+    if !s.site_theme.open {
+        return;
+    }
+    s.site_theme.list_req = state::request(s, "rubric/themes", json!({ "site": true }));
+    s.site_theme.list_writes = s.site_theme.writes;
+    refresh(s, false);
+}
+
 /// Whether the picker takes a column at the left over the page (page-only view).
 pub fn in_column(s: &State) -> bool {
     s.site_theme.open && s.split <= 0.0
@@ -466,6 +487,7 @@ pub fn leave(s: &mut State, tx: &mut Tx) {
         return;
     }
     tx.color_motion(Spring::NONE);
+    crate::studio::closed(s);
     // The server reads rubric.md as it draws the site again, so a choice just written is drawn.
     state::notify(s, "rubric/previewTheme", json!({}));
     show_post(s);
@@ -597,7 +619,7 @@ fn walk_to(s: &mut State, at: usize, tx: &mut Tx) {
 /// The picker's keys, before the field's own editing: walking, choosing, leaving, and the
 /// window's shortcuts (those that take the window elsewhere leave the picker first).
 pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if !s.site_theme.open {
+    if !s.site_theme.open || menu_open(s) {
         return false;
     }
     crate::trace::say(|| format!("key    picker {:?} {:?}", ev.key, ev.mods));
@@ -619,6 +641,9 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 true
             }
         };
+    }
+    if s.studio.open {
+        return crate::studio::key(s, ev, tx);
     }
     if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
         return false;
@@ -741,7 +766,7 @@ pub fn answered(s: &mut State, id: i64, result: &Result<Value, String>) -> bool 
 
 /// The page shows the sample while the picker is open, when the list gave one. With no address
 /// or web view yet (a new site), the sample is loaded when they come (`sample_url`).
-fn show_sample(s: &mut State) {
+pub fn show_sample(s: &mut State) {
     let p = &s.site_theme;
     if !p.open || p.sample_shown || p.sample.is_none() {
         return;
@@ -820,6 +845,11 @@ fn revealer(s: &State) -> Option<El> {
 /// The picker over the writing pane (or in page-only view's column): the switch, the sample's
 /// control when there is a sample, and the close; the field, the line under it when it says something, and the list.
 pub fn view(s: &State) -> El {
+    if s.studio.open {
+        return place(s, col().key("site-theme").preserve_focus_on_press(true).on_press(|_: &mut State| {})
+            .on_layout(|s: &mut State, rect| s.site_theme.width = rect[2])
+            .child(crate::studio::view(s)));
+    }
     let c = s.look.palette;
     let kit = crate::kit(&c);
     let p = &s.site_theme;
@@ -836,6 +866,9 @@ pub fn view(s: &State) -> El {
     let close = crate::chrome::close("site-theme-close", false, &c).on_press_tx(leave);
     let close = tip::with::<State>(close, "site-theme-close", Tip::new("Close").side(rune::Side::Bottom));
     let mut buttons = Vec::new();
+    if p.mode == Mode::Theme {
+        buttons.push(crate::studio::quiet("site-theme-new", "New theme…", &c).on_press_tx(crate::studio::open));
+    }
     if p.sample.is_some() {
         let sample = crate::chrome::icon_button("site-theme-sample", "Sample", &icons::FILE_TEXT, p.sample_shown, &c).on_press_tx(flip_sample);
         buttons.push(tip::with::<State>(sample, "site-theme-sample", Tip::new("Sample").side(rune::Side::Bottom)));
@@ -867,11 +900,7 @@ pub fn view(s: &State) -> El {
         .on_layout(|s: &mut State, rect| s.site_theme.width = rect[2])
         .child(top)
         .child(row().w_full().px(8.0).pb(8.0).child(field));
-    body = if in_column(s) {
-        body.absolute(0.0, crate::TITLE).w(COLUMN.min(s.width)).h((s.height - crate::TITLE).max(0.0)).border_sides([0.0, 1.0, 0.0, 0.0], c.line)
-    } else {
-        body.absolute(0.0, 0.0).w_full().h_full()
-    };
+    body = place(s, body);
     if let Some(n) = note(p) {
         let (words, ink) = match n {
             Note::NoMatch => ("No match", c.ink3),
@@ -887,7 +916,18 @@ pub fn view(s: &State) -> El {
     }
     let mut list = col().w_full().px(8.0);
     let rule = own_on_top(p);
+    let headed = headed(p);
+    let mut last_custom = None;
     for (n, &i) in p.rows.iter().enumerate() {
+        if headed
+            && let Some(t) = p.themes.get(i).filter(|_| !(rule && n == 0))
+            && last_custom != Some(t.custom)
+        {
+            last_custom = Some(t.custom);
+            let words = if t.custom { "Custom" } else { "Built-in" };
+            list = list.child(row().key(format!("site-theme-heading-{}", if t.custom { "custom" } else { "built-in" })).w_full().h(26.0).pl(10.0).items_end().pb(4.0)
+                .child(text(words).font(fonts::caption(400.0)).color(c.ink3)));
+        }
         let item = match p.mode {
             Mode::Theme => p.themes.get(i).map(|t| row_view(s, t, n, narrow)),
             Mode::Colors => p.palettes.get(i).map(|pal| palette_view(s, pal, n)),
@@ -905,6 +945,23 @@ pub fn view(s: &State) -> El {
         body = body.child(r);
     }
     body
+}
+
+/// The picker in the writing pane's place, or as a column over the page in page-only view.
+fn place(s: &State, body: El) -> El {
+    let c = s.look.palette;
+    let body = body.fill(c.pane);
+    if in_column(s) {
+        body.absolute(0.0, crate::TITLE).w(COLUMN.min(s.width)).h((s.height - crate::TITLE).max(0.0)).border_sides([0.0, 1.0, 0.0, 0.0], c.line)
+    } else {
+        body.absolute(0.0, 0.0).w_full().h_full()
+    }
+}
+
+/// Whether the theme list is in two parts under `Custom` and `Built-in`: the site has a theme of
+/// its own, and the list is the whole catalog's, in its order.
+pub fn headed(p: &Picker) -> bool {
+    p.mode == Mode::Theme && query(p).is_empty() && p.themes.iter().any(|t| t.custom)
 }
 
 /// A row's color blocks, each 8 by 14 points, in a hairline.
@@ -938,6 +995,9 @@ fn row_view(s: &State, t: &Theme, n: usize, narrow: bool) -> El {
     } else {
         line.child(text(t.sentence.clone()).font(fonts::ui(400.0)).color(c.ink3).truncate().shrink().grow(1.0).min_w(0.0))
     };
+    if t.custom {
+        line = line.child(more_button(s, t));
+    }
     line = line.child(check_slot(s, p.current.as_deref() == Some(t.name.as_str())));
     let mut r = col().key(row_key(&t.name)).w_full().min_h(ROW).pl(10.0).pr(6.0).justify_center().gap(2.0).radius(6.0)
         .role("button")
@@ -955,6 +1015,117 @@ fn row_view(s: &State, t: &Theme, n: usize, narrow: bool) -> El {
         r = r.pb(5.0).child(text(t.sentence.clone()).key("site-theme-sentence").font(fonts::caption(400.0)).color(c.ink3).wrap().w_full().pl(26.0));
     }
     r
+}
+
+/// A custom row's `···`: its menu hangs from it.
+fn more_button(s: &State, t: &Theme) -> El {
+    let c = s.look.palette;
+    let lit = menu_open(s) && s.site_theme.menu.as_deref() == Some(t.name.as_str());
+    let (press, at) = (t.name.clone(), t.name.clone());
+    row().key(format!("site-theme-more-{}", t.name)).w(crate::chrome::ICON_BUTTON).h(crate::chrome::ICON_BUTTON).radius(6.0).center()
+        .role("button")
+        .label(format!("More for {}", t.shown))
+        .fill(if lit { c.line } else { c.pane.alpha(0.0) })
+        .cursor(Cursor::Pointer)
+        .preserve_focus_on_press(true)
+        .on_layout_tx(move |s: &mut State, rect, tx| {
+            if s.site_theme.more_rects.get(&at) != Some(&rect) {
+                s.site_theme.more_rects.insert(at.clone(), rect);
+            }
+            tx.live_only();
+        })
+        .on_press_tx(move |s: &mut State, tx| open_menu(s, &press, tx))
+        .child(icon(&icons::ELLIPSIS, icons::PICKER).color(c.ink2))
+}
+
+// ── a custom theme's menu ─────────────────────────────────────────────
+
+/// A custom row's `···`: `Edit…`, and `Remove…` unless the site is drawn in it.
+pub fn open_menu(s: &mut State, name: &str, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    let Some(t) = s.site_theme.themes.iter().find(|t| t.custom && t.name == name) else { return };
+    let current = s.site_theme.current.as_deref() == Some(name);
+    let mut remove = crate::panel::Item::new("remove", "Remove…").danger().more();
+    if current {
+        remove = remove.off();
+    }
+    let rows = vec![
+        crate::panel::Row::Item(crate::panel::Item::new("edit", "Edit…").more()),
+        crate::panel::Row::Item(remove),
+    ];
+    s.panels = vec![crate::panel::Panel::new(MENU, t.shown.clone(), MENU_WIDTH, rows)];
+    s.site_theme.menu = Some(name.to_string());
+}
+
+pub fn owns_panel(id: &str) -> bool {
+    matches!(id, MENU | CONFIRM)
+}
+
+pub fn menu_open(s: &State) -> bool {
+    s.site_theme.open && s.site_theme.menu.is_some() && s.panels.first().is_some_and(|p| owns_panel(&p.id))
+}
+
+pub fn close_menu(s: &mut State, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    crate::look::close_panels(s);
+    s.site_theme.menu = None;
+    tx.focus(FIELD, false);
+}
+
+/// Where the menu opens: under its row's `···`, its right edge on the button's, and always
+/// inside the picker's column (a web view beside it would cover what passes its edge).
+pub fn menu_rect(s: &State) -> [f32; 4] {
+    let p = &s.site_theme;
+    let h = s.panels.first().map_or(0.0, crate::panel::Panel::height);
+    let w = s.panels.first().map_or(MENU_WIDTH, |p| p.width);
+    let column = column_width(s);
+    let at = p.menu.as_ref().and_then(|m| p.more_rects.get(m)).copied().unwrap_or([column - 40.0, crate::TITLE + 40.0, 26.0, 24.0]);
+    menu_place(at, w, h, column, s.height)
+}
+
+/// The picker's width: the column's, or the writing pane's when it stands in its place.
+fn column_width(s: &State) -> f32 {
+    if s.site_theme.width > 0.0 { s.site_theme.width } else if in_column(s) { COLUMN.min(s.width) } else { s.width }
+}
+
+/// A menu `w` by `h` under the button `at`, inside the column `[0, column)` and the window's
+/// height; above the button when there is no room below.
+pub fn menu_place(at: [f32; 4], w: f32, h: f32, column: f32, height: f32) -> [f32; 4] {
+    let w = w.min((column - 8.0).max(0.0));
+    let x = (at[0] + at[2] - w).clamp(4.0, (column - w - 4.0).max(4.0));
+    let below = at[1] + at[3] + 2.0;
+    let y = if below + h <= height - 4.0 { below } else { (at[1] - 2.0 - h).max(crate::TITLE) };
+    [x, y, w, h]
+}
+
+/// What the menu answered: Edit… opens the studio on the theme; Remove… asks first.
+pub fn act(s: &mut State, id: &str, taken: crate::panel::Taken, tx: &mut Tx) {
+    use crate::panel::{Item, Panel, Row, Taken};
+    let Some(name) = s.site_theme.menu.clone() else {
+        crate::look::close_panels(s);
+        return;
+    };
+    match (id, taken) {
+        (MENU, Taken::Chose(row)) if row == "edit" => {
+            close_menu(s, tx);
+            crate::studio::edit(s, &name, tx);
+        }
+        (MENU, Taken::Chose(row)) if row == "remove" => {
+            tx.color_motion(Spring::NONE);
+            let shown = s.site_theme.themes.iter().find(|t| t.name == name).map_or_else(|| name.clone(), |t| t.shown.clone());
+            let rows = vec![Row::Item(Item::new("remove", "Remove").danger()), Row::Item(Item::new("keep", "Keep"))];
+            let mut p = Panel::new(CONFIRM, shown, MENU_WIDTH, rows);
+            p.focus("keep");
+            s.panels = vec![p];
+        }
+        (CONFIRM, Taken::Chose(row)) if row == "remove" => {
+            close_menu(s, tx);
+            crate::studio::remove(s, &name);
+        }
+        (CONFIRM, Taken::Chose(row)) if row == "keep" => close_menu(s, tx),
+        (_, Taken::Closed | Taken::Back) => close_menu(s, tx),
+        _ => {}
+    }
 }
 
 fn palette_view(s: &State, pal: &Palette, n: usize) -> El {
@@ -987,6 +1158,40 @@ mod tests {
             { "name": "gruvbox-dark", "description": "A warm dark page.", "colors": {} },
         ] });
         parse_themes(&v)
+    }
+
+    #[test]
+    fn a_custom_themes_menu_is_edit_and_remove_and_remove_is_off_for_the_current_one() {
+        let mut s = State::open(std::path::PathBuf::from("/x/post.md"), String::new());
+        s.site_theme.open = true;
+        s.site_theme.themes = themes();
+        s.site_theme.themes[0].custom = true;
+        let name = s.site_theme.themes[0].name.clone();
+        let mut tx = Tx::default();
+        let built_in = s.site_theme.themes[1].name.clone();
+        open_menu(&mut s, &built_in, &mut tx);
+        assert!(!menu_open(&s), "a built-in theme has no menu");
+        open_menu(&mut s, &name, &mut tx);
+        assert!(menu_open(&s));
+        let items = |s: &State| s.panels[0].rows.iter().filter_map(|r| match r { crate::panel::Row::Item(i) => Some((i.id.clone(), i.off)), _ => None }).collect::<Vec<_>>();
+        assert_eq!(items(&s), [("edit".to_string(), false), ("remove".to_string(), false)]);
+        s.site_theme.current = Some(name.clone());
+        open_menu(&mut s, &name, &mut tx);
+        assert_eq!(items(&s)[1], ("remove".to_string(), true));
+    }
+
+    #[test]
+    fn the_menu_stays_inside_the_column_even_narrow() {
+        for column in [COLUMN, NARROW - 1.0, 220.0] {
+            // The `···` at the column's right edge, and at its left.
+            for at in [[column - 34.0, 120.0, 28.0, 28.0], [6.0, 120.0, 28.0, 28.0]] {
+                let [x, _, w, _] = menu_place(at, MENU_WIDTH, 70.0, column, 800.0);
+                assert!(x >= 4.0 && x + w <= column - 4.0 + 0.01, "{column}: {x} + {w}");
+            }
+        }
+        // No room below: above its button.
+        let [_, y, _, h] = menu_place([200.0, 760.0, 28.0, 28.0], MENU_WIDTH, 70.0, COLUMN, 800.0);
+        assert!(y + h <= 760.0);
     }
 
     #[test]

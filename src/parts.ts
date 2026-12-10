@@ -14,8 +14,9 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { hugoPath } from "./hugo.ts";
 import { mediaHugoFiles, readMedia, type MediaPreview } from "./media.ts";
+import type { TreeFiles } from "./site-themes.ts";
 import type { HarnessName } from "./server/harness.ts";
-import { copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { parse, parseDocument, stringify } from "yaml";
@@ -268,14 +269,16 @@ export function hugoFiles(own: Record<string, Own>): Record<string, string> {
 // files are left alone, so Hugo rebuilds only for a real change.
 // The site's kept altered pictures go in data/media.json, with `previews`,
 // the takes being looked at, copied in beside them (src/media.ts).
-export async function writeHugoTree(root: string, own: Record<string, Own>, prune = true, tree = HUGO_TREE, previews: readonly MediaPreview[] = []): Promise<void> {
+// `themes`: the site's own themes, and the take being looked at in the
+// studio (src/site-themes.ts), beside the parts.
+export async function writeHugoTree(root: string, own: Record<string, Own>, prune = true, tree = HUGO_TREE, previews: readonly MediaPreview[] = [], themes: TreeFiles = { text: {}, copies: {} }): Promise<void> {
   const base = join(root, tree);
   const tmp = join(root, ".rubric/tmp");
   // Every folder, even empty: Hugo leaves out a mounted folder that isn't
   // there when it starts, and never sees what is written there later.
   for (const dir of HUGO_DIRS) await mkdir(join(base, dir), { recursive: true });
   const media = mediaHugoFiles(readMedia(root).kept, previews);
-  const files: Record<string, string> = { ...hugoFiles(own), ...media.text };
+  const files: Record<string, string> = { ...hugoFiles(own), ...media.text, ...themes.text };
   for (const [path, text] of Object.entries(files)) {
     const target = join(base, path);
     const was = await readFile(target, "utf8").catch(() => undefined);
@@ -288,11 +291,20 @@ export async function writeHugoTree(root: string, own: Record<string, Own>, prun
     await mkdir(join(target, ".."), { recursive: true });
     await copyFile(from, `${target}.tmp`).then(() => rename(`${target}.tmp`, target)).catch(() => {});
   }
+  // A theme's font is copied again when it differs in size: a kept theme
+  // may be made again under the same name.
+  for (const [path, from] of Object.entries(themes.copies)) {
+    const target = join(base, path);
+    const [was, now] = await Promise.all([stat(target).catch(() => undefined), stat(from).catch(() => undefined)]);
+    if (!now || (was && was.size === now.size)) continue;
+    await mkdir(join(target, ".."), { recursive: true });
+    await copyFile(from, `${target}.tmp`).then(() => rename(`${target}.tmp`, target)).catch(() => {});
+  }
   if (!prune) return;
   const there = existsSync(base) ? (await readdir(base, { recursive: true, withFileTypes: true })).filter((e) => e.isFile()) : [];
   for (const e of there) {
     const path = relative(base, join(e.parentPath, e.name));
-    if (!Object.hasOwn(files, path) && !Object.hasOwn(media.copies, path)) await rm(join(base, path), { force: true });
+    if (!Object.hasOwn(files, path) && !Object.hasOwn(media.copies, path) && !Object.hasOwn(themes.copies, path)) await rm(join(base, path), { force: true });
   }
 }
 

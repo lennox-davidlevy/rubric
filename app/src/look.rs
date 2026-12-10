@@ -299,6 +299,8 @@ pub fn act(s: &mut State, id: &str, taken: Taken, tx: &mut Tx) {
         crate::rubric::act(s, id, taken, tx);
     } else if crate::parts::owns_panel(id) {
         crate::parts::act(s, id, taken, tx);
+    } else if crate::site_theme::owns_panel(id) {
+        crate::site_theme::act(s, id, taken, tx);
     } else if id == crate::sites::TILE_MENU {
         crate::sites::act(s, taken, tx);
     } else if crate::inline::owns(id) {

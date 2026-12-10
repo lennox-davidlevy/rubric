@@ -10,6 +10,7 @@ import { loadCatalog, parseSkin, PIECES, resolveTheme, withMedia, withOwn, withS
 import { readConfig, siteThemeDir } from "./hugo-config.ts";
 import { readMedia, type MediaEntry } from "./media.ts";
 import { readOwn, type Own } from "./parts.ts";
+import { readSiteThemes, type SiteTheme } from "./site-themes.ts";
 
 export interface Site {
   root: string;
@@ -43,6 +44,8 @@ export interface Site {
   // The catalog as catalog.yaml has it, without the skin's additions or the
   // site's parts: what a site's own drawing of a catalog part starts from.
   shared: Catalog;
+  // The site's own themes (themes/), by slug: the theme line takes them.
+  themes: Record<string, SiteTheme>;
 }
 
 // `theme` is the one rubric.md names, which comes before hugo.toml's. With
@@ -56,7 +59,8 @@ export async function openSite(root: string, theme?: string, drafts = true): Pro
     name: typeof params.theme === "string" ? params.theme : "paper",
     ...Object.fromEntries(PIECES.filter((p) => typeof params[p] === "string").map((p) => [p, params[p] as string])),
   }, aliases);
-  const skin = await skinned(themeDir, resolveTheme({ name: theme ?? fallback.name }, aliases).name!, aliases);
+  const mine = readSiteThemes(root, themeDir);
+  const skin = await skinned(themeDir, resolveTheme({ name: theme ?? fallback.name }, aliases).name!, aliases, Object.keys(mine.themes));
   const { own, problems } = readOwn(root, skin.catalog, skin.shared, themeDir, drafts);
   const media = readMedia(root);
   return {
@@ -71,8 +75,9 @@ export async function openSite(root: string, theme?: string, drafts = true): Pro
     params,
     fallback,
     own,
-    ownProblems: [...problems, ...media.problems],
+    ownProblems: [...problems, ...media.problems, ...mine.problems],
     media: media.kept,
+    themes: mine.themes,
   };
 }
 
@@ -84,7 +89,8 @@ async function readAliases(themeDir: string): Promise<Record<string, ThemeAlias>
   return existsSync(file) ? (parse(await readFile(file, "utf8")) ?? {}) as Record<string, ThemeAlias> : {};
 }
 
-async function skinned(themeDir: string, theme: string, aliases: Record<string, ThemeAlias>): Promise<{ catalog: Catalog; shared: Catalog; skin?: string; theme: string }> {
+// `own`: the site's own themes, which the theme line takes as it takes the catalog's.
+async function skinned(themeDir: string, theme: string, aliases: Record<string, ThemeAlias>, own: string[] = []): Promise<{ catalog: Catalog; shared: Catalog; skin?: string; theme: string }> {
   const base = await loadCatalog(join(themeDir, "catalog.yaml"));
   const skins: Record<string, Skin> = {};
   const dir = join(themeDir, "skins");
@@ -101,7 +107,7 @@ async function skinned(themeDir: string, theme: string, aliases: Record<string, 
     return existsSync(dir) ? (await readdir(dir)).filter((f) => f.endsWith(".yaml")).map((f) => f.slice(0, -5)).sort() : [];
   };
   const names = Object.keys(themes).length
-    ? { themes: Object.keys(themes), aliases, palette: await pieces("palettes"), pairing: await pieces("pairings"), scale: await pieces("scales") }
+    ? { themes: [...Object.keys(themes), ...own], aliases, palette: await pieces("palettes"), pairing: await pieces("pairings"), scale: await pieces("scales") }
     : undefined;
   return { catalog: { ...withSkin(base, skins, active), ...(names ? { themes: names } : {}) }, shared: base, ...(active ? { skin: active } : {}), theme };
 }
