@@ -28,7 +28,7 @@ x11rb = { version = "0.13", features = ["randr"], optional = true }
 [features]
 # The measuring binary: Rune's per-thread CPU clock.
 bench = ["rune/frame-profile"]
-# The page on offscreen Chromium (docs/app-chromium.md). Release builds pass it; it stays off by
+# The page on offscreen Chromium (docs/archive/app-chromium.md). Release builds pass it; it stays off by
 # default so plain builds and tests never need the CEF SDK (a Cargo default would download it).
 chromium = ["dep:cef", "dep:ash", "dep:x11rb"]
 

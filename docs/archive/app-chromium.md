@@ -1,6 +1,6 @@
 # Chromium for the page
 
-Plan for replacing the WebKitGTK page (wry 0.57, an X11 child window) with offscreen Chromium (CEF) drawn by Rune. Two builder sittings, done before step 8 (Package for Linux), so the package is built once, around Chromium. Worked per [workflow.md](workflow.md).
+Plan for replacing the WebKitGTK page (wry 0.57, an X11 child window) with offscreen Chromium (CEF) drawn by Rune. Two builder sittings, done before step 8 (Package for Linux), so the package is built once, around Chromium. Worked per [workflow.md](../workflow.md).
 
 ## Decided (David, 2026-12-10)
 

@@ -1,4 +1,4 @@
-//! The page on offscreen Chromium (CEF), drawn by Rune (docs/app-chromium.md), in a build with the
+//! The page on offscreen Chromium (CEF), drawn by Rune (docs/archive/app-chromium.md), in a build with the
 //! `chromium` feature.
 //!
 //! What needs no CEF lives here and is always built, so plain `cargo test` covers it: key and
