@@ -1,6 +1,8 @@
 //! The page: a wry web view attached as an X11 child of Rune's window, owned by a thread of
 //! its own that runs GTK, so typing never waits on the web view. Linux (X11) only: on other
-//! systems `attach` reports that it cannot, and the app runs without the page.
+//! systems `attach` reports that it cannot, and the app runs without the page. With
+//! `RUBRIC_PAGE=chromium` in a build with the `chromium` feature, it is offscreen Chromium drawn
+//! by Rune instead (`crate::chromium`).
 
 /// Physical pixels.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,9 +35,15 @@ pub enum PageCmd {
 /// the site's origin as its address, so its script reaches the frame's scroll. It waits for the
 /// server to answer before loading the page, and says each page the frame loads (`loaded: <url>`).
 pub fn frame_html(url: &str, width: f32, scale: f32, ground: &str, line: &str) -> String {
+    frame_html_for(url, width, scale, ground, line, false)
+}
+
+/// `frame_html`, with the frame's media kept from playing by itself when `media_off`.
+pub fn frame_html_for(url: &str, width: f32, scale: f32, ground: &str, line: &str, media_off: bool) -> String {
     // A JSON string, with `<` escaped so nothing in it can close the script.
     let js = |v: &str| serde_json::to_string(v).unwrap_or_else(|_| "\"\"".into()).replace('<', "\\u003c");
     FRAME_HTML
+        .replace("__ALLOW__", if media_off { r#" allow="autoplay 'none'""# } else { "" })
         .replace("__URL__", &js(url))
         .replace("__WIDTH__", &format!("{width}"))
         .replace("__SCALE__", &format!("{scale}"))
@@ -100,7 +108,7 @@ body::-webkit-scrollbar{display:none}
 #w{height:100%;margin:0 auto;overflow:hidden}
 #f{border:0;display:block;transform-origin:0 0}
 </style></head>
-<body><div id="w"><iframe id="f"></iframe></div>
+<body><div id="w"><iframe id="f"__ALLOW__></iframe></div>
 <script>
 (() => {
   const f = document.getElementById("f"), w = document.getElementById("w");
@@ -162,8 +170,10 @@ body::-webkit-scrollbar{display:none}
     try { f.contentWindow.scrollBy(0, e.deltaY / scale); } catch {}
   }, { passive: true });
   rubricColors(__GROUND__, line);
+  // To the app: WebKit's message handler, else Chromium's console with a `rubric:` prefix.
+  const say = (m) => { if (window.ipc) window.ipc.postMessage(m); else console.debug("rubric:" + m); };
   f.addEventListener("load", () => {
-    try { window.ipc.postMessage("loaded: " + f.contentWindow.location.href); } catch {}
+    try { say("loaded: " + f.contentWindow.location.href); } catch {}
   });
   const src = __URL__;
   let tries = 40;
@@ -234,8 +244,81 @@ pub fn gdk_window_scale(window_scale: f64) -> i32 {
     ((window_scale + 1e-3).floor() as i32).clamp(1, 32)
 }
 
+/// The page: the WebKit view, or offscreen Chromium (`RUBRIC_PAGE=chromium`).
 #[cfg(target_os = "linux")]
-pub use linux::Page;
+pub enum Page {
+    WebKit(linux::WebKit),
+    #[cfg(feature = "chromium")]
+    Chromium(crate::chromium::Page),
+}
+
+#[cfg(target_os = "linux")]
+impl Page {
+    /// The WebKit page (`linux::WebKit::attach`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn attach(
+        parent_x11_window: u32,
+        window_scale: f64,
+        url: &str,
+        loaded: impl Fn(String) + Send + 'static,
+        failed: impl FnOnce(String) + Send + 'static,
+        died: impl Fn(String) + Send + 'static,
+        pressed: impl Fn() + Send + 'static,
+        key: impl Fn(rune::KeyEvent) + Send + 'static,
+        covered: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        outside: impl Fn() + Send + 'static,
+        zoomed: impl Fn(f64, f64, f64) + Send + 'static,
+        link: impl Fn(String) + Send + 'static,
+        external: impl Fn(String) + Send + 'static,
+    ) -> Page {
+        Page::WebKit(linux::WebKit::attach(parent_x11_window, window_scale, url, loaded, failed, died, pressed, key, covered, outside, zoomed, link, external))
+    }
+
+    pub fn send(&self, cmd: PageCmd) {
+        match self {
+            Page::WebKit(p) => p.send(cmd),
+            #[cfg(feature = "chromium")]
+            Page::Chromium(p) => p.send(cmd),
+        }
+    }
+
+    pub fn close(self) {
+        match self {
+            Page::WebKit(p) => p.close(),
+            #[cfg(feature = "chromium")]
+            Page::Chromium(p) => p.close(),
+        }
+    }
+
+    /// Chromium's surfaces for the page and an open `<select>`; none for WebKit, which draws
+    /// in a window of its own.
+    pub fn surfaces(&self) -> Option<(&rune::NativeSurface, &rune::NativeSurface)> {
+        match self {
+            Page::WebKit(_) => None,
+            #[cfg(feature = "chromium")]
+            Page::Chromium(p) => Some(p.surfaces()),
+        }
+    }
+
+    /// Pointer, keys and the input method for Chromium's page, from its element.
+    pub fn input(&self, input: crate::chromium::Input) {
+        match self {
+            Page::WebKit(_) => drop(input),
+            #[cfg(feature = "chromium")]
+            Page::Chromium(p) => p.input(input),
+        }
+    }
+
+    /// Whether Chromium's page is drawn, at the window's `scale`.
+    pub fn set_view(&self, shown: bool, scale: f32) {
+        match self {
+            Page::WebKit(_) => {}
+            #[cfg(feature = "chromium")]
+            Page::Chromium(p) => p.set_view(shown, scale),
+        }
+        let _ = (shown, scale);
+    }
+}
 
 #[cfg(target_os = "linux")]
 mod linux {
@@ -256,7 +339,7 @@ mod linux {
 
     use super::PageCmd;
 
-    pub struct Page {
+    pub struct WebKit {
         tx: Sender<PageCmd>,
         thread: Option<std::thread::JoinHandle<()>>,
     }
@@ -291,7 +374,7 @@ mod linux {
         static OWNED: RefCell<Option<Owned>> = const { RefCell::new(None) };
     }
 
-    impl Page {
+    impl WebKit {
         /// Returns at once. The web view is made on its own thread; `loaded` is called there with
         /// each URL that finishes loading, `failed` once if it cannot attach, `died` each time
         /// the web view's process ends (a crash, or the system ending it) with the reason,
@@ -320,7 +403,7 @@ mod linux {
             zoomed: impl Fn(f64, f64, f64) + Send + 'static,
             link: impl Fn(String) + Send + 'static,
             external: impl Fn(String) + Send + 'static,
-        ) -> Page {
+        ) -> WebKit {
             let (tx, rx) = mpsc::channel();
             let url = url.to_string();
             let thread = std::thread::Builder::new()
@@ -491,7 +574,7 @@ mod linux {
                     None
                 }
             };
-            Page { tx, thread }
+            WebKit { tx, thread }
         }
 
         pub fn send(&self, cmd: PageCmd) {
@@ -832,6 +915,11 @@ impl Page {
     }
     pub fn send(&self, _cmd: PageCmd) {}
     pub fn close(self) {}
+    pub fn surfaces(&self) -> Option<(&rune::NativeSurface, &rune::NativeSurface)> {
+        None
+    }
+    pub fn input(&self, _input: crate::chromium::Input) {}
+    pub fn set_view(&self, _shown: bool, _scale: f32) {}
 }
 
 

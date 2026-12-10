@@ -528,6 +528,12 @@ pub struct State {
     /// Whether the page currently holds keyboard input (after a press inside it, until the next
     /// press in the app).
     pub page_has_keys: bool,
+    /// Chromium's page: the pointer's shape over it, an open `<select>`'s rect and the input
+    /// method's caret, both in the page's points, and the page's rect in window points.
+    pub page_cursor: rune::Cursor,
+    pub page_popup: Option<[f32; 4]>,
+    pub page_ime: Option<[f32; 4]>,
+    pub page_view: [f32; 4],
     /// The View toolbar button's rectangle in window points, for hanging its popover.
     pub view_btn_rect: [f32; 4],
     /// Which toolbar button the pointer is currently over.
@@ -657,7 +663,7 @@ impl State {
             bounds: std::cell::Cell::new(None), view_slide: std::cell::Cell::new(None), client: None, cursor_line: None, page_at: None, link_pending: None, page_url: None, page_problem: None, hugo_retrying: false, page_path: None, ghost: None, starters: Vec::new(), links: crate::links::Sync::default(), asked: None, height: 0.0,
             view: None, choice: None, drafts: Vec::new(), altering: Vec::new(), alter_marks: Vec::new(), jev_errors: Vec::new(), problems: Vec::new(), problems_len, problems_typing_line: None, spell: crate::spell::Spell { misses_len: problems_len, ..Default::default() }, jev_refused: false, flash: None, now_ms: draft::now_ms(),
             pending: HashMap::new(), looked: std::cell::Cell::new(None), looked_sent: None, looked_server_ms: 0.0, sent_at: HashMap::new(), ticker: None, look, title, pane: [0.0; 4],
-            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, inline: crate::inline::Inline::default(), setting: false, insert: None, drafter: None, drafter_tool: None, drafter_note: None, chooser_filter: TextEdit::new(""), chooser_filter_live: false, prompt_back: None, chooser_reveal: false, focus_field: false, focus_editor: false, reveal_caret: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, band_synced: false, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_scale: 1.0, page_zoom_sent: std::cell::Cell::new(1.0), page_frame_sent: std::cell::Cell::new((0.0, 1.0)), page_free: None, page_colors_sent: std::cell::RefCell::new(None), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, vim_on: false, vim: crate::vim::Vim::default(), system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_models_loading: false, tool_models: HashMap::new(), tool_models_reqs: HashMap::new(), tool_errors: HashMap::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_close_settings: None, settings_open: false, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false,
+            panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, inline: crate::inline::Inline::default(), setting: false, insert: None, drafter: None, drafter_tool: None, drafter_note: None, chooser_filter: TextEdit::new(""), chooser_filter_live: false, prompt_back: None, chooser_reveal: false, focus_field: false, focus_editor: false, reveal_caret: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, band_synced: false, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_scale: 1.0, page_zoom_sent: std::cell::Cell::new(1.0), page_frame_sent: std::cell::Cell::new((0.0, 1.0)), page_free: None, page_colors_sent: std::cell::RefCell::new(None), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, vim_on: false, vim: crate::vim::Vim::default(), system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_models_loading: false, tool_models: HashMap::new(), tool_models_reqs: HashMap::new(), tool_errors: HashMap::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_close_settings: None, settings_open: false, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false, page_cursor: rune::Cursor::Default, page_popup: None, page_ime: None, page_view: [0.0; 4],
             view_btn_rect: [0.0; 4], toolbar_hover: None, tips: crate::tip::Tips::default(),
             current_site, site_gen: 0, sites: crate::sites::Sites::default(), cover_fallback: false, on_switch_site: None, site_failed: false, date_typed: None, date_picker: None, jev_key_source: None, jev_key_req: None, jev_key_later: false, jev_key_sheet: None, jev_key_sheet_pending: false, jev_key_sheet_seen: false, focus_key_sheet: false, check_key_req: None, on_settings_key_check: None, harnesses_loaded: false,
         };
@@ -3817,6 +3823,13 @@ pub fn attached_bounds(s: &State, scale: f32) -> Option<(i32, i32, u32, u32)> {
         s.bounds.set(Some((off_x, off_y, w, h)));
     }
     s.bounds.get()
+}
+
+/// Whether Chromium's page is drawn: not under Sites, the key sheet, a page problem or a stopped
+/// page, and not while the writing has the window to itself, unless sliding there.
+pub fn page_shown(s: &State) -> bool {
+    !(s.sites.open || s.jev_key_sheet.is_some() || s.page_problem.is_some() || s.page_life.stopped)
+        && (s.split < 1.0 || s.view_slide.get().is_some())
 }
 
 /// Something is open over the window that a press outside it closes: Settings, a menu or panel,

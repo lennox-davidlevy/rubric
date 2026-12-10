@@ -31,3 +31,5 @@ ml/artifacts
 ml/.venv/
 ml/__pycache__/
 *.pyc
+# Rust build output, wherever a crate builds.
+target/

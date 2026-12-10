@@ -27,9 +27,31 @@ webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
 # through wry.
 gdkx11 = "0.18.2"
 
+# The page on offscreen Chromium (`RUBRIC_PAGE=chromium`), behind the `chromium` feature: the
+# CEF bindings, pinned to CEF 158.0.7, and Vulkan through ash (already in the tree through wgpu)
+# for the copy into buffers the app owns (`chromium::frames`). Building needs the CEF SDK at
+# `CEF_PATH`.
+cef = { version = "=158.1.0", default-features = false, optional = true }
+ash = { version = "0.38", optional = true }
+# The screens' refresh rates (RandR), for the page's frame rate while it moves.
+x11rb = { version = "0.13", features = ["randr"], optional = true }
+
 [features]
 # The measuring binary: Rune's per-thread CPU clock.
 bench = ["rune/frame-profile"]
+# The page on offscreen Chromium (docs/app-chromium.md). Off by default: plain builds and tests
+# never need the CEF SDK.
+chromium = ["dep:cef", "dep:ash", "dep:x11rb"]
+
+[workspace]
+members = [".", "page-helper"]
+# Plain `cargo build` and `cargo test` stay on the app; the helper needs the CEF SDK.
+default-members = ["."]
+
+[[test]]
+name = "chromium"
+harness = false
+required-features = ["chromium"]
 
 [[bin]]
 name = "rubric-app"

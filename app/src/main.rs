@@ -951,8 +951,12 @@ fn main() {
         poll: Some(rubric_app::state::poll),
         // Window-wide shortcuts and panel keys when the writing pane is hidden (page-only view).
         on_key: Some(rubric_app::editor::window_key),
+        // The waker Chromium's page surfaces use when a frame arrives.
+        setup: Some(rubric_app::chromium::set_waker::<State>),
         ..AppSpec::new("Rubric", SIZE, init, rubric_app::view)
     });
+    // The input method's composition for Chromium's page.
+    app = app.on_ime(rubric_app::page_ime);
     // On Linux, no system frame: the toolbar row moves the window and the edges resize it.
     #[cfg(target_os = "linux")]
     {
@@ -1341,6 +1345,10 @@ fn main() {
             moves.update_if(|s, _| state::moved(s));
         }
         state::sync_page_colors(&rt.state);
+        // Chromium's page paints only while it is drawn, at the window's scale.
+        if let Some(page) = &rt.state.page {
+            page.set_view(state::page_shown(&rt.state), rt.window_scale());
+        }
         // What the page's press does next: its own, or closing what is open over the window (or
         // nothing, with the theme picker open).
         covered_flag.store(state::covered(&rt.state), std::sync::atomic::Ordering::Relaxed);
@@ -1351,6 +1359,14 @@ fn main() {
         }
         // RUBRIC_NO_PAGE=1 leaves the page pane empty: to compare typing without the web view.
         if std::env::var_os("RUBRIC_NO_PAGE").is_some() {
+            return;
+        }
+        // RUBRIC_PAGE=chromium: offscreen Chromium, drawn by Rune in the page pane.
+        if rubric_app::chromium::wanted() {
+            #[cfg(all(feature = "chromium", target_os = "linux"))]
+            start_chromium(handle.clone(), begun);
+            #[cfg(not(all(feature = "chromium", target_os = "linux")))]
+            eprintln!("page: RUBRIC_PAGE=chromium needs a build with --features chromium");
             return;
         }
         let Some(id) = x11_id(window) else {
@@ -1422,9 +1438,37 @@ fn main() {
         handle.update(move |s, tx| state::page_attached(s, page, tx.scale()));
     })
     // Linux runs `on_close` when the window closes but not `on_quit`, so the server and the page go here.
-    .on_close(|s, _| state::shut(s))
-    .on_quit(|s, _| state::shut(s))
+    .on_close(|s, _| quit(s))
+    .on_quit(|s, _| quit(s))
     .run();
+}
+
+/// Starts Chromium once Rune knows the GPU it draws on, which picks Chromium's switches, fixed
+/// when it starts. Rune paints the first frames on the CPU and makes its Vulkan device after, so
+/// this waits for it, at most `WAIT`; past that Chromium starts without knowing.
+#[cfg(all(feature = "chromium", target_os = "linux"))]
+fn start_chromium(handle: rune::AppHandle<State>, begun: std::time::Instant) {
+    const WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
+    let _ = std::thread::Builder::new().name("page-start".into()).spawn(move || {
+        let waited = std::time::Instant::now();
+        while rune::native_surface::linux::import_target().is_none() && waited.elapsed() < WAIT {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        eprintln!("page: waited {} ms for the GPU", waited.elapsed().as_millis());
+        let app = handle.clone();
+        // CEF starts on the main thread.
+        handle.update(move |s, tx| match rubric_app::chromium::attach(app, tx.scale() as f64, begun) {
+            Ok(page) => state::page_attached(s, Page::Chromium(page), tx.scale()),
+            Err(e) => eprintln!("page failed: {e}"),
+        });
+    });
+}
+
+/// Saves and closes what the app holds, then ends Chromium: `run` does not return.
+fn quit(s: &mut State) {
+    state::shut(s);
+    #[cfg(all(feature = "chromium", target_os = "linux"))]
+    rubric_app::chromium::shutdown();
 }
 
 #[cfg(test)]

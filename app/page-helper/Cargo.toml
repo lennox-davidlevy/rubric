@@ -1,0 +1,10 @@
+[package]
+name = "rubric-page-helper"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+# Chromium's helper processes (renderer, GPU, utility) for the page: CEF and nothing else, so
+# they load no Rune, wgpu or spellbook. `rubric-app` finds it beside its own executable.
+[dependencies]
+cef = { version = "=158.1.0", default-features = false }
