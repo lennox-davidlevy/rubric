@@ -134,6 +134,28 @@ pub fn moving_fps(refresh_hz: f32) -> i32 {
     ((refresh_hz * 2.0).round() as i32).clamp(120, 240)
 }
 
+/// Chromium's view and the pane it shows, in points. The view is kept at least as large as the
+/// largest screen and every pane so far, so a pane resize lays the page out again inside it
+/// instead of resizing it: a resized view shows Chromium's old picture for a frame first.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Sizes {
+    pub view: [i32; 2],
+    pub pane: [i32; 2],
+}
+
+/// The view and pane for a pane of `pane_px` device pixels at `scale`, with the view at least
+/// `screen_px` and never smaller than `was` (device pixels too, the view's last).
+pub fn sizes(was: [i32; 2], pane_px: [i32; 2], screen_px: Option<[i32; 2]>, scale: f32) -> ([i32; 2], Sizes) {
+    let screen = screen_px.unwrap_or([1, 1]);
+    let view_px = [0, 1].map(|i| was[i].max(pane_px[i]).max(screen[i]).max(1));
+    let points = |px: i32, round: fn(f32) -> f32| (round(px as f32 / scale) as i32).max(1);
+    let sizes = Sizes {
+        view: view_px.map(|px| points(px, f32::ceil)),
+        pane: pane_px.map(|px| points(px, f32::round)),
+    };
+    (view_px, sizes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,5 +237,31 @@ mod tests {
         assert_eq!(moving_fps(100.0), 200);
         assert_eq!(moving_fps(144.0), 240, "capped");
         assert_eq!(moving_fps(30.0), 120, "never below 120");
+    }
+
+    #[test]
+    fn a_pane_resize_inside_the_screen_keeps_the_view_and_a_larger_pane_grows_it() {
+        let screen = Some([2560, 1440]);
+        let (px, a) = sizes([1, 1], [1266, 1345], screen, 1.0);
+        assert_eq!(a, Sizes { view: [2560, 1440], pane: [1266, 1345] });
+        let (px, b) = sizes(px, [800, 1345], screen, 1.0);
+        assert_eq!(b.view, a.view, "a smaller pane does not shrink the view");
+        assert_eq!(b.pane, [800, 1345]);
+        let (px, c) = sizes(px, [3000, 1345], screen, 1.0);
+        assert_eq!(c.view, [3000, 1440], "a pane past the screen grows it");
+        let (_, d) = sizes(px, [800, 600], None, 1.0);
+        assert_eq!(d.view, [3000, 1440], "and it stays grown");
+    }
+
+    #[test]
+    fn the_view_in_points_covers_the_pane_at_any_scale() {
+        for scale in [1.0, 1.0833, 1.25, 1.5, 2.0] {
+            for w in [565, 1266, 1267, 1999] {
+                let (_, s) = sizes([1, 1], [w, 900], None, scale);
+                assert!(s.view[0] >= s.pane[0] && (s.view[0] as f32 * scale) >= w as f32, "{scale} {w}: {s:?}");
+            }
+        }
+        let (_, s) = sizes([1, 1], [1266, 1345], None, 1.0833);
+        assert_eq!(s.pane, [1169, 1242], "the pane rounds as before");
     }
 }

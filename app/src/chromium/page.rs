@@ -15,7 +15,7 @@ use rune::native_surface::{ByteFrame, Format};
 use rune::{AppHandle, ColorInfo, NativeSurface};
 
 use super::Input;
-use super::choice::{Fallback, MOVING_MS, NO_FRAMES_MS, Paint, REST_FPS, Why, moving_fps};
+use super::choice::{Fallback, MOVING_MS, NO_FRAMES_MS, Paint, REST_FPS, Sizes, Why, moving_fps, sizes};
 use super::frames::{self, Frames, Surface};
 use super::input::{self as keys, KeyKind};
 use crate::page::{LinkTarget, PageCmd};
@@ -26,14 +26,25 @@ pub struct Page {
     inner: Arc<Inner>,
 }
 
+/// Chromium's view and the page pane in it (`choice::sizes`).
+struct View {
+    /// The window's scale.
+    scale: f32,
+    /// The largest screen, in device pixels.
+    screen: Option<[i32; 2]>,
+    pane_px: [i32; 2],
+    view_px: [i32; 2],
+    /// In points, as Chromium has them.
+    sizes: Sizes,
+}
+
 /// What the app's thread, CEF's UI and IO threads and Rune's render thread share.
 struct Inner {
     app: AppHandle<State>,
     surface: NativeSurface,
     popup: NativeSurface,
     queue: Mutex<Vec<Cmd>>,
-    /// The view's size in points and the window's scale.
-    view: Mutex<([i32; 2], f32)>,
+    view: Mutex<View>,
     shown: AtomicBool,
     ui: Mutex<Ui>,
     /// The frame page, served at `<origin>.rubric/frame` (CEF's IO thread reads it).
@@ -62,6 +73,8 @@ struct Inner {
 struct Ui {
     /// The frame's width and scale last set, for a frame page loaded afresh.
     frame: (f32, f32),
+    /// The pane and the view in points last set, likewise.
+    pane: Option<([i32; 2], [i32; 2])>,
     colors: (String, String),
     /// The address the frame holds: the one last loaded in it, else the one asked for.
     inner: Option<String>,
@@ -134,6 +147,8 @@ enum Cmd {
     CheckFrames,
     /// Chromium's frame rate.
     Rate(i32),
+    /// The pane and the view, for the frame page.
+    Pane(Sizes),
 }
 
 /// Back to `REST_FPS` once `MOVING_MS` passed with no move, checked `after_ms` from now.
@@ -220,9 +235,9 @@ pub fn attach(app: AppHandle<State>, window_scale: f64, begun: Instant) -> Resul
         return Err("CEF did not start".into());
     }
 
-    let hz = screen_hz();
+    let (hz, screen) = screens();
     let moving_fps = moving_fps(hz.unwrap_or(60.0));
-    eprintln!("page: screens up to {} Hz, {moving_fps} fps while moving", hz.map_or("unknown".into(), |h| format!("{h:.0}")));
+    eprintln!("page: screens up to {} Hz and {:?} px, {moving_fps} fps while moving", hz.map_or("unknown".into(), |h| format!("{h:.0}")), screen);
     let surface = NativeSurface::new();
     let popup = NativeSurface::new();
     let wake = super::waker().unwrap_or_else(|| {
@@ -237,7 +252,7 @@ pub fn attach(app: AppHandle<State>, window_scale: f64, begun: Instant) -> Resul
         surface,
         popup,
         queue: Mutex::new(Vec::new()),
-        view: Mutex::new(([1, 1], scale)),
+        view: Mutex::new(View { scale, screen, pane_px: [1, 1], view_px: [1, 1], sizes: Sizes::default() }),
         shown: AtomicBool::new(true),
         ui: Mutex::new(Ui { frame: (0.0, 1.0), colors: ("#e8e6e1".into(), "#d9d6cf".into()), zoom: 1.0, ..Ui::default() }),
         body: Mutex::new(None),
@@ -262,23 +277,33 @@ pub fn attach(app: AppHandle<State>, window_scale: f64, begun: Instant) -> Resul
 }
 
 /// The highest refresh rate among the screens in use, from X's RandR: the page may be on any.
-fn screen_hz() -> Option<f32> {
+/// The fastest screen's refresh rate and the largest screen's size in device pixels.
+fn screens() -> (Option<f32>, Option<[i32; 2]>) {
+    screens_of().unwrap_or((None, None))
+}
+
+fn screens_of() -> Option<(Option<f32>, Option<[i32; 2]>)> {
     use x11rb::connection::Connection;
     use x11rb::protocol::randr::ConnectionExt;
     let (conn, screen) = x11rb::connect(None).ok()?;
     let root = conn.setup().roots.get(screen)?.root;
     let res = conn.randr_get_screen_resources_current(root).ok()?.reply().ok()?;
     let mut best: Option<f32> = None;
+    let mut size: Option<[i32; 2]> = None;
     for crtc in &res.crtcs {
         let Some(info) = conn.randr_get_crtc_info(*crtc, res.config_timestamp).ok().and_then(|c| c.reply().ok()) else { continue };
         let Some(mode) = res.modes.iter().find(|m| m.id == info.mode) else { continue };
+        if info.mode != 0 {
+            let [w, h] = size.unwrap_or([0, 0]);
+            size = Some([w.max(info.width as i32), h.max(info.height as i32)]);
+        }
         let dots = mode.htotal as f32 * mode.vtotal as f32;
         if info.mode != 0 && dots > 0.0 {
             let hz = mode.dot_clock as f32 / dots;
             best = Some(best.map_or(hz, |b| b.max(hz)));
         }
     }
-    best
+    Some((best, size))
 }
 
 /// Ends CEF once the page is closed, and removes this run's profile folder. Once per run.
@@ -328,16 +353,10 @@ impl Page {
         let inner = &self.inner;
         match &cmd {
             PageCmd::Bounds { w, h, .. } => {
-                let mut view = lock(&inner.view);
-                let scale = view.1.max(0.01);
-                let size = [((*w as f32 / scale).round() as i32).max(1), ((*h as f32 / scale).round() as i32).max(1)];
-                if *w == 0 || *h == 0 || view.0 == size {
-                    return;
+                if *w > 0 && *h > 0 {
+                    lock(&inner.view).pane_px = [*w as i32, *h as i32];
+                    self.fit();
                 }
-                view.0 = size;
-                drop(view);
-                self.moved();
-                post(inner, Cmd::Resized);
             }
             // The element moves itself; the view keeps its place in it.
             PageCmd::Move { .. } => {}
@@ -373,12 +392,33 @@ impl Page {
         }
         if scale.is_finite() && scale > 0.0 {
             let mut view = lock(&inner.view);
-            if (view.1 - scale).abs() > 1e-4 {
-                view.1 = scale;
+            if (view.scale - scale).abs() > 1e-4 {
+                view.scale = scale;
                 drop(view);
                 post(inner, Cmd::ScreenChanged);
+                self.fit();
             }
         }
+    }
+
+    /// Fits the view and the pane to the pane's size: the view grows only past the screen, and
+    /// the frame page is laid out at the pane's size inside it.
+    fn fit(&self) {
+        let inner = &self.inner;
+        let mut view = lock(&inner.view);
+        let (view_px, now) = sizes(view.view_px, view.pane_px, view.screen, view.scale.max(0.01));
+        let was = std::mem::replace(&mut view.sizes, now);
+        view.view_px = view_px;
+        drop(view);
+        if now == was {
+            return;
+        }
+        self.moved();
+        if now.view != was.view {
+            post(inner, Cmd::Resized);
+        }
+        lock(&inner.ui).pane = Some((now.pane, now.view));
+        post(inner, Cmd::Pane(now));
     }
 
     /// The address the frame said it loaded last.
@@ -499,6 +539,7 @@ fn apply(inner: &Arc<Inner>, host: &BrowserHost, cmd: Cmd) {
         }
         Cmd::Input(input) => send_input(inner, host, input),
         Cmd::Rate(fps) => host.set_windowless_frame_rate(fps),
+        Cmd::Pane(sizes) => run_script(&crate::page::size_call(sizes.pane, sizes.view)),
         Cmd::Page(cmd) => match cmd {
             PageCmd::Load(url) => {
                 let remade = {
@@ -565,7 +606,7 @@ fn load_frame(inner: &Arc<Inner>, url: &str) {
         let mut ui = lock(&inner.ui);
         ui.loads += 1;
         let (w, sc) = ui.frame;
-        let html = crate::page::frame_html_for(url, w, sc, &ui.colors.0, &ui.colors.1, ui.media_off);
+        let html = crate::page::frame_html_for(url, w, sc, &ui.colors.0, &ui.colors.1, ui.media_off, ui.pane);
         *lock(&inner.body) = Some((origin.clone(), Arc::new(html.into_bytes())));
         format!("{origin}{}?{}", FRAME_PATH.trim_start_matches('/'), ui.loads)
     };
@@ -777,7 +818,7 @@ fn stats_thread(inner: Arc<Inner>) {
             let (imports, dropped) = lock(&inner.frames).as_ref().map_or((0, 0), |f| f.counts(Surface::View));
             let copies = c - c0;
             eprintln!(
-                "page stats: {:?} at {} fps, shared/s {:.1} copied/s {:.1} cpu/s {:.1} copy avg {} us max {} us imports {imports} dropped {dropped} errors {} view {:?}",
+                "page stats: {:?} at {} fps, shared/s {:.1} copied/s {:.1} cpu/s {:.1} copy avg {} us max {} us imports {imports} dropped {dropped} errors {} {:?}",
                 lock(&inner.paint).paint(),
                 inner.fps.load(Ordering::Relaxed),
                 (a - a0) as f64 / 5.0,
@@ -786,7 +827,7 @@ fn stats_thread(inner: Arc<Inner>) {
                 (us - us0).checked_div(copies).unwrap_or(0),
                 s.copy_max_us.swap(0, Ordering::Relaxed),
                 s.errors.load(Ordering::Relaxed),
-                lock(&inner.view).0,
+                lock(&inner.view).sizes,
             );
             (a0, c0, p0, us0) = (a, c, p, us);
             let (frames, moving_us) = (take(&s.moving_frames), take(&s.moving_us));
@@ -815,7 +856,7 @@ wrap_render_handler! {
     impl RenderHandler {
         fn view_rect(&self, _browser: Option<&mut Browser>, rect: Option<&mut Rect>) {
             if let Some(rect) = rect {
-                let [w, h] = lock(&self.inner.view).0;
+                let [w, h] = lock(&self.inner.view).sizes.view;
                 rect.x = 0;
                 rect.y = 0;
                 rect.width = w.max(1);
@@ -825,7 +866,8 @@ wrap_render_handler! {
 
         fn screen_info(&self, _browser: Option<&mut Browser>, screen_info: Option<&mut ScreenInfo>) -> c_int {
             let Some(info) = screen_info else { return 0 };
-            let ([w, h], scale) = *lock(&self.inner.view);
+            let (view, scale) = { let v = lock(&self.inner.view); (v.sizes.view, v.scale) };
+            let [w, h] = view;
             info.device_scale_factor = scale;
             info.rect = Rect { x: 0, y: 0, width: w, height: h };
             info.available_rect = info.rect.clone();

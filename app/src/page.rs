@@ -35,11 +35,12 @@ pub enum PageCmd {
 /// the site's origin as its address, so its script reaches the frame's scroll. It waits for the
 /// server to answer before loading the page, and says each page the frame loads (`loaded: <url>`).
 pub fn frame_html(url: &str, width: f32, scale: f32, ground: &str, line: &str) -> String {
-    frame_html_for(url, width, scale, ground, line, false)
+    frame_html_for(url, width, scale, ground, line, false, None)
 }
 
-/// `frame_html`, with the frame's media kept from playing by itself when `media_off`.
-pub fn frame_html_for(url: &str, width: f32, scale: f32, ground: &str, line: &str, media_off: bool) -> String {
+/// `frame_html`, with the frame's media kept from playing by itself when `media_off`, laid out in
+/// the pane of a larger view when given them (`size_call`).
+pub fn frame_html_for(url: &str, width: f32, scale: f32, ground: &str, line: &str, media_off: bool, size: Option<([i32; 2], [i32; 2])>) -> String {
     // A JSON string, with `<` escaped so nothing in it can close the script.
     let js = |v: &str| serde_json::to_string(v).unwrap_or_else(|_| "\"\"".into()).replace('<', "\\u003c");
     FRAME_HTML
@@ -49,6 +50,7 @@ pub fn frame_html_for(url: &str, width: f32, scale: f32, ground: &str, line: &st
         .replace("__SCALE__", &format!("{scale}"))
         .replace("__GROUND__", &js(ground))
         .replace("__LINE__", &js(line))
+        .replace("__SIZE__", &size.map_or("null".into(), |([w, h], [vw, vh])| format!("[{w},{h},{vw},{vh}]")))
 }
 
 /// The origin a frame page is loaded at: `http://127.0.0.1:1415/` for any address on it.
@@ -93,6 +95,12 @@ pub fn frame_call(width: f32, scale: f32, anchor: Option<(f32, f32)>) -> String 
     }
 }
 
+/// The script call that lays the frame page out in the top left `pane` points of its `view`
+/// points: the view is kept larger so a pane resize does not resize it.
+pub fn size_call(pane: [i32; 2], view: [i32; 2]) -> String {
+    format!("window.rubricSize&&rubricSize({},{},{},{})", pane[0], pane[1], view[0], view[1])
+}
+
 /// The script call that sets the ground and the sheet's hairline.
 pub fn colors_call(ground: &str, line: &str) -> String {
     let js = |v: &str| serde_json::to_string(v).unwrap_or_else(|_| "\"\"".into());
@@ -102,21 +110,26 @@ pub fn colors_call(ground: &str, line: &str) -> String {
 const FRAME_HTML: &str = r#"<!doctype html>
 <html><head><meta charset="utf-8">
 <style>
-html,body{margin:0;height:100%;overflow-y:hidden}
-body{overflow-x:auto}
-body::-webkit-scrollbar{display:none}
+html,body{margin:0;height:100%;overflow:hidden}
+#v{width:100%;height:100%;overflow-x:auto;overflow-y:hidden}
+#v::-webkit-scrollbar{display:none}
 #w{height:100%;margin:0 auto;overflow:hidden}
 #f{border:0;display:block;transform-origin:0 0}
 </style></head>
-<body><div id="w"><iframe id="f"__ALLOW__></iframe></div>
+<body><div id="v"><div id="w"><iframe id="f"__ALLOW__></iframe></div></div>
 <script>
 (() => {
-  const f = document.getElementById("f"), w = document.getElementById("w");
-  const se = document.scrollingElement;
-  let width = __WIDTH__, scale = __SCALE__, line = __LINE__;
-  // The sheet's left edge in the view, and the room either side of it.
-  const left = () => Math.max(0, (innerWidth - w.offsetWidth) / 2) - se.scrollLeft;
+  const f = document.getElementById("f"), w = document.getElementById("w"), v = document.getElementById("v");
+  let width = __WIDTH__, scale = __SCALE__, line = __LINE__, size = __SIZE__;
+  // The pane, in the page's own pixels: from `size` ([pane w, h, view w, h] in points, so the
+  // page's zoom is kept) when the app gives one, else the window.
+  const vw = () => size ? Math.round(size[0] * innerWidth / size[2]) : innerWidth;
+  const vh = () => size ? Math.round(size[1] * innerHeight / size[3]) : innerHeight;
+  // The sheet's left edge in the pane, and the room either side of it.
+  const left = () => Math.max(0, (vw() - w.offsetWidth) / 2) - v.scrollLeft;
   const lay = () => {
+    v.style.width = size ? vw() + "px" : "";
+    v.style.height = size ? vh() + "px" : "";
     if (!width) {
       w.style.width = "100%";
       w.style.boxShadow = "none";
@@ -127,13 +140,13 @@ body::-webkit-scrollbar{display:none}
     }
     const sw = Math.round(width * scale);
     w.style.width = sw + "px";
-    w.style.boxShadow = sw < innerWidth ? `-1px 0 0 ${line}, 1px 0 0 ${line}` : "none";
+    w.style.boxShadow = sw < vw() ? `-1px 0 0 ${line}, 1px 0 0 ${line}` : "none";
     f.style.width = width + "px";
     if (Math.abs(scale - 1) < 1e-4) {
       f.style.height = "100%";
       f.style.transform = "none";
     } else {
-      f.style.height = `calc(100vh / ${scale})`;
+      f.style.height = vh() / scale + "px";
       f.style.transform = `scale(${scale})`;
     }
   };
@@ -154,16 +167,17 @@ body::-webkit-scrollbar{display:none}
     scale = ns;
     lay();
     if (sy !== null) try { const win = f.contentWindow; win.scrollTo(win.scrollX, Math.max(0, sy)); } catch {}
-    if (cx !== null) se.scrollLeft = Math.max(0, cx * ns - ax);
+    if (cx !== null) v.scrollLeft = Math.max(0, cx * ns - ax);
     else if (changed) { mid = 0.5; keep(); }
   };
   // Where in the sheet the view's middle is, kept when the sheet or the view changes size.
   let mid = 0.5;
-  const keep = () => { se.scrollLeft = Math.max(0, mid * se.scrollWidth - se.clientWidth / 2); };
-  addEventListener("scroll", () => {
-    if (se.scrollWidth > se.clientWidth) mid = (se.scrollLeft + se.clientWidth / 2) / se.scrollWidth;
+  const keep = () => { v.scrollLeft = Math.max(0, mid * v.scrollWidth - v.clientWidth / 2); };
+  v.addEventListener("scroll", () => {
+    if (v.scrollWidth > v.clientWidth) mid = (v.scrollLeft + v.clientWidth / 2) / v.scrollWidth;
   }, { passive: true });
   addEventListener("resize", () => { lay(); keep(); });
+  window.rubricSize = (w, h, vw, vh) => { size = [w, h, vw, vh]; lay(); keep(); };
   // The wheel over the ground scrolls the page, as it does over the sheet.
   addEventListener("wheel", (e) => {
     if (e.ctrlKey || !width || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
