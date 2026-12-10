@@ -222,12 +222,44 @@ pub fn vim_input(ev: &KeyEvent) -> Option<crate::vim::Input> {
 }
 
 /// The writing's Vim layer: whether it took the key. Outside Insert every typed key is taken,
-/// so none reaches the text.
+/// so none reaches the text. Clipboard chords (`Ctrl+C`/`X`/`V`) and `p`/`P` outside Insert sync
+/// with the OS clipboard even while the field is `read_only`.
 fn vim_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let command = crate::state::vim_command(s);
+    if command && (ev.mods.cmd || ev.mods.ctrl) && !ev.mods.alt {
+        match ev.key {
+            Key::Command('v') if !s.vim.has_command_map(&crate::vim::Input::Ctrl('v')) => {
+                tx.read_clipboard(|s: &mut State, content, tx| {
+                    let out = s.vim.paste_direct(&mut s.edit, content.text());
+                    vim_out(s, out, tx);
+                });
+                return true;
+            }
+            Key::Command('c') if !s.vim.has_command_map(&crate::vim::Input::Ctrl('c')) => {
+                if let Some(text) = s.vim.copy_selection(&s.edit) {
+                    tx.copy(text);
+                }
+                return true;
+            }
+            Key::Command('x') if !s.vim.has_command_map(&crate::vim::Input::Ctrl('x')) => {
+                let out = s.vim.cut_selection(&mut s.edit);
+                vim_out(s, out, tx);
+                return true;
+            }
+            _ => {}
+        }
+    }
     let Some(k) = vim_input(ev) else {
         return command && matches!(ev.key, Key::Text(_)) && !ev.mods.cmd && !ev.mods.ctrl;
     };
+    if let Some((after, count)) = s.vim.wants_paste(&k) {
+        s.vim.begin_paste();
+        tx.read_clipboard(move |s: &mut State, content, tx| {
+            let out = s.vim.paste_clip(&mut s.edit, content.text(), after, count);
+            vim_out(s, out, tx);
+        });
+        return true;
+    }
     let now = (tx.clock() * 1000.0) as u64;
     let out = s.vim.key(&mut s.edit, k, now);
     // Keys a map holds are played when its time is up, if no other key comes first.
@@ -238,8 +270,12 @@ fn vim_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     out.took
 }
 
-/// What the Vim engine did, told to the app: a changed text is saved and sent.
+/// What the Vim engine did, told to the app: any yanked/deleted text goes to the OS clipboard,
+/// and a changed text is saved and sent.
 pub fn vim_out(s: &mut State, out: crate::vim::Out, tx: &mut Tx) {
+    if let Some(text) = s.vim.take_copied() {
+        tx.copy(text);
+    }
     if out.changed {
         crate::state::changed(s);
         crate::state::schedule_save(s, tx);

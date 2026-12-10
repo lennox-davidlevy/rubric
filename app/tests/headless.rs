@@ -12048,6 +12048,8 @@ fn the_line_end_block_shows_only_inside_the_writings_view() {
 #[test]
 fn switching_posts_starts_the_next_in_clean_normal_and_a_yanked_line_pastes() {
     let (mut rt, _sent, dir, _home, first, second) = site_runtime("vim-switch");
+    let clip = rune::clipboard::memory();
+    rt.use_clipboard(&clip);
     std::fs::write(&first, "---\ntitle: First\n---\n\nalpha\nbeta\n").unwrap();
     std::fs::write(&second, "---\ntitle: Second\n---\n\ngamma\n").unwrap();
     let (f, t) = (first.clone(), std::fs::read_to_string(&first).unwrap());
@@ -12064,6 +12066,7 @@ fn switching_posts_starts_the_next_in_clean_normal_and_a_yanked_line_pastes() {
     assert_eq!(rt.state.vim.mode, rubric_app::vim::Mode::Normal);
     assert_eq!(rt.state.edit.range(), (0, 0), "nothing selected from the last post");
     typed_keys(&mut rt, "p");
+    rt.frame(1.0 / 60.0);
     assert_eq!(rt.state.edit.text, "gamma\nalpha\n");
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -12717,4 +12720,44 @@ fn ready_and_failed_image_alterations_signal_in_gutter_and_status_line() {
     let retry = requests(&sent, "rubric/alter");
     assert_eq!(retry.len(), 1, "{retry:?}");
     assert_eq!(retry[0]["params"]["action"].as_str(), Some("reroll"));
+}
+
+#[test]
+fn vim_mode_copies_to_and_pastes_from_the_system_clipboard() {
+    let mut rt = vim_runtime("alpha\nbeta\ngamma", 0);
+    let clip = rune::clipboard::memory();
+    rt.use_clipboard(&clip);
+    rt.frame(1.0 / 60.0);
+
+    // `yy` in Normal mode copies the line to the OS clipboard.
+    typed_keys(&mut rt, "yy");
+    rt.frame(1.0 / 60.0);
+    assert_eq!(clip.text().as_deref().map(String::as_str), Some("alpha\n"));
+
+    // External clipboard text pastes via `p` in Normal mode.
+    clip.set_text("from outside");
+    typed_keys(&mut rt, "p");
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.edit.text.contains("from outside"), "{}", rt.state.edit.text);
+
+    // Ctrl+V pastes in Normal mode even though the editor is read_only outside Insert.
+    clip.set_text("CMD_PASTE ");
+    rt.state.edit.set_caret(0);
+    rt.key(KeyEvent { key: Key::Command('v'), mods: Mods { ctrl: true, ..Mods::default() } });
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.edit.text.starts_with("CMD_PASTE "), "{}", rt.state.edit.text);
+
+    // Visual selection + Ctrl+C copies out to OS clipboard.
+    rt.state.edit.set_caret(0);
+    typed_keys(&mut rt, "ve");
+    rt.key(KeyEvent { key: Key::Command('c'), mods: Mods { ctrl: true, ..Mods::default() } });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(clip.text().as_deref().map(String::as_str), Some("CMD_PASTE"));
+
+    // Visual selection + Ctrl+X cuts to OS clipboard.
+    rt.key(KeyEvent { key: Key::Command('x'), mods: Mods { ctrl: true, ..Mods::default() } });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(clip.text().as_deref().map(String::as_str), Some("CMD_PASTE"));
+    assert!(!rt.state.edit.text.starts_with("CMD_PASTE"), "{}", rt.state.edit.text);
 }
