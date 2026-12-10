@@ -3,6 +3,7 @@
 pub mod band;
 pub mod calendar;
 pub mod chrome;
+pub mod chromium;
 pub mod chooser;
 pub mod draft;
 pub mod drawer;
@@ -191,6 +192,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     {
         page = page.child(page_problem_view(problem, s.hugo_retrying, &p));
     }
+    // Chromium's page, drawn here: under the Draft strip.
+    if let Some((surface, popup)) = s.page.as_ref().map(|pg| pg.surfaces())
+        && state::page_shown(s)
+        && page_w >= 1.0
+    {
+        let [sx, sy, sw, sh] = sheet.rect;
+        page = page.child(chromium_view(s, surface, popup, [sx - page_x, sy - TITLE, sw, sh]));
+    }
     let band_label = band::label(s);
     // The Draft strip over the page's top, at the pane's width whatever the page's zoom.
     if let Some((label, glyph)) = band_label
@@ -240,7 +249,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         panes = panes.animated_changes();
     }
     let mut window = col().key("window").w_full().h_full().fill(p.bg)
-        .on_any_press(|s: &mut State, _, _, _| {
+        .on_any_press(|s: &mut State, _, p, _| {
+            // A press on the page is the page's (`chromium_view`).
+            if s.page.is_some() && inside(s.page_view, p.window_x, p.window_y) {
+                return;
+            }
             state::app_pressed(s);
         })
         .on_layout(|s: &mut State, rect| {
@@ -541,6 +554,125 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     layer.extend(tip::layer::<State>(toolbar::tip_shown(s), &p));
     at_once(rune_kit::root(sync_sys(window), layer))
         .on_window_focus(|s: &mut State, focused, tx| state::window_focused(s, focused, tx))
+}
+
+fn inside(r: [f32; 4], x: f32, y: f32) -> bool {
+    x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3]
+}
+
+/// Chromium's page at `at` in the page pane, drawn from `surface` at one texel per device pixel,
+/// with an open `<select>` from `popup` over it. Pointer and keys go to the page; a press while
+/// something is open over the window closes that instead, and window-wide chords stay the app's.
+fn chromium_view(s: &State, surface: &rune::NativeSurface, popup: &rune::NativeSurface, at: [f32; 4]) -> El {
+    use rune::{Align, Phase, SurfaceFit};
+    let send = |s: &State, input: chromium::Input| {
+        if let Some(page) = &s.page {
+            page.input(input);
+        }
+    };
+    let mut view = el().key(PAGE_VIEW).absolute(at[0], at[1]).w(at[2]).h(at[3])
+        .focusable(true)
+        .no_focus_ring()
+        .native_surface(surface, SurfaceFit::Fill)
+        .surface_anchor(Align::Start, Align::Start)
+        .surface_unscaled(true)
+        .cursor(s.page_cursor)
+        .on_layout(|s: &mut State, rect| s.page_view = rect)
+        // The page holds the keys while its element has Rune's focus.
+        .on_focus_change(move |s: &mut State, focused, _| {
+            s.page_has_keys = focused;
+            send(s, chromium::Input::Focus(focused));
+        })
+        .on_pointer_move_local(move |s: &mut State, p: rune::PointerEvent, tx| {
+            if !p.pressing {
+                send(s, chromium::Input::Move { x: p.x, y: p.y, mods: tx.mods(), pressed: false });
+            }
+        })
+        .on_hover_change(move |s: &mut State, inside, _| {
+            if !inside {
+                send(s, chromium::Input::Leave);
+            }
+        })
+        .on_drag(move |s: &mut State, d, tx| {
+            let mods = tx.mods();
+            match d.phase {
+                Phase::Down => {
+                    // Something open over the window: the press closes it and goes no further.
+                    if state::covered(s) {
+                        d.data = 1.0;
+                        state::page_pressed_covered(s, tx);
+                        return;
+                    }
+                    d.data = 0.0;
+                    state::page_pressed_tx(s, tx);
+                    tx.focus(PAGE_VIEW, false);
+                    send(s, chromium::Input::Focus(true));
+                    send(s, chromium::Input::Button { x: d.x, y: d.y, button: tx.button(), up: false, clicks: d.clicks, mods });
+                }
+                _ if d.data != 0.0 => {}
+                Phase::Move => send(s, chromium::Input::Move { x: d.x, y: d.y, mods, pressed: true }),
+                Phase::Up => send(s, chromium::Input::Button { x: d.x, y: d.y, button: tx.button(), up: true, clicks: d.clicks, mods }),
+            }
+        })
+        .on_wheel(move |s: &mut State, w: rune::WheelEvent, _| {
+            // Ctrl+wheel steps the page's zoom (down, positive, pulls back), never the page's own.
+            if w.mods.ctrl {
+                let steps = if w.precise { -w.dy as f64 / 40.0 } else { -(w.dy.signum() as f64) };
+                let pointer = (s.page_view[0] + w.x, s.page_view[1] + w.y);
+                state::page_wheel_zoom(s, steps, pointer);
+                toolbar::refresh_view_panel(s);
+            } else {
+                send(s, chromium::Input::Wheel { x: w.x, y: w.y, dx: w.dx, dy: w.dy, mods: w.mods, precise: w.precise });
+            }
+            true
+        })
+        .on_key(move |s: &mut State, ev: &rune::KeyEvent, tx| {
+            // A window-wide chord goes to the app, and the keys with it.
+            if toolbar::window_chord(ev) {
+                s.page_has_keys = false;
+                send(s, chromium::Input::Focus(false));
+                tx.focus(toolbar::writing_keys(s), false);
+                tx.send_key(ev.clone());
+                return true;
+            }
+            send(s, chromium::Input::Key(ev.clone(), true));
+            true
+        })
+        .on_key_up(move |s: &mut State, ev: &rune::KeyEvent, _| {
+            send(s, chromium::Input::Key(ev.clone(), false));
+            true
+        });
+    if let Some([x, y, w, h]) = s.page_popup {
+        view = view.child(
+            el().key("page-popup").absolute(x, y).w(w).h(h)
+                .native_surface(popup, SurfaceFit::Fill)
+                .surface_anchor(Align::Start, Align::Start)
+                .surface_unscaled(true),
+        );
+    }
+    // The input method's window hangs from the page's caret while the page has the keys.
+    if s.page_has_keys {
+        let [x, y, w, h] = s.page_ime.unwrap_or([0.0, 0.0, 1.0, 16.0]);
+        view = view.child(el().key("page-ime").absolute(x, y).w(w.max(1.0)).h(h.max(1.0)).ime_cursor());
+    }
+    view
+}
+
+/// The key of Chromium's page element.
+pub const PAGE_VIEW: &str = "page-view";
+
+/// The input method's composition for Chromium's page while it has the keys (`App::on_ime`).
+pub fn page_ime(s: &mut State, ime: &rune::Ime, _: &mut rune::Tx) -> bool {
+    let Some(page) = s.page.as_ref().filter(|_| s.page_has_keys) else { return false };
+    match ime {
+        rune::Ime::Preedit(text, cursor, _) => {
+            let selection = cursor.map(|c| chromium::utf16_range(text, c));
+            page.input(chromium::Input::Compose(text.clone(), selection));
+        }
+        rune::Ime::Commit(text) => page.input(chromium::Input::Commit(text.clone())),
+        _ => return false,
+    }
+    true
 }
 
 /// While Settings or Publish is open, a press anywhere in this window closes it and does nothing

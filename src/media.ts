@@ -45,6 +45,8 @@ export interface MediaEntry {
   // Absolute paths on disk.
   file: string;
   original?: string;
+  // A video's VP9 copy (`webmBeside`).
+  webm?: string;
 }
 
 // What data/media.json says of one: site addresses.
@@ -53,6 +55,8 @@ export interface MediaData {
   kind: MediaKind;
   mime: string;
   original?: string;
+  // A video's VP9 copy, listed before `file`.
+  webm?: string;
   // A take being made, drawn dimmed in the preview only.
   pending?: true;
 }
@@ -93,7 +97,8 @@ export function readMedia(root: string): { kept: Record<string, MediaEntry>; pro
     }
     const type = MEDIA_TYPES[extname(file).slice(1)]!;
     const original = findFile(at, "original", ORIGINAL_TYPES);
-    kept[name] = { name, ...type, file, ...(original ? { original } : {}) };
+    const webm = webmBeside(file);
+    kept[name] = { name, ...type, file, ...(original ? { original } : {}), ...(webm ? { webm } : {}) };
   }
   return { kept, problems };
 }
@@ -120,6 +125,7 @@ export function mediaHugoFiles(kept: Record<string, MediaEntry>, previews: reado
       kind: m.kind,
       mime: m.mime,
       ...(m.original ? { original: `/media/${name}/${baseName(m.original)}` } : {}),
+      ...(m.webm ? { webm: `/media/${name}/${baseName(m.webm)}` } : {}),
     };
   }
   for (const p of previews) {
@@ -133,7 +139,15 @@ export function mediaHugoFiles(kept: Record<string, MediaEntry>, previews: reado
       original = `${at}/original${extname(p.original)}`;
       copies[original] = p.original;
     }
-    data[p.key] = { file: `/${at.slice("static/".length)}/media.${ext}`, ...type, ...(p.pending ? { pending: true as const } : {}), ...(original ? { original: `/${original.slice("static/".length)}` } : {}) };
+    const webm = webmBeside(p.file);
+    if (webm) copies[`${at}/media.webm`] = webm;
+    data[p.key] = {
+      file: `/${at.slice("static/".length)}/media.${ext}`,
+      ...type,
+      ...(p.pending ? { pending: true as const } : {}),
+      ...(original ? { original: `/${original.slice("static/".length)}` } : {}),
+      ...(webm ? { webm: `/${at.slice("static/".length)}/media.webm` } : {}),
+    };
   }
   return { text: { "data/media.json": JSON.stringify(data, null, 2) + "\n" }, copies };
 }
@@ -199,6 +213,47 @@ export async function validateMediaVideo(path: string): Promise<string[]> {
   }
 }
 
+// A video's VP9 WebM copy beside its H.264 MP4, when there is one. The app's
+// page is Chromium without H.264, which plays only the copy; other browsers
+// take either, the copy first.
+export function webmBeside(file: string): string | undefined {
+  if (extname(file).toLowerCase() !== ".mp4") return undefined;
+  const webm = `${file.slice(0, -4)}.webm`;
+  return existsSync(webm) ? webm : undefined;
+}
+
+// Writes the VP9 copy of the H.264 MP4 at `mp4` beside it, whole or not at
+// all. Gives what went wrong, if anything.
+export async function makeWebm(mp4: string, signal: AbortSignal = AbortSignal.timeout(120_000)): Promise<string | undefined> {
+  const out = `${mp4.slice(0, -4)}.webm`;
+  const part = `${out}.part`;
+  try {
+    const proc = Bun.spawn(
+      ["ffmpeg", "-v", "error", "-y", "-i", mp4, "-an", "-c:v", "libvpx-vp9", "-b:v", "0", "-crf", "33", "-deadline", "good", "-cpu-used", "4", "-row-mt", "1", "-pix_fmt", "yuv420p", "-f", "webm", part],
+      { stdout: "ignore", stderr: "pipe", stdin: "ignore", signal },
+    );
+    const [err, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
+    if (code !== 0) return `ffmpeg could not make the WebM copy: ${err.trim().split("\n").at(-1) ?? code}`;
+    await rename(part, out);
+    return undefined;
+  } catch (e) {
+    return `ffmpeg could not make the WebM copy: ${e instanceof Error ? e.message : e}`;
+  } finally {
+    await rm(part, { force: true });
+  }
+}
+
+// Makes the VP9 copy of every kept MP4 that has none, one at a time. Gives the
+// names that got one.
+export async function backfillWebm(root: string): Promise<string[]> {
+  const made: string[] = [];
+  for (const m of Object.values(readMedia(root).kept)) {
+    if (m.mime !== "video/mp4" || m.webm) continue;
+    if (!(await makeWebm(m.file))) made.push(m.name);
+  }
+  return made;
+}
+
 // ─── Keeping ───────────────────────────────────────────────────────────────
 
 // Keeps a take as static/media/<name>/: its media file, and the picture it
@@ -226,6 +281,8 @@ export async function keepMedia(root: string, opts: { name: string; media: strin
   const ext = extname(opts.media).slice(1).toLowerCase();
   if (!MEDIA_TYPES[ext]) throw new Error(`.${ext} is not a media file`);
   await copyFile(opts.media, join(target, `media.${ext}`));
+  const webm = webmBeside(opts.media);
+  if (webm) await copyFile(webm, join(target, "media.webm"));
   if (!keptOriginal && opts.original && existsSync(opts.original)) {
     await copyFile(opts.original, join(target, `original${extname(opts.original).toLowerCase()}`));
   }

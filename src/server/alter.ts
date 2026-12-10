@@ -10,7 +10,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
-import { extractMediaName, freeMediaName, keepMedia, MEDIA_DRAFTS, MEDIA_LOGS, mediaName, runAnimate, uniqueMediaName, validateMediaImage, validateMediaSvg, validateMediaVideo, type MediaKind, type MediaPreview } from "../media.ts";
+import { extractMediaName, freeMediaName, keepMedia, makeWebm, MEDIA_DRAFTS, MEDIA_LOGS, mediaName, runAnimate, uniqueMediaName, validateMediaImage, validateMediaSvg, validateMediaVideo, type MediaKind, type MediaPreview } from "../media.ts";
 import { draftLog, PROMPT, type Harness } from "./draft.ts";
 import { describe, imageMode, NO_IMAGES, type Drafter, type Mode } from "./harness.ts";
 
@@ -479,7 +479,10 @@ async function runMotion(dir: string, source: string, signal: AbortSignal): Prom
     if (ran.error) return { problems: [`animate.py failed:\n${ran.error}`] };
     const problems = await validateMediaVideo(join(work, "media.mp4"));
     if (problems.length) return { problems };
+    const webm = await makeWebm(join(work, "media.mp4"), signal);
+    if (webm) return { problems: [webm] };
     await copyFile(join(work, "media.mp4"), join(dir, "media.mp4"));
+    await copyFile(join(work, "media.webm"), join(dir, "media.webm"));
     return { file: "media.mp4", kind: "video" };
   } finally {
     await rm(work, { recursive: true, force: true });

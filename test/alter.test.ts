@@ -96,7 +96,7 @@ describe.skipIf(!ready)("with the stand-in", () => {
 
     const kept = await ws.alterLine(page(), 4, { action: "keep" });
     expect(kept && "replace" in kept && kept.replace).toBe("::: figure media=plate-broken");
-    expect(readdirSync(join(dir, "static/media/plate-broken")).sort()).toEqual(["media.mp4", "original.png"]);
+    expect(readdirSync(join(dir, "static/media/plate-broken")).sort()).toEqual(["media.mp4", "media.webm", "original.png"]);
     expect(readdirSync(join(dir, MEDIA_DRAFTS))).toEqual([]);
     expect(ws.site.media["plate-broken"]?.kind).toBe("video");
   });
@@ -113,7 +113,7 @@ describe.skipIf(!ready)("with the stand-in", () => {
     expect(readdirSync(join(dir, "static/media/plate-broken")).sort()).toEqual(["media.svg", "original.png"]);
     const history = readdirSync(join(dir, MEDIA_HISTORY));
     expect(history).toHaveLength(1);
-    expect(readdirSync(join(dir, MEDIA_HISTORY, history[0]!)).sort()).toEqual(["media.mp4", "original.png"]);
+    expect(readdirSync(join(dir, MEDIA_HISTORY, history[0]!)).sort()).toEqual(["media.mp4", "media.webm", "original.png"]);
 
     await alter({ action: "build", mode: "photo", prompt: "warmer" });
     await settled();

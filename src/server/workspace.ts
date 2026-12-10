@@ -15,6 +15,7 @@ import {
   type Catalog, type Code, type Diagnostic, type Directive, type PlainForm, type Refine, type Entry, type JevErrorKind, type PageKind, type Part, type Place, type Refined, type Resolution, type Resolve, type Setting, type ThemeChoice,
 } from "../core/index.ts";
 import { builtInUndrawable, catalogFiles, changeable, DRAFT_INDEX, frameChangeable, DRAFT_LOGS, draftKey, DRAFTS, keepLocal, keepTake, makeGlobal, ownKey, putAway, readDrafts, setEverywhere, shownTake, takesFor, variantKey, variantsOf, wrapperHtml, writeHugoTree, type DraftState } from "../parts.ts";
+import { backfillWebm } from "../media.ts";
 import { openSite, pageKind, pagePath, type Site } from "../site.ts";
 import { adoptTheme, DRAFT_THEME, removeTheme, siteThemeFiles, withThemeLine } from "../site-themes.ts";
 import { Studio } from "./studio.ts";
@@ -356,6 +357,8 @@ export class Workspace {
     this.#traits = opts.traits;
     this.#onAlter = opts.onAlter;
     this.alter = new Alterations(site.root, { ...opts.alter, onChange: () => void this.#altered() });
+    // Kept videos from before the VP9 copy get one, then the pages draw it.
+    void backfillWebm(site.root).then(async (made) => { if (made.length > 0) await this.#altered(); });
     const studio = opts.studio;
     if (studio) {
       this.#studio = new Studio({

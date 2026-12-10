@@ -2676,13 +2676,22 @@ fn the_toolbar_title_is_front_matter_title_or_untitled_and_falls_back_on_raw_pos
 /// Advances frames until motion settles, driving `state::page_presented` after each frame just
 /// as `main.rs`'s `on_frame_drawn` hook does, and returns every `PageCmd` emitted during the slide.
 fn settle_slide(rt: &mut Runtime<State>) -> Vec<rubric_app::page::PageCmd> {
+    slide(rt).0
+}
+
+/// `settle_slide`, with the page element's distinct x on each frame of the slide.
+fn slide(rt: &mut Runtime<State>) -> (Vec<rubric_app::page::PageCmd>, Vec<i32>) {
     let mut cmds = Vec::new();
+    let mut xs: Vec<i32> = Vec::new();
     for _ in 0..180 {
         let more = rt.frame(1.0 / 60.0);
         if let Some(slide) = rt.state.view_slide.get()
             && let Some((rect, _)) = rt.presented("page")
         {
             let held = slide.holds_under();
+            if xs.last() != Some(&(rect[0].round() as i32)) {
+                xs.push(rect[0].round() as i32);
+            }
             if let Some(cmd) = rubric_app::state::page_presented(&rt.state, rect, rt.window_scale()) {
                 cmds.push(cmd);
             }
@@ -2695,14 +2704,19 @@ fn settle_slide(rt: &mut Runtime<State>) -> Vec<rubric_app::page::PageCmd> {
             break;
         }
     }
-    cmds
+    (cmds, xs)
+}
+
+/// The page's size last sent, in device pixels.
+fn page_size(rt: &Runtime<State>) -> (u32, u32) {
+    rt.state.page_size.get().expect("a page size was sent")
 }
 
 #[test]
 fn ctrl_2_hides_the_page_and_ctrl_1_and_both_panes_reset_the_split_to_half() {
     let mut rt = runtime("# Walk\n\nBody.", 0);
     rt.frame(1.0 / 60.0);
-    let half_bounds = rt.state.bounds.get().unwrap();
+    let half = page_size(&rt);
     // Drag the divider to a custom split first.
     let (dx, dy) = rt.find("divider").unwrap();
     rt.pointer_down(dx, dy);
@@ -2713,17 +2727,16 @@ fn ctrl_2_hides_the_page_and_ctrl_1_and_both_panes_reset_the_split_to_half() {
     rt.frame(1.0 / 60.0);
     let custom = rt.state.split;
     assert!((custom - 0.5).abs() > 0.05 && custom > 0.1 && custom < 0.9, "custom split: {custom}");
-    let before = rt.state.bounds.get().unwrap();
-    assert!(before.0 > 0 && before.0 < 1000 && before.2 > 0 && before.3 > 0);
+    assert!(page_size(&rt).0 > half.0, "the page took the wider pane");
 
     // Ctrl+1 from an uneven split resets the divider to half and half.
     cmd_key(&mut rt, '1', false);
     settle_slide(&mut rt);
     assert!((rt.state.split - 0.5).abs() < 1e-4, "expected 0.5, got {}", rt.state.split);
-    assert_eq!(rt.state.bounds.get(), Some(half_bounds));
+    assert_eq!(page_size(&rt), half);
     assert!(editor_focused(&rt));
 
-    // Drag uneven again, then Ctrl+2 (writing only) slides out and parks off-window keeping old size.
+    // Drag uneven again, then Ctrl+2 (writing only) slides out and hides, keeping its size.
     let (dx, dy) = rt.find("divider").unwrap();
     rt.pointer_down(dx, dy);
     rt.frame(1.0 / 60.0);
@@ -2731,19 +2744,19 @@ fn ctrl_2_hides_the_page_and_ctrl_1_and_both_panes_reset_the_split_to_half() {
     rt.frame(1.0 / 60.0);
     rt.pointer_up(dx - 120.0, dy);
     rt.frame(1.0 / 60.0);
-    let uneven = rt.state.bounds.get().unwrap();
+    let uneven = page_size(&rt);
     cmd_key(&mut rt, '2', false);
     settle_slide(&mut rt);
     assert_eq!(rt.state.split, 1.0);
-    let hidden = rt.state.bounds.get().unwrap();
-    assert!(hidden.0 >= 1000 && hidden.1 >= 700, "moved outside window: {hidden:?}");
-    assert_eq!((hidden.2, hidden.3), (uneven.2, uneven.3), "last size kept while off-window");
+    assert!(!rubric_app::state::page_shown(&rt.state), "hidden in writing only");
+    assert_eq!(page_size(&rt), uneven, "last size kept while hidden");
 
     // Ctrl+1 from writing only puts the divider at half and half.
     cmd_key(&mut rt, '1', false);
     settle_slide(&mut rt);
     assert!((rt.state.split - 0.5).abs() < 1e-4, "expected 0.5, got {}", rt.state.split);
-    assert_eq!(rt.state.bounds.get(), Some(half_bounds));
+    assert!(rubric_app::state::page_shown(&rt.state));
+    assert_eq!(page_size(&rt), half);
     assert!(editor_focused(&rt));
 
     // View popover's "Both panes" from an uneven split also puts the divider at half and half.
@@ -2764,7 +2777,7 @@ fn ctrl_2_hides_the_page_and_ctrl_1_and_both_panes_reset_the_split_to_half() {
     rt.pointer_up(bx, by);
     settle_slide(&mut rt);
     assert!((rt.state.split - 0.5).abs() < 1e-4, "View Both panes expected 0.5, got {}", rt.state.split);
-    assert_eq!(rt.state.bounds.get(), Some(half_bounds));
+    assert_eq!(page_size(&rt), half);
 
     // Ctrl+3: page only, then Ctrl+1 resets to half and half and refocuses editor.
     cmd_key(&mut rt, '3', false);
@@ -2777,76 +2790,74 @@ fn ctrl_2_hides_the_page_and_ctrl_1_and_both_panes_reset_the_split_to_half() {
 }
 
 #[test]
-fn view_switches_glide_writing_and_page_together_with_position_only_moves() {
+fn view_switches_glide_writing_and_page_together_and_size_the_page_only_at_the_ends() {
     use rubric_app::page::PageCmd;
     let mut rt = runtime("# Walk\n\nBody.", 0);
     rt.frame(1.0 / 60.0);
-    let half = rt.state.bounds.get().unwrap();
-    assert_eq!(half, (503, 40, 497, 660));
+    let half = page_size(&rt);
+    assert_eq!(half, (497, 660));
+    let page_x = |rt: &Runtime<State>| rt.presented("page").unwrap().0[0];
 
     // 1. Both -> Writing only (Ctrl+2): writing glides right, page slides out to the right
-    //    keeping its old width (497) and tracking divider with zero gap on every frame.
+    //    keeping its size (497) and tracking divider with zero gap on every frame.
     rt.key(KeyEvent { key: Key::Command('2'), mods: Mods { cmd: true, ..Mods::default() } });
-    let mut moves = Vec::new();
+    let mut xs = Vec::new();
     for _ in 0..120 {
         let more = rt.frame(1.0 / 60.0);
         let div = rt.presented("divider").unwrap().0;
         let pg = rt.presented("page").unwrap().0;
         assert!((div[0] + div[2] - pg[0]).abs() < 1.0, "gap during Ctrl+2: div={div:?} page={pg:?}");
-        if rt.state.view_slide.get().is_some()
-            && let Some(cmd) = rubric_app::state::page_presented(&rt.state, pg, 1.0)
-        {
-            assert!(matches!(cmd, PageCmd::Move { .. }), "only Move during Ctrl+2, got {cmd:?}");
-            moves.push(cmd);
+        if rt.state.view_slide.get().is_some() {
+            assert!(rubric_app::state::page_shown(&rt.state), "drawn while it slides out");
+            assert_eq!(rubric_app::state::page_presented(&rt.state, pg, 1.0), None, "no size while leaving");
+            xs.push(pg[0].round() as i32);
         }
         if !more && rt.state.view_slide.get().is_none() {
             break;
         }
     }
-    assert!(moves.len() >= 5, "expected smooth multi-frame slide on Ctrl+2, got {} moves", moves.len());
-    let parked = rt.state.bounds.get().unwrap();
-    assert!(parked.0 >= 1000 && parked.2 == 497 && parked.3 == 660, "parked keeping old size: {parked:?}");
+    xs.dedup();
+    assert!(xs.len() >= 5, "expected a smooth multi-frame slide on Ctrl+2, got {xs:?}");
+    assert!(!rubric_app::state::page_shown(&rt.state), "hidden at rest");
+    assert_eq!(page_size(&rt), (497, 660), "keeps its size while hidden");
 
-    // 2. Writing only -> Both (Ctrl+1): page slides in from the right to x=503 keeping width 497.
+    // 2. Writing only -> Both (Ctrl+1): page slides in from the right to x=503 at width 497.
     rt.key(KeyEvent { key: Key::Command('1'), mods: Mods { cmd: true, ..Mods::default() } });
-    let mut moves = Vec::new();
+    let mut xs = Vec::new();
     for _ in 0..120 {
         let more = rt.frame(1.0 / 60.0);
         let div = rt.presented("divider").unwrap().0;
         let pg = rt.presented("page").unwrap().0;
         assert!((div[0] + div[2] - pg[0]).abs() < 1.0, "gap during Ctrl+1: div={div:?} page={pg:?}");
-        if rt.state.view_slide.get().is_some()
-            && let Some(cmd) = rubric_app::state::page_presented(&rt.state, pg, 1.0)
-        {
-            assert!(matches!(cmd, PageCmd::Move { .. }), "only Move during Ctrl+1, got {cmd:?}");
-            moves.push(cmd);
+        if rt.state.view_slide.get().is_some() {
+            assert_eq!(rubric_app::state::page_presented(&rt.state, pg, 1.0), None, "same size in and at rest");
+            xs.push(pg[0].round() as i32);
         }
         if !more && rt.state.view_slide.get().is_none() {
             break;
         }
     }
-    assert!(moves.len() >= 5, "expected smooth multi-frame slide on Ctrl+1, got {} moves", moves.len());
-    assert_eq!(rt.state.bounds.get(), Some(half));
+    xs.dedup();
+    assert!(xs.len() >= 5, "expected a smooth multi-frame slide on Ctrl+1, got {xs:?}");
+    assert_eq!(page_size(&rt), half);
+    assert_eq!(page_x(&rt), 503.0);
 
-    // 3. Both -> Page only (Ctrl+3): growing (497 -> 994) resizes ONCE at start, writing stays at
-    //    497 underneath while page slides left 503 -> 6 with Move-only updates, then writing drops to 0.
+    // 3. Both -> Page only (Ctrl+3): growing (497 -> 994) sizes the page ONCE at the start;
+    //    writing stays at 497 underneath while the page slides left 503 -> 6, then drops to 0.
     rt.key(KeyEvent { key: Key::Command('3'), mods: Mods { cmd: true, ..Mods::default() } });
-    let mut moves = Vec::new();
+    let mut xs = Vec::new();
     for i in 0..120 {
         let more = rt.frame(1.0 / 60.0);
         let pg = rt.presented("page").unwrap().0;
         if let Some(slide) = rt.state.view_slide.get() {
             if i == 0 {
-                let b = rt.state.bounds.get().unwrap();
-                assert_eq!((b.2, b.3), (994, 660), "larger width set once at start of Ctrl+3: {b:?}");
+                assert_eq!(page_size(&rt), (994, 660), "the larger size set once at the start of Ctrl+3");
             }
             let wp = rt.presented("writing-pane").unwrap().0;
             assert!((wp[2] - 497.0).abs() < 1.0, "writing stays at 497 underneath during Ctrl+3: {wp:?}");
             let held = slide.holds_under();
-            if let Some(cmd) = rubric_app::state::page_presented(&rt.state, pg, 1.0) {
-                assert!(matches!(cmd, PageCmd::Move { .. }), "only Move during Ctrl+3, got {cmd:?}");
-                moves.push(cmd);
-            }
+            assert_eq!(rubric_app::state::page_presented(&rt.state, pg, 1.0), None, "no size again during Ctrl+3");
+            xs.push(pg[0].round() as i32);
             if held && rt.state.view_slide.get().is_none() {
                 rt.update(|_, tx| tx.instant());
                 rt.frame(1.0 / 60.0);
@@ -2856,56 +2867,57 @@ fn view_switches_glide_writing_and_page_together_with_position_only_moves() {
             break;
         }
     }
-    assert!(moves.len() >= 5, "expected smooth multi-frame slide on Ctrl+3, got {} moves", moves.len());
-    assert_eq!(rt.state.bounds.get(), Some((6, 40, 994, 660)));
+    xs.dedup();
+    assert!(xs.len() >= 5, "expected a smooth multi-frame slide on Ctrl+3, got {xs:?}");
+    assert_eq!(page_size(&rt), (994, 660));
+    assert_eq!(page_x(&rt), 6.0);
     assert_eq!(rt.presented("writing-pane").unwrap().0[2], 0.0, "writing unmounted to 0 at rest");
     assert_eq!(rt.presented("divider").unwrap().0[0], 0.0, "divider at left edge at rest");
 
     // 4. Page only -> Both (Ctrl+1): shrinking (994 -> 497) lays writing out at final 497 from
-    //    Frame 0, slides page right 6 -> 503 at larger width 994 (zero ground on right!), and
-    //    resizes ONCE to 497 at rest.
+    //    Frame 0, slides the page right 6 -> 503 at the larger size, and sizes it ONCE at rest.
     rt.key(KeyEvent { key: Key::Command('1'), mods: Mods { cmd: true, ..Mods::default() } });
     let mut cmds = Vec::new();
+    let mut xs = Vec::new();
     for _ in 0..120 {
         let more = rt.frame(1.0 / 60.0);
         let wp = rt.presented("writing-pane").unwrap().0;
         assert!((wp[2] - 497.0).abs() < 1.0, "writing already at final 497 from Frame 0: {wp:?}");
         let pg = rt.presented("page").unwrap().0;
         if rt.state.view_slide.get().is_some() {
-            let b = rt.state.bounds.get().unwrap();
-            assert_eq!(b.2, 994, "keeps larger width 994 while sliding right: {b:?}");
-            assert!(b.0 + b.2 as i32 >= 1000, "covers right edge throughout slide: {b:?}");
-            if let Some(cmd) = rubric_app::state::page_presented(&rt.state, pg, 1.0) {
-                cmds.push(cmd);
-            }
+            assert_eq!(page_size(&rt).0, 994, "keeps the larger width while sliding right");
+            xs.push(pg[0].round() as i32);
+            cmds.extend(rubric_app::state::page_presented(&rt.state, pg, 1.0));
         }
         if !more && rt.state.view_slide.get().is_none() {
             break;
         }
     }
-    assert!(cmds.len() >= 5, "expected multi-frame slide on Ctrl+3->Ctrl+1, got {}", cmds.len());
-    let bounds_cmds: Vec<_> = cmds.iter().filter(|c| matches!(c, PageCmd::Bounds { .. })).collect();
-    assert_eq!(bounds_cmds, vec![&PageCmd::Bounds { x: 503, y: 40, w: 497, h: 660 }], "resized once at rest");
-    assert_eq!(rt.state.bounds.get(), Some(half));
+    xs.dedup();
+    assert!(xs.len() >= 5, "expected a multi-frame slide on Ctrl+3->Ctrl+1, got {xs:?}");
+    assert_eq!(cmds, vec![PageCmd::Size { w: 497, h: 660 }], "sized once at rest");
+    assert_eq!(page_size(&rt), half);
+    assert_eq!(page_x(&rt), 503.0);
 
     // 5. Page only -> Writing only (Ctrl+3 -> Ctrl+2): writing at final 994 from Frame 0, page
-    //    slides right at 994 with Move-only updates; Writing only -> Page only (Ctrl+2 -> Ctrl+3):
-    //    writing stays at 994 underneath while page slides left 1000 -> 6.
+    //    slides right at 994 with no size sent; Writing only -> Page only (Ctrl+2 -> Ctrl+3):
+    //    writing stays at 994 underneath while the page slides left 1000 -> 6.
     cmd_key(&mut rt, '3', false);
     settle_slide(&mut rt);
     rt.key(KeyEvent { key: Key::Command('2'), mods: Mods { cmd: true, ..Mods::default() } });
     rt.frame(1.0 / 60.0);
     assert!((rt.presented("writing-pane").unwrap().0[2] - 994.0).abs() < 1.0, "Ctrl+3->Ctrl+2 writing at 994 from Frame 0");
     let cmds = settle_slide(&mut rt);
-    assert!(cmds.iter().all(|c| matches!(c, PageCmd::Move { .. })), "Ctrl+3->Ctrl+2 uses Move only: {cmds:?}");
-    assert_eq!(rt.state.bounds.get().unwrap().2, 994);
+    assert!(cmds.is_empty(), "Ctrl+3->Ctrl+2 sends no size: {cmds:?}");
+    assert_eq!(page_size(&rt).0, 994);
 
     rt.key(KeyEvent { key: Key::Command('3'), mods: Mods { cmd: true, ..Mods::default() } });
     rt.frame(1.0 / 60.0);
     assert!((rt.presented("writing-pane").unwrap().0[2] - 994.0).abs() < 1.0, "Ctrl+2->Ctrl+3 keeps writing at 994 underneath");
     let cmds = settle_slide(&mut rt);
-    assert!(cmds.iter().all(|c| matches!(c, PageCmd::Move { .. })), "Ctrl+2->Ctrl+3 already 994 uses Move only: {cmds:?}");
-    assert_eq!(rt.state.bounds.get(), Some((6, 40, 994, 660)));
+    assert!(cmds.is_empty(), "Ctrl+2->Ctrl+3 already 994 sends no size: {cmds:?}");
+    assert_eq!(page_size(&rt), (994, 660));
+    assert_eq!(page_x(&rt), 6.0);
     assert_eq!(rt.presented("writing-pane").unwrap().0[2], 0.0);
 }
 
@@ -3081,7 +3093,7 @@ fn in_page_only_view_the_page_gives_way_to_the_view_popover_and_returns_when_clo
     assert_eq!(fill_of(&rt, "page-cover"), rt.state.look.palette.pane, "yielded column uses pane color");
     assert!((shifted[0] - 300.0).abs() < 0.5, "page left {} != 300.0", shifted[0]);
     assert!(shifted[0] >= pop[0] + pop[2], "page left {} < popover right {}", shifted[0], pop[0] + pop[2]);
-    assert_eq!(rt.state.bounds.get().unwrap().0, 300);
+    assert_eq!(page_size(&rt).0, 700, "the page took the narrower pane");
 
     // Close with Esc: page goes back to its resting edge.
     press(&mut rt, Key::Escape);
@@ -3744,10 +3756,10 @@ fn in_page_only_view_the_page_gives_way_to_the_drawer_and_returns_on_close() {
     assert_eq!(rt.state.split, 0.0);
     let resting = rect_of(&rt, "page");
     assert_eq!(resting[0], rubric_app::DIVIDER);
-    assert_eq!(rt.state.bounds.get(), Some((6, 40 + BAND, 994, (660 - BAND) as u32)));
+    assert_eq!(page_size(&rt), (994, (660 - BAND) as u32));
 
     // Open drawer in page-only view: drawer sits in its final place [0..300] from Frame 0, while
-    // page slides smoothly right over 140 ms at its larger width (994) and resizes ONCE to 700 at rest.
+    // page slides smoothly right over 140 ms at its larger width (994) and is sized ONCE to 700 at rest.
     rt.key(KeyEvent { key: Key::Command('o'), mods: Mods { cmd: true, ..Mods::default() } });
     rt.frame(1.0 / 60.0);
     let drawer_f0 = rt.presented("drawer").unwrap().0;
@@ -3755,11 +3767,10 @@ fn in_page_only_view_the_page_gives_way_to_the_drawer_and_returns_on_close() {
     assert_eq!(drawer_f0[2], 300.0, "drawer laid out at final width 300 from Frame 0");
     let mid_x = rt.presented("page").unwrap().0[0];
     assert!(mid_x > 6.0 && mid_x < 300.0, "page slides over 140 ms (not one step), frame 1 x={mid_x}");
-    assert_eq!(rt.state.bounds.get().unwrap().2, 994, "keeps larger width 994 during open slide");
-    let open_cmds = settle_slide(&mut rt);
-    assert!(open_cmds.len() >= 4, "multi-frame 140 ms open slide: {open_cmds:?}");
-    let open_bounds: Vec<_> = open_cmds.iter().filter(|c| matches!(c, PageCmd::Bounds { .. })).collect();
-    assert_eq!(open_bounds, vec![&PageCmd::Bounds { x: 300, y: 40 + BAND, w: 700, h: (660 - BAND) as u32 }], "resized once at rest");
+    assert_eq!(page_size(&rt).0, 994, "keeps larger width 994 during open slide");
+    let (open_cmds, xs) = slide(&mut rt);
+    assert!(xs.len() >= 4, "multi-frame 140 ms open slide: {xs:?}");
+    assert_eq!(open_cmds, vec![PageCmd::Size { w: 700, h: (660 - BAND) as u32 }], "sized once at rest");
 
     let req = sent.try_recv().expect("rubric/pages");
     tell(&mut rt, Incoming::Response { id: req["id"].as_i64().unwrap(), result: Ok(pages_reply(&home, &first, &second)) });
@@ -3767,24 +3778,24 @@ fn in_page_only_view_the_page_gives_way_to_the_drawer_and_returns_on_close() {
 
     let shifted = rect_of(&rt, "page");
     assert!((shifted[0] - 300.0).abs() < 0.5, "page left {} != 300", shifted[0]);
-    assert_eq!(rt.state.bounds.get(), Some((300, 40 + BAND, 700, (660 - BAND) as u32)));
+    assert_eq!(page_size(&rt), (700, (660 - BAND) as u32));
 
-    // Esc closes drawer: page resizes ONCE to 994 at start, drawer stays underneath at [0..300]
-    // while page slides smoothly back to x=6 over 140 ms with Move-only updates, then unmounts.
+    // Esc closes drawer: page is sized ONCE to 994 at start, drawer stays underneath at [0..300]
+    // while page slides smoothly back to x=6 over 140 ms with no size sent, then unmounts.
     rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
     rt.frame(1.0 / 60.0);
-    assert_eq!(rt.state.bounds.get(), Some((300, 40 + BAND, 994, (660 - BAND) as u32)), "grows once to 994 before sliding back");
+    assert_eq!(page_size(&rt), (994, (660 - BAND) as u32), "grows once to 994 before sliding back");
     assert!(rt.presented("drawer").is_some(), "drawer stays underneath while page slides back over it");
     let close_x = rt.presented("page").unwrap().0[0];
     assert!(close_x < 300.0 && close_x > 6.0, "page slides back over 140 ms, frame 1 x={close_x}");
-    let close_cmds = settle_slide(&mut rt);
-    assert!(close_cmds.len() >= 4, "multi-frame 140 ms close slide: {close_cmds:?}");
-    assert!(close_cmds.iter().all(|c| matches!(c, PageCmd::Move { .. })), "Move-only during close slide: {close_cmds:?}");
+    let (close_cmds, xs) = slide(&mut rt);
+    assert!(xs.len() >= 4, "multi-frame 140 ms close slide: {xs:?}");
+    assert!(close_cmds.is_empty(), "no size during the close slide: {close_cmds:?}");
     assert!(!rt.state.drawer.open);
     assert_eq!(rt.state.left_cover, 0.0);
     assert!(rt.presented("drawer").is_none(), "held drawer unmounted at rest");
     assert_eq!(rect_of(&rt, "page")[0], resting[0]);
-    assert_eq!(rt.state.bounds.get(), Some((6, 40 + BAND, 994, (660 - BAND) as u32)));
+    assert_eq!(page_size(&rt), (994, (660 - BAND) as u32));
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -5566,7 +5577,7 @@ fn a_step_under_100_never_zooms_the_web_view_and_the_frame_goes_first() {
         // Down every step and back up, each one checked against what was sent.
         let order: Vec<PageZoom> = PAGE_STEPS.iter().rev().chain(PAGE_STEPS.iter()).copied().collect();
         for zoom in order {
-            let bounds = rt.state.bounds.get();
+            let size = rt.state.page_size.get();
             let mut cmds = Vec::new();
             rt.update(|s, tx| {
                 s.page_zoom = PageZoom::Percent(1); // any other, so the step is taken
@@ -5577,9 +5588,9 @@ fn a_step_under_100_never_zooms_the_web_view_and_the_frame_goes_first() {
                 if let PageCmd::Zoom(z) = c {
                     assert!(!framed || *z == 1.0, "{zoom:?} {width:?} sent Zoom({z})");
                 }
-                assert!(!matches!(c, PageCmd::Bounds { .. } | PageCmd::Move { .. }), "{zoom:?} {width:?}: a step never moves the view");
+                assert!(!matches!(c, PageCmd::Size { .. }), "{zoom:?} {width:?}: a step never sizes the page");
             }
-            assert_eq!(rt.state.bounds.get(), bounds);
+            assert_eq!(rt.state.page_size.get(), size);
             if framed {
                 assert_eq!(rt.state.page_zoom_sent.get(), 1.0, "{zoom:?} {width:?}");
                 assert!(rt.state.page_frame_sent.get().0 > 0.0, "{zoom:?} {width:?}: in the frame");
@@ -5614,7 +5625,7 @@ fn ctrl_wheel_pulls_the_page_back_between_25_and_100_and_is_not_kept() {
     rt.update(|s, tx| {
         rubric_app::state::set_page_zoom(s, PageZoom::Percent(50), tx.scale());
     });
-    let bounds = rt.state.bounds.get();
+    let size = rt.state.page_size.get();
 
     // One notch down: a little smaller, around the pointer, the view where it was.
     let wheel = |rt: &mut Runtime<State>, steps: f64| {
@@ -5630,7 +5641,7 @@ fn ctrl_wheel_pulls_the_page_back_between_25_and_100_and_is_not_kept() {
         cmds.iter().any(|c| matches!(c, PageCmd::Frame { anchor: Some((x, y)), .. } if (*x - (1000.0 - 703.0)).abs() < 1e-3 && (*y - 360.0).abs() < 1e-3)),
         "the pointer, in the view, goes with it: {cmds:?}"
     );
-    assert_eq!(rt.state.bounds.get(), bounds, "the view does not move");
+    assert_eq!(rt.state.page_size.get(), size, "the page keeps its size");
     assert_eq!(shown(&rt), PageZoom::Percent(50), "the stepper names the nearest step");
     assert_eq!(rt.state.page_zoom, PageZoom::Percent(50), "the step pressed is kept");
 
@@ -5731,17 +5742,16 @@ fn view_and_drawer_slides_hold_in_phone_width_and_zoomed_out_page() {
     rt.frame(0.0);
     rt.frame(1.0 / 60.0);
     // Each frame of a slide: the view is never zoomed and the frame never changes mid-slide.
-    let slide = |rt: &mut Runtime<State>, frame: (f32, f32), check: &dyn Fn(&Runtime<State>, (i32, i32, u32, u32))| {
+    let slide = |rt: &mut Runtime<State>, frame: (f32, f32), check: &dyn Fn(&Runtime<State>, [f32; 4])| {
         for _ in 0..120 {
             let more = rt.frame(1.0 / 60.0);
-            if let Some((rect, _)) = rt.presented("page") {
-                rubric_app::state::page_presented(&rt.state, rect, 1.0);
-            }
+            let rect = rt.presented("page").expect("the page element").0;
+            rubric_app::state::page_presented(&rt.state, rect, 1.0);
             assert_eq!(rt.state.page_zoom_sent.get(), 1.0);
             if rt.state.view_slide.get().is_some() {
                 assert_eq!(rt.state.page_frame_sent.get(), frame, "the frame holds until rest");
             }
-            check(rt, rt.state.bounds.get().unwrap());
+            check(rt, rect);
             if !more && rt.state.view_slide.get().is_none() {
                 break;
             }
@@ -5756,16 +5766,18 @@ fn view_and_drawer_slides_hold_in_phone_width_and_zoomed_out_page() {
     assert_eq!(rt.state.page_frame_sent.get(), (PHONE_WIDTH, 1.0));
     cmd_key(&mut rt, '3', false);
     slide(&mut rt, (PHONE_WIDTH, 1.0), &|_, _| {});
-    assert_eq!(rt.state.bounds.get(), Some((6, 40, 1394, 860)));
+    assert_eq!(rt.state.page_size.get(), Some((1394, 860)));
+    assert_eq!(rect_of(&rt, "page")[0], 6.0);
 
     // The drawer in page-only Phone width: the page slides right off it, as at 100%, never back.
     cmd_key(&mut rt, 'o', false);
-    let last = std::cell::Cell::new(6);
-    slide(&mut rt, (PHONE_WIDTH, 1.0), &|_, b| {
-        assert!(b.0 >= last.get() && b.0 <= 300, "x={} after {}", b.0, last.get());
-        last.set(b.0);
+    let last = std::cell::Cell::new(6.0);
+    slide(&mut rt, (PHONE_WIDTH, 1.0), &|_, r| {
+        assert!(r[0] >= last.get() && r[0] <= 300.0, "x={} after {}", r[0], last.get());
+        last.set(r[0]);
     });
-    assert_eq!(rt.state.bounds.get(), Some((300, 40, 1100, 860)));
+    assert_eq!(rt.state.page_size.get(), Some((1100, 860)));
+    assert_eq!(rect_of(&rt, "page")[0], 300.0);
 
     // Desktop Fit: page-only is the whole 1200 points; Ctrl+1 slides at that and lands once on
     // the 697-point pane with the page at 665/1200.
@@ -5779,7 +5791,8 @@ fn view_and_drawer_slides_hold_in_phone_width_and_zoomed_out_page() {
     assert_eq!(rt.state.page_frame_sent.get(), (DESKTOP_WIDTH, 1.0));
     cmd_key(&mut rt, '1', false);
     slide(&mut rt, (DESKTOP_WIDTH, 1.0), &|_, _| {});
-    assert_eq!(rt.state.bounds.get(), Some((703, 40, 697, 860)));
+    assert_eq!(rt.state.page_size.get(), Some((697, 860)));
+    assert_eq!(rect_of(&rt, "page")[0], 703.0);
     let (w, scale) = rt.state.page_frame_sent.get();
     assert_eq!(w, DESKTOP_WIDTH);
     assert!((scale - 665.0 / 1200.0).abs() < 1e-3, "{scale}");
@@ -7955,12 +7968,12 @@ fn a_draft_has_the_strip_over_the_page_and_the_page_starts_under_it() {
     let page = rect_of(&rt, "page");
     let band = rect_of(&rt, "page-band");
     assert_eq!((band[0], band[1], band[2]), (page[0], page[1], page[2]), "across the pane's top");
-    assert_eq!(rt.state.bounds.get(), Some((503, 40 + BAND, 497, (660 - BAND) as u32)), "the page is shorter by the strip");
+    assert_eq!(rt.state.page_size.get(), Some((497, (660 - BAND) as u32)), "the page is shorter by the strip");
 
     let mut rt = runtime(DATED, 0);
     rt.frame(1.0 / 60.0);
     assert!(rt.presented("page-band").is_none(), "no strip on a published post");
-    assert_eq!(rt.state.bounds.get(), Some((503, 40, 497, 660)));
+    assert_eq!(rt.state.page_size.get(), Some((497, 660)));
 }
 
 #[test]
@@ -7977,10 +7990,10 @@ fn the_draft_switch_moves_the_strip_and_the_page_in_the_frame_it_is_pressed() {
     };
     press(&mut rt);
     assert!(rt.presented("page-band").is_some(), "the strip is there in the press's frame");
-    assert_eq!(rt.state.bounds.get(), Some((503, 40 + BAND, 497, (660 - BAND) as u32)));
+    assert_eq!(rt.state.page_size.get(), Some((497, (660 - BAND) as u32)));
     press(&mut rt);
     assert!(rt.presented("page-band").is_none(), "and gone in the next press's frame");
-    assert_eq!(rt.state.bounds.get(), Some((503, 40, 497, 660)));
+    assert_eq!(rt.state.page_size.get(), Some((497, 660)));
 }
 
 #[test]
@@ -7989,7 +8002,7 @@ fn in_page_only_view_and_on_the_ground_the_page_stays_under_the_strip() {
     cmd_key(&mut rt, '3', false);
     settle_slide(&mut rt);
     assert!(rt.state.view_slide.get().is_none(), "the slide comes to rest under the strip");
-    assert_eq!(rt.state.bounds.get(), Some((6, 40 + BAND, 994, (660 - BAND) as u32)));
+    assert_eq!(rt.state.page_size.get(), Some((994, (660 - BAND) as u32)));
     assert_eq!(rect_of(&rt, "page-band")[2], 994.0, "the strip spans the pane");
 
     // Phone width: the sheet in its frame on the ground, the view still starting under the strip;
@@ -8001,7 +8014,7 @@ fn in_page_only_view_and_on_the_ground_the_page_stays_under_the_strip() {
     rt.frame(1.0 / 60.0);
     let band = rect_of(&rt, "page-band");
     assert_eq!((band[2], band[3]), (994.0, rubric_app::band::HEIGHT));
-    assert_eq!(rt.state.bounds.get(), Some((6, 40 + BAND, 994, (660 - BAND) as u32)));
+    assert_eq!(rt.state.page_size.get(), Some((994, (660 - BAND) as u32)));
     assert_eq!(rt.state.page_frame_sent.get(), (rubric_app::toolbar::PHONE_WIDTH, 1.0), "the phone's sheet in the frame");
 }
 
@@ -8017,7 +8030,7 @@ fn the_draft_switch_during_a_slide_lands_the_page_under_the_strip() {
     });
     settle_slide(&mut rt);
     assert!(rt.state.view_slide.get().is_none(), "nothing left sliding");
-    assert_eq!(rt.state.bounds.get(), Some((6, 40 + BAND, 994, (660 - BAND) as u32)));
+    assert_eq!(rt.state.page_size.get(), Some((994, (660 - BAND) as u32)));
 }
 
 // Sitting 12: the drafter's chooser.
@@ -9486,14 +9499,14 @@ fn key_sheet_opens_once_when_missing_remembers_later_and_skips_when_key_present(
     assert!(rt.find("key-sheet-get").is_some(), "Get a key button drawn");
     assert!(rt.find("key-sheet-later").is_some(), "Later button drawn");
     assert!(rt.find("key-sheet-save").is_some(), "Save button drawn");
-    let parked = rt.state.bounds.get().expect("page bounds updated");
-    assert!(parked.0 > 1000, "page parked off-window while key sheet is open: {parked:?}");
+    assert!(!rubric_app::state::page_shown(&rt.state), "the page hides while the key sheet is open");
 
     // Pressing Later remembers it in app.json, closes the sheet, restores the page, and shows No Jev key on every line.
     click(&mut rt, "key-sheet-later");
     rt.frame(1.0 / 60.0);
     assert!(rt.state.jev_key_sheet.is_none());
     assert!(rt.state.jev_key_later);
+    assert!(rubric_app::state::page_shown(&rt.state), "the page shows again");
     let loaded = rubric_app::settings::load_app_settings(&cfg);
     assert!(loaded.jev_key_later, "jevKeyLater persisted to app.json");
     let status = rubric_app::draft::line(&rt.state).expect("No Jev key status shown on prose line after Later");
@@ -9748,8 +9761,7 @@ fn hugo_not_fetched_shows_in_page_pane_with_retry_and_clears_when_serving() {
     rt.frame(1.0 / 60.0);
     assert!(rt.find("page-problem").is_some(), "Hugo problem drawn in page pane");
     assert!(rt.find("hugo-retry").is_some(), "Retry button drawn in page pane");
-    let parked = rt.state.bounds.get().expect("page bounds updated");
-    assert!(parked.0 > 1000, "web view parked while Hugo problem shows: {parked:?}");
+    assert!(!rubric_app::state::page_shown(&rt.state), "the page hides while Hugo's problem shows");
 
     click(&mut rt, "hugo-retry");
     rt.frame(1.0 / 60.0);
@@ -9767,8 +9779,7 @@ fn hugo_not_fetched_shows_in_page_pane_with_retry_and_clears_when_serving() {
     rt.frame(1.0 / 60.0);
     assert!(rt.find("page-problem").is_none(), "Hugo problem clears once serving");
     assert!(!rt.state.hugo_retrying);
-    let restored = rt.state.bounds.get().expect("page bounds restored");
-    assert!(restored.0 < 1000, "web view restored once Hugo serves: {restored:?}");
+    assert!(rubric_app::state::page_shown(&rt.state), "the page shows once Hugo serves");
 }
 
 #[test]

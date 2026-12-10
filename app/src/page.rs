@@ -1,46 +1,46 @@
-//! The page: a wry web view attached as an X11 child of Rune's window, owned by a thread of
-//! its own that runs GTK, so typing never waits on the web view. Linux (X11) only: on other
-//! systems `attach` reports that it cannot, and the app runs without the page.
+//! The page: the site's page in offscreen Chromium (`crate::chromium`), drawn by Rune in the page
+//! pane. What needs no browser lives here: the commands, the frame page, where links go, and the
+//! page process's life.
 
-/// Physical pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PageCmd {
-    Bounds { x: i32, y: i32, w: u32, h: u32 },
-    /// Moves the child window without resizing or calling `size_allocate` (zero WebKit relayout).
-    Move { x: i32, y: i32 },
+    /// The pane's size under the Draft strip, in device pixels.
+    Size { w: u32, h: u32 },
     Load(String),
-    /// Audio and video off in the view's settings, for the rest of the run.
+    /// Audio and video off, for the rest of the run.
     MediaOff,
-    /// The address the view had, loaded again.
+    /// The address the page had, loaded again.
     Reload,
-    /// Web view zoom factor (1.0 = 100%). Used only at 100% and over; under it the frame scales.
+    /// The page's zoom factor (1.0 = 100%). Used only at 100% and over; under it the frame scales.
     Zoom(f64),
-    /// The site's page in the frame: `width` points wide (0 fills the view, unscaled), drawn at
-    /// `scale`. `anchor`, a point in the view, stays over the same place in the page.
+    /// The site's page in the frame: `width` points wide (0 fills the pane, unscaled), drawn at
+    /// `scale`. `anchor`, a point in the pane, stays over the same place in the page.
     Frame { width: f32, scale: f32, anchor: Option<(f32, f32)> },
     /// The ground around the sheet and its hairline, as CSS colors.
     Colors { ground: String, line: String },
-    /// Whether the page holds keyboard input (true after a press in the page, false after the
-    /// next press in the app).
-    Keys(bool),
     Close,
 }
 
-/// The page the web view holds: one frame with the site's page at `url` inside it. With a
+/// The page the browser holds: one frame with the site's page at `url` inside it. With a
 /// `width`, the frame is that many points wide and scaled by `scale`, centered on the `ground`
 /// with a `line` either side, so a page pulled back keeps its own layout: its viewport stays the
-/// real width and nothing rewraps. With none (0), the frame fills the view, unscaled. Loaded with
-/// the site's origin as its address, so its script reaches the frame's scroll. It waits for the
-/// server to answer before loading the page, and says each page the frame loads (`loaded: <url>`).
-pub fn frame_html(url: &str, width: f32, scale: f32, ground: &str, line: &str) -> String {
+/// real width and nothing rewraps. With none (0), the frame fills the pane, unscaled. The page is
+/// laid out in the top left `size.0` points of its view's `size.1` (`size_call`), and the frame's
+/// media is kept from playing by itself when `media_off`. Served on the site's origin, so its
+/// script reaches the frame's scroll. It waits for the server to answer before loading the page,
+/// and says each page the frame loads (`loaded: <url>`).
+pub fn frame_html(url: &str, width: f32, scale: f32, ground: &str, line: &str, media_off: bool, size: ([i32; 2], [i32; 2])) -> String {
     // A JSON string, with `<` escaped so nothing in it can close the script.
     let js = |v: &str| serde_json::to_string(v).unwrap_or_else(|_| "\"\"".into()).replace('<', "\\u003c");
+    let ([w, h], [vw, vh]) = size;
     FRAME_HTML
+        .replace("__ALLOW__", if media_off { r#" allow="autoplay 'none'""# } else { "" })
         .replace("__URL__", &js(url))
         .replace("__WIDTH__", &format!("{width}"))
         .replace("__SCALE__", &format!("{scale}"))
         .replace("__GROUND__", &js(ground))
         .replace("__LINE__", &js(line))
+        .replace("__SIZE__", &format!("[{w},{h},{vw},{vh}]"))
 }
 
 /// The origin a frame page is loaded at: `http://127.0.0.1:1415/` for any address on it.
@@ -85,6 +85,12 @@ pub fn frame_call(width: f32, scale: f32, anchor: Option<(f32, f32)>) -> String 
     }
 }
 
+/// The script call that lays the frame page out in the top left `pane` points of its `view`
+/// points: the view is kept larger so a pane resize does not resize it.
+pub fn size_call(pane: [i32; 2], view: [i32; 2]) -> String {
+    format!("window.rubricSize&&rubricSize({},{},{},{})", pane[0], pane[1], view[0], view[1])
+}
+
 /// The script call that sets the ground and the sheet's hairline.
 pub fn colors_call(ground: &str, line: &str) -> String {
     let js = |v: &str| serde_json::to_string(v).unwrap_or_else(|_| "\"\"".into());
@@ -94,21 +100,26 @@ pub fn colors_call(ground: &str, line: &str) -> String {
 const FRAME_HTML: &str = r#"<!doctype html>
 <html><head><meta charset="utf-8">
 <style>
-html,body{margin:0;height:100%;overflow-y:hidden}
-body{overflow-x:auto}
-body::-webkit-scrollbar{display:none}
+html,body{margin:0;height:100%;overflow:hidden}
+#v{width:100%;height:100%;overflow-x:auto;overflow-y:hidden}
+#v::-webkit-scrollbar{display:none}
 #w{height:100%;margin:0 auto;overflow:hidden}
 #f{border:0;display:block;transform-origin:0 0}
 </style></head>
-<body><div id="w"><iframe id="f"></iframe></div>
+<body><div id="v"><div id="w"><iframe id="f"__ALLOW__></iframe></div></div>
 <script>
 (() => {
-  const f = document.getElementById("f"), w = document.getElementById("w");
-  const se = document.scrollingElement;
-  let width = __WIDTH__, scale = __SCALE__, line = __LINE__;
-  // The sheet's left edge in the view, and the room either side of it.
-  const left = () => Math.max(0, (innerWidth - w.offsetWidth) / 2) - se.scrollLeft;
+  const f = document.getElementById("f"), w = document.getElementById("w"), v = document.getElementById("v");
+  let width = __WIDTH__, scale = __SCALE__, line = __LINE__, size = __SIZE__;
+  // The pane, in the page's own pixels: `size` is [pane w, h, view w, h] in points, and the
+  // view's own pixels carry the page's zoom.
+  const vw = () => Math.round(size[0] * innerWidth / size[2]);
+  const vh = () => Math.round(size[1] * innerHeight / size[3]);
+  // The sheet's left edge in the pane, and the room either side of it.
+  const left = () => Math.max(0, (vw() - w.offsetWidth) / 2) - v.scrollLeft;
   const lay = () => {
+    v.style.width = vw() + "px";
+    v.style.height = vh() + "px";
     if (!width) {
       w.style.width = "100%";
       w.style.boxShadow = "none";
@@ -119,13 +130,13 @@ body::-webkit-scrollbar{display:none}
     }
     const sw = Math.round(width * scale);
     w.style.width = sw + "px";
-    w.style.boxShadow = sw < innerWidth ? `-1px 0 0 ${line}, 1px 0 0 ${line}` : "none";
+    w.style.boxShadow = sw < vw() ? `-1px 0 0 ${line}, 1px 0 0 ${line}` : "none";
     f.style.width = width + "px";
     if (Math.abs(scale - 1) < 1e-4) {
       f.style.height = "100%";
       f.style.transform = "none";
     } else {
-      f.style.height = `calc(100vh / ${scale})`;
+      f.style.height = vh() / scale + "px";
       f.style.transform = `scale(${scale})`;
     }
   };
@@ -146,24 +157,28 @@ body::-webkit-scrollbar{display:none}
     scale = ns;
     lay();
     if (sy !== null) try { const win = f.contentWindow; win.scrollTo(win.scrollX, Math.max(0, sy)); } catch {}
-    if (cx !== null) se.scrollLeft = Math.max(0, cx * ns - ax);
+    if (cx !== null) v.scrollLeft = Math.max(0, cx * ns - ax);
     else if (changed) { mid = 0.5; keep(); }
   };
   // Where in the sheet the view's middle is, kept when the sheet or the view changes size.
   let mid = 0.5;
-  const keep = () => { se.scrollLeft = Math.max(0, mid * se.scrollWidth - se.clientWidth / 2); };
-  addEventListener("scroll", () => {
-    if (se.scrollWidth > se.clientWidth) mid = (se.scrollLeft + se.clientWidth / 2) / se.scrollWidth;
+  const keep = () => { v.scrollLeft = Math.max(0, mid * v.scrollWidth - v.clientWidth / 2); };
+  v.addEventListener("scroll", () => {
+    if (v.scrollWidth > v.clientWidth) mid = (v.scrollLeft + v.clientWidth / 2) / v.scrollWidth;
   }, { passive: true });
+  // A zoom changes the view's own pixels.
   addEventListener("resize", () => { lay(); keep(); });
+  window.rubricSize = (w, h, vw, vh) => { size = [w, h, vw, vh]; lay(); keep(); };
   // The wheel over the ground scrolls the page, as it does over the sheet.
   addEventListener("wheel", (e) => {
     if (e.ctrlKey || !width || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
     try { f.contentWindow.scrollBy(0, e.deltaY / scale); } catch {}
   }, { passive: true });
   rubricColors(__GROUND__, line);
+  // To the app, through the console with a `rubric:` prefix.
+  const say = (m) => console.debug("rubric:" + m);
   f.addEventListener("load", () => {
-    try { window.ipc.postMessage("loaded: " + f.contentWindow.location.href); } catch {}
+    try { say("loaded: " + f.contentWindow.location.href); } catch {}
   });
   const src = __URL__;
   let tries = 40;
@@ -222,618 +237,32 @@ impl Life {
     }
 }
 
-/// GDK's window scale for the page, from `window_scale`, the device pixels per point Rune draws
-/// the app's window at. Set in place of whatever `GDK_SCALE` says, so one CSS pixel in the page is
-/// one app point: with `GDK_SCALE=2` on a display at scale 1, WebKit would draw every CSS pixel
-/// as two device pixels, and the frame, its steps and the page's width, all given in points,
-/// would be twice their size. GDK takes whole scales only, so a fractional one is rounded down.
-pub fn gdk_window_scale(window_scale: f64) -> i32 {
-    if !window_scale.is_finite() {
-        return 1;
-    }
-    ((window_scale + 1e-3).floor() as i32).clamp(1, 32)
-}
+/// The page: offscreen Chromium, in a build with the `chromium` feature on Linux.
+#[cfg(all(feature = "chromium", target_os = "linux"))]
+pub use crate::chromium::Page;
 
-#[cfg(target_os = "linux")]
-pub use linux::Page;
+/// No page: a build without the `chromium` feature, or off Linux. It is never made.
+#[cfg(not(all(feature = "chromium", target_os = "linux")))]
+pub enum Page {}
 
-#[cfg(target_os = "linux")]
-mod linux {
-    use std::cell::{Cell, RefCell};
-    use std::rc::Rc;
-    use std::sync::mpsc::{self, Receiver, Sender};
-
-    use gtk::{gdk, gio, glib, prelude::*};
-    use raw_window_handle::{
-        HandleError, HasWindowHandle, RawWindowHandle, WindowHandle, XlibWindowHandle,
-    };
-    use wry::dpi::{PhysicalPosition, PhysicalSize};
-    use webkit2gtk::{
-        NavigationPolicyDecision, NavigationPolicyDecisionExt, NavigationType, PolicyDecisionExt, PolicyDecisionType,
-        SettingsExt, URIRequestExt, WebViewExt,
-    };
-    use wry::{Rect, WebView, WebViewBuilder, WebViewExtUnix};
-
-    use super::PageCmd;
-
-    pub struct Page {
-        tx: Sender<PageCmd>,
-        thread: Option<std::thread::JoinHandle<()>>,
-    }
-
-    /// The parent window, rebuilt from its X11 id on the page's thread.
-    struct Parent(u32);
-
-    impl HasWindowHandle for Parent {
-        fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-            let raw = RawWindowHandle::Xlib(XlibWindowHandle::new(self.0 as _));
-            // SAFETY: the id names Rune's window, which outlives the web view: `Close` is sent and
-            // the thread joined before the app's window goes.
-            Ok(unsafe { WindowHandle::borrow_raw(raw) })
-        }
-    }
-
-    struct Owned {
-        view: WebView,
-        rx: Receiver<PageCmd>,
-        keys_held: Rc<Cell<bool>>,
-        /// The frame's width and scale last set, for a frame page loaded afresh.
-        frame: Cell<(f32, f32)>,
-        /// The ground and hairline last set.
-        colors: RefCell<(String, String)>,
-        /// The address the frame holds: the one last loaded in it, else the one asked for.
-        inner: RefCell<Option<String>>,
-        /// The site's origin (`http://127.0.0.1:1415/`) while the frame holds one of its pages.
-        site_origin: RefCell<Option<String>>,
-    }
-
-    thread_local! {
-        static OWNED: RefCell<Option<Owned>> = const { RefCell::new(None) };
-    }
-
-    impl Page {
-        /// Returns at once. The web view is made on its own thread; `loaded` is called there with
-        /// each URL that finishes loading, `failed` once if it cannot attach, `died` each time
-        /// the web view's process ends (a crash, or the system ending it) with the reason,
-        /// `pressed` when a pointer press lands in the page (giving it keys), and `key` for every
-        /// key event delivered to the page's X11 window while the page does not hold keys. While
-        /// `covered` is set (something open over the window), a press in the page is the page's
-        /// no longer: it and its release stop before WebKit, and `outside` is called instead.
-        /// `zoomed` is called for Ctrl+wheel over the page, which never reaches WebKit, with the
-        /// wheel's steps (down is positive) and the pointer in the view, in points. The page
-        /// draws at `window_scale`, the app window's own scale (`gdk_window_scale`). A link the
-        /// writer clicks in the page goes to `link` with its path when it is the site's (the
-        /// frame follows it), and to `external` when it is for the system browser (the frame
-        /// stays).
-        #[allow(clippy::too_many_arguments)]
-        pub fn attach(
-            parent_x11_window: u32,
-            window_scale: f64,
-            url: &str,
-            loaded: impl Fn(String) + Send + 'static,
-            failed: impl FnOnce(String) + Send + 'static,
-            died: impl Fn(String) + Send + 'static,
-            pressed: impl Fn() + Send + 'static,
-            key: impl Fn(rune::KeyEvent) + Send + 'static,
-            covered: std::sync::Arc<std::sync::atomic::AtomicBool>,
-            outside: impl Fn() + Send + 'static,
-            zoomed: impl Fn(f64, f64, f64) + Send + 'static,
-            link: impl Fn(String) + Send + 'static,
-            external: impl Fn(String) + Send + 'static,
-        ) -> Page {
-            let (tx, rx) = mpsc::channel();
-            let url = url.to_string();
-            let thread = std::thread::Builder::new()
-                .name("page".into())
-                .spawn(move || {
-                    if let Err(e) = gtk::init() {
-                        failed(format!("gtk::init: {e}"));
-                        return;
-                    }
-                    // The app window's scale, not GDK_SCALE's, before the web view is made. Fixed
-                    // for this thread's display only: the environment, and with it the server and
-                    // Hugo the app starts, is left as it was.
-                    if let Some(display) = gdk::Display::default().and_then(|d| d.downcast::<gdkx11::X11Display>().ok()) {
-                        display.set_window_scale(super::gdk_window_scale(window_scale));
-                    }
-                    let built = WebViewBuilder::new()
-                        .with_url(&url)
-                        .with_bounds(Rect {
-                            position: PhysicalPosition::new(0, 0).into(),
-                            size: PhysicalSize::new(1u32, 1u32).into(),
-                        })
-                        // The frame page says each page its frame loads; the main frame's own loads
-                        // are the frame page's and say nothing about the site's page.
-                        .with_ipc_handler(move |req| {
-                            let body = req.body();
-                            if let Some(rest) = body.strip_prefix("live: ") {
-                                eprintln!("page: {rest}");
-                            } else if let Some(url) = body.strip_prefix("loaded: ") {
-                                OWNED.with(|o| {
-                                    if let Some(owned) = o.borrow().as_ref() {
-                                        *owned.inner.borrow_mut() = Some(url.to_string());
-                                    }
-                                });
-                                loaded(url.to_string());
-                            }
-                        })
-                        .build_as_child(&Parent(parent_x11_window));
-                    match built {
-                        Ok(view) => {
-                            let webview = view.webview();
-                            webview.connect_web_process_terminated(move |_, reason| died(format!("{reason:?}")));
-                            // Links the writer clicks, and nothing else: the frame page's own loads,
-                            // scripts moving the page and embeds loading are not `LinkClicked`.
-                            webview.connect_decide_policy(move |_, decision, kind| {
-                                let new_window = match kind {
-                                    PolicyDecisionType::NavigationAction => false,
-                                    PolicyDecisionType::NewWindowAction => true,
-                                    _ => return false,
-                                };
-                                let Some(nav) = decision.downcast_ref::<NavigationPolicyDecision>() else { return false };
-                                let Some(action) = nav.navigation_action() else { return false };
-                                if action.navigation_type() != NavigationType::LinkClicked {
-                                    return false;
-                                }
-                                let Some(uri) = action.request().and_then(|r| r.uri()) else { return false };
-                                let origin = OWNED.with(|o| o.borrow().as_ref().and_then(|w| w.site_origin.borrow().clone()));
-                                match super::link_target(origin.as_deref(), &uri) {
-                                    super::LinkTarget::Internal(path) => {
-                                        if new_window {
-                                            // Shown in the frame, as a plain click is.
-                                            decision.ignore();
-                                            let url = format!("{}{}", origin.as_deref().unwrap_or("").trim_end_matches('/'), path);
-                                            OWNED.with(|o| {
-                                                if let Some(owned) = o.borrow().as_ref() {
-                                                    *owned.inner.borrow_mut() = Some(url.clone());
-                                                    load_frame(owned, &url);
-                                                }
-                                            });
-                                        } else {
-                                            decision.use_();
-                                        }
-                                        link(path);
-                                    }
-                                    super::LinkTarget::External(to) => {
-                                        decision.ignore();
-                                        external(to);
-                                    }
-                                    super::LinkTarget::Ignore => decision.ignore(),
-                                }
-                                true
-                            });
-                            let keys_held = Rc::new(Cell::new(false));
-                            let on_key: Rc<dyn Fn(rune::KeyEvent)> = Rc::new(key);
-                            if let Some(top) = webview.toplevel() {
-                                hook_keys(&top, keys_held.clone(), on_key.clone());
-                                if &top != webview.upcast_ref::<gtk::Widget>() {
-                                    hook_keys(webview.upcast_ref::<gtk::Widget>(), keys_held.clone(), on_key);
-                                }
-                            } else {
-                                hook_keys(webview.upcast_ref::<gtk::Widget>(), keys_held.clone(), on_key);
-                            }
-                            let held_press = keys_held.clone();
-                            let swallowed = Rc::new(Cell::new(false));
-                            let swallowed_up = swallowed.clone();
-                            webview.connect_button_press_event(move |_, _| {
-                                if covered.load(std::sync::atomic::Ordering::Relaxed) {
-                                    swallowed.set(true);
-                                    outside();
-                                    return glib::Propagation::Stop;
-                                }
-                                if !held_press.replace(true) {
-                                    pressed();
-                                }
-                                glib::Propagation::Proceed
-                            });
-                            webview.connect_button_release_event(move |_, _| {
-                                if swallowed_up.replace(false) {
-                                    return glib::Propagation::Stop;
-                                }
-                                glib::Propagation::Proceed
-                            });
-                            webview.connect_scroll_event(move |_, ev| {
-                                if !ev.state().contains(gdk::ModifierType::CONTROL_MASK) {
-                                    return glib::Propagation::Proceed;
-                                }
-                                let dy = match ev.direction() {
-                                    gdk::ScrollDirection::Up => -1.0,
-                                    gdk::ScrollDirection::Down => 1.0,
-                                    gdk::ScrollDirection::Smooth => ev.delta().1,
-                                    _ => 0.0,
-                                };
-                                if dy != 0.0 {
-                                    let (x, y) = ev.position();
-                                    zoomed(dy, x, y);
-                                }
-                                glib::Propagation::Stop
-                            });
-                            // A frame page loaded afresh before its frame was last set takes it.
-                            webview.connect_load_changed(move |wv, ev| {
-                                if ev == webkit2gtk::LoadEvent::Finished {
-                                    OWNED.with(|o| {
-                                        if let Some(owned) = o.borrow().as_ref() {
-                                            let (w, sc) = owned.frame.get();
-                                            let (ground, line) = owned.colors.borrow().clone();
-                                            let call = format!("{};{}", super::colors_call(&ground, &line), super::frame_call(w, sc, None));
-                                            wv.run_javascript(&call, None::<&gio::Cancellable>, |_| {});
-                                        }
-                                    });
-                                }
-                            });
-                            OWNED.with(|o| *o.borrow_mut() = Some(Owned {
-                                view,
-                                rx,
-                                keys_held,
-                                frame: Cell::new((0.0, 1.0)),
-                                colors: RefCell::new(("#e8e6e1".into(), "#d9d6cf".into())),
-                                inner: RefCell::new(None),
-                                site_origin: RefCell::new(super::frame_origin(&url)),
-                            }));
-                        }
-                        Err(e) => {
-                            failed(format!("build_as_child: {e}"));
-                            return;
-                        }
-                    }
-                    // Commands sent before the loop ran. A close among them ends it here:
-                    // `main_quit` does nothing before `gtk::main` runs, which would then
-                    // never return.
-                    if !run_commands() {
-                        gtk::main();
-                    }
-                    OWNED.with(|o| o.borrow_mut().take());
-                });
-            let thread = match thread {
-                Ok(t) => Some(t),
-                Err(e) => {
-                    eprintln!("page thread: {e}");
-                    None
-                }
-            };
-            Page { tx, thread }
-        }
-
-        pub fn send(&self, cmd: PageCmd) {
-            // Always queued on the default context, which only the page's thread runs: `invoke`
-            // would run `drain` here instead when this thread could take the context.
-            if self.tx.send(cmd).is_ok() {
-                glib::idle_add_once(drain);
-            }
-        }
-
-        /// Closes the web view and waits for its thread.
-        pub fn close(mut self) {
-            self.send(PageCmd::Close);
-            if let Some(t) = self.thread.take() {
-                let _ = t.join();
-            }
-        }
-    }
-
-    /// Intercepts key presses (and releases) on a GTK widget while the page does not hold keys,
-    /// stopping propagation to WebKit and forwarding every key to the app as a `rune::KeyEvent`.
-    /// While the page holds keys, window-wide app chords (`toolbar::window_chord`) still go to the
-    /// app, are stopped at the page, and return keys to the app; every other key stays with the
-    /// page.
-    fn hook_keys(widget: &gtk::Widget, held: Rc<Cell<bool>>, on_key: Rc<dyn Fn(rune::KeyEvent)>) {
-        let held_down = held.clone();
-        widget.connect_key_press_event(move |_, ev| {
-            let kev = gdk_event_key(ev);
-            if held_down.get() {
-                if let Some(kev) = kev.filter(crate::toolbar::window_chord) {
-                    held_down.set(false);
-                    on_key(kev);
-                    return glib::Propagation::Stop;
-                }
-                return glib::Propagation::Proceed;
-            }
-            if let Some(kev) = kev {
-                on_key(kev);
-            }
-            glib::Propagation::Stop
-        });
-        widget.connect_key_release_event(move |_, _| {
-            if held.get() {
-                glib::Propagation::Proceed
-            } else {
-                glib::Propagation::Stop
-            }
-        });
-    }
-
-    fn gdk_event_key(ev: &gdk::EventKey) -> Option<rune::KeyEvent> {
-        let st = ev.state();
-        gdk_key_to_rune(
-            ev.keyval(),
-            st.contains(gdk::ModifierType::SHIFT_MASK),
-            st.contains(gdk::ModifierType::CONTROL_MASK),
-            st.contains(gdk::ModifierType::MOD1_MASK),
-            st.contains(gdk::ModifierType::SUPER_MASK),
-            ev.is_modifier(),
-        )
-    }
-
-    /// Translates a GDK keyval and modifier flags into a Rune `KeyEvent` (Linux convention:
-    /// `cmd` follows `ctrl`, Space stays `Key::Text(" ")` even with `cmd`, and every other
-    /// character with `cmd` becomes a lowercased `Key::Command`).
-    pub(crate) fn gdk_key_to_rune(
-        keyval: gdk::keys::Key,
-        shift: bool,
-        ctrl: bool,
-        alt: bool,
-        logo: bool,
-        is_modifier: bool,
-    ) -> Option<rune::KeyEvent> {
-        use gdk::keys::constants as k;
-        use rune::{Key, KeyEvent, Mods};
-        if is_modifier {
-            return None;
-        }
-        let mods = Mods { shift, cmd: ctrl, alt, ctrl, logo };
-        let v = *keyval;
-        let key = match keyval {
-            k::Return | k::KP_Enter | k::ISO_Enter => Key::Enter,
-            k::BackSpace => Key::Backspace,
-            k::Delete | k::KP_Delete => Key::Delete,
-            k::Left | k::KP_Left => Key::Left,
-            k::Right | k::KP_Right => Key::Right,
-            k::Up | k::KP_Up => Key::Up,
-            k::Down | k::KP_Down => Key::Down,
-            k::Home | k::KP_Home => Key::Home,
-            k::End | k::KP_End => Key::End,
-            k::Page_Up | k::KP_Page_Up => Key::PageUp,
-            k::Page_Down | k::KP_Page_Down => Key::PageDown,
-            k::Insert | k::KP_Insert => Key::Insert,
-            k::Escape => Key::Escape,
-            k::Tab | k::KP_Tab | k::ISO_Left_Tab => Key::Tab,
-            k::Print | k::Sys_Req => Key::PrintScreen,
-            k::Scroll_Lock => Key::ScrollLock,
-            k::Pause | k::Break => Key::Pause,
-            k::Menu => Key::ContextMenu,
-            k::space | k::KP_Space => Key::Text(" ".into()),
-            _ if (*k::F1..=*k::F24).contains(&v) => Key::Function((v - *k::F1 + 1) as u8),
-            _ if (*k::KP_F1..=*k::KP_F4).contains(&v) => Key::Function((v - *k::KP_F1 + 1) as u8),
-            _ => {
-                let ch = match keyval {
-                    _ if (*k::KP_0..=*k::KP_9).contains(&v) => Some((b'0' + (v - *k::KP_0) as u8) as char),
-                    k::KP_Add => Some('+'),
-                    k::KP_Subtract => Some('-'),
-                    k::KP_Multiply => Some('*'),
-                    k::KP_Divide => Some('/'),
-                    k::KP_Decimal => Some('.'),
-                    k::KP_Equal => Some('='),
-                    k::KP_Separator => Some(','),
-                    _ => keyval.to_unicode().filter(|c| !c.is_control()),
-                }?;
-                if mods.cmd && ch != ' ' {
-                    Key::Command(ch.to_ascii_lowercase())
-                } else {
-                    Key::Text(ch.to_string())
-                }
-            }
-        };
-        Some(KeyEvent { key, mods })
-    }
-
-    /// Loads the frame page holding `url`, at the frame last set. An address with no origin
-    /// (`about:blank`) is loaded as it is.
-    fn load_frame(owned: &Owned, url: &str) {
-        let (w, sc) = owned.frame.get();
-        let (ground, line) = owned.colors.borrow().clone();
-        match super::frame_origin(url) {
-            Some(origin) => owned.view.webview().load_html(&super::frame_html(url, w, sc, &ground, &line), Some(&origin)),
-            None => {
-                let _ = owned.view.load_url(url);
-            }
-        }
-    }
-
-    /// Runs on the page's thread: carries out every command waiting.
-    fn drain() {
-        run_commands();
-    }
-
-    /// `drain`, saying whether a close was among the commands.
-    fn run_commands() -> bool {
-        OWNED.with(|o| {
-            let mut close = false;
-            if let Some(owned) = o.borrow().as_ref() {
-                while let Ok(cmd) = owned.rx.try_recv() {
-                    match cmd {
-                        PageCmd::Bounds { x, y, w, h } => {
-                            // Never hide with set_visible(false) once attached: XUnmapWindow +
-                            // XMapWindow at the same size leaves WebKitGTK blank without repainting.
-                            // Instead, state::page_laid_out moves the view outside the window while
-                            // keeping its last size, and moves it back when the pane returns.
-                            if w > 0 && h > 0 {
-                                let _ = owned.view.set_bounds(Rect {
-                                    position: PhysicalPosition::new(x, y).into(),
-                                    size: PhysicalSize::new(w, h).into(),
-                                });
-                            }
-                        }
-                        PageCmd::Move { x, y } => {
-                            let webview = owned.view.webview();
-                            let scale = webview.scale_factor().max(1) as f64;
-                            let lx = (x as f64 / scale).round() as i32;
-                            let ly = (y as f64 / scale).round() as i32;
-                            if let Some(top) = webview.toplevel().and_then(|w| w.downcast::<gtk::Window>().ok()) {
-                                top.move_(lx, ly);
-                                if let Some(d) = gdk::Display::default() {
-                                    d.flush();
-                                }
-                            }
-                        }
-                        PageCmd::Load(url) => {
-                            *owned.inner.borrow_mut() = Some(url.clone());
-                            *owned.site_origin.borrow_mut() = super::frame_origin(&url);
-                            load_frame(owned, &url);
-                        }
-                        PageCmd::MediaOff => {
-                            if let Some(settings) = WebViewExt::settings(&owned.view.webview()) {
-                                settings.set_enable_media(false);
-                                settings.set_enable_webaudio(false);
-                            }
-                        }
-                        PageCmd::Reload => {
-                            // Not the view's own reload: the frame page's address is the site's
-                            // origin, which would load the home page with no frame.
-                            let url = owned.inner.borrow().clone();
-                            match url {
-                                Some(url) => load_frame(owned, &url),
-                                None => {
-                                    let _ = owned.view.reload();
-                                }
-                            }
-                        }
-                        PageCmd::Zoom(z) => {
-                            let _ = owned.view.zoom(z);
-                        }
-                        PageCmd::Frame { width, scale, anchor } => {
-                            owned.frame.set((width, scale));
-                            let _ = owned.view.evaluate_script(&super::frame_call(width, scale, anchor));
-                        }
-                        PageCmd::Colors { ground, line } => {
-                            let _ = owned.view.evaluate_script(&super::colors_call(&ground, &line));
-                            *owned.colors.borrow_mut() = (ground, line);
-                        }
-                        PageCmd::Keys(on) => {
-                            owned.keys_held.set(on);
-                        }
-                        PageCmd::Close => close = true,
-                    }
-                }
-            }
-            if close {
-                o.borrow_mut().take();
-                gtk::main_quit();
-            }
-            close
-        })
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::gdk_key_to_rune;
-        use gtk::gdk::keys::{Key as GKey, constants as k};
-        use rune::{Key, KeyEvent, Mods};
-
-        #[test]
-        fn translates_typing_chords_navigation_and_function_keys() {
-            // Plain and shifted typing, including non-ASCII Unicode and Space.
-            assert_eq!(
-                gdk_key_to_rune(GKey::from_unicode('a'), false, false, false, false, false),
-                Some(KeyEvent { key: Key::Text("a".into()), mods: Mods::default() }),
-            );
-            assert_eq!(
-                gdk_key_to_rune(GKey::from_unicode('W'), true, false, false, false, false),
-                Some(KeyEvent { key: Key::Text("W".into()), mods: Mods { shift: true, ..Mods::default() } }),
-            );
-            assert_eq!(
-                gdk_key_to_rune(GKey::from_unicode('é'), false, false, false, false, false),
-                Some(KeyEvent { key: Key::Text("é".into()), mods: Mods::default() }),
-            );
-            assert_eq!(
-                gdk_key_to_rune(k::space, false, false, false, false, false),
-                Some(KeyEvent { key: Key::Text(" ".into()), mods: Mods::default() }),
-            );
-            // Ctrl+Space stays Key::Text(" ") with cmd/ctrl set, matching Rune.
-            assert_eq!(
-                gdk_key_to_rune(k::space, false, true, false, false, false),
-                Some(KeyEvent { key: Key::Text(" ".into()), mods: Mods { cmd: true, ctrl: true, ..Mods::default() } }),
-            );
-            // Command chords: Ctrl+1, Ctrl+Shift+B, Ctrl+W, Ctrl+S, Ctrl+V.
-            assert_eq!(
-                gdk_key_to_rune(GKey::from_unicode('1'), false, true, false, false, false),
-                Some(KeyEvent { key: Key::Command('1'), mods: Mods { cmd: true, ctrl: true, ..Mods::default() } }),
-            );
-            assert_eq!(
-                gdk_key_to_rune(GKey::from_unicode('B'), true, true, false, false, false),
-                Some(KeyEvent { key: Key::Command('b'), mods: Mods { shift: true, cmd: true, ctrl: true, ..Mods::default() } }),
-            );
-            assert_eq!(
-                gdk_key_to_rune(GKey::from_unicode('w'), false, true, false, false, false),
-                Some(KeyEvent { key: Key::Command('w'), mods: Mods { cmd: true, ctrl: true, ..Mods::default() } }),
-            );
-            // Zoom and width chords over the page: Ctrl+Alt+=, Ctrl+Alt+-, Ctrl+Alt+0, Ctrl+Shift+M.
-            assert_eq!(
-                gdk_key_to_rune(GKey::from_unicode('='), false, true, true, false, false),
-                Some(KeyEvent { key: Key::Command('='), mods: Mods { cmd: true, ctrl: true, alt: true, ..Mods::default() } }),
-            );
-            assert_eq!(
-                gdk_key_to_rune(GKey::from_unicode('-'), false, true, true, false, false),
-                Some(KeyEvent { key: Key::Command('-'), mods: Mods { cmd: true, ctrl: true, alt: true, ..Mods::default() } }),
-            );
-            assert_eq!(
-                gdk_key_to_rune(GKey::from_unicode('0'), false, true, true, false, false),
-                Some(KeyEvent { key: Key::Command('0'), mods: Mods { cmd: true, ctrl: true, alt: true, ..Mods::default() } }),
-            );
-            assert_eq!(
-                gdk_key_to_rune(GKey::from_unicode('M'), true, true, false, false, false),
-                Some(KeyEvent { key: Key::Command('m'), mods: Mods { shift: true, cmd: true, ctrl: true, ..Mods::default() } }),
-            );
-            // Named keys, Shift+Tab (ISO_Left_Tab), numpad, function keys.
-            assert_eq!(
-                gdk_key_to_rune(k::ISO_Left_Tab, true, false, false, false, false),
-                Some(KeyEvent { key: Key::Tab, mods: Mods { shift: true, ..Mods::default() } }),
-            );
-            assert_eq!(
-                gdk_key_to_rune(k::Return, false, true, false, false, false),
-                Some(KeyEvent { key: Key::Enter, mods: Mods { cmd: true, ctrl: true, ..Mods::default() } }),
-            );
-            assert_eq!(
-                gdk_key_to_rune(k::BackSpace, false, false, false, false, false),
-                Some(KeyEvent { key: Key::Backspace, mods: Mods::default() }),
-            );
-            assert_eq!(
-                gdk_key_to_rune(k::Left, true, false, false, false, false),
-                Some(KeyEvent { key: Key::Left, mods: Mods { shift: true, ..Mods::default() } }),
-            );
-            assert_eq!(
-                gdk_key_to_rune(k::F10, true, false, false, false, false),
-                Some(KeyEvent { key: Key::Function(10), mods: Mods { shift: true, ..Mods::default() } }),
-            );
-            assert_eq!(
-                gdk_key_to_rune(k::KP_3, false, true, false, false, false),
-                Some(KeyEvent { key: Key::Command('3'), mods: Mods { cmd: true, ctrl: true, ..Mods::default() } }),
-            );
-            // Bare modifiers produce nothing.
-            assert_eq!(gdk_key_to_rune(k::Control_L, false, true, false, false, true), None);
-            assert_eq!(gdk_key_to_rune(k::Shift_L, true, false, false, false, false), None);
-        }
-    }
-}
-
-/// Not on Linux: the page is not attached yet (the Mac path is the next session's).
-#[cfg(not(target_os = "linux"))]
-pub struct Page;
-
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(all(feature = "chromium", target_os = "linux")))]
 impl Page {
-    #[allow(clippy::too_many_arguments)]
-    pub fn attach(
-        _parent_x11_window: u32,
-        _window_scale: f64,
-        _url: &str,
-        _loaded: impl Fn(String) + Send + 'static,
-        failed: impl FnOnce(String) + Send + 'static,
-        _died: impl Fn(String) + Send + 'static,
-        _pressed: impl Fn() + Send + 'static,
-        _key: impl Fn(rune::KeyEvent) + Send + 'static,
-        _covered: std::sync::Arc<std::sync::atomic::AtomicBool>,
-        _outside: impl Fn() + Send + 'static,
-        _zoomed: impl Fn(f64, f64, f64) + Send + 'static,
-        _link: impl Fn(String) + Send + 'static,
-        _external: impl Fn(String) + Send + 'static,
-    ) -> Page {
-        failed("no web view on this system yet".into());
-        Page
+    pub fn send(&self, _cmd: PageCmd) {
+        match *self {}
     }
-    pub fn send(&self, _cmd: PageCmd) {}
-    pub fn close(self) {}
+    pub fn close(self) {
+        match self {}
+    }
+    pub fn surfaces(&self) -> (&rune::NativeSurface, &rune::NativeSurface) {
+        match *self {}
+    }
+    pub fn input(&self, _input: crate::chromium::Input) {
+        match *self {}
+    }
+    pub fn set_view(&self, _shown: bool, _scale: f32) {
+        match *self {}
+    }
 }
-
 
 #[cfg(test)]
 mod frame_tests {
@@ -860,29 +289,17 @@ mod frame_tests {
         assert_eq!(frame_origin("http://127.0.0.1:1415").as_deref(), Some("http://127.0.0.1:1415/"));
         assert_eq!(frame_origin("about:blank"), None);
         // An address is a JSON string in the script: a quote in it cannot end the string.
-        let html = frame_html("http://127.0.0.1:1415/a\"b</script>/", 1200.0, 0.5, "#e8e6e1ff", "#d9d6cfff");
+        let html = frame_html("http://127.0.0.1:1415/a\"b</script>/", 1200.0, 0.5, "#e8e6e1ff", "#d9d6cfff", false, ([800, 600], [2560, 1440]));
         assert!(html.contains(r#"const src = "http://127.0.0.1:1415/a\"b\u003c/script>/";"#), "{html}");
         assert_eq!(html.matches("</script>").count(), 1, "only the script's own end");
         assert!(html.contains("let width = 1200, scale = 0.5"));
-    }
-
-    #[test]
-    fn the_page_draws_at_the_app_windows_whole_scale() {
-        use super::gdk_window_scale;
-        // A CSS pixel is an app point: the window's scale, whatever GDK_SCALE says.
-        assert_eq!(gdk_window_scale(1.0), 1);
-        assert_eq!(gdk_window_scale(2.0), 2);
-        // GDK takes whole scales: a fractional one rounds down, a near-whole one does not.
-        assert_eq!(gdk_window_scale(1.5), 1);
-        assert_eq!(gdk_window_scale(1.9999), 2);
-        // Never 0 or less, which GDK would refuse.
-        assert_eq!(gdk_window_scale(0.0), 1);
-        assert_eq!(gdk_window_scale(f64::NAN), 1);
+        // Laid out at the pane's size inside the larger view from its first paint.
+        assert!(html.contains("size = [800,600,2560,1440]"), "{html}");
     }
 
     #[test]
     fn unit_scale_framed_sheet_skips_css_transform() {
-        let html = frame_html("http://127.0.0.1:1415/", 1200.0, 1.0, "#e8e6e1ff", "#d9d6cfff");
+        let html = frame_html("http://127.0.0.1:1415/", 1200.0, 1.0, "#e8e6e1ff", "#d9d6cfff", false, ([800, 600], [2560, 1440]));
         assert!(html.contains("if (Math.abs(scale - 1) < 1e-4)"));
         assert!(html.contains(r#"f.style.transform = "none";"#));
         assert!(html.contains("f.style.transform = `scale(${scale})`;"));

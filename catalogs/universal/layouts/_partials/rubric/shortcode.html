@@ -36,7 +36,9 @@
     {{- $body := "" -}}
     {{- if eq $m.kind "video" -}}
       {{- $poster := "" }}{{ with $orig }}{{ $poster = printf ` poster="%s"` . }}{{ end -}}
-      {{- $body = printf `<video class="part-figure-motion" autoplay loop muted playsinline%s aria-label="%s"><source src="%s" type="%s"></video>%s` $poster $alt $mediaFile $m.mime $still -}}
+      {{- /* The VP9 copy first: the app's page (Chromium without H.264) plays only it. */ -}}
+      {{- $webm := "" }}{{ with $m.webm }}{{ $webm = printf `<source src="%s" type="video/webm">` (. | relURL) }}{{ end -}}
+      {{- $body = printf `<video class="part-figure-motion" autoplay loop muted playsinline%s aria-label="%s">%s<source src="%s" type="%s"></video>%s` $poster $alt $webm $mediaFile $m.mime $still -}}
     {{- else if eq $m.kind "svg" -}}
       {{- $body = printf `<img class="part-figure-motion" src="%s" alt="%s">%s` $mediaFile $alt $still -}}
     {{- else -}}
