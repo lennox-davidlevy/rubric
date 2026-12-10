@@ -116,10 +116,19 @@ class FakeRoot {
   removeAttribute(n: string) { if (n.startsWith("data-")) delete this.dataset[n.slice(5)]; }
 }
 
-// A page fetched: its body, or `{ scheme, body }` for one whose palette is dark.
-type Page = (string | NodeSpec)[] | { scheme?: string; body: (string | NodeSpec)[] };
+// A page fetched: its body, or `{ scheme, body, css }` for one whose palette is dark or that
+// has stylesheets.
+type Page = (string | NodeSpec)[] | { scheme?: string; body: (string | NodeSpec)[]; css?: string[] };
 
-function makeDoc(items: (string | NodeSpec)[], scheme?: string) {
+const stylesheet = (href: string) => buildNode({ tag: "link", attrs: { rel: "stylesheet", href } });
+// The page's stylesheets in `head`, for `querySelector(All)` on a document.
+const sheets = (head: FakeNode) => head.childNodes.filter((n) => n.nodeName === "LINK");
+const sheetQuery = (head: FakeNode) => ({
+  querySelectorAll: (sel: string) => (sel === 'link[rel="stylesheet"]' ? sheets(head) : []),
+  querySelector: (sel: string) => sheets(head).find((l) => sel === `link[rel="stylesheet"][href="${l.getAttribute("href")}"]`) ?? null,
+});
+
+function makeDoc(items: (string | NodeSpec)[], scheme?: string, css: string[] = []) {
   const body = new FakeNode(1, "BODY");
   for (const item of items) {
     if (typeof item === "string") {
@@ -130,12 +139,14 @@ function makeDoc(items: (string | NodeSpec)[], scheme?: string) {
       body.append(buildNode(item));
     }
   }
+  const head = new FakeNode(1, "HEAD");
+  for (const href of css) head.append(stylesheet(href));
   return {
     title: "Post",
     body,
+    head,
     documentElement: new FakeRoot(scheme),
-    querySelectorAll: () => [],
-    querySelector: () => null,
+    ...sheetQuery(head),
   };
 }
 
@@ -158,6 +169,10 @@ interface HarnessOptions {
   hash?: string;
   // The tab's session storage, kept across pages of one test.
   session?: Map<string, string>;
+  // The page's stylesheets as it opened.
+  css?: string[];
+  // Motion is not reduced: the page glides, a step per frame (`frame`).
+  motion?: boolean;
 }
 
 // An element for clicks: where it is in the document, what it is inside, and
@@ -214,7 +229,7 @@ function mount(opts: HarnessOptions) {
   const ipcMessages: string[] = [];
   const urls: string[] = [];
   const assigned: string[] = [];
-  const doc = makeDoc(["initial"]);
+  const doc = makeDoc(["initial"], undefined, opts.css);
   let sse: { onmessage?: (e: { data: string }) => void } | undefined;
 
   class FakeEventSource {
@@ -225,7 +240,7 @@ function mount(opts: HarnessOptions) {
   class FakeDOMParser {
     parseFromString(html: string) {
       const page = JSON.parse(html) as Page;
-      return Array.isArray(page) ? makeDoc(page) : makeDoc(page.body, page.scheme);
+      return Array.isArray(page) ? makeDoc(page) : makeDoc(page.body, page.scheme, page.css);
     }
   }
 
@@ -235,14 +250,14 @@ function mount(opts: HarnessOptions) {
     title: "Post",
     body: doc.body,
     documentElement: new FakeRoot(opts.scheme),
-    head: { append() {} },
+    head: doc.head,
     querySelector: (sel: string) => {
       if (sel === 'meta[name="rubric-source"]') return opts.source === null ? null : { content: opts.source ?? "posts/long.md" };
       if (sel === 'meta[name="rubric-relay"]') return opts.relay ? { content: opts.relay } : null;
       if (sel === 'meta[name="rubric-sample"]') return opts.sample ? { content: "true" } : null;
       return null;
     },
-    querySelectorAll: (sel: string) => sel === "link[data-rubric-line]"
+    querySelectorAll: (sel: string) => sel === 'link[rel="stylesheet"]' ? sheets(doc.head) : sel === "link[data-rubric-line]"
       ? opts.markers ?? (opts.marks ?? []).map((m) => ({
         dataset: { rubricLine: String(m.line) },
         nextElementSibling: { offsetHeight: 40, getBoundingClientRect: () => ({ top: m.y - (windowObj.scrollY as number) }) },
@@ -282,6 +297,11 @@ function mount(opts: HarnessOptions) {
     return opts.fetchImpl(url, init);
   };
 
+  // Frames, run by `frame` on a clock of their own.
+  let clock = 0;
+  let frames: ((t: number) => void)[] = [];
+  const requestAnimationFrame = (f: (t: number) => void) => { frames.push(f); return frames.length; };
+
   const session = opts.session ?? new Map<string, string>();
   const sessionStorage = {
     getItem: (k: string) => session.get(k) ?? null,
@@ -289,7 +309,7 @@ function mount(opts: HarnessOptions) {
     removeItem: (k: string) => void session.delete(k),
   };
   const fn = new Function(
-    "window", "document", "location", "fetch", "DOMParser", "EventSource", "Node", "CustomEvent", "console", "matchMedia", "scrollTo", "Element", "getSelection", "sessionStorage",
+    "window", "document", "location", "fetch", "DOMParser", "EventSource", "Node", "CustomEvent", "console", "matchMedia", "scrollTo", "Element", "getSelection", "sessionStorage", "CSS", "requestAnimationFrame", "performance",
     SCRIPT,
   );
   fn(
@@ -302,11 +322,14 @@ function mount(opts: HarnessOptions) {
     { ELEMENT_NODE: 1, DOCUMENT_POSITION_PRECEDING: 2 },
     class FakeCustomEvent { constructor(public type: string) {} },
     { warn: () => {} },
-    () => ({ matches: true }),
+    () => ({ matches: !opts.motion }),
     scrollSpy,
     FakeEl,
     () => ({ isCollapsed: true }),
     sessionStorage,
+    { escape: (s: string) => s },
+    requestAnimationFrame,
+    { now: () => clock },
   );
 
   const Plugin = windowObj.LiveReloadPluginRubric as new () => { reload(path: string): boolean };
@@ -316,6 +339,8 @@ function mount(opts: HarnessOptions) {
     sse: () => sse,
     body: doc.body,
     bodyText: () => doc.body.childNodes.map((n) => n.outerHTML),
+    // The stylesheets in the page's head, as links.
+    sheets: () => sheets(doc.head) as (FakeNode & { onload?: () => void })[],
     reloads: () => reloads,
     drawn: () => drawn,
     ipcMessages,
@@ -323,6 +348,16 @@ function mount(opts: HarnessOptions) {
     assigned,
     scrolls,
     scrollBy: (y: number) => { windowObj.scrollY = y; },
+    // The writer's wheel over the page.
+    wheel: () => { for (const f of listeners.get("wheel") ?? []) f({}); },
+    // One frame `ms` after the last; whether one was asked for.
+    frame: (ms = 16) => {
+      clock += ms;
+      const run = frames;
+      frames = [];
+      for (const f of run) f(clock);
+      return run.length > 0;
+    },
     // A press and its click at (x, y) on `target`. Says whether the click was prevented.
     click: (target: FakeEl, y: number, more: Record<string, unknown> = {}, from?: { x: number; y: number }) => {
       for (const f of listeners.get("pointerdown") ?? []) f({ clientX: from?.x ?? 10, clientY: from?.y ?? y });
@@ -756,4 +791,92 @@ test("changing a part setting keeps its video node alive; changing the video sou
   expect(v2.muted).toBe(true);
   expect(v2.loads).toBe(1);
   expect(v2.plays).toBe(1);
+});
+
+test("a part whose stylesheet is new waits for it before it goes into the page, and the old stylesheet goes after", async () => {
+  const pages = [
+    JSON.stringify({ body: ["initial"], css: ["/a.css"] }),
+    JSON.stringify({ body: ["initial", "quote"], css: ["/b.css"] }),
+  ];
+  let step = 0;
+  const h = mount({
+    relay: "http://127.0.0.1:1416",
+    css: ["/a.css"],
+    fetchMs: 200,
+    fetchImpl: async () => ({ ok: true, status: 200, text: async () => pages[Math.min(step++, pages.length - 1)]! }),
+  });
+  await new Promise((r) => setTimeout(r, 10));
+  say(h, { built: 1 });
+  say(h, { built: 2 });
+  await new Promise((r) => setTimeout(r, 20));
+  expect(h.sheets().map((l) => l.getAttribute("href"))).toEqual(["/a.css", "/b.css"]);
+  expect(h.bodyText()).toHaveLength(1);
+
+  h.sheets()[1]!.onload!();
+  await new Promise((r) => setTimeout(r, 10));
+  expect(h.bodyText()).toHaveLength(2);
+  expect(h.sheets().map((l) => l.getAttribute("href"))).toEqual(["/b.css"]);
+  expect(h.reloads()).toBe(0);
+});
+
+test("a stylesheet that never loads holds the redraw back only for the fetch timeout", async () => {
+  const pages = [
+    JSON.stringify({ body: ["initial"], css: ["/a.css"] }),
+    JSON.stringify({ body: ["initial", "quote"], css: ["/b.css"] }),
+  ];
+  let step = 0;
+  const h = mount({
+    relay: "http://127.0.0.1:1416",
+    css: ["/a.css"],
+    fetchMs: 30,
+    fetchImpl: async () => ({ ok: true, status: 200, text: async () => pages[Math.min(step++, pages.length - 1)]! }),
+  });
+  await new Promise((r) => setTimeout(r, 10));
+  say(h, { built: 1 });
+  say(h, { built: 2 });
+  await new Promise((r) => setTimeout(r, 60));
+  expect(h.bodyText()).toHaveLength(2);
+  expect(h.sheets()).toHaveLength(2);
+  expect(h.reloads()).toBe(0);
+});
+
+test("a cursor held down glides the page on without stopping, and it comes to rest at the last place", async () => {
+  const h = mount({
+    relay: "http://127.0.0.1:1416",
+    motion: true,
+    marks: [{ line: 6, y: 300 }, { line: 20, y: 3000 }, { line: 40, y: 6000 }],
+    fetchImpl: async () => ({ ok: true, status: 200, text: async () => JSON.stringify(["initial"]) }),
+  });
+  await Bun.sleep(10);
+  const cursor = (line: number) => h.sse()!.onmessage!({ data: JSON.stringify({ source: "posts/long.md", line }) });
+  cursor(20);
+  expect(h.scrolls).toHaveLength(0);
+  for (let i = 0; i < 3; i++) h.frame();
+  const before = h.scrolls.at(-1)! - h.scrolls.at(-2)!;
+  cursor(40);
+  h.frame();
+  const after = h.scrolls.at(-1)! - h.scrolls.at(-2)!;
+  expect(after).toBeGreaterThan(before);
+  let n = 0;
+  while (h.frame() && n++ < 500);
+  expect(n).toBeLessThan(500);
+  const steps = h.scrolls.slice(1).map((y, i) => y - h.scrolls[i]!);
+  expect(steps.every((d) => d > 0)).toBe(true);
+  expect(h.scrolls.at(-1)).toBeCloseTo(6000 - 800 / 3, 0);
+});
+
+test("the writer's wheel stops the page gliding", async () => {
+  const h = mount({
+    relay: "http://127.0.0.1:1416",
+    motion: true,
+    marks: [{ line: 6, y: 300 }, { line: 20, y: 3000 }],
+    fetchImpl: async () => ({ ok: true, status: 200, text: async () => JSON.stringify(["initial"]) }),
+  });
+  await Bun.sleep(10);
+  h.sse()!.onmessage!({ data: JSON.stringify({ source: "posts/long.md", line: 20 }) });
+  h.frame();
+  h.wheel();
+  const at = h.scrolls.length;
+  while (h.frame());
+  expect(h.scrolls).toHaveLength(at);
 });

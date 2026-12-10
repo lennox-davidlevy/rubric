@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { formatPlain, missingSettings, parsePlain, preprocess, refineQuestions, validatePlain, withMedia, type Catalog } from "../src/core/index.ts";
 import { hugoPath } from "../src/hugo.ts";
-import { extractMediaName, freeMediaName, keepMedia, MEDIA_HISTORY, numpyPython, readMedia, runAnimate, uniqueMediaName, validateMediaImage, validateMediaSvg, validateMediaVideo } from "../src/media.ts";
+import { backfillWebm, extractMediaName, freeMediaName, keepMedia, makeWebm, MEDIA_HISTORY, mediaHugoFiles, numpyPython, readMedia, runAnimate, uniqueMediaName, validateMediaImage, validateMediaSvg, validateMediaVideo } from "../src/media.ts";
 import { writeHugoTree } from "../src/parts.ts";
 import { openSite } from "../src/site.ts";
 import { siteArgs } from "./testing-site.ts";
@@ -107,6 +107,29 @@ describe("static/media", () => {
     }
   });
 
+  test("a video's VP9 copy goes with it when kept, into the media data before the MP4, and into a preview's", async () => {
+    const site = tmp("webm");
+    try {
+      const take = join(site, "take");
+      mkdirSync(take);
+      writeFileSync(join(take, "media.mp4"), "mp4");
+      writeFileSync(join(take, "media.webm"), "webm");
+      await keepMedia(site, { name: "flames", media: join(take, "media.mp4") });
+      expect(readdirSync(join(site, "static/media/flames")).sort()).toEqual(["media.mp4", "media.webm"]);
+      const { kept } = readMedia(site);
+      expect(kept.flames!.file).toEndWith("media.mp4");
+      const data = (files: ReturnType<typeof mediaHugoFiles>) => JSON.parse(files.text["data/media.json"]!);
+      expect(data(mediaHugoFiles(kept)).flames).toMatchObject({ file: "/media/flames/media.mp4", webm: "/media/flames/media.webm" });
+      const preview = mediaHugoFiles({}, [{ key: "k", id: "t1", file: join(take, "media.mp4") }]);
+      expect(data(preview).k.webm).toBe("/_rubric-media/t1/media.webm");
+      expect(preview.copies["static/_rubric-media/t1/media.webm"]).toBe(join(take, "media.webm"));
+      writeFileSync(join(take, "only.mp4"), "mp4");
+      expect(data(mediaHugoFiles({}, [{ key: "k", id: "t2", file: join(take, "only.mp4") }])).k.webm).toBeUndefined();
+    } finally {
+      rmSync(site, { recursive: true, force: true });
+    }
+  });
+
   test("a new name comes from the words, skips filler, uses the source stem, and is never one already taken", () => {
     const site = tmp("name");
     try {
@@ -189,6 +212,7 @@ test.skipIf(!hugo)("Hugo draws each kind of media in the figure and its variants
     writeFileSync(join(site, "hugo.toml"), readFileSync(join(root, "testing/hugo.toml"), "utf8").replace(/^\[params\.rubric\][\s\S]*?(?=\n\[languages)/m, "").replace(/^\[languages[\s\S]*$/m, "") + `\ntheme = "universal"\nthemesDir = ${JSON.stringify(join(root, "catalogs"))}\n`);
     putMedia(site, "plate", "media.webp", "x");
     putMedia(site, "flames", "media.mp4", "x");
+    putMedia(site, "flames", "media.webm", "x");
     putMedia(site, "sketch", "media.svg", SVG, false);
     // A variant of the figure that wraps the image link in its own frame, as drafted variants do.
     const v = join(site, "parts/figure--framed");
@@ -213,7 +237,7 @@ test.skipIf(!hugo)("Hugo draws each kind of media in the figure and its variants
     expect(photo).not.toContain("/images/plate.jpg");
 
     const video = html("video");
-    expect(video).toMatch(/<video class="part-figure-motion" autoplay loop muted playsinline poster="\/media\/flames\/original\.png"[^>]*><source src="\/media\/flames\/media\.mp4" type="video\/mp4">/);
+    expect(video).toMatch(/<video class="part-figure-motion" autoplay loop muted playsinline poster="\/media\/flames\/original\.png"[^>]*><source src="\/media\/flames\/media\.webm" type="video\/webm"><source src="\/media\/flames\/media\.mp4" type="video\/mp4">/);
     expect(video).toContain(`<img class="part-figure-still" src="/media/flames/original.png" alt="The emperor">`);
     expect(video).not.toContain("part-figure-zoom");
     const css = /href="(\/css\/[^"]+\.css)"/.exec(video)![1]!;
@@ -233,6 +257,26 @@ test.skipIf(!hugo)("Hugo draws each kind of media in the figure and its variants
     expect(empty).toContain("Only a caption.");
 
     expect(html("plain")).not.toContain("part-figure-media");
+  } finally {
+    rmSync(site, { recursive: true, force: true });
+  }
+});
+
+// The VP9 copy is a real VP9 WebM, made for a kept MP4 that has none, once.
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))("a kept MP4 with no VP9 copy gets one, once, and a broken one gets none", async () => {
+  const site = tmp("backfill");
+  try {
+    const dir = join(site, "static/media/flames");
+    mkdirSync(dir, { recursive: true });
+    const made = Bun.spawnSync(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=12", "-t", "0.5", "-c:v", "libx264", "-pix_fmt", "yuv420p", join(dir, "media.mp4")]);
+    expect(made.exitCode).toBe(0);
+    putMedia(site, "broken", "media.mp4", "not a video");
+    expect(await backfillWebm(site)).toEqual(["flames"]);
+    const probe = Bun.spawnSync(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name", "-of", "csv=p=0", join(dir, "media.webm")]);
+    expect(probe.stdout.toString().trim()).toBe("vp9");
+    expect(readdirSync(join(site, "static/media/broken")).sort()).toEqual(["media.mp4", "original.png"]);
+    expect(await makeWebm(join(site, "static/media/broken/media.mp4"))).toContain("WebM");
+    expect(await backfillWebm(site)).toEqual([]);
   } finally {
     rmSync(site, { recursive: true, force: true });
   }

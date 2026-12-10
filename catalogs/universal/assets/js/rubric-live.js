@@ -166,7 +166,9 @@
 
   // The head: new stylesheets in before old ones go, so nothing flashes
   // unstyled; a part's script that is new to the page is added. A changed
-  // script, or anything else, reloads.
+  // script, or anything else, reloads (false); else it gives a promise that
+  // the new stylesheets have loaded, or FETCH_MS has passed, for the body to
+  // wait on: Chromium draws a part put in before its styles have come.
   const head = (next) => {
     const hrefs = (d) => [...d.querySelectorAll('link[rel="stylesheet"]')].map((l) => l.getAttribute("href"));
     const srcs = (d) => [...d.querySelectorAll("script[src]")].map((s) => s.getAttribute("src"));
@@ -180,6 +182,7 @@
       for (const { name: n, value } of from.attributes) script.setAttribute(n, value);
       document.head.append(script);
     }
+    let ready = Promise.resolve();
     const old = hrefs(document), now = hrefs(next);
     if (old.join() !== now.join()) {
       const gone = [...document.querySelectorAll('link[rel="stylesheet"]')].filter((l) => !now.includes(l.getAttribute("href")));
@@ -188,7 +191,9 @@
         document.head.append(link);
         return new Promise((r) => { link.onload = link.onerror = r; });
       });
-      Promise.all(added).then(() => gone.forEach((l) => l.remove()));
+      const all = Promise.all(added);
+      all.then(() => gone.forEach((l) => l.remove()));
+      ready = Promise.race([all, new Promise((r) => setTimeout(r, FETCH_MS))]);
     }
     document.title = next.title;
     // Another palette may be dark where this one was light. The sample opens
@@ -200,7 +205,7 @@
       else root.setAttribute("data-scheme", scheme);
       if (stays) root.dataset.theme = scheme === "dark" ? "dark" : "light";
     }
-    return true;
+    return ready;
   };
 
   let running = false, again = false;
@@ -213,7 +218,9 @@
         const was = await sent;
         const next = await fetchPage();
         if (!was) { warn("reloading: no baseline"); return location.reload(); }
-        if (!head(next)) { warn("reloading: head changed"); return location.reload(); }
+        const styled = head(next);
+        if (!styled) { warn("reloading: head changed"); return location.reload(); }
+        await styled;
         if (!morph(document.body, was.body, next.body)) { warn("reloading: body mismatch"); return location.reload(); }
         sent = Promise.resolve(next);
         document.dispatchEvent(new CustomEvent("rubric:drawn"));
@@ -274,9 +281,44 @@
       y = from + Math.min(1, (line - before.line) / span) * (to - from);
     }
     if (ifHidden && y >= window.scrollY && y < window.scrollY + window.innerHeight) return;
-    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    scrollTo({ top: Math.max(0, y - window.innerHeight / 3), behavior: still ? "auto" : "smooth" });
+    glide(Math.max(0, y - window.innerHeight / 3));
   };
+
+  // The page glides to `top`, a step each frame, slowing as it nears it. A
+  // new place while gliding changes where it goes, not how fast it is going:
+  // Chromium starts each smooth scrollTo again from rest, so a cursor held
+  // down moved the page in jerks. The writer's own wheel or keys stop it.
+  let glideTo = null, glideFrame = 0, glideAt = 0;
+  const GLIDE_MS = 90;
+  const glide = (top) => {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      glideTo = null;
+      scrollTo({ top, behavior: "auto" });
+      return;
+    }
+    const max = (document.documentElement.scrollHeight ?? Infinity) - window.innerHeight;
+    glideTo = Math.max(0, Math.min(top, max));
+    if (glideFrame) return;
+    glideAt = performance.now();
+    const step = (now) => {
+      glideFrame = 0;
+      if (glideTo === null) return;
+      const dt = Math.min(64, Math.max(0, now - glideAt));
+      glideAt = now;
+      const d = glideTo - window.scrollY;
+      if (Math.abs(d) < 1) {
+        scrollTo({ top: glideTo, behavior: "auto" });
+        glideTo = null;
+        return;
+      }
+      // At least a pixel a frame, so rounding never holds it short.
+      const by = Math.sign(d) * Math.min(Math.abs(d), Math.max(1, Math.abs(d) * (1 - Math.exp(-dt / GLIDE_MS))));
+      scrollTo({ top: window.scrollY + by, behavior: "auto" });
+      glideFrame = requestAnimationFrame(step);
+    };
+    glideFrame = requestAnimationFrame(step);
+  };
+  for (const type of ["wheel", "touchstart", "keydown"]) document.addEventListener(type, () => { glideTo = null; }, { passive: true });
 
   // A plain left click on the writing, not on anything that takes the press
   // itself, nor the end of a selection or a drag: the block's line is the

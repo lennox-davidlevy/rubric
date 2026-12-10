@@ -14,6 +14,7 @@ import { accepts, Cache, classifyLink, dropHeaderLinks, frame, FRAME_PAGE, frame
 import { hugoSiteArgs, PUBLISH_DIR, readConfig, siteAddress } from "./hugo-config.ts";
 import { ensureHugo } from "./hugo.ts";
 import { HUGO_TREE, writeHugoTree } from "./parts.ts";
+import { backfillWebm } from "./media.ts";
 import { adoptTheme, keptThemeFiles } from "./site-themes.ts";
 import { parsePageMeta } from "./server/pages.ts";
 import { readRoutePages, routeOptions, staticFile } from "./server/routes.ts";
@@ -219,6 +220,8 @@ async function writeFrame(site: Site, cache: Cache, content: string, p: Publishe
 // only pages that are gone: deleting the folder itself would leave a running
 // `hugo server` watching nothing. Gives the pages with problems.
 export async function writeContent(site: Site, cache: Cache, say: Say = console.log, content = site.content, tree = HUGO_TREE): Promise<PageProblem[]> {
+  // Kept videos from before the VP9 copy get one, for the media data to list.
+  await backfillWebm(site.root);
   // The site's own parts, where Hugo looks for them.
   await writeHugoTree(site.root, site.own, true, tree, [], keptThemeFiles(site));
   for (const p of site.ownProblems) say(`left out: ${p}`);
