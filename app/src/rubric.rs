@@ -1245,7 +1245,7 @@ fn part_row(s: &State, p: &Part) -> El {
         .checked(p.on)
         .cursor(Cursor::Pointer)
         .preserve_focus_on_press(true)
-        .on_press_tx(move |s: &mut State, tx| toggle_part(s, &check_name, tx))
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| toggle_part(s, &check_name, tx))
         .child(checkbox(p.on, &c));
     let label = text(p.label.clone()).font(fonts::ui(400.0)).color(if p.on { c.ink } else { c.ink2 }).truncate().shrink().min_w(0.0);
     let second = p.on.then(|| {
@@ -1260,7 +1260,7 @@ fn part_row(s: &State, p: &Part) -> El {
             .preserve_focus_on_press(true)
             .on_hover_change(move |s: &mut State, on, tx| hover(s, &hover_id, on, tx))
             .on_layout_tx(keep_rect(format!("scope-{}", p.name)))
-            .on_press_tx(move |s: &mut State, tx| open_scope(s, &scope_name, tx))
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| open_scope(s, &scope_name, tx))
             .child(text(caption(&p.scope, &p.scope_allowed)).font(fonts::caption(400.0)).color(c.ink2))
     });
     let more = p.on.then(|| {
@@ -1272,7 +1272,7 @@ fn part_row(s: &State, p: &Part) -> El {
             .cursor(Cursor::Pointer)
             .preserve_focus_on_press(true)
             .on_layout_tx(keep_rect(format!("more-{}", p.name)))
-            .on_press_tx(move |s: &mut State, tx| open_menu(s, &more_name, tx))
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| open_menu(s, &more_name, tx))
             .child(icon(&icons::ELLIPSIS, icons::PICKER).color(if shown { c.ink2 } else { c.ink2.alpha(0.0) }))
     });
     let opens = p.on && (p.holds_writing || p.family() == "header");
@@ -1283,7 +1283,7 @@ fn part_row(s: &State, p: &Part) -> El {
             .label(format!("Open {}", p.label))
             .cursor(Cursor::Pointer)
             .preserve_focus_on_press(true)
-            .on_press_tx(move |s: &mut State, tx| open_part(s, &open_name, tx))
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| open_part(s, &open_name, tx))
             .child(chrome::trailing_icon(&icons::CHEVRON_RIGHT, &c))
     });
     let hover_name = name.clone();
@@ -1292,7 +1292,7 @@ fn part_row(s: &State, p: &Part) -> El {
         .fill(if lit { c.hover } else { c.hover.alpha(0.0) })
         .preserve_focus_on_press(true)
         .on_hover_change(move |s: &mut State, on, tx| hover(s, &hover_name, on, tx))
-        .on_press_tx(move |s: &mut State, tx| select(s, &press_name, tx))
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| select(s, &press_name, tx))
         .child(check)
         .child(chrome::row_words(label, second))
         .child(chrome::trailing(more, chevron));
@@ -1348,7 +1348,7 @@ pub fn links_view(s: &State) -> El {
         .cursor(Cursor::Pointer)
         .preserve_focus_on_press(true)
         .on_hover_change(|s: &mut State, on, tx| hover(s, "+back", on, tx))
-        .on_press_tx(back)
+        .on_press(back)
         .child(icon(&icons::CHEVRON_LEFT, icons::PICKER).color(c.ink2))
         .child(text("Rubric").font(fonts::ui(400.0)).color(c.ink));
     let mut title = row().w_full().gap(12.0).center_y()
@@ -1383,7 +1383,7 @@ pub fn links_view(s: &State) -> El {
             .on_drag(move |s: &mut State, d, tx| drag_link(s, at, d, tx))
             .child(icon(&icons::GRIP_VERTICAL, icons::PICKER).color(c.ink3));
         let minus = small_button(format!("rubric-remove-{at}"), format!("Take out {}", l.label), &icons::MINUS, &c)
-            .on_press_tx(move |s: &mut State, tx| remove_link(s, at, tx));
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| remove_link(s, at, tx));
         list = list.child(
             row().key(format!("rubric-link-{n}")).w_full().h(ROW).pr(6.0).gap(8.0).center_y().radius(6.0)
                 .fill(if dragging { c.hover } else { c.hover.alpha(0.0) })
@@ -1399,7 +1399,7 @@ pub fn links_view(s: &State) -> El {
     for (n, (l, k)) in rest.into_iter().enumerate() {
         let add = l.clone();
         let plus = small_button(format!("rubric-add-{n}"), format!("Add {}", l.label), &icons::PLUS, &c)
-            .on_press_tx(move |s: &mut State, tx| add_link(s, add.clone(), tx));
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| add_link(s, add.clone(), tx));
         list = list.child(
             row().key(format!("rubric-out-{n}")).w_full().h(ROW).pl(20.0).pr(6.0).gap(8.0).center_y()
                 .child(icon(kind_icon(k), icons::PICKER).color(c.ink3))
@@ -1417,7 +1417,7 @@ pub fn links_view(s: &State) -> El {
                     .cursor(Cursor::Pointer)
                     .preserve_focus_on_press(true)
                     .on_hover_change(|s: &mut State, on, tx| hover(s, "+address", on, tx))
-                    .on_press_tx(start_address)
+                    .on_press(start_address)
                     .child(icon(&icons::LINK, icons::PICKER).color(c.ink3))
                     .child(text("Address…").font(fonts::ui(400.0)).color(c.ink2)),
             );
@@ -1453,9 +1453,9 @@ fn field_row(label: &'static str, key: &'static str, edit: &TextEdit, placeholde
 fn address_form(s: &State, a: &Address) -> El {
     let c = s.look.palette;
     let can = !a.name.text.trim().is_empty() && !a.url.text.trim().is_empty();
-    let cancel = chrome::secondary("rubric-address-cancel", "Cancel", None, &c).on_press_tx(cancel_address);
+    let cancel = chrome::secondary("rubric-address-cancel", "Cancel", None, &c).on_press(cancel_address);
     let save = chrome::primary("rubric-address-save", "Save", can, &c);
-    let save = if can { save.on_press_tx(save_address) } else { save.on_press(|_: &mut State| {}) };
+    let save = if can { save.on_press(save_address) } else { save.on_press(|_: &mut State| {}) };
     col().key("rubric-address-form").w_full().pl(20.0).py(6.0).gap(6.0)
         .child(field_row("Name", NAME_FIELD, &a.name, "Instagram", false, &c))
         .child(field_row("Address", URL_FIELD, &a.url, "instagram.com/name", true, &c))

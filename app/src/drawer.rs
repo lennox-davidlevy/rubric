@@ -921,7 +921,7 @@ pub fn view(s: &State) -> Vec<El> {
             tx.color_motion(Spring::NONE);
             s.drawer.site_hover = on;
         })
-        .on_press_tx(|s: &mut State, tx| {
+        .on_press(|s: &mut State, tx: &mut rune::Tx| {
             if s.site_settings.open {
                 crate::settings::close_site_settings(s);
             } else {
@@ -934,7 +934,7 @@ pub fn view(s: &State) -> Vec<El> {
             tx.color_motion(Spring::NONE);
             s.drawer.sites_hover = on;
         })
-        .on_press_tx(|s: &mut State, tx| crate::sites::open(s, tx));
+        .on_press(|s: &mut State, tx: &mut rune::Tx| crate::sites::open(s, tx));
     let sites_btn = tip::with::<State>(sites_btn, "drawer-sites", Tip::new("Sites").side(rune::Side::Left));
     let header = row().key("drawer-top").w_full().h(crate::chrome::BAR).gap(4.0).center_y()
         .on_layout_tx(|s: &mut State, rect, tx| {
@@ -998,7 +998,7 @@ pub fn view(s: &State) -> Vec<El> {
             tx.color_motion(Spring::NONE);
             s.drawer.palette_hover = on;
         })
-        .on_press_tx(|s: &mut State, tx| crate::site_theme::open(s, tx));
+        .on_press(|s: &mut State, tx: &mut rune::Tx| crate::site_theme::open(s, tx));
     let palette = tip::with::<State>(palette, "drawer-theme", Tip::new("Theme").side(rune::Side::Right));
     let parts_on = s.drawer.at == At::Parts;
     let parts = crate::chrome::icon_button("drawer-parts", "Parts", &crate::icons::LAYOUT_GRID, s.drawer.parts_hover || parts_on, &p)
@@ -1006,7 +1006,7 @@ pub fn view(s: &State) -> Vec<El> {
             tx.color_motion(Spring::NONE);
             s.drawer.parts_hover = on;
         })
-        .on_press_tx(|s: &mut State, tx| crate::parts::toggle(s, tx));
+        .on_press(|s: &mut State, tx: &mut rune::Tx| crate::parts::toggle(s, tx));
     let parts = tip::with::<State>(parts, "drawer-parts", Tip::new("Parts").side(rune::Side::Right));
     let gear_on = s.drawer.at == At::Gear;
     let gear = crate::chrome::icon_button("drawer-gear", "Settings", &crate::icons::SETTINGS, s.drawer.foot_hover || gear_on, &p)
@@ -1014,7 +1014,7 @@ pub fn view(s: &State) -> Vec<El> {
             tx.color_motion(Spring::NONE);
             s.drawer.foot_hover = on;
         })
-        .on_press_tx(|s: &mut State, _| crate::state::open_settings(s));
+        .on_press(|s: &mut State, _: &mut rune::Tx| crate::state::open_settings(s));
     let gear = tip::with::<State>(gear, "drawer-gear", Tip::new("Settings").side(rune::Side::Left));
     let foot = row().key("drawer-foot").w_full().h(crate::chrome::BAR).gap(4.0).center_y()
         .border_sides([1.0, 0.0, 0.0, 0.0], p.line)
@@ -1065,7 +1065,7 @@ pub fn view(s: &State) -> Vec<El> {
             .w(s.width)
             .h(h)
             .transition(Transition::none())
-            .on_press_tx(|s: &mut State, tx| close(s, tx));
+            .on_press(|s: &mut State, tx: &mut rune::Tx| close(s, tx));
         vec![scrim, drawer]
     }
 }
@@ -1115,7 +1115,7 @@ fn add_head(s: &State, name: &str, page: bool, p: &crate::theme::Palette) -> El 
                 s.drawer.new_hover = on;
             }
         })
-        .on_press_tx(move |s: &mut State, tx| {
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
             if page {
                 crate::posts::new_page(s, tx);
             } else {
@@ -1202,7 +1202,7 @@ fn row_el(
         left = left
             .cursor(Cursor::Pointer)
             .preserve_focus_on_press(true)
-            .on_press_tx(move |s: &mut State, tx| open_row(s, idx, tx));
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| open_row(s, idx, tx));
     }
 
     let uri_for_layout = entry.uri.clone();
@@ -1249,7 +1249,7 @@ fn row_el(
                         s.drawer.more_hover = None;
                     }
                 })
-                .on_press_tx(move |s: &mut State, tx| open_post_menu(s, idx, tx))
+                .on_press(move |s: &mut State, tx: &mut rune::Tx| open_post_menu(s, idx, tx))
                 .child(icon(&crate::icons::ELLIPSIS, crate::icons::DRAWER).color(p.ink2));
             more_slot = Some(more);
         }

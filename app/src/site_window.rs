@@ -259,7 +259,7 @@ pub fn view(w: &SiteWindow, cx: &mut Cx<SiteWindow>) -> El {
                 tx.color_motion(Spring::NONE);
                 w.hover = over.then(|| "site-close".into());
             })
-            .on_press_tx(|w: &mut SiteWindow, tx| w.close(tx))
+            .on_press(|w: &mut SiteWindow, tx: &mut rune::Tx| w.close(tx))
     });
     let bar = chrome::window_bar("site-bar", title, close, &p);
 
@@ -289,7 +289,7 @@ pub fn view(w: &SiteWindow, cx: &mut Cx<SiteWindow>) -> El {
         .child(icon(&crate::icons::FOLDER, crate::icons::PICKER).color(p.ink2))
         .child(text("Folder").font(fonts::ui(400.0)).color(p.ink))
         .child(place)
-        .child(chrome::secondary("site-folder-change", "Change…", None, &p).on_press_tx(|w: &mut SiteWindow, tx| w.change(tx)));
+        .child(chrome::secondary("site-folder-change", "Change…", None, &p).on_press(|w: &mut SiteWindow, tx: &mut rune::Tx| w.change(tx)));
     let mut publish_to = col().w_full().gap(6.0).child(folder);
     if let Some(err) = &w.folder_error {
         publish_to = publish_to.child(text(err.clone()).key("site-folder-error").font(fonts::caption(400.0)).color(p.fail));
@@ -302,8 +302,8 @@ pub fn view(w: &SiteWindow, cx: &mut Cx<SiteWindow>) -> El {
         foot = foot.child(el().grow(1.0));
     }
     foot = foot
-        .child(chrome::secondary("site-cancel", "Cancel", None, &p).on_press_tx(|w: &mut SiteWindow, tx| w.close(tx)))
-        .child(chrome::primary("site-save", "Save", true, &p).on_press_tx(|w: &mut SiteWindow, tx| w.save(tx)));
+        .child(chrome::secondary("site-cancel", "Cancel", None, &p).on_press(|w: &mut SiteWindow, tx: &mut rune::Tx| w.close(tx)))
+        .child(chrome::primary("site-save", "Save", true, &p).on_press(|w: &mut SiteWindow, tx: &mut rune::Tx| w.save(tx)));
 
     let mut root = col().key("site-window").w_full().h_full().fill(p.pop)
         .border(if linux { 1.0 } else { 0.0 }, p.line)

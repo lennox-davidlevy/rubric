@@ -774,7 +774,7 @@ pub fn settings_gear(s: &State) -> El {
         .no_window_drag()
         .preserve_focus_on_press(true)
         .on_hover_change(hover_handler(Hover::Gear))
-        .on_press_tx(|s: &mut State, _| crate::state::open_settings(s))
+        .on_press(|s: &mut State, _: &mut rune::Tx| crate::state::open_settings(s))
         .child(icon(&crate::icons::SETTINGS, crate::icons::TOOLBAR).color(p.ink));
     tip::with::<State>(gear, "toolbar-settings", Tip::new("Settings").key(chord(Shortcut::Settings).label()).side(Side::Left))
 }
@@ -791,7 +791,7 @@ pub fn close_button(s: &State) -> El {
         .no_window_drag()
         .preserve_focus_on_press(true)
         .on_hover_change(hover_handler(Hover::Close))
-        .on_press_tx(|_: &mut State, tx| tx.close_window())
+        .on_press(|_: &mut State, tx: &mut rune::Tx| tx.close_window())
         .child(icon(&crate::icons::X, crate::icons::TOOLBAR).color(p.ink));
     tip::with::<State>(close, "toolbar-close", Tip::new("Close window").key(chord(Shortcut::CloseWindow).label()).side(Side::Left))
 }
@@ -812,7 +812,7 @@ pub fn bar(s: &State) -> El {
         .no_window_drag()
         .preserve_focus_on_press(true)
         .on_hover_change(hover_handler(Hover::Drawer))
-        .on_press_tx(|s: &mut State, tx| crate::drawer::toggle(s, tx))
+        .on_press(|s: &mut State, tx: &mut rune::Tx| crate::drawer::toggle(s, tx))
         .child(icon(&crate::icons::PANEL_LEFT, crate::icons::TOOLBAR).color(p.ink));
     let drawer_btn = tip::with::<State>(drawer_btn, "toolbar-drawer", Tip::new("Posts and pages").key(chord(Shortcut::Drawer).label()).side(Side::Right));
 
@@ -832,7 +832,7 @@ pub fn bar(s: &State) -> El {
                 sync_cover(s);
             }
         })
-        .on_press_tx(|s: &mut State, tx| toggle_view(s, tx))
+        .on_press(|s: &mut State, tx: &mut rune::Tx| toggle_view(s, tx))
         .child(icon(&crate::icons::COLUMNS_2, crate::icons::TOOLBAR).color(p.ink))
         .child(icon(&crate::icons::CHEVRON_DOWN, crate::icons::TOOLBAR).color(p.ink2));
     // Always wrapped, so opening View never moves the button; its tip is not drawn while open
@@ -884,7 +884,7 @@ pub fn bar(s: &State) -> El {
             open_btn = open_btn
                 .cursor(Cursor::Pointer)
                 .on_hover_change(hover_handler(Hover::Open))
-                .on_press_tx(|s: &mut State, tx| {
+                .on_press(|s: &mut State, tx: &mut rune::Tx| {
                     open_in_browser(s, tx);
                 });
         }

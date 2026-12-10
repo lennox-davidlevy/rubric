@@ -136,7 +136,7 @@ pub fn segmented<S: 'static>(key: &str, choices: &[Choice], on: usize, fill: boo
         let press = press.clone();
         segs = segs.child(
             seg.child(text(choice.label.to_string()).font(fonts::caption(400.0)).color(ink))
-                .on_press_tx(move |s: &mut S, tx| press(s, n, tx)),
+                .on_press(move |s: &mut S, tx: &mut rune::Tx| press(s, n, tx)),
         );
     }
     segs

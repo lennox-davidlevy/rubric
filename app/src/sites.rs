@@ -1467,7 +1467,7 @@ fn sheet_foot(p: &Palette, primary: El) -> El {
         .border(1.0, p.line)
         .role("button").label("Cancel")
         .cursor(Cursor::Pointer)
-        .on_press_tx(|s: &mut State, tx| close_sheet(s, tx))
+        .on_press(|s: &mut State, tx: &mut rune::Tx| close_sheet(s, tx))
         .child(text("Cancel").font(fonts::ui(400.0)).color(p.ink));
     row().w_full().justify_end().gap(8.0).child(cancel).child(primary)
 }
@@ -1566,7 +1566,7 @@ fn top_bar(s: &State) -> El {
                 tx.color_motion(Spring::NONE);
                 s.sites.back_hover = on;
             })
-            .on_press_tx(|s: &mut State, tx| close(s, tx))
+            .on_press(|s: &mut State, tx: &mut rune::Tx| close(s, tx))
             .child(icon(&crate::icons::CHEVRON_LEFT, crate::icons::TOOLBAR).color(p.ink2))
             .child(text(name).font(fonts::ui(400.0)).color(p.ink));
         left_group = left_group.child(tip::with::<State>(back, "sites-back", Tip::new("Back").key("Esc").side(rune::Side::Right)));
@@ -1652,13 +1652,13 @@ fn empty_body(p: &Palette) -> El {
         .h(crate::BUTTON).px(18.0).radius(7.0).center()
         .fill(p.ink)
         .cursor(Cursor::Pointer)
-        .on_press_tx(|s: &mut State, tx| open_new_site_sheet(s, tx))
+        .on_press(|s: &mut State, tx: &mut rune::Tx| open_new_site_sheet(s, tx))
         .child(text("New site").font(fonts::ui(400.0)).color(p.ground));
 
     let open_btn = row().key("sites-open-folder")
         .h(28.0).px(12.0).radius(6.0).center()
         .cursor(Cursor::Pointer)
-        .on_press_tx(|s: &mut State, tx| open_folder_dialog(s, tx))
+        .on_press(|s: &mut State, tx: &mut rune::Tx| open_folder_dialog(s, tx))
         .child(text("Open folder…").font(fonts::ui(400.0)).color(p.ink2));
 
     col().key("sites-empty").w_full().grow(1.0).min_h(0.0).fill(p.pane).center().gap(10.0)
@@ -1688,7 +1688,7 @@ fn grid_body(s: &State, p: &Palette) -> El {
             tx.color_motion(Spring::NONE);
             s.sites.open_btn_hover = on;
         })
-        .on_press_tx(|s: &mut State, tx| open_folder_dialog(s, tx))
+        .on_press(|s: &mut State, tx: &mut rune::Tx| open_folder_dialog(s, tx))
         .role("button")
         .label("Open folder")
         .child(icon(&crate::icons::FOLDER, crate::icons::TOOLBAR).color(p.ink));
@@ -1739,7 +1739,7 @@ fn new_site_tile(s: &State, p: &Palette, w: f32, card_h: f32) -> El {
             tx.color_motion(Spring::NONE);
             if on { s.sites.hovered = Some(0); } else if s.sites.hovered == Some(0) { s.sites.hovered = None; }
         })
-        .on_press_tx(|s: &mut State, tx| open_new_site_sheet(s, tx))
+        .on_press(|s: &mut State, tx: &mut rune::Tx| open_new_site_sheet(s, tx))
         .child(icon(&crate::icons::PLUS, crate::icons::TILE).color(p.ink2));
     col().w(w).gap(10.0).child(ring("site-ring-new", selected, p, tip::with::<State>(card.role("button").label("New site"), "site-tile-new", Tip::new("New site"))))
 }
@@ -1792,7 +1792,7 @@ fn site_tile(s: &State, tile: &TilePreview, idx: usize, p: &Palette, w: f32, car
 
     let path_for_press = tile.path.clone();
     let missing = tile.missing;
-    card = card.on_press_tx(move |s: &mut State, tx| {
+    card = card.on_press(move |s: &mut State, tx: &mut rune::Tx| {
         if missing {
             open_tile_menu(s, idx, tx);
         } else {
@@ -1833,7 +1833,7 @@ fn site_tile(s: &State, tile: &TilePreview, idx: usize, p: &Palette, w: f32, car
                 tx.color_motion(Spring::NONE);
                 if on { s.sites.more_hover = Some(idx); } else if s.sites.more_hover == Some(idx) { s.sites.more_hover = None; }
             })
-            .on_press_tx(move |s: &mut State, tx| open_tile_menu(s, idx, tx))
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| open_tile_menu(s, idx, tx))
             .child(icon(&crate::icons::ELLIPSIS, crate::icons::DRAWER).color(p.ink2));
         meta = meta.child(more);
     }
@@ -1913,7 +1913,7 @@ fn sheet_view(s: &State, sheet: &Sheet, p: &Palette) -> El {
                     .h(crate::BUTTON).px(8.0).radius(5.0).center()
                     .fill(p.pop).border(1.0, p.line)
                     .cursor(Cursor::Pointer)
-                    .on_press_tx(|s: &mut State, tx| change_new_site_folder(s, tx))
+                    .on_press(|s: &mut State, tx: &mut rune::Tx| change_new_site_folder(s, tx))
                     .child(text("Change…").font(fonts::caption(400.0)).color(p.ink));
                 row().grow(1.0).h(34.0).pl(10.0).pr(5.0).gap(8.0).center_y().radius(6.0)
                     .fill(p.pane).border(1.0, p.line)
@@ -1934,7 +1934,7 @@ fn sheet_view(s: &State, sheet: &Sheet, p: &Palette) -> El {
                 let open_btn = row().key("sites-new-submit")
                     .h(crate::BUTTON).px(14.0).radius(6.0).center()
                     .fill(p.ink).cursor(Cursor::Pointer)
-                    .on_press_tx(|s: &mut State, tx| submit_new_site(s, tx))
+                    .on_press(|s: &mut State, tx: &mut rune::Tx| submit_new_site(s, tx))
                     .child(text(format!("Open {site_name}")).key("sites-new-submit-text").font(fonts::ui(400.0)).color(p.ground));
                 c = c
                     .child(el().w_full().h(1.0).fill(p.line))
@@ -1948,7 +1948,7 @@ fn sheet_view(s: &State, sheet: &Sheet, p: &Palette) -> El {
                 let create_btn = row().key("sites-new-submit")
                     .h(crate::BUTTON).px(14.0).radius(6.0).center()
                     .fill(p.ink).cursor(Cursor::Pointer)
-                    .on_press_tx(|s: &mut State, tx| submit_new_site(s, tx))
+                    .on_press(|s: &mut State, tx: &mut rune::Tx| submit_new_site(s, tx))
                     .child(text("Create").key("sites-new-submit-text").font(fonts::ui(400.0)).color(p.ground));
                 c = c.child(sheet_foot(p, create_btn));
             }
@@ -1959,7 +1959,7 @@ fn sheet_view(s: &State, sheet: &Sheet, p: &Palette) -> El {
             let make_btn = row().key("sites-make-here")
                 .h(crate::BUTTON).px(14.0).radius(6.0).center()
                 .fill(p.ink).cursor(Cursor::Pointer)
-                .on_press_tx(|s: &mut State, tx| make_site_here(s, tx))
+                .on_press(|s: &mut State, tx: &mut rune::Tx| make_site_here(s, tx))
                 .child(text("Make a site here").font(fonts::ui(400.0)).color(p.ground));
             let mut c = col().w_full().padding(16.0).gap(10.0)
                 .child(text("Not a Rubric site").font(fonts::ui(400.0)).color(p.ink))
@@ -1994,7 +1994,7 @@ fn sheet_view(s: &State, sheet: &Sheet, p: &Palette) -> El {
             let open_btn = row().key("sites-manual-submit")
                 .h(crate::BUTTON).px(14.0).radius(6.0).center()
                 .fill(p.ink).cursor(Cursor::Pointer)
-                .on_press_tx(|s: &mut State, tx| {
+                .on_press(|s: &mut State, tx: &mut rune::Tx| {
                     if let Some(Sheet::ManualFolder { purpose, edit, .. }) = s.sites.sheet.clone() {
                         submit_manual_folder(s, purpose, &edit.text, tx);
                     }

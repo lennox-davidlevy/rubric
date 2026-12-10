@@ -477,7 +477,7 @@ pub fn view<S: Owner>(c: &Chooser, p: &Palette, filter: &TextEdit, h: f32, prefi
             let name = t.name.clone();
             r = r.cursor(Cursor::Pointer)
                 .on_pointer_move_local(move |s: &mut S, _, tx| S::act(s, Act::Hover(Zone::Tools, i), tx))
-                .on_press_tx(move |s: &mut S, tx| S::act(s, Act::Tool(name.clone()), tx));
+                .on_press(move |s: &mut S, tx: &mut rune::Tx| S::act(s, Act::Tool(name.clone()), tx));
         }
         tools = tools.child(if c.narrow { tip::with::<S>(r, format!("{prefix}-tool-{}", t.name), Tip::new(t.label.clone())) } else { r });
     }
@@ -501,7 +501,7 @@ pub fn view<S: Owner>(c: &Chooser, p: &Palette, filter: &TextEdit, h: f32, prefi
                 row().key(format!("{prefix}-filter-box")).w_full().h(30.0).px(9.0).gap(6.0).center_y().radius(6.0).fill(p.pane).border(1.0, p.line)
                     .child(icon(&crate::icons::SEARCH, 14.0).color(p.ink3))
                     .child(input)
-                    .on_press_tx(|s: &mut S, tx| S::act(s, Act::Filter, tx)),
+                    .on_press(|s: &mut S, tx: &mut rune::Tx| S::act(s, Act::Filter, tx)),
             ),
         );
     }
@@ -535,7 +535,7 @@ pub fn view<S: Owner>(c: &Chooser, p: &Palette, filter: &TextEdit, h: f32, prefi
                 let pick = m.clone();
                 list = list.child(
                     r.on_pointer_move_local(move |s: &mut S, _, tx| S::act(s, Act::Hover(Zone::Models, i), tx))
-                        .on_press_tx(move |s: &mut S, tx| S::act(s, Act::Model(pick.clone()), tx)),
+                        .on_press(move |s: &mut S, tx: &mut rune::Tx| S::act(s, Act::Model(pick.clone()), tx)),
                 );
             }
         }
@@ -556,7 +556,7 @@ pub fn view<S: Owner>(c: &Chooser, p: &Palette, filter: &TextEdit, h: f32, prefi
             let pick = step.clone();
             let bar = row().key(format!("{prefix}-bar-{i}")).w(BAR_HIT).h(EFFORT - 1.0).center().cursor(Cursor::Pointer)
                 .child(el().w(BAR_W).h(14.0).radius(1.5).fill(if *on { p.ink } else { p.line }))
-                .on_press_tx(move |s: &mut S, tx| S::act(s, Act::Effort(pick.clone()), tx));
+                .on_press(move |s: &mut S, tx: &mut rune::Tx| S::act(s, Act::Effort(pick.clone()), tx));
             m = m.child(tip::with::<S>(bar, format!("{prefix}-bar-{i}"), Tip::new(step.clone()).side(Side::Top)));
         }
         let name = c.effort.clone().filter(|e| steps.contains(e)).unwrap_or_else(|| "default".into());

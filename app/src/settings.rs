@@ -52,7 +52,7 @@ fn icon_button(
     on: bool,
     press: impl Fn(&mut SettingsState, &mut Tx) + 'static,
 ) -> El {
-    let b = icon_body(p, key, name, ic, ink, on).h(ROW).on_press_tx(press);
+    let b = icon_body(p, key, name, ic, ink, on).h(ROW).on_press(press);
     crate::tip::with::<SettingsState>(b, key, crate::tip::Tip::new(name))
 }
 
@@ -60,7 +60,7 @@ fn icon_button(
 /// leaving the keys in the field when pressed.
 fn typing_eye(p: &Palette, name: &'static str, on: bool, press: impl Fn(&mut SettingsState, &mut Tx) + 'static) -> El {
     let key = "settings-jev-show";
-    let b = icon_body(p, key, name, &crate::icons::EYE, p.ink, on).h(ROW).preserve_focus_on_press(true).on_press_tx(press);
+    let b = icon_body(p, key, name, &crate::icons::EYE, p.ink, on).h(ROW).preserve_focus_on_press(true).on_press(press);
     crate::tip::with::<SettingsState>(b, key, crate::tip::Tip::new(name))
 }
 
@@ -1601,7 +1601,7 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
                 tx.color_motion(Spring::NONE);
                 s.close_hover = on;
             })
-            .on_press_tx(|s: &mut SettingsState, tx| {
+            .on_press(|s: &mut SettingsState, tx: &mut rune::Tx| {
                 s.on_closed();
                 tx.close_window();
             })
@@ -1628,7 +1628,7 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
                     s.theme_hover = None;
                 }
             })
-            .on_press_tx(move |s: &mut SettingsState, tx| pick_theme(s, id, tx))
+            .on_press(move |s: &mut SettingsState, tx: &mut rune::Tx| pick_theme(s, id, tx))
             .child(text(label).font(fonts::ui(400.0)).color(p.ink))
             .child(el().grow(1.0));
         if !note.is_empty() {
@@ -1660,7 +1660,7 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
     // the line is the button's height either way, so nothing below moves.
     let mut vim_row = row().key("settings-vim-line").w_full().h(crate::chrome::BUTTON).gap(8.0).center_y().child(vim_seg).child(row().grow(1.0));
     if s.vim {
-        vim_row = vim_row.child(crate::chrome::secondary("settings-vimrc", "Edit…", None, &p).on_press_tx(|s: &mut SettingsState, tx| {
+        vim_row = vim_row.child(crate::chrome::secondary("settings-vimrc", "Edit…", None, &p).on_press(|s: &mut SettingsState, tx: &mut rune::Tx| {
             if let Some(cb) = &s.on_edit_vimrc {
                 cb();
             }
@@ -1686,7 +1686,7 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
         text(drafter_line(s)).key("settings-drafter").font(fonts::ui(400.0)).color(p.ink).truncate().shrink()
     };
     let change = crate::chrome::secondary("settings-drafting-change", "Change…", None, &p)
-        .on_press_tx(|s: &mut SettingsState, tx| {
+        .on_press(|s: &mut SettingsState, tx: &mut rune::Tx| {
             tx.color_motion(Spring::NONE);
             s.drafting_open = !s.drafting_open;
             if s.drafting_open {
@@ -1730,13 +1730,13 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
             .border(1.0, p.line)
             .child(key_input);
         let cancel_btn = crate::chrome::secondary("settings-jev-cancel", "Cancel", None, &p)
-            .on_press_tx(|s: &mut SettingsState, tx| cancel_change_key(s, tx));
+            .on_press(|s: &mut SettingsState, tx: &mut rune::Tx| cancel_change_key(s, tx));
         // Lit once something is typed.
         let typed = !s.key_edit.text.trim().is_empty() && !s.key_checking;
         let save_label = if s.key_checking { "Checking…" } else { "Save" };
         let save_btn = crate::chrome::primary("settings-jev-save", save_label, typed, &p);
         let save_btn = if typed {
-            save_btn.on_press_tx(|s: &mut SettingsState, tx| commit_change_key(s, tx))
+            save_btn.on_press(|s: &mut SettingsState, tx: &mut rune::Tx| commit_change_key(s, tx))
         } else {
             save_btn.on_press(|_: &mut SettingsState| {})
         };
@@ -1752,9 +1752,9 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
             // The Remove step: Keep and Remove in the icons' place, as tall as they are.
             // Return presses Keep: shaded as the default.
             let keep_btn = crate::chrome::secondary("settings-jev-keep", "Keep", None, &p)
-                .on_press_tx(|s: &mut SettingsState, tx| keep_key(s, tx));
+                .on_press(|s: &mut SettingsState, tx: &mut rune::Tx| keep_key(s, tx));
             let confirm_btn = crate::chrome::secondary("settings-jev-confirm-remove", "Remove", None, &p)
-                .on_press_tx(|s: &mut SettingsState, tx| confirm_remove_key(s, tx));
+                .on_press(|s: &mut SettingsState, tx: &mut rune::Tx| confirm_remove_key(s, tx));
             key_line = key_line.child(keep_btn).child(confirm_btn);
         } else {
             let show_btn = icon_button(&p, "settings-jev-show", if s.key_revealed { "Hide key" } else { "Show key" }, &crate::icons::EYE, p.ink, s.key_revealed, |s: &mut SettingsState, tx| toggle_show_key(s, tx));
@@ -1798,12 +1798,12 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
             .border(1.0, p.line)
             .child(folder_input);
         let cancel_btn = crate::chrome::secondary("settings-folder-cancel", "Cancel", None, &p)
-            .on_press_tx(|s: &mut SettingsState, tx| {
+            .on_press(|s: &mut SettingsState, tx: &mut rune::Tx| {
                 s.folder_editing = false;
                 tx.blur();
             });
         let save_btn = crate::chrome::primary("settings-folder-save", "Save", true, &p)
-            .on_press_tx(|s: &mut SettingsState, tx| commit_folder_edit(s, tx));
+            .on_press(|s: &mut SettingsState, tx: &mut rune::Tx| commit_folder_edit(s, tx));
         row().grow(1.0).min_w(0.0).gap(6.0).center_y().child(input_box).child(cancel_btn).child(save_btn)
     } else {
         let shown_dir = crate::sites::shorten_home(&s.new_sites_in);

@@ -884,7 +884,7 @@ pub fn view(w: &PublishWindow, cx: &mut Cx<PublishWindow>) -> El {
                 tx.color_motion(Spring::NONE);
                 w.hover = over.then(|| "publish-close".into());
             })
-            .on_press_tx(|w: &mut PublishWindow, tx| {
+            .on_press(|w: &mut PublishWindow, tx: &mut rune::Tx| {
                 w.on_closed();
                 tx.close_window();
             })

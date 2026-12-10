@@ -863,14 +863,14 @@ pub fn view(s: &State) -> El {
         &c,
         move |s, n, tx| set_mode(s, modes[n], tx),
     );
-    let close = crate::chrome::close("site-theme-close", false, &c).on_press_tx(leave);
+    let close = crate::chrome::close("site-theme-close", false, &c).on_press(leave);
     let close = tip::with::<State>(close, "site-theme-close", Tip::new("Close").side(rune::Side::Bottom));
     let mut buttons = Vec::new();
     if p.mode == Mode::Theme {
-        buttons.push(crate::studio::quiet("site-theme-new", "New theme…", &c).on_press_tx(crate::studio::open));
+        buttons.push(crate::studio::quiet("site-theme-new", "New theme…", &c).on_press(crate::studio::open));
     }
     if p.sample.is_some() {
-        let sample = crate::chrome::icon_button("site-theme-sample", "Sample", &icons::FILE_TEXT, p.sample_shown, &c).on_press_tx(flip_sample);
+        let sample = crate::chrome::icon_button("site-theme-sample", "Sample", &icons::FILE_TEXT, p.sample_shown, &c).on_press(flip_sample);
         buttons.push(tip::with::<State>(sample, "site-theme-sample", Tip::new("Sample").side(rune::Side::Bottom)));
     }
     buttons.push(close);
@@ -909,7 +909,7 @@ pub fn view(s: &State) -> El {
         let mut line = row().key("site-theme-note").w_full().h(30.0).px(8.0).pl(18.0).pr(12.0).gap(6.0).center_y()
             .child(text(words).key("site-theme-note-text").font(fonts::ui(400.0)).color(ink).grow(1.0));
         if n == Note::NotOrdered {
-            let b = crate::chrome::icon_button("site-theme-retry", "Retry", &icons::ROTATE_CW, false, &c).on_press_tx(retry);
+            let b = crate::chrome::icon_button("site-theme-retry", "Retry", &icons::ROTATE_CW, false, &c).on_press(retry);
             line = line.child(tip::with::<State>(b, "site-theme-retry", Tip::new("Retry").side(rune::Side::Left)));
         }
         body = body.child(line);
@@ -1005,7 +1005,7 @@ fn row_view(s: &State, t: &Theme, n: usize, narrow: bool) -> El {
         .fill(if on { c.hover } else { c.pane.alpha(0.0) })
         .cursor(Cursor::Pointer)
         .preserve_focus_on_press(true)
-        .on_press_tx(move |s: &mut State, tx| {
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
             s.site_theme.at = Some(n);
             choose(s, tx);
         })
@@ -1034,7 +1034,7 @@ fn more_button(s: &State, t: &Theme) -> El {
             }
             tx.live_only();
         })
-        .on_press_tx(move |s: &mut State, tx| open_menu(s, &press, tx))
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| open_menu(s, &press, tx))
         .child(icon(&icons::ELLIPSIS, icons::PICKER).color(c.ink2))
 }
 
@@ -1138,7 +1138,7 @@ fn palette_view(s: &State, pal: &Palette, n: usize) -> El {
         .fill(if on { c.hover } else { c.pane.alpha(0.0) })
         .cursor(Cursor::Pointer)
         .preserve_focus_on_press(true)
-        .on_press_tx(move |s: &mut State, tx| {
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
             s.site_theme.at = Some(n);
             choose(s, tx);
         })

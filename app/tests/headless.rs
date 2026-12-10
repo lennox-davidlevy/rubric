@@ -3865,7 +3865,10 @@ fn clean_post_takes_disk_changes_on_focus_drawer_and_switch_keeping_caret_line()
     rt.frame(1.0 / 60.0);
     while sent.try_recv().is_ok() {}
 
-    // 1. Focus loss + gain when nothing changed on disk: no state change, no view rebuild.
+    // 1. Focus loss + gain when nothing changed on disk: with no focused input (Rune hides and
+    // restores a focused input's caret on window focus changes), unchanged focus skips view rebuild.
+    rt.update(|s, _| s.edit.focused = false);
+    rt.frame(1.0 / 60.0);
     let commits_before = rt.stats.commits;
     rt.window_focus(false);
     rt.frame(1.0 / 60.0);
@@ -3874,6 +3877,8 @@ fn clean_post_takes_disk_changes_on_focus_drawer_and_switch_keeping_caret_line()
     assert_eq!(rt.stats.commits, commits_before, "unchanged focus gain skips view rebuild via live_only");
     assert_eq!(rubric_app::state::full_text(&rt.state), initial);
     assert!(rubric_app::draft::line(&rt.state).is_none());
+    rt.update(|s, _| s.edit.focused = true);
+    rt.frame(1.0 / 60.0);
 
     // 2. External change while clean + window regains focus: takes disk text silently, keeps body caret line 1.
     let v2 = "---\ntitle: Updated outside\n---\n\nAlpha.\nBeta gamma.\nDelta.\n";

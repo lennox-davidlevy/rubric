@@ -956,7 +956,9 @@ fn main() {
     // On Linux, no system frame: the toolbar row moves the window and the edges resize it.
     #[cfg(target_os = "linux")]
     {
-        app = app.window_options(rune::WindowOptions { borderless: true, ..Default::default() });
+        let mut opts = rune::WindowOptions::default();
+        opts.borderless = true;
+        app = app.window_options(opts);
     }
 
     // The main window, once made, for placing Settings over it.
@@ -981,14 +983,12 @@ fn main() {
     // One size for every state, the minimum and the maximum the same: a tiling desktop floats a
     // window that cannot change size. It opens centered over the main window (`on_open_settings`).
     let settings_size = (rubric_app::settings::WINDOW_WIDTH, rubric_app::settings::WINDOW_HEIGHT);
-    let settings_opts = rune::WindowOptions {
-        borderless: cfg!(target_os = "linux"),
-        resizable: false,
-        visible: false,
-        min_size: Some(settings_size),
-        max_size: Some(settings_size),
-        ..Default::default()
-    };
+    let mut settings_opts = rune::WindowOptions::default();
+    settings_opts.borderless = cfg!(target_os = "linux");
+    settings_opts.resizable = false;
+    settings_opts.visible = false;
+    settings_opts.min_size = Some(settings_size);
+    settings_opts.max_size = Some(settings_size);
     let (settings_handle, settings_win) = app.window(
         rune::WindowSpec::from_app("settings", settings_app).options(settings_opts),
     );
@@ -1128,14 +1128,12 @@ fn main() {
     .windowless()
     .on_close(|w, _| w.on_closed());
     let publish_size = (rubric_app::publish::WINDOW_WIDTH, rubric_app::publish::WINDOW_HEIGHT);
-    let publish_opts = rune::WindowOptions {
-        borderless: cfg!(target_os = "linux"),
-        resizable: false,
-        visible: false,
-        min_size: Some(publish_size),
-        max_size: Some(publish_size),
-        ..Default::default()
-    };
+    let mut publish_opts = rune::WindowOptions::default();
+    publish_opts.borderless = cfg!(target_os = "linux");
+    publish_opts.resizable = false;
+    publish_opts.visible = false;
+    publish_opts.min_size = Some(publish_size);
+    publish_opts.max_size = Some(publish_size);
     let (publish_handle, publish_win) = app.window(rune::WindowSpec::from_app("publish", publish_app).options(publish_opts));
     {
         let open_h = publish_handle.clone();
@@ -1198,14 +1196,12 @@ fn main() {
     .windowless()
     .on_close(|w, _| w.on_closed());
     let site_size = (rubric_app::site_window::WINDOW_WIDTH, rubric_app::site_window::WINDOW_HEIGHT);
-    let site_opts = rune::WindowOptions {
-        borderless: cfg!(target_os = "linux"),
-        resizable: false,
-        visible: false,
-        min_size: Some(site_size),
-        max_size: Some(site_size),
-        ..Default::default()
-    };
+    let mut site_opts = rune::WindowOptions::default();
+    site_opts.borderless = cfg!(target_os = "linux");
+    site_opts.resizable = false;
+    site_opts.visible = false;
+    site_opts.min_size = Some(site_size);
+    site_opts.max_size = Some(site_size);
     let (site_handle, site_win) = app.window(rune::WindowSpec::from_app("site", site_app).options(site_opts));
     {
         let open_h = site_handle.clone();

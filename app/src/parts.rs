@@ -869,11 +869,11 @@ pub fn view(s: &State) -> El {
             }
             tx.live_only();
         })
-        .on_press_tx(open_new);
+        .on_press(open_new);
     let new = tip::with::<State>(new, "parts-new", tip::Tip::new("New part").side(rune::Side::Bottom));
     let close = crate::chrome::close("parts-close", p.hover.as_deref() == Some("+close"), &c)
         .on_hover_change(|s: &mut State, on, tx| hover(s, "+close", on, tx))
-        .on_press_tx(leave);
+        .on_press(leave);
     let close = tip::with::<State>(close, "parts-close", tip::Tip::new("Close").side(rune::Side::Bottom));
     let top = crate::chrome::bar("parts-top", field, vec![new, close]);
     let mut list = col().w_full().px(8.0).pb(16.0);
@@ -942,7 +942,7 @@ fn part_row(s: &State, e: &Entry, under: bool) -> El {
                     }
                     tx.live_only();
                 })
-                .on_press_tx(move |s: &mut State, tx| open_menu(s, &more_name, tx))
+                .on_press(move |s: &mut State, tx: &mut rune::Tx| open_menu(s, &more_name, tx))
                 .child(icon(&icons::ELLIPSIS, icons::PICKER).color(if seen { c.ink2 } else { c.ink2.alpha(0.0) })),
         );
     }
@@ -968,7 +968,7 @@ fn part_row(s: &State, e: &Entry, under: bool) -> El {
                 select(s, Some(hover_name.clone()), tx);
             }
         })
-        .on_press_tx(move |s: &mut State, tx| activate(s, &press_name, false, tx));
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| activate(s, &press_name, false, tx));
     let second = sub.map(|sub| text(sub).key(format!("parts-sub-{}", e.name)).font(fonts::caption(400.0)).color(c.ink2).truncate().w_full().min_w(0.0));
     r = r.child(crate::chrome::row_words(name_el, second)).child(crate::chrome::trailing(more, None));
     r
@@ -988,7 +988,7 @@ fn new_row(s: &State, words: &str) -> El {
                 select(s, Some(NEW_ROW.into()), tx);
             }
         })
-        .on_press_tx(|s: &mut State, tx| activate(s, NEW_ROW, false, tx))
+        .on_press(|s: &mut State, tx: &mut rune::Tx| activate(s, NEW_ROW, false, tx))
         .child(icon(&icons::PLUS, icons::PICKER).color(c.ink2))
         .child(text("New part").font(fonts::ui(400.0)).color(c.ink))
         .child(text(words.to_string()).font(fonts::ui(400.0)).color(c.ink2).truncate().shrink().grow(1.0).min_w(0.0))
@@ -1010,7 +1010,7 @@ fn rubric_row(s: &State) -> El {
                 select(s, Some(RUBRIC_ROW.into()), tx);
             }
         })
-        .on_press_tx(|s: &mut State, tx| activate(s, RUBRIC_ROW, false, tx))
+        .on_press(|s: &mut State, tx: &mut rune::Tx| activate(s, RUBRIC_ROW, false, tx))
         .child(icon(&icons::PANELS_TOP_LEFT, icons::PICKER).color(c.ink2))
         .child(text("Header, footer and more").font(fonts::ui(400.0)).color(c.ink).truncate().shrink().grow(1.0).min_w(0.0))
         .child(crate::chrome::trailing(None, Some(crate::chrome::trailing_icon(&icons::CHEVRON_RIGHT, &c))));

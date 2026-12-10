@@ -390,7 +390,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .absolute(0.0, 0.0)
                 .w(s.width)
                 .h(s.height)
-                .on_press_tx(|s: &mut State, tx| drawer::close(s, tx))
+                .on_press(|s: &mut State, tx: &mut rune::Tx| drawer::close(s, tx))
                 .on_secondary_press(|s: &mut State, _, tx| drawer::close(s, tx)),
         );
         layer.push(
@@ -398,7 +398,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .absolute(0.0, TITLE)
                 .w(drawer::WIDTH)
                 .h(h)
-                .on_press_tx(|s: &mut State, tx| drawer::close_menu(s, tx))
+                .on_press(|s: &mut State, tx: &mut rune::Tx| drawer::close_menu(s, tx))
                 .on_secondary_press(|s: &mut State, _, tx| drawer::close_menu(s, tx)),
         );
         let rect = drawer::current_menu_rect(s);
@@ -456,7 +456,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         if !inline {
         layer.push(
             el().key("panel-scrim").role("none").absolute(0.0, 0.0).w_full().h_full()
-                .on_press_tx(|s: &mut State, tx| {
+                .on_press(|s: &mut State, tx: &mut rune::Tx| {
                     state::pressed_outside(s, tx);
                 })
                 .on_secondary_press(|s: &mut State, p, tx| state::secondary_outside(s, p.x, p.y, tx))
@@ -659,16 +659,16 @@ fn key_sheet_view(s: &State, sheet: &state::KeySheet, p: &Palette) -> El {
         .child(show_btn);
 
     let get_btn = chrome::secondary("key-sheet-get", "Get a key", Some(&icons::EXTERNAL_LINK), p)
-        .on_press_tx(|_: &mut State, tx| {
+        .on_press(|_: &mut State, tx: &mut rune::Tx| {
             let _ = tx.open_url(settings::GET_KEY_URL);
         });
     let later_btn = chrome::secondary("key-sheet-later", "Later", None, p)
-        .on_press_tx(|s: &mut State, tx| state::key_sheet_later(s, tx));
+        .on_press(|s: &mut State, tx: &mut rune::Tx| state::key_sheet_later(s, tx));
     let can_save = !sheet.edit.text.trim().is_empty() && !sheet.checking;
     let save_label = if sheet.checking { "Checking…" } else { "Save" };
     let save_btn = chrome::primary("key-sheet-save", save_label, can_save, p);
     let save_btn = if can_save {
-        save_btn.on_press_tx(|s: &mut State, tx| state::key_sheet_save(s, tx))
+        save_btn.on_press(|s: &mut State, tx: &mut rune::Tx| state::key_sheet_save(s, tx))
     } else {
         save_btn.on_press(|_: &mut State| {})
     };
@@ -750,7 +750,7 @@ pub(crate) fn panel_view(s: &State, p: &Panel, depth: usize, rect: [f32; 4], bac
                 .cursor(Cursor::Pointer)
                 .child(rune::icon(&icons::CHEVRON_LEFT, 14.0).color(c.ink2))
                 .child(text(name.to_string()).font(fonts::ui(400.0)).color(c.ink2))
-                .on_press_tx(|s: &mut State, tx| look::back(s, tx)),
+                .on_press(|s: &mut State, tx: &mut rune::Tx| look::back(s, tx)),
         );
     }
     if let Some(ch) = &p.chooser {
@@ -829,7 +829,7 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
                 .preserve_focus_on_press(crate::inline::owns(&p.id))
                 .fill(if on { c.hover } else { c.pop.alpha(0.0) })
                 .on_pointer_move_local(hover)
-                .on_press_tx(move |s: &mut State, tx| look::pressed(s, depth, i, None, tx));
+                .on_press(move |s: &mut State, tx: &mut rune::Tx| look::pressed(s, depth, i, None, tx));
             return match &key {
                 Some(k) => e.key(k.clone()),
                 None => e,
@@ -850,7 +850,7 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
                         .fill(if picked { c.pop } else { c.pop.alpha(0.0) })
                         .border(1.0, if picked { c.line } else { c.line.alpha(0.0) })
                         .child(text(choice.clone()).font(fonts::caption(400.0)).color(if picked { c.ink } else { c.ink2 }))
-                        .on_press_tx(move |s: &mut State, tx| look::pressed(s, depth, i, Some(n), tx)),
+                        .on_press(move |s: &mut State, tx: &mut rune::Tx| look::pressed(s, depth, i, Some(n), tx)),
                 );
             }
             row().w_full().h(panel::SEG).pl(10.0).pr(6.0).gap(8.0).center_y().radius(5.0)
@@ -870,7 +870,7 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
                     .fill(if picked { c.pop } else { c.pop.alpha(0.0) })
                     .border(1.0, if picked { c.line } else { c.line.alpha(0.0) })
                     .cursor(Cursor::Pointer)
-                    .on_press_tx(move |s: &mut State, tx| look::pressed(s, depth, i, Some(n), tx));
+                    .on_press(move |s: &mut State, tx: &mut rune::Tx| look::pressed(s, depth, i, Some(n), tx));
                 if let Some(ic) = toolbar::seg_icon(&choice.id) {
                     seg = seg.child(rune::icon(ic, crate::icons::PICKER).color(ink));
                 }
@@ -894,7 +894,7 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
                     .preserve_focus_on_press(true)
                     .child(rune::icon(glyph, icons::PICKER).color(if can { c.ink2 } else { c.ink3 }));
                 b = if can {
-                    b.cursor(Cursor::Pointer).on_press_tx(move |s: &mut State, tx| look::step_pressed(s, depth, i, delta, tx))
+                    b.cursor(Cursor::Pointer).on_press(move |s: &mut State, tx: &mut rune::Tx| look::step_pressed(s, depth, i, delta, tx))
                 } else {
                     b.disabled(true).on_press(|_: &mut State| {})
                 };
@@ -912,7 +912,7 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
                     .label("Actual size")
                     .cursor(Cursor::Pointer)
                     .preserve_focus_on_press(true)
-                    .on_press_tx(move |s: &mut State, tx| look::step_pressed(s, depth, i, 0, tx))
+                    .on_press(move |s: &mut State, tx: &mut rune::Tx| look::step_pressed(s, depth, i, 0, tx))
                     .child(rune::icon(&icons::ROTATE_CCW, icons::PICKER).color(c.ink2));
                 tip::with::<State>(b, k, Tip::new("Actual size"))
             } else {
@@ -963,7 +963,7 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
                 .child(inner);
             let mut line = row().w_full().h(panel::prompt_height(value, p.width)).py(3.0).px(2.0);
             if depth + 1 == s.panels.len() {
-                line = line.on_pointer_move_local(hover).on_press_tx(move |s: &mut State, tx| look::pressed(s, depth, i, None, tx));
+                line = line.on_pointer_move_local(hover).on_press(move |s: &mut State, tx: &mut rune::Tx| look::pressed(s, depth, i, None, tx));
             }
             line.child(boxed)
         }
@@ -980,7 +980,7 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
             }
             let mut line = row().w_full().h(panel::FIELD).py(3.0).px(2.0).gap(8.0).center_y();
             if depth + 1 == s.panels.len() {
-                line = line.on_pointer_move_local(hover).on_press_tx(move |s: &mut State, tx| look::pressed(s, depth, i, None, tx));
+                line = line.on_pointer_move_local(hover).on_press(move |s: &mut State, tx: &mut rune::Tx| look::pressed(s, depth, i, None, tx));
             }
             if let Some(l) = label {
                 line = line.pl(10.0).child(text(l.clone()).font(fonts::caption(400.0)).color(c.ink2).w(56.0));
@@ -1011,7 +1011,7 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
                 boxed = date_end(s, boxed, &s.field.text);
             }
             let mut line = row().w_full().h(panel::FIELD).py(3.0).px(2.0).gap(8.0).center_y().on_pointer_move_local(hover)
-                .on_press_tx(move |s: &mut State, tx| look::pressed(s, depth, i, None, tx));
+                .on_press(move |s: &mut State, tx: &mut rune::Tx| look::pressed(s, depth, i, None, tx));
             if let Some(l) = label {
                 line = line.pl(10.0).child(text(l.clone()).font(fonts::caption(400.0)).color(c.ink2).w(56.0));
             }
@@ -1030,7 +1030,7 @@ fn row_view(s: &State, p: &Panel, depth: usize, i: usize, r: &Row) -> El {
                 .border(1.0, c.line)
                 .cursor(Cursor::Pointer)
                 .preserve_focus_on_press(true)
-                .on_press_tx(move |s: &mut State, tx| look::pressed(s, depth, i, None, tx))
+                .on_press(move |s: &mut State, tx: &mut rune::Tx| look::pressed(s, depth, i, None, tx))
                 .child(text(fix.clone()).font(fonts::caption(400.0)).color(c.ink));
             col().w_full().h(panel::WARN).pt(2.0).pr(6.0).pb(6.0).pl(FIELD_LEFT).gap(4.0)
                 .child(text(name.clone()).key(format!("warn-{id}")).font(fonts::caption(400.0)).color(c.fail))
@@ -1066,7 +1066,7 @@ fn date_end(s: &State, boxed: El, typed: &str) -> El {
         .fill(if open { c.hover } else { c.pop.alpha(0.0) })
         .cursor(Cursor::Pointer)
         .preserve_focus_on_press(true)
-        .on_press_tx(|s: &mut State, tx| post::toggle_picker(s, tx))
+        .on_press(|s: &mut State, tx: &mut rune::Tx| post::toggle_picker(s, tx))
         .child(rune::icon(&icons::CALENDAR, icons::PANEL).color(c.ink2));
     boxed.child(tip::with::<State>(b, "date-pick", Tip::new("Choose a date").key("Alt+Down")))
 }
@@ -1092,7 +1092,7 @@ fn date_picker_view(s: &State, pk: calendar::Picker, panel_rect: [f32; 4]) -> Op
             .label(name)
             .cursor(Cursor::Pointer)
             .preserve_focus_on_press(true)
-            .on_press_tx(move |s: &mut State, tx| post::picker_month(s, n, tx))
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| post::picker_month(s, n, tx))
             .child(rune::icon(ic, icons::PANEL).color(c.ink2));
         tip::with::<State>(b, key, Tip::new(name).key(cap))
     };
@@ -1130,7 +1130,7 @@ fn date_picker_view(s: &State, pk: calendar::Picker, panel_rect: [f32; 4]) -> Op
                     .cursor(Cursor::Pointer)
                     .preserve_focus_on_press(true)
                     .on_pointer_move_local(move |s: &mut State, _, tx| post::picker_hover(s, d, tx))
-                    .on_press_tx(move |s: &mut State, tx| post::pick_day(s, &iso, tx))
+                    .on_press(move |s: &mut State, tx: &mut rune::Tx| post::pick_day(s, &iso, tx))
                     .child(text(d.to_string()).key(format!("date-day-{d}-n")).font(fonts::caption(400.0)).color(ink)),
             );
         }
@@ -1183,7 +1183,7 @@ fn item_view(c: &Palette, item: &Item, depth: usize, i: usize) -> El {
             .role("button")
             .label(note.name.clone())
             .cursor(Cursor::Pointer)
-            .on_press_tx(move |s: &mut State, tx| look::chip_pressed(s, depth, i, tx))
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| look::chip_pressed(s, depth, i, tx))
             .child(rune::icon(mark, draft::NOTE_MARK).color(c.ink2))
             .child(text(note.name.clone()).key(format!("chip-name-{depth}-{i}")).font(fonts::small(400.0)).color(c.ink2).truncate().shrink());
         if let Some(bars) = &note.bars {
@@ -1195,7 +1195,7 @@ fn item_view(c: &Palette, item: &Item, depth: usize, i: usize) -> El {
             .role("button")
             .label(chip.clone())
             .cursor(Cursor::Pointer)
-            .on_press_tx(move |s: &mut State, tx| look::chip_pressed(s, depth, i, tx));
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| look::chip_pressed(s, depth, i, tx));
         r = r.child(match item.chip_icon.and_then(icons::named) {
             // 24 by 22 around a 16-point icon: it sits on whole points.
             Some(ic) => tip::with::<State>(
@@ -1290,7 +1290,7 @@ fn line_status(s: &State, line: u32, st: &draft::Status, p: &Palette) -> (El, f3
             r = r.child(
                 crate::chrome::icon_button(&format!("draft-line-{line}-more"), &word, &icons::ELLIPSIS, false, p)
                     .hover_fill(p.hover)
-                    .on_press_tx(move |s: &mut State, tx| draft::line_pressed(s, line, "more", tx)),
+                    .on_press(move |s: &mut State, tx: &mut rune::Tx| draft::line_pressed(s, line, "more", tx)),
             );
             w += crate::chrome::ICON_BUTTON;
             parts += 1;
@@ -1303,7 +1303,7 @@ fn line_status(s: &State, line: u32, st: &draft::Status, p: &Palette) -> (El, f3
             .hover_fill(p.hover)
             .cursor(Cursor::Pointer)
             .preserve_focus_on_press(true)
-            .on_press_tx(move |s: &mut State, tx| draft::line_pressed(s, line, id, tx));
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| draft::line_pressed(s, line, id, tx));
         w += 2.0 * LINE_BUTTON_PAD + draft::caption_width(&word);
         if id == "build" {
             b = b.child(rune::icon(&icons::PENCIL_LINE, icons::LINE_STATUS).color(p.ink2));
@@ -1360,7 +1360,7 @@ fn status(s: &State) -> Option<El> {
                 } else {
                     crate::chrome::secondary(&elem_key, &name, None, &p)
                 };
-                actions = actions.child(b.on_press_tx(move |s: &mut State, tx| draft::status_pressed(s, i, tx)));
+                actions = actions.child(b.on_press(move |s: &mut State, tx: &mut rune::Tx| draft::status_pressed(s, i, tx)));
                 continue;
             }
             let mut btn = row().key(elem_key.clone()).gap(6.0).center_y().radius(5.0)
@@ -1369,7 +1369,7 @@ fn status(s: &State) -> Option<El> {
                 .border(1.0, p.line)
                 .cursor(Cursor::Pointer)
                 .preserve_focus_on_press(true)
-                .on_press_tx(move |s: &mut State, tx| draft::status_pressed(s, i, tx));
+                .on_press(move |s: &mut State, tx: &mut rune::Tx| draft::status_pressed(s, i, tx));
             let t = Tip::new(name.clone()).key_opt(key.as_ref().map(panel::Chord::label)).side(rune::Side::Left);
             btn = match draft::status_icon(&name) {
                 Some(ic) => btn.w(28.0).h(24.0).justify_center().child(rune::icon(ic, crate::icons::STATUS).color(p.ink)),
@@ -1536,7 +1536,7 @@ fn writing(s: &State, show_status: bool) -> El {
                     tx.live_only();
                 }
             })
-            .on_press_tx(|s: &mut State, tx| {
+            .on_press(|s: &mut State, tx: &mut rune::Tx| {
                 post::toggle(s, tx);
             })
             .role("button")
@@ -1575,7 +1575,7 @@ fn writing(s: &State, show_status: bool) -> El {
     let inner = col().key("writing-body").grow(1.0).min_w(0.0).min_h(inner_h).items_center().pt(TOP).pb(48.0)
         // A click in the margins places the caret where a click on that line's text would; only
         // below the last line does it go to the end. A background press: the column is no button.
-        .on_background_press_tx(|s: &mut State, tx| {
+        .on_background_press(|s: &mut State, tx: &mut rune::Tx| {
             if s.waiting_for_page || s.rubric.open {
                 return;
             }

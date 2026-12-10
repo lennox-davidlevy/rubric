@@ -863,7 +863,7 @@ fn bar(s: &State) -> El {
         .role("button")
         .label(label)
         .cursor(Cursor::Pointer)
-        .on_press_tx(move |s: &mut State, tx| {
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
             if to_brief {
                 tx.color_motion(Spring::NONE);
                 s.studio.at_brief = true;
@@ -875,7 +875,7 @@ fn bar(s: &State) -> El {
         .child(text(label).font(fonts::ui(400.0)).color(c.ink));
     let mut buttons = Vec::new();
     if over_takes && !review {
-        let b = crate::chrome::icon_button("studio-takes", "Takes", &icons::CHEVRON_RIGHT, false, &c).on_press_tx(|s: &mut State, tx| {
+        let b = crate::chrome::icon_button("studio-takes", "Takes", &icons::CHEVRON_RIGHT, false, &c).on_press(|s: &mut State, tx: &mut rune::Tx| {
             tx.color_motion(Spring::NONE);
             s.studio.at_brief = false;
         });
@@ -922,7 +922,7 @@ fn ref_row(s: &State, i: usize, r: &Reference) -> El {
         );
     }
     let x = crate::chrome::icon_button(&format!("studio-ref-remove-{i}"), "Remove", &icons::X, false, &c)
-        .on_press_tx(move |s: &mut State, tx| remove_ref(s, i, tx));
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| remove_ref(s, i, tx));
     line = line.child(tip::with::<State>(x, format!("studio-ref-remove-{i}"), Tip::new("Remove").side(rune::Side::Left)));
     let mut out = col().w_full().child(line);
     if let Some(p) = &r.problem {
@@ -932,7 +932,7 @@ fn ref_row(s: &State, i: usize, r: &Reference) -> El {
 }
 
 fn adder(key: &str, label: &str, glyph: &'static rune::Icon, c: &crate::theme::Palette, press: fn(&mut State, &mut Tx)) -> El {
-    let b = crate::chrome::icon_button(key, label, glyph, false, c).on_press_tx(press);
+    let b = crate::chrome::icon_button(key, label, glyph, false, c).on_press(press);
     tip::with::<State>(b, key.to_string(), Tip::new(label.to_string()).side(rune::Side::Bottom))
 }
 
@@ -997,7 +997,7 @@ fn brief_view(s: &State) -> (El, El) {
     if st.fonts == Fonts::Files {
         for (i, f) in st.font_files.iter().enumerate() {
             let name = f.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-            let x = crate::chrome::icon_button(&format!("studio-font-remove-{i}"), "Remove", &icons::X, false, &c).on_press_tx(move |s: &mut State, tx| {
+            let x = crate::chrome::icon_button(&format!("studio-font-remove-{i}"), "Remove", &icons::X, false, &c).on_press(move |s: &mut State, tx: &mut rune::Tx| {
                 tx.color_motion(Spring::NONE);
                 if i < s.studio.font_files.len() {
                     s.studio.font_files.remove(i);
@@ -1024,7 +1024,7 @@ fn brief_view(s: &State) -> (El, El) {
     if let Some(m) = st.error.clone().or(failed) {
         body = body.child(row().key("studio-message").w_full().mt(10.0).child(text(m).font(fonts::caption(400.0)).color(c.fail).wrap().w_full()));
     }
-    let create = crate::chrome::primary("studio-create", "Create theme", can_create(st), &c).on_press_tx(create);
+    let create = crate::chrome::primary("studio-create", "Create theme", can_create(st), &c).on_press(create);
     let mut foot = row().key("studio-foot").w_full().h(56.0).px(16.0).gap(12.0).center_y().border_sides([1.0, 0.0, 0.0, 0.0], c.line).child(create);
     if let Some(d) = drafter(s) {
         foot = foot.child(d);
@@ -1065,7 +1065,7 @@ fn generating_view(s: &State) -> El {
     let phase = d.map(|d| d.phase.clone()).filter(|p| !p.is_empty()).unwrap_or_else(|| "Drafting theme".into());
     let started = d.map_or(0, |d| d.started);
     let clock = (!clock_hidden()).then(|| crate::draft::clock(crate::draft::now_ms().saturating_sub(started)));
-    let stop = crate::chrome::secondary("studio-stop", "Stop", None, &c).on_press_tx(stop);
+    let stop = crate::chrome::secondary("studio-stop", "Stop", None, &c).on_press(stop);
     let line = row().key("studio-generating").w_full().h(44.0).gap(8.0).center_y().border_sides([0.0, 0.0, 1.0, 0.0], c.line)
         .child(icon(&icons::LOADER_CIRCLE, icons::PICKER).key("studio-spin").role("img").label("Drafting").color(c.ink2).looping(LoopSpec::rotation(1.0)))
         .child(text(phase).key("studio-phase").font(fonts::ui(400.0)).color(c.ink))
@@ -1094,14 +1094,14 @@ fn review_view(s: &State) -> El {
                 .role("button").label(format!("Take {n}"))
                 .fill(if on { c.hover } else { c.hover.alpha(0.0) })
                 .cursor(Cursor::Pointer)
-                .on_press_tx(move |s: &mut State, tx| step_to(s, n, tx))
+                .on_press(move |s: &mut State, tx: &mut rune::Tx| step_to(s, n, tx))
                 .child(text(n.to_string()).font(fonts::ui(if on { 600.0 } else { 400.0 })).color(if on { c.ink } else { c.ink2 })),
         );
     }
     let actions = row().key("studio-actions").w_full().gap(8.0).center_y()
-        .child(crate::chrome::primary("studio-keep", "Keep", shown(st).is_some(), &c).on_press_tx(keep))
-        .child(crate::chrome::secondary("studio-reroll", "Reroll", None, &c).on_press_tx(|s: &mut State, tx| reroll(s, false, tx)))
-        .child(quiet("studio-discard", "Discard", &c).on_press_tx(discard));
+        .child(crate::chrome::primary("studio-keep", "Keep", shown(st).is_some(), &c).on_press(keep))
+        .child(crate::chrome::secondary("studio-reroll", "Reroll", None, &c).on_press(|s: &mut State, tx: &mut rune::Tx| reroll(s, false, tx)))
+        .child(quiet("studio-discard", "Discard", &c).on_press(discard));
     let mut body = col().w_full().px(16.0).pt(12.0).gap(10.0)
         .child(row().w_full().gap(10.0).center_y().child(name).child(takes))
         .child(actions);
@@ -1123,7 +1123,7 @@ fn review_view(s: &State) -> El {
             .on_edit(|s: &mut State| &mut s.studio.note)
             .on_submit(|s: &mut State, tx| reroll(s, true, tx)),
     );
-    let apply = crate::chrome::secondary("studio-apply", "Apply", None, &c).on_press_tx(|s: &mut State, tx| reroll(s, true, tx));
+    let apply = crate::chrome::secondary("studio-apply", "Apply", None, &c).on_press(|s: &mut State, tx: &mut rune::Tx| reroll(s, true, tx));
     body = body.child(row().w_full().gap(8.0).center_y().child(note).child(apply));
     body = body.child(el().w_full().h(1.0).fill(c.line));
     let mut parts = col().key("studio-parts").w_full().gap(2.0);
@@ -1135,7 +1135,7 @@ fn review_view(s: &State) -> El {
         row().key("studio-part-more").w_full().h(30.0).pl(4.0).pr(6.0).gap(6.0).center_y().radius(6.0)
             .role("button").label("More parts")
             .cursor(Cursor::Pointer)
-            .on_press_tx(|s: &mut State, tx| toggle_part(s, MORE, tx))
+            .on_press(|s: &mut State, tx: &mut rune::Tx| toggle_part(s, MORE, tx))
             .child(icon(if more_open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, icons::PICKER).color(c.ink2))
             .child(text("More parts").font(fonts::ui(400.0)).color(c.ink)),
     );
@@ -1148,7 +1148,7 @@ fn review_view(s: &State) -> El {
     }
     body = body.child(parts);
     if d.has_notes() {
-        body = body.child(row().w_full().child(crate::chrome::secondary("studio-apply-notes", "Apply notes", None, &c).on_press_tx(apply_notes)));
+        body = body.child(row().w_full().child(crate::chrome::secondary("studio-apply-notes", "Apply notes", None, &c).on_press(apply_notes)));
     }
     body
 }
@@ -1173,7 +1173,7 @@ fn part_row(s: &State, d: &Draft, part: &str) -> El {
         .role("button").label(label.clone())
         .fill(if open { c.hover } else { c.hover.alpha(0.0) })
         .cursor(Cursor::Pointer)
-        .on_press_tx(move |s: &mut State, tx| toggle_part(s, &press, tx))
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| toggle_part(s, &press, tx))
         .child(icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, icons::PICKER).color(c.ink2))
         .child(text(label).font(fonts::ui(400.0)).color(c.ink).grow(1.0));
     if let Some(m) = mark {
@@ -1195,10 +1195,10 @@ fn part_row(s: &State, d: &Draft, part: &str) -> El {
             .on_submit(|s: &mut State, tx| part_action(s, "note", tx)),
     );
     let mut buttons = row().key("studio-part-actions").w_full().gap(8.0).center_y()
-        .child(crate::chrome::secondary("studio-part-accept", "Accept", None, &c).on_press_tx(|s: &mut State, tx| part_action(s, "accept", tx)))
-        .child(crate::chrome::secondary("studio-part-reroll", "Reroll", None, &c).on_press_tx(|s: &mut State, tx| part_action(s, "reroll", tx)));
+        .child(crate::chrome::secondary("studio-part-accept", "Accept", None, &c).on_press(|s: &mut State, tx: &mut rune::Tx| part_action(s, "accept", tx)))
+        .child(crate::chrome::secondary("studio-part-reroll", "Reroll", None, &c).on_press(|s: &mut State, tx: &mut rune::Tx| part_action(s, "reroll", tx)));
     if comp != Component::default() && !rerolling {
-        buttons = buttons.child(quiet("studio-part-clear", "Clear", &c).on_press_tx(|s: &mut State, tx| part_action(s, "clear", tx)));
+        buttons = buttons.child(quiet("studio-part-clear", "Clear", &c).on_press(|s: &mut State, tx: &mut rune::Tx| part_action(s, "clear", tx)));
     }
     let mut inner = col().key(format!("studio-part-open-{part}")).w_full().pl(26.0).pr(6.0).pt(4.0).pb(8.0).gap(8.0).child(field);
     if let Some(m) = comp.message.filter(|_| comp.status == Some(PartStatus::Failed)) {
