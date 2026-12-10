@@ -192,8 +192,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     {
         page = page.child(page_problem_view(problem, s.hugo_retrying, &p));
     }
-    // Chromium's page, drawn here: under the Draft strip, where the web view's rect is.
-    if let Some((surface, popup)) = s.page.as_ref().and_then(|pg| pg.surfaces())
+    // Chromium's page, drawn here: under the Draft strip.
+    if let Some((surface, popup)) = s.page.as_ref().map(|pg| pg.surfaces())
         && state::page_shown(s)
         && page_w >= 1.0
     {
@@ -250,8 +250,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     let mut window = col().key("window").w_full().h_full().fill(p.bg)
         .on_any_press(|s: &mut State, _, p, _| {
-            // A press on Chromium's page is the page's (`chromium_view`).
-            if s.page.as_ref().is_some_and(|pg| pg.surfaces().is_some()) && inside(s.page_view, p.window_x, p.window_y) {
+            // A press on the page is the page's (`chromium_view`).
+            if s.page.is_some() && inside(s.page_view, p.window_x, p.window_y) {
                 return;
             }
             state::app_pressed(s);
@@ -578,6 +578,11 @@ fn chromium_view(s: &State, surface: &rune::NativeSurface, popup: &rune::NativeS
         .surface_unscaled(true)
         .cursor(s.page_cursor)
         .on_layout(|s: &mut State, rect| s.page_view = rect)
+        // The page holds the keys while its element has Rune's focus.
+        .on_focus_change(move |s: &mut State, focused, _| {
+            s.page_has_keys = focused;
+            send(s, chromium::Input::Focus(focused));
+        })
         .on_pointer_move_local(move |s: &mut State, p: rune::PointerEvent, tx| {
             if !p.pressing {
                 send(s, chromium::Input::Move { x: p.x, y: p.y, mods: tx.mods(), pressed: false });
@@ -658,7 +663,7 @@ pub const PAGE_VIEW: &str = "page-view";
 
 /// The input method's composition for Chromium's page while it has the keys (`App::on_ime`).
 pub fn page_ime(s: &mut State, ime: &rune::Ime, _: &mut rune::Tx) -> bool {
-    let Some(page) = s.page.as_ref().filter(|p| p.surfaces().is_some() && s.page_has_keys) else { return false };
+    let Some(page) = s.page.as_ref().filter(|_| s.page_has_keys) else { return false };
     match ime {
         rune::Ime::Preedit(text, cursor, _) => {
             let selection = cursor.map(|c| chromium::utf16_range(text, c));

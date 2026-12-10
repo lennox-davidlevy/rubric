@@ -143,7 +143,7 @@ pub struct Layout {
 }
 
 /// Every window-wide shortcut the app binds, listed once so key dispatch, tooltips, panels,
-/// and WebKitGTK key-forwarding (`window_chord`) never drift apart.
+/// and the page's key forwarding (`window_chord`) never drift apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shortcut {
     BothPanes,

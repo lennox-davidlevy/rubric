@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Runs the release app in a private Xvfb display, drawing in software (Mesa's lavapipe for
-# Vulkan, Mesa's software GL for WebKit), without touching the host's display or GPU driver.
+# Vulkan, Mesa's software GL), without touching the host's display or GPU driver. The page is
+# Chromium, which falls back to CPU frames here after 3 s.
 #
 # Usage, from anywhere: app/scripts/run-nested.sh [--real] [post.md | site-folder]
 #   SIZE       the virtual screen, WIDTHxHEIGHT (default 1400x900).
+#   CEF_PATH   the CEF SDK (default ~/.cache/rubric/cef-158.0.7).
 #   --real     the real server in place of the stub: Jev picks, and a draft is a real one, which
 #              costs a few cents. It reads the key from the repo's .env, as Neovim's does.
 #              LIVE=1, the old way, does the same.
@@ -47,8 +49,11 @@ if [ -n "$site" ] && [ -f "$site/.rubric/serve.json" ]; then
   [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null && site_was_running=yes
 fi
 
+export CEF_PATH=${CEF_PATH:-$HOME/.cache/rubric/cef-158.0.7}
+[ -d "$CEF_PATH" ] || die "no CEF SDK at $CEF_PATH"
 echo "run-nested: building the release app" >&2
-cargo build --release --manifest-path "$repo/app/Cargo.toml" --bin rubric-app -q || die "the build failed"
+cargo build --release --manifest-path "$repo/app/Cargo.toml" -p rubric-app -p rubric-page-helper \
+  --features rubric-app/chromium -q || die "the build failed"
 
 # A free display number for Xvfb.
 n=90
@@ -83,10 +88,8 @@ for _ in $(seq 100); do [ -S "/tmp/.X11-unix/X$n" ] && break; kill -0 "$xvfb" 2>
 # Everything below draws on the virtual display, in software, never on the host's GPU.
 unset WAYLAND_DISPLAY
 export DISPLAY=$nested
-export GDK_BACKEND=x11
 export VK_ICD_FILENAMES=$lvp VK_DRIVER_FILES=$lvp
 export __GLX_VENDOR_LIBRARY_NAME=mesa __EGL_VENDOR_LIBRARY_FILENAMES=$mesa_egl LIBGL_ALWAYS_SOFTWARE=1
-export WEBKIT_DISABLE_DMABUF_RENDERER=1
 
 echo "run-nested: Xvfb on $nested ($size), the app's output in $log" >&2
 "$repo/app/target/release/rubric-app" "$target" "${server[@]}" > "$log" 2>&1 &

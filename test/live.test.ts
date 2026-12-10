@@ -226,7 +226,7 @@ const marker = (line: number) => Object.assign(new FakeEl(), { dataset: { rubric
 function mount(opts: HarnessOptions) {
   let reloads = 0;
   let drawn = 0;
-  const ipcMessages: string[] = [];
+  const warnings: string[] = [];
   const urls: string[] = [];
   const assigned: string[] = [];
   const doc = makeDoc(["initial"], undefined, opts.css);
@@ -272,7 +272,6 @@ function mount(opts: HarnessOptions) {
     __rubricFetchMs: opts.fetchMs ?? 40,
     scrollY: 0,
     innerHeight: 800,
-    ipc: { postMessage: (m: string) => ipcMessages.push(m) },
   };
 
   const path = opts.path ?? "/posts/long/";
@@ -321,7 +320,7 @@ function mount(opts: HarnessOptions) {
     FakeEventSource,
     { ELEMENT_NODE: 1, DOCUMENT_POSITION_PRECEDING: 2 },
     class FakeCustomEvent { constructor(public type: string) {} },
-    { warn: () => {} },
+    { warn: (m: string) => warnings.push(m) },
     () => ({ matches: !opts.motion }),
     scrollSpy,
     FakeEl,
@@ -343,7 +342,7 @@ function mount(opts: HarnessOptions) {
     sheets: () => sheets(doc.head) as (FakeNode & { onload?: () => void })[],
     reloads: () => reloads,
     drawn: () => drawn,
-    ipcMessages,
+    warnings,
     urls,
     assigned,
     scrolls,
@@ -369,7 +368,7 @@ function mount(opts: HarnessOptions) {
   };
 }
 
-test("a stalled fetch aborts on timeout, warns via IPC, and reloads instead of wedging forever", async () => {
+test("a stalled fetch aborts on timeout, warns on the console, and reloads instead of wedging forever", async () => {
   let calls = 0;
   const h = mount({
     relay: "http://127.0.0.1:1416",
@@ -377,7 +376,7 @@ test("a stalled fetch aborts on timeout, warns via IPC, and reloads instead of w
     fetchImpl: () => {
       calls++;
       if (calls === 1) return Promise.resolve({ ok: true, status: 200, text: async () => JSON.stringify(["initial"]) });
-      // Never resolves: simulates a wedged WebKitGTK/libsoup3 fetch.
+      // Never resolves: simulates a wedged fetch.
       return new Promise(() => {});
     },
   });
@@ -387,7 +386,7 @@ test("a stalled fetch aborts on timeout, warns via IPC, and reloads instead of w
   h.sse()!.onmessage!({ data: JSON.stringify({ built: 2 }) });
   await Bun.sleep(80);
   expect(h.reloads()).toBe(1);
-  expect(h.ipcMessages.some((m) => m.includes("fetch timed out"))).toBe(true);
+  expect(h.warnings.some((m) => m.startsWith("rubric-live: ") && m.includes("fetch timed out"))).toBe(true);
 });
 
 test("a non-200 response falls back to location.reload and logs the status", async () => {
@@ -406,7 +405,7 @@ test("a non-200 response falls back to location.reload and logs the status", asy
   h.sse()!.onmessage!({ data: JSON.stringify({ built: 2 }) });
   await Bun.sleep(20);
   expect(h.reloads()).toBe(1);
-  expect(h.ipcMessages.some((m) => m.includes("HTTP 500"))).toBe(true);
+  expect(h.warnings.some((m) => m.startsWith("rubric-live: ") && m.includes("HTTP 500"))).toBe(true);
 });
 
 test("SSE built revisions drive redraw, cache-bust fetches, suppress duplicate LiveReload, and catch up after disconnect", async () => {

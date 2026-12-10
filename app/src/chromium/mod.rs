@@ -1,5 +1,5 @@
-//! The page on offscreen Chromium (CEF), drawn by Rune (docs/app-chromium.md). Started with
-//! `RUBRIC_PAGE=chromium` in a build with the `chromium` feature; WebKit stays the default.
+//! The page on offscreen Chromium (CEF), drawn by Rune (docs/app-chromium.md), in a build with the
+//! `chromium` feature.
 //!
 //! What needs no CEF lives here and is always built, so plain `cargo test` covers it: key and
 //! cursor translation (`input`), the GPU backend and the fall back to CPU frames (`choice`), the
@@ -32,11 +32,6 @@ pub enum Input {
     Compose(String, Option<(u32, u32)>),
     Commit(String),
     Focus(bool),
-}
-
-/// Whether `RUBRIC_PAGE` asks for Chromium.
-pub fn wanted() -> bool {
-    std::env::var("RUBRIC_PAGE").is_ok_and(|v| v == "chromium")
 }
 
 static WAKER: OnceLock<rune::Waker> = OnceLock::new();

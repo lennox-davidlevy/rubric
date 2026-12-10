@@ -1,7 +1,7 @@
 //! The page as an offscreen Chromium browser, drawn by Rune through a `NativeSurface` on the
 //! `page` element. CEF runs its own UI thread (`multi_threaded_message_loop`): the app's commands
 //! and input reach it through `post_task`, and what happens in the page comes back through
-//! `AppHandle::update`, as the WebKit page's does.
+//! `AppHandle::update`.
 
 use std::cell::RefCell;
 use std::os::raw::{c_int, c_ulong};
@@ -211,8 +211,9 @@ pub fn attach(app: AppHandle<State>, window_scale: f64, begun: Instant) -> Resul
     let node = import_target().and_then(|t| t.render_node);
     let driver = node.as_deref().and_then(|n| super::choice::driver_of(std::path::Path::new("/sys"), n));
     let overridden = std::env::var("RUBRIC_PAGE_SWITCHES").ok();
-    let switches = super::choice::switches(driver.as_deref(), overridden.as_deref());
-    eprintln!("page: Chromium on {} ({}), switches {switches:?}", node.as_deref().unwrap_or("no render node"), driver.as_deref().unwrap_or("unknown driver"));
+    let gpu = super::choice::switches(driver.as_deref(), overridden.as_deref());
+    eprintln!("page: Chromium on {} ({}), switches {gpu:?}", node.as_deref().unwrap_or("no render node"), driver.as_deref().unwrap_or("unknown driver"));
+    let switches = super::choice::with_always(gpu);
 
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
     let args = Args::new();
@@ -352,14 +353,12 @@ impl Page {
     pub fn send(&self, cmd: PageCmd) {
         let inner = &self.inner;
         match &cmd {
-            PageCmd::Bounds { w, h, .. } => {
+            PageCmd::Size { w, h } => {
                 if *w > 0 && *h > 0 {
                     lock(&inner.view).pane_px = [*w as i32, *h as i32];
                     self.fit();
                 }
             }
-            // The element moves itself; the view keeps its place in it.
-            PageCmd::Move { .. } => {}
             PageCmd::Close => self.close_now(),
             _ => post(inner, Cmd::Page(cmd)),
         }
@@ -585,11 +584,7 @@ fn apply(inner: &Arc<Inner>, host: &BrowserHost, cmd: Cmd) {
                 run_script(&crate::page::colors_call(&ground, &line));
                 lock(&inner.ui).colors = (ground, line);
             }
-            PageCmd::Keys(on) => {
-                lock(&inner.ui).focused = on;
-                host.set_focus(on as c_int);
-            }
-            PageCmd::Bounds { .. } | PageCmd::Move { .. } | PageCmd::Close => {}
+            PageCmd::Size { .. } | PageCmd::Close => {}
         },
     }
 }
@@ -606,7 +601,8 @@ fn load_frame(inner: &Arc<Inner>, url: &str) {
         let mut ui = lock(&inner.ui);
         ui.loads += 1;
         let (w, sc) = ui.frame;
-        let html = crate::page::frame_html_for(url, w, sc, &ui.colors.0, &ui.colors.1, ui.media_off, ui.pane);
+        // Until the pane is known, the page fills the view.
+        let html = crate::page::frame_html(url, w, sc, &ui.colors.0, &ui.colors.1, ui.media_off, ui.pane.unwrap_or(([1, 1], [1, 1])));
         *lock(&inner.body) = Some((origin.clone(), Arc::new(html.into_bytes())));
         format!("{origin}{}?{}", FRAME_PATH.trim_start_matches('/'), ui.loads)
     };
@@ -932,10 +928,11 @@ wrap_load_handler! {
             if frame.is_main() == 0 {
                 return;
             }
-            // A frame page loaded afresh before its frame was last set takes it.
+            // A frame page loaded afresh before its pane, frame or colors were last set takes them.
             let call = {
                 let ui = lock(&self.inner.ui);
-                format!("{};{}", crate::page::colors_call(&ui.colors.0, &ui.colors.1), crate::page::frame_call(ui.frame.0, ui.frame.1, None))
+                let size = ui.pane.map(|(pane, view)| crate::page::size_call(pane, view)).unwrap_or_default();
+                format!("{};{};{size}", crate::page::colors_call(&ui.colors.0, &ui.colors.1), crate::page::frame_call(ui.frame.0, ui.frame.1, None))
             };
             frame.execute_java_script(Some(&call.as_str().into()), None, 0);
             let url = CefString::from(&frame.url()).to_string();
@@ -1259,8 +1256,6 @@ wrap_app! {
             if process_type.is_some_and(|t| !t.to_string().is_empty()) {
                 return;
             }
-            command_line.append_switch_with_value(Some(&"ozone-platform".into()), Some(&"x11".into()));
-            command_line.append_switch(Some(&"noerrdialogs".into()));
             for (name, value) in self.switches.iter() {
                 match value {
                     Some(v) => command_line.append_switch_with_value(Some(&name.as_str().into()), Some(&v.as_str().into())),

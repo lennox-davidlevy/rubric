@@ -56,7 +56,7 @@ fn main() {
     ));
     let page = rubric_app::chromium::attach(app.handle(), 1.0, Instant::now()).expect("CEF starts");
     assert!(profile.is_dir(), "the run's profile folder exists while CEF runs");
-    page.send(PageCmd::Bounds { x: 0, y: 0, w: 640, h: 480 });
+    page.send(PageCmd::Size { w: 640, h: 480 });
     let url = format!("http://127.0.0.1:{port}/posts/first/");
     page.send(PageCmd::Load(url.clone()));
 

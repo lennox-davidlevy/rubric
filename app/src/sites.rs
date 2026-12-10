@@ -968,7 +968,7 @@ pub fn run_new_site(repo: &Path, folder: &Path, name: &str) -> Result<PathBuf, S
     Ok(created)
 }
 
-/// Opens the Sites screen, closing the drawer and panels and parking the native web view.
+/// Opens the Sites screen, closing the drawer and panels; the page hides (`state::page_shown`).
 pub fn open(s: &mut State, tx: &mut Tx) {
     tx.color_motion(Spring::NONE);
     crate::site_theme::leave(s, tx);
@@ -997,9 +997,7 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     s.sites.selected = s.current_site.as_ref()
         .and_then(|cur| s.sites.tiles.iter().position(|t| same_path(&t.path, cur)).map(|i| i + 1))
         .unwrap_or(0);
-    // Park the native web view off-window immediately (as in writing only) and snap the window
-    // without crossfading writing elements over the Sites grid.
-    state::park_page_now(s, tx.scale());
+    // Snap the window without crossfading writing elements over the Sites grid.
     tx.instant();
     tx.blur();
 }

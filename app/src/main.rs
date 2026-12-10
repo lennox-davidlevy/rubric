@@ -3,7 +3,6 @@ use std::sync::OnceLock;
 
 use rune::{App, AppSpec};
 use rubric_app::lsp::Client;
-use rubric_app::page::Page;
 use rubric_app::state::{self, State};
 
 enum Target {
@@ -15,35 +14,22 @@ enum Target {
 static OPENED: OnceLock<Target> = OnceLock::new();
 const SIZE: (f32, f32) = (1400.0, 900.0);
 
-/// On Linux the page attaches to an X11 window only, so under Wayland the app runs through
-/// XWayland: no `WAYLAND_DISPLAY` for the window, X11 for GTK. On NVIDIA, WebKit's GBM/DMABUF
-/// transfer fails with `Invalid argument` and draws a blank page, while `WEBKIT_DISABLE_DMABUF_RENDERER=1`
-/// disables hardware acceleration and layer caching altogether. `WEBKIT_DMABUF_RENDERER_FORCE_SHM=1`
-/// keeps GPU rendering and cached layers and transfers the finished frame over shared memory,
-/// unless the environment already chose another mode. The X11 input method is off too (below).
-/// Called before any thread starts, which is what makes changing the environment sound.
-fn x11_session() {
-    // RUBRIC_WAYLAND=1 keeps the window on Wayland, with no page: to compare typing there.
-    if !cfg!(target_os = "linux") || std::env::var_os("DISPLAY").is_none() || std::env::var_os("RUBRIC_WAYLAND").is_some() {
+/// No X11 input method while the window is on X11: Rune turns the window's input method off and
+/// on at every focus move between text inputs, and under fcitx5 that now and then left the app
+/// with no keys at all (the findings, slice 3, sitting 4). Composing (Chinese, Japanese, Korean)
+/// is lost with it until Rune is fixed; RUBRIC_IME=1 keeps it. On Wayland the window takes its
+/// input method through Wayland, and this changes nothing. Called before any thread starts, which
+/// is what makes changing the environment sound.
+fn x11_input_method() {
+    if !cfg!(target_os = "linux")
+        || std::env::var_os("WAYLAND_DISPLAY").is_some()
+        || std::env::var_os("DISPLAY").is_none()
+        || std::env::var_os("RUBRIC_IME").is_some()
+    {
         return;
     }
     // SAFETY: the process has one thread here.
-    unsafe {
-        std::env::remove_var("WAYLAND_DISPLAY");
-        std::env::set_var("GDK_BACKEND", "x11");
-        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
-            && std::env::var_os("WEBKIT_DMABUF_RENDERER_FORCE_SHM").is_none()
-        {
-            std::env::set_var("WEBKIT_DMABUF_RENDERER_FORCE_SHM", "1");
-        }
-        // No X11 input method: Rune turns the window's input method off and on at every focus
-        // move between text inputs, and under fcitx5 through XWayland that now and then leaves
-        // the app with no keys at all (the findings, slice 3, sitting 4). Composing (Chinese,
-        // Japanese, Korean) is lost with it until Rune is fixed; RUBRIC_IME=1 keeps it.
-        if std::env::var_os("RUBRIC_IME").is_none() {
-            std::env::set_var("XMODIFIERS", "@im=none");
-        }
-    }
+    unsafe { std::env::set_var("XMODIFIERS", "@im=none") };
 }
 
 fn init() -> State {
@@ -516,16 +502,6 @@ s.quiet_rect = [58.0, 120.0, 180.0, 24.0];
     }
 }
 
-/// The window's X11 id, copied out of the raw handle/// The window's X11 id, copied out of the raw handle (a plain number, safe to keep).
-fn x11_id(window: &rune::WindowHandle) -> Option<u32> {
-    use raw_window_handle::RawWindowHandle;
-    window.with_raw_handle(|h| match h.as_raw() {
-        RawWindowHandle::Xlib(x) => Some(x.window as u32),
-        RawWindowHandle::Xcb(x) => Some(x.window.get()),
-        _ => None,
-    }).ok().flatten()
-}
-
 /// Whether the server is the stand-in, which never calls Jev: `--stub` among the app's
 /// arguments, or `RUBRIC_STUB` set in its environment to anything but empty or `0`. The real
 /// server otherwise. `--live`, the old way to the real one, is accepted and changes nothing.
@@ -622,7 +598,7 @@ fn main() {
     let begun = std::time::Instant::now();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let stub = stand_in(&args, std::env::var_os("RUBRIC_STUB").as_deref());
-    x11_session();
+    x11_input_method();
 
     let mut known_sites = rubric_app::sites::load_list(None);
     let (target, site) = match args.iter().find(|a| !a.starts_with("--")) {
@@ -1295,9 +1271,6 @@ fn main() {
     // A caret moved by keys or the pointer is no edit, and nothing reports it. `AppSpec::poll`
     // runs at the start of a frame, before its input, so a move was seen a frame late, and never
     // when the app then rested. After each drawn frame instead: a move goes to the state.
-    // Set after each frame while something is open over the window: the page's presses close it.
-    let covered_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let page_covered = covered_flag.clone();
     let moves = app.handle();
     let handle = app.handle();
     // Spellcheck's worker starts once the first frame is drawn, and answers into the state.
@@ -1349,93 +1322,22 @@ fn main() {
         if let Some(page) = &rt.state.page {
             page.set_view(state::page_shown(&rt.state), rt.window_scale());
         }
-        // What the page's press does next: its own, or closing what is open over the window (or
-        // nothing, with the theme picker open).
-        covered_flag.store(state::covered(&rt.state), std::sync::atomic::Ordering::Relaxed);
     })
     .on_window(move |window| {
         if let Ok(mut w) = main_window.lock() {
             *w = Some(window.clone());
         }
-        // RUBRIC_NO_PAGE=1 leaves the page pane empty: to compare typing without the web view.
+        // RUBRIC_NO_PAGE=1 leaves the page pane empty: to compare typing without the page.
         if std::env::var_os("RUBRIC_NO_PAGE").is_some() {
             return;
         }
-        // RUBRIC_PAGE=chromium: offscreen Chromium, drawn by Rune in the page pane.
-        if rubric_app::chromium::wanted() {
-            #[cfg(all(feature = "chromium", target_os = "linux"))]
-            start_chromium(handle.clone(), begun);
-            #[cfg(not(all(feature = "chromium", target_os = "linux")))]
-            eprintln!("page: RUBRIC_PAGE=chromium needs a build with --features chromium");
-            return;
+        #[cfg(all(feature = "chromium", target_os = "linux"))]
+        start_chromium(handle.clone(), begun);
+        #[cfg(not(all(feature = "chromium", target_os = "linux")))]
+        {
+            let _ = (&handle, begun);
+            eprintln!("page: none in a build without --features chromium");
         }
-        let Some(id) = x11_id(window) else {
-            eprintln!("page: the web view attaches to an X11 window only, for now");
-            return;
-        };
-        // The web view starts at once, empty; the page's address comes from the server.
-        // With the time since the top of `main`, for task 5's measure.
-        let load_handle = handle.clone();
-        let loaded = move |url: String| {
-            if url != "about:blank" {
-                eprintln!("page loaded {url} {} ms", begun.elapsed().as_millis());
-                rubric_app::trace::say(|| format!("page   loaded {url}"));
-                load_handle.update_if(move |s, _| {
-                    state::page_loaded(s, &url);
-                    false
-                });
-            }
-        };
-        let deaths = handle.clone();
-        let died = move |reason: String| {
-            deaths.update(move |s, _| {
-                state::page_died(s, &reason);
-            });
-        };
-        let press_handle = handle.clone();
-        let pressed = move || {
-            press_handle.update_if(|s, tx| {
-                let had_overlay = s.drawer.open || rubric_app::toolbar::view_open(s) || rubric_app::post::open(s);
-                state::page_pressed_tx(s, tx);
-                had_overlay
-            });
-        };
-        let key_handle = handle.clone();
-        let on_key = move |ev| {
-            key_handle.update(move |s, tx| {
-                s.page_has_keys = false;
-                tx.send_key(ev);
-            });
-        };
-        let outside_handle = handle.clone();
-        let outside = move || {
-            outside_handle.update(|s, tx| state::page_pressed_covered(s, tx));
-        };
-        // Ctrl+wheel over the page: the pointer is in the web view, which sits at `bounds`.
-        let zoom_handle = handle.clone();
-        let zoomed = move |steps: f64, x: f64, y: f64| {
-            zoom_handle.update(move |s, tx| {
-                let scale = tx.scale();
-                let at = s.bounds.get().map_or((0.0, 0.0), |(bx, by, _, _)| (bx as f32 / scale, by as f32 / scale));
-                state::page_wheel_zoom(s, steps, (at.0 + x as f32, at.1 + y as f32));
-                rubric_app::toolbar::refresh_view_panel(s);
-            });
-        };
-        // A link clicked in the page: the site's own opens its document in the writing too;
-        // anything else goes to the system browser.
-        let link_handle = handle.clone();
-        let link = move |path: String| {
-            rubric_app::trace::say(|| format!("page   link {path}"));
-            link_handle.update(move |s, tx| {
-                state::page_link(s, &path, tx);
-            });
-        };
-        let external = move |url: String| {
-            rubric_app::sites::open_in_browser(&url);
-        };
-        let window_scale = window.scale().unwrap_or(1.0);
-        let page = Page::attach(id, window_scale, "about:blank", loaded, |e| eprintln!("page failed: {e}"), died, pressed, on_key, page_covered.clone(), outside, zoomed, link, external);
-        handle.update(move |s, tx| state::page_attached(s, page, tx.scale()));
     })
     // Linux runs `on_close` when the window closes but not `on_quit`, so the server and the page go here.
     .on_close(|s, _| quit(s))
@@ -1458,7 +1360,7 @@ fn start_chromium(handle: rune::AppHandle<State>, begun: std::time::Instant) {
         let app = handle.clone();
         // CEF starts on the main thread.
         handle.update(move |s, tx| match rubric_app::chromium::attach(app, tx.scale() as f64, begun) {
-            Ok(page) => state::page_attached(s, Page::Chromium(page), tx.scale()),
+            Ok(page) => state::page_attached(s, page, tx.scale()),
             Err(e) => eprintln!("page failed: {e}"),
         });
     });

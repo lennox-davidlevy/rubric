@@ -9,8 +9,6 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "1f013266da1cde07c1d1e
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "1f013266da1cde07c1d1e7d56d6eab312ee2b5d8" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-wry = "0.57.2"
-raw-window-handle = "0.6.2"
 # The writer's own day for a new post (`localtime_r`); already in the tree through Rune.
 libc = "0.2"
 # Spellcheck in the writing: Hunspell in Rust, and the gzipped dictionary in `dict/`. Both are
@@ -18,19 +16,10 @@ libc = "0.2"
 spellbook = { version = "=0.4.2", default-features = false }
 flate2 = "1.1.11"
 
-# The web view's thread runs GTK on Linux only; elsewhere the page is not attached yet.
+# The page on offscreen Chromium, behind the `chromium` feature: the CEF bindings, pinned to CEF
+# 158.0.7, and Vulkan through ash (already in the tree through wgpu) for the copy into buffers the
+# app owns (`chromium::frames`). Building needs the CEF SDK at `CEF_PATH`.
 [target.'cfg(target_os = "linux")'.dependencies]
-gtk = "0.18.2"
-# The web view under wry, for its settings (media) and its process ending.
-webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
-# The page's window scale in place of GDK_SCALE (`page::gdk_window_scale`); already in the tree
-# through wry.
-gdkx11 = "0.18.2"
-
-# The page on offscreen Chromium (`RUBRIC_PAGE=chromium`), behind the `chromium` feature: the
-# CEF bindings, pinned to CEF 158.0.7, and Vulkan through ash (already in the tree through wgpu)
-# for the copy into buffers the app owns (`chromium::frames`). Building needs the CEF SDK at
-# `CEF_PATH`.
 cef = { version = "=158.1.0", default-features = false, optional = true }
 ash = { version = "0.38", optional = true }
 # The screens' refresh rates (RandR), for the page's frame rate while it moves.
@@ -39,8 +28,8 @@ x11rb = { version = "0.13", features = ["randr"], optional = true }
 [features]
 # The measuring binary: Rune's per-thread CPU clock.
 bench = ["rune/frame-profile"]
-# The page on offscreen Chromium (docs/app-chromium.md). Off by default: plain builds and tests
-# never need the CEF SDK.
+# The page on offscreen Chromium (docs/app-chromium.md). Release builds pass it; it stays off by
+# default so plain builds and tests never need the CEF SDK (a Cargo default would download it).
 chromium = ["dep:cef", "dep:ash", "dep:x11rb"]
 
 [workspace]

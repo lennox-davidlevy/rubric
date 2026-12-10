@@ -27,13 +27,11 @@
   const relay = meta("rubric-relay");
   // The app's sample post: restyled live, but never leaves for the cursor.
   const stays = meta("rubric-sample") === "true";
-  const warn = (why) => {
-    console.warn(`rubric-live: ${why}`);
-    try { window.ipc?.postMessage(`live: ${why}`); } catch {}
-  };
+  // The app reads this from the page's console.
+  const warn = (why) => console.warn(`rubric-live: ${why}`);
   const parse = (html) => new DOMParser().parseFromString(html, "text/html");
-  // Bound every fetch so a stalled WebKitGTK/libsoup3 request can never wedge
-  // `running = true` forever; cache-bust alongside `no-store` as belt-and-suspenders.
+  // Bound every fetch so a stalled request can never wedge `running = true`
+  // forever; cache-bust alongside `no-store` as belt-and-suspenders.
   const FETCH_MS = window.__rubricFetchMs ?? 3000;
   let fetchSeq = 0;
   const fetchPage = async () => {
@@ -82,8 +80,8 @@
     return pa !== null && pa === partKind(b);
   };
   // A `<video>` imported from DOMParser needs `muted` synced as a property and
-  // `load()`/`play()` kicked off so WebKitGTK never leaves an autoplaying loop
-  // blank or paused after a live redraw.
+  // `load()`/`play()` kicked off so an autoplaying loop is never left blank or
+  // paused after a live redraw.
   const hydrate = (node) => {
     if (!node || node.nodeType !== Node.ELEMENT_NODE) return;
     const videos = node.nodeName === "VIDEO"

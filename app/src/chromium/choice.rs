@@ -35,6 +35,26 @@ pub fn switches(driver: Option<&str>, overridden: Option<&str>) -> Vec<Switch> {
     }
 }
 
+/// What Chromium always starts with, whatever the GPU: X11 through XWayland, no error dialogs,
+/// and none of a browser's own extras. The system's extensions (`/usr/share/chromium/extensions`)
+/// would install from the Chrome Web Store into the page and open windows of their own; the
+/// component updater and background networking fetch Google's lists and models; the system's
+/// keyring may ask to be unlocked; and a page could pop desktop notifications.
+pub const ALWAYS: &[(&str, Option<&str>)] = &[
+    ("ozone-platform", Some("x11")),
+    ("noerrdialogs", None),
+    ("disable-extensions", None),
+    ("disable-component-update", None),
+    ("disable-background-networking", None),
+    ("password-store", Some("basic")),
+    ("disable-notifications", None),
+];
+
+/// `ALWAYS`, then `gpu` (`switches`).
+pub fn with_always(gpu: Vec<Switch>) -> Vec<Switch> {
+    ALWAYS.iter().map(|(k, v)| (k.to_string(), v.map(str::to_string))).chain(gpu).collect()
+}
+
 /// The kernel driver behind a render node (`/dev/dri/renderD128` → `nvidia`), from
 /// `<sys>/class/drm/<node>/device/driver`.
 pub fn driver_of(sys: &std::path::Path, render_node: &str) -> Option<String> {
@@ -176,6 +196,19 @@ mod tests {
             vec![("use-angle".to_string(), Some("gl".to_string())), ("disable-gpu".to_string(), None)],
         );
         assert!(switches(Some("nvidia"), Some("")).is_empty(), "set but empty: no switches");
+    }
+
+    #[test]
+    fn no_extension_update_keyring_or_notification_whatever_the_gpu_switches() {
+        let has = |list: &[Switch], name: &str| list.iter().any(|(k, _)| k == name);
+        for gpu in [switches(Some("nvidia"), None), switches(Some("nvidia"), Some("")), switches(None, Some("use-angle=gl"))] {
+            let all = with_always(gpu.clone());
+            for name in ["disable-extensions", "disable-component-update", "disable-background-networking", "disable-notifications"] {
+                assert!(has(&all, name), "{name} in {all:?}");
+            }
+            assert!(all.contains(&("password-store".into(), Some("basic".into()))));
+            assert!(gpu.iter().all(|s| all.contains(s)), "the GPU's switches are kept");
+        }
     }
 
     #[test]

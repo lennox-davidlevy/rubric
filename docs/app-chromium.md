@@ -108,9 +108,20 @@ So the app makes one GPU-to-GPU copy into buffers it owns (`app/src/chromium/fra
 - The private-Xvfb test passes.
 - David checks the GPU path on his machine: the CPU table above, with the post near 20% and the Posts page near 7%, plus typing, IME, clipboard, a `<select>`, cursors, and scale 2.
 
+### Added in sitting 1, beyond the plan
+
+- **Chromium waits for the GPU.** It starts only once Rune's GPU device exists (`start_chromium` in `main.rs` waits up to 1.5 s for `import_target()`). Started earlier, NVIDIA gets no Vulkan switch and falls back to CPU frames.
+- **Frame rate.** 60 at rest. While the page moves, twice the fastest screen's refresh (RandR through `x11rb`, clamped to 120–240), back to 60 after 450 ms (`choice::moving_fps`, `Cmd::Rate`). Chromium's 60 Hz timer drifts against the screen, which made scrolling choppy.
+- **`RUBRIC_PAGE_STATS=1`** prints `page stats` and `page moving` lines every 5 s.
+- **View size.** Chromium's view is at least the largest screen's size and never shrinks (`choice::sizes`). The pane's size goes to the frame page instead (`rubricSize`, `page::size_call`, also baked into the frame HTML). A resized CEF view first delivers a stand-in frame built from the old picture (cut off and shifted), which showed as jitter on every divider drag and window resize.
+- **WebM beside MP4.** Standard CEF has no H.264. Every animation gets a VP9 `media.webm` beside its `media.mp4`, made with each Motion take and backfilled for existing videos at server start and on `rubric build`. The figure lists the WebM first. David decided to keep both: WebM first, MP4 only for browsers that can't play WebM.
+- **`rubric-live.js`.** It waits up to `FETCH_MS` for a new stylesheet before morphing, because Chromium paints unstyled parts that WebKit held back. It follows the cursor with its own per-frame glide, because Chromium restarts each smooth `scrollTo` from rest, so a held arrow key jerked the page.
+
 ## Sitting 2: Chromium is the page, WebKit goes
 
-- **Defaults:** `chromium` becomes a default feature for release builds. `cargo test` without features still builds and runs without the SDK.
+- **Defaults:** Chromium is the page in every build with the `chromium` feature. The feature stays opt-in in `Cargo.toml` (David, 2026-12-10): a Cargo default would make plain `cargo test` download the CEF SDK. Release builds and step 8's packaging pass `--features chromium`; a build without it runs with no page.
+- **RandR stays** (David, 2026-12-10): the `x11rb` query for the screens' refresh rate is the one X11 piece left, since Rune gives no refresh rate and Chromium runs through XWayland anyway.
+- **No browser extras** (David, 2026-12-10). Chromium read the system's external extensions (`/usr/share/chromium/extensions`) and installed them from the Chrome Web Store into the page's profile, and a crashed extension opened a window of its own. Chromium now always starts with `--disable-extensions`, `--disable-component-update`, `--disable-background-networking`, `--password-store=basic` and `--disable-notifications` (`choice::ALWAYS`).
 - **Remove:** wry, webkit2gtk, gtk and gdkx11 from `Cargo.toml`; the WebKit half of `page.rs` (thread, GDK key hooks, `gdk_key_to_rune` and its test, `gdk_window_scale`); parking and the off-window point; `Keys` and `keys_held`; the covered-press swallowing; `RUBRIC_WAYLAND` and `RUBRIC_NO_PAGE` special cases, if nothing else needs them; and `x11_session`'s X11 and `WEBKIT_*` parts. Update `run-nested.sh` to drop `GDK_BACKEND` and `WEBKIT_*`.
 - **Rewrite tests:** headless tests that assert `Move`, `Keys` or parking commands now assert the element offset, focus and hidden state.
 - **Run the app window native on Wayland.** Chromium itself keeps `--ozone-platform=x11` through XWayland; its Wayland mode with offscreen shared textures is a separate, later check. Retest whether `XMODIFIERS=@im=none` is still needed for Rune's IME on Wayland, and drop it if not.
@@ -119,10 +130,52 @@ So the app makes one GPU-to-GPU copy into buffers it owns (`app/src/chromium/fra
 
 ### Done when
 
-- No WebKit, GTK or X11 code is left in `app/`.
+- No WebKit, GTK or X11 code is left in `app/`, apart from the RandR query.
 - The app runs on Wayland with Chromium as the page.
 - Every suite passes.
 - The measurements are recorded here.
+
+### What sitting 2 did beyond the list
+
+- `PageCmd::Bounds` and `Move` became `Size { w, h }`: the element is placed by Rune, so only the pane's size goes to Chromium. `State::bounds` became `page_size`.
+- The page holds the keys while its element has Rune's focus (`on_focus_change`); `PageCmd::Keys` is gone.
+- `Fit` takes the pane in points at every window scale: Chromium draws a CSS pixel as one point, where GDK rounded fractional scales down.
+- The frame page keeps its `resize` listener, for zoom: a zoom changes the view's own pixels.
+- `RUBRIC_NO_PAGE` stays, for comparing typing without the page.
+- `XMODIFIERS=@im=none` is set only while the window is on X11; on Wayland the window takes its input method through Wayland.
+
+### Measurements
+
+David's machine (RTX 5090, 2560×1440 at scale 1, 100 Hz), `~/Sites/test-stie`, release build with `--features chromium`, 2026-12-10. The window ran native on Wayland (`xwayland: 0`), with shared GPU frames and no CPU fallback. A render job in another session loaded the machine during the CPU run, so the Chromium column may read high.
+
+| Page | WebKit (before the branch) | Spike | Chromium (sitting 2) |
+|---|---|---|---|
+| Post with the animated code block | ~75% CPU | ~16–20% | 28% |
+| Posts page | ~20% | ~7% | 15% |
+
+Typing (`cargo run --release --features bench --bin typing -- --server`), CPU per typed character, median / p95, `main` against this branch on the same machine back to back:
+
+| Case | WebKit (`main`) | Chromium (sitting 2) |
+|---|---|---|
+| `type_start` | 0.25 / 0.27 ms | 0.23 / 0.25 ms |
+| `type_mid` | 0.36 / 0.37 ms | 0.36 / 0.37 ms |
+| `type_end` | 0.23 / 0.25 ms | 0.22 / 0.23 ms |
+| `drawer_500_key` | 4.67 / 7.71 ms | 2.81 / 4.75 ms |
+| Memory at start (`spell_rss` before) | 77 MB | 8 MB |
+
+The typing measure runs without a window, so it shows the app's own code, not the page.
+
+While scrolling, the page delivered 122–156 frames a second (asking for 200), and a copy took 0.2–0.4 ms. Under the other session's render job, copies rose to 5–17 ms on average (42 ms at most), with gaps over 25 ms. Recheck with the machine otherwise idle.
+
+## For step 8
+
+What the package needs for the page:
+
+- **The helper beside the app.** `rubric-page-helper` sits next to `rubric-app`; `chromium::attach` looks for it there.
+- **`$ORIGIN` rpath.** `app/build.rs` sets an rpath to `CEF_PATH` for development; the package sets `$ORIGIN` and ships `libcef.so` and CEF's resources beside the app.
+- **Size.** `libcef.so` stripped is about 272 MB.
+- **Sandbox.** The page runs with `no_sandbox` today. The package either installs `chrome-sandbox` setuid root or relies on user namespaces.
+- **The feature.** Build with `--features chromium`.
 
 ## Not in these sittings
 
