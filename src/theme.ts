@@ -9,8 +9,8 @@
 // is generated, never edited; `bun scripts/theme.ts build` writes it and
 // `check` says whether a piece is fit to ship.
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { join, sep } from "node:path";
 import { parse } from "yaml";
 import { parseCatalog, type ThemeAlias } from "./core/catalog.ts";
 
@@ -685,6 +685,31 @@ export function solvePalette(raw: Raw, name = "draft"): Raw {
   return out;
 }
 
+// A dark palette's light side, for a theme with no light twin of its own:
+// light grounds and dark writing in the dark page's hue, its accent's hue
+// darkened to read, and the dark page itself as the band. Solved, so it has
+// no contrast error. No model, and the same answer every time.
+export function lightTwin(darkRaw: Raw): Raw {
+  const dark = parsePalette("dark", { description: "dark", ...darkRaw }).colors;
+  const [, paperC, paperH] = toOklch(hex(dark.paper!));
+  const [, accentC, accentH] = toOklch(hex(dark.accent!));
+  // The page's hue, a little of it: a gray dark page gives a near-white one.
+  const tone = Math.min(Math.max(paperC, 0.006), 0.03);
+  const at = (L: number, C: number, h: number) => toHex(fromOklch(L, C, h));
+  const raw: Raw = {
+    description: typeof darkRaw.description === "string" ? darkRaw.description : "a light twin",
+    scheme: "light",
+    paper: at(0.975, tone * 0.6, paperH),
+    ink: at(0.25, tone, paperH),
+    accent: at(0.5, Math.min(accentC, 0.16), accentH),
+    muted: at(0.5, tone, paperH),
+    rule: at(0.87, tone, paperH),
+    tint: at(0.94, tone, paperH),
+    dark: { paper: dark.paper, ink: dark.ink, accent: dark.accent },
+  };
+  return solvePalette(raw, "light");
+}
+
 export function checkPairing(p: Pairing, fontsDir: string): Problem[] {
   const out: Problem[] = [];
   const where = `pairings/${p.name}.yaml`;
@@ -820,9 +845,48 @@ function withoutMasks(css: string, path: string, out: Problem[]): string {
   return text;
 }
 
+// A site's own theme may name its writer's pictures, served from
+// /theme-assets/<slug>/: only a file in that theme's assets/ folder, a
+// picture, no larger than ASSET_CAP, the path never leaving the folder.
+export const ASSET_CAP = 512 * 1024;
+export function assetProblem(address: string, assets: { slug: string; dir: string }): string | undefined {
+  const prefix = `/theme-assets/${assets.slug}/`;
+  if (!address.startsWith(prefix)) return "an asset of another theme; name one in this theme's assets/";
+  const rel = address.slice(prefix.length);
+  if (!rel || rel.split("/").some((p) => p === "" || p === "." || p === "..") || /[\\?#%]/.test(rel)) return "an asset path that leaves the theme's assets/";
+  if (!/\.(svg|png|jpe?g|webp)$/i.test(rel)) return "an asset that is not SVG, PNG, JPEG or WebP";
+  const file = join(assets.dir, rel);
+  let size: number;
+  try {
+    const real = realpathSync(file);
+    if (!real.startsWith(realpathSync(assets.dir) + sep)) return "an asset path that leaves the theme's assets/";
+    const st = statSync(real);
+    if (!st.isFile()) return `no ${rel} in the theme's assets/`;
+    size = st.size;
+  } catch {
+    return `no ${rel} in the theme's assets/`;
+  }
+  if (size > ASSET_CAP) return `an asset over ${ASSET_CAP / 1024} KB`;
+  return undefined;
+}
+
+function withoutAssets(css: string, path: string, out: Problem[], assets: { slug: string; dir: string }): string {
+  let text = css;
+  const re = /url\(\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^)\s"']+))\s*\)/g;
+  for (const m of [...css.matchAll(re)]) {
+    const address = m[1] ?? m[2] ?? m[3] ?? "";
+    if (!address.startsWith("/theme-assets/")) continue;
+    // Said once: a refused asset is not also "fetches from a url".
+    const problem = assetProblem(address, assets);
+    if (problem) out.push({ where: `${path}:${css.slice(0, m.index).split("\n").length}`, level: "error", message: problem });
+    text = text.slice(0, m.index) + m[0].replace(/[^\n]/g, " ") + text.slice(m.index + m[0].length);
+  }
+  return text;
+}
+
 // `masks`: a site's own theme may draw ornaments as SVG masks (withoutMasks);
-// the catalog's CSS may not.
-export function lint(cat: Catalog, files: Record<string, string>, also: Iterable<string> = [], opts: { masks?: boolean } = {}): Problem[] {
+// the catalog's CSS may not. `assets`: it may name its own pictures.
+export function lint(cat: Catalog, files: Record<string, string>, also: Iterable<string> = [], opts: { masks?: boolean; assets?: { slug: string; dir: string } } = {}): Problem[] {
   const out: Problem[] = [];
   const slots = new Set(cat.slots);
   for (const [path, css] of Object.entries(files)) {
@@ -831,7 +895,8 @@ export function lint(cat: Catalog, files: Record<string, string>, also: Iterable
     // the line numbers: "a solid black band" in one is not a color.
     // Strings are matched too, so a "/*" inside one starts no comment.
     const uncommented = css.replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\*[\s\S]*?\*\//g, (m) => (m.startsWith("/*") ? m.replace(/[^\n]/g, " ") : m));
-    const blanked = opts.masks ? withoutMasks(uncommented, path, out) : uncommented;
+    const masked = opts.masks ? withoutMasks(uncommented, path, out) : uncommented;
+    const blanked = opts.assets ? withoutAssets(masked, path, out, opts.assets) : masked;
     const lines = blanked.split("\n");
     // A skin, or a slice of a site's own theme's skin.
     if (/(^|\/)(assets\/css\/skins|slices)\//.test(path)) {

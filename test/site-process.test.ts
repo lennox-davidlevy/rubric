@@ -419,7 +419,40 @@ test("a click on a frame part reaches the editors with rubric.md open, as the pa
   }
 });
 
+test("a click on the sample page reaches every editor as its component, with no file open", async () => {
+  const root = join(tmp, "click-sample");
+  newSite(root);
+  const server = await openSiteServer(root, { stub: true });
+  const { PassThrough } = await import("node:stream");
+  const toServer = new PassThrough();
+  const toEditor = new PassThrough();
+  const conn = createMessageConnection(new StreamMessageReader(toEditor), new StreamMessageWriter(toServer));
+  try {
+    void server.attach(toServer, toEditor);
+    const got: unknown[] = [];
+    conn.onNotification("rubric/clicked", (p) => void got.push(p));
+    conn.listen();
+    await conn.sendRequest("initialize", { processId: null, rootUri: pathToFileURL(root).href, capabilities: {} });
+    await conn.sendNotification("initialized", {});
+    expect(server.clickSample(["quote-cite", "quote"])).toBe("quote");
+    expect(server.clickSample(["stats-value", "stats"])).toBe("stats");
+    expect(server.clickSample(["fold-group"])).toBe("fold");
+    expect(server.clickSample([])).toBe("prose");
+    expect(server.clickSample(["not-a-part"])).toBe("prose");
+    expect(await until(() => got.length === 5)).toBe(true);
+    expect(got[0]).toEqual({ sample: true, part: "quote" });
+  } finally {
+    conn.dispose();
+    server.dispose();
+  }
+});
+
 test("parseClick takes a page and a whole line, or a frame part's name, nothing else", () => {
+  expect(parseClick('{"sample":true,"parts":["quote-cite","quote"]}')).toEqual({ sample: true, parts: ["quote-cite", "quote"] });
+  expect(parseClick('{"sample":true,"parts":[]}')).toEqual({ sample: true, parts: [] });
+  for (const bad of ['{"sample":true}', '{"sample":true,"parts":["Quote!"]}', '{"sample":true,"parts":[1]}', `{"sample":true,"parts":${JSON.stringify(Array(17).fill("quote"))}}`]) {
+    expect(parseClick(bad)).toBeUndefined();
+  }
   expect(parseClick('{"source":"posts/a.md","line":3}')).toEqual({ source: "posts/a.md", line: 3 });
   expect(parseClick('{"frame":"footer"}')).toEqual({ frame: "footer" });
   expect(parseClick('{"frame":"Footer!"}')).toBeUndefined();

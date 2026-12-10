@@ -113,7 +113,10 @@
 {{- if and (partial "rubric/frame-has.html" (dict "page" . "part" "theme-switch")) (partial "rubric/light-side.html" .) }}
 {{- /* Before anything is drawn, so a reader who chose dark never sees a light
      flash. A dark palette opens dark until the reader turns it light. */}}
-{{- if eq $scheme "dark" }}
+{{- if .Params.rubric.sample }}
+{{- /* The app's sample post opens each theme on its own side. */}}
+<script>document.documentElement.dataset.theme="{{ if eq $scheme "dark" }}dark{{ else }}light{{ end }}"</script>
+{{- else if eq $scheme "dark" }}
 <script>try{document.documentElement.dataset.theme=localStorage.getItem("rubric-theme")||"dark"}catch(e){}</script>
 {{- else }}
 <script>try{var t=localStorage.getItem("rubric-theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");document.documentElement.dataset.theme=t}catch(e){}</script>

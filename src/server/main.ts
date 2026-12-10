@@ -22,6 +22,7 @@ import { PUBLISH_DIR, readConfig, siteAddress } from "../hugo-config.ts";
 import { vercelDeployer, vercelProjectName, type VercelDeployer } from "../vercel.ts";
 import { openSite, type Site } from "../site.ts";
 import { brief as shortName, DEFAULT_DRAFTER, defaultDrafter, describe, efforts, fastDrafter, HARNESSES, installed, modelProblem, modeFor, models, MODES, note, steps, STUB_NAME, suggested, TOOL_NAMES, toolHarness, tools, type Drafter, type HarnessName, type Mode } from "./harness.ts";
+import { samplePart, studioParts } from "./studio.ts";
 import { stubCheckKey, stubFontFetch, stubVercel, stubHarness, stubRefiner, stubResolver, stubStudio, stubThemeRanker } from "./stub.ts";
 import { machineTools } from "./references.ts";
 import type { FrameEditRequest } from "./frame.ts";
@@ -68,6 +69,10 @@ export interface SiteServer {
   // A plain click on a frame part in a page, by family: the editors with rubric.md open are
   // told its line (`rubric/clicked`).
   clickFrame(family: string): Promise<boolean>;
+  // A plain click on the sample page, by the part classes around it: every
+  // editor is told the component (`rubric/clicked` with `sample`), for the
+  // Theme Studio to open. The sample is no editor's file. Gives the component.
+  clickSample(parts: string[]): string;
   dispose(): void;
 }
 
@@ -620,12 +625,12 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
     });
 
     // The Theme Studio: the draft theme's state, or an action on it (create,
-    // reroll, take, name, stop, keep, discard). `rubric/studioChanged` says
-    // when to ask again.
+    // reroll, take, name, stop, keep, discard, component, apply, edit,
+    // remove). `rubric/studioChanged` says when to ask again.
     connection.onRequest("rubric/studio", async (params: Parameters<Workspace["studio"]>[0] & { drafter?: { harness: HarnessName; model?: string | null; effort?: string | null } } = {}): Promise<object | null> => {
       if (!workspace) return null;
       let use: Drafter | undefined;
-      if (params.drafter && !opts.stub && (params.action === "create" || params.action === "reroll")) {
+      if (params.drafter && !opts.stub && ["create", "reroll", "component", "apply"].includes(params.action ?? "")) {
         const d = params.drafter;
         if (!HARNESSES.includes(d.harness)) return { error: `no harness "${d.harness}"` };
         use = { harness: d.harness, ...(d.model ? { model: d.model } : {}), ...(d.effort ? { effort: d.effort } : {}) };
@@ -875,6 +880,11 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
       const f = fileURLToPath(frame.uri);
       toOpen(f, (c) => void c.sendNotification("rubric/clicked", { uri: frame.uri, line: part.line, part: family }));
       return true;
+    },
+    clickSample: (parts) => {
+      const part = samplePart(parts, studioParts(workspace.site.themeDir));
+      toAll((c) => void c.sendNotification("rubric/clicked", { sample: true, part }));
+      return part;
     },
     dispose: () => {
       clearTimeout(publishStatusTimer);

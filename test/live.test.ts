@@ -107,7 +107,19 @@ function buildNode(spec: string | NodeSpec): FakeNode {
   return el;
 }
 
-function makeDoc(items: (string | NodeSpec)[]) {
+// The page's <html>: its data- attributes (data-scheme, data-theme).
+class FakeRoot {
+  dataset: Record<string, string> = {};
+  constructor(scheme?: string) { if (scheme) this.dataset.scheme = scheme; }
+  getAttribute(n: string): string | null { return n.startsWith("data-") ? this.dataset[n.slice(5)] ?? null : null; }
+  setAttribute(n: string, v: string) { if (n.startsWith("data-")) this.dataset[n.slice(5)] = v; }
+  removeAttribute(n: string) { if (n.startsWith("data-")) delete this.dataset[n.slice(5)]; }
+}
+
+// A page fetched: its body, or `{ scheme, body }` for one whose palette is dark.
+type Page = (string | NodeSpec)[] | { scheme?: string; body: (string | NodeSpec)[] };
+
+function makeDoc(items: (string | NodeSpec)[], scheme?: string) {
   const body = new FakeNode(1, "BODY");
   for (const item of items) {
     if (typeof item === "string") {
@@ -121,6 +133,7 @@ function makeDoc(items: (string | NodeSpec)[]) {
   return {
     title: "Post",
     body,
+    documentElement: new FakeRoot(scheme),
     querySelectorAll: () => [],
     querySelector: () => null,
   };
@@ -136,6 +149,8 @@ interface HarnessOptions {
   markers?: FakeEl[];
   // The page is the app's sample post.
   sample?: boolean;
+  // Its palette's scheme, as the page opened.
+  scheme?: string;
   // The page's own file (`rubric-source`); none for a list page.
   source?: string | null;
   // The page's address: path and hash.
@@ -156,6 +171,9 @@ class FakeEl {
   dataset: Record<string, string> = {};
   // A link's attributes, when the element is one.
   attrs: Record<string, string> = {};
+  // Its tag (MAIN for the writing) and classes (`part-quote`).
+  tag = "";
+  classList: string[] = [];
   constructor(public takes = false, public top = 0) {}
   getAttribute(name: string): string | null { return this.attrs[name] ?? null; }
   hasAttribute(name: string): boolean { return name in this.attrs; }
@@ -173,8 +191,11 @@ class FakeEl {
     return false;
   }
   closest(sel?: string): FakeEl | null {
-    for (let e: FakeEl | null = this; e; e = e.parentElement) if (sel === "a[href]" ? "href" in e.attrs : e.takes) return e;
+    for (let e: FakeEl | null = this; e; e = e.parentElement) if (sel === "main" ? e.tag === "MAIN" : sel === "a[href]" ? "href" in e.attrs : e.takes) return e;
     return null;
+  }
+  matches(sel: string): boolean {
+    return sel === "a[href]" ? "href" in this.attrs : false;
   }
   compareDocumentPosition(o: FakeEl): number {
     if (this.contains(o)) return 16 | 4;
@@ -203,7 +224,8 @@ function mount(opts: HarnessOptions) {
 
   class FakeDOMParser {
     parseFromString(html: string) {
-      return makeDoc(JSON.parse(html) as (string | NodeSpec)[]);
+      const page = JSON.parse(html) as Page;
+      return Array.isArray(page) ? makeDoc(page) : makeDoc(page.body, page.scheme);
     }
   }
 
@@ -212,6 +234,7 @@ function mount(opts: HarnessOptions) {
     addEventListener: (type: string, f: (e: unknown) => void) => listeners.set(type, [...(listeners.get(type) ?? []), f]),
     title: "Post",
     body: doc.body,
+    documentElement: new FakeRoot(opts.scheme),
     head: { append() {} },
     querySelector: (sel: string) => {
       if (sel === 'meta[name="rubric-source"]') return opts.source === null ? null : { content: opts.source ?? "posts/long.md" };
@@ -288,6 +311,7 @@ function mount(opts: HarnessOptions) {
 
   const Plugin = windowObj.LiveReloadPluginRubric as new () => { reload(path: string): boolean };
   return {
+    root: documentObj.documentElement,
     plugin: new Plugin(),
     sse: () => sse,
     body: doc.body,
@@ -476,6 +500,101 @@ test("a plain click on the writing posts its block's line; a click on the frame,
   h.click(words, 315, {}, { x: 200, y: 315 });
   h.click(words, 315, { button: 1 });
   expect(posted.length).toBe(2);
+});
+
+test("a click on the sample posts the part classes around it; a # link picks its part, a control posts nothing", () => {
+  const posted: unknown[] = [];
+  const h = mount({
+    relay: "http://127.0.0.1:1416",
+    sample: true,
+    fetchImpl: (url, init) => {
+      if (url.endsWith("/click")) posted.push(JSON.parse(String(init?.body)));
+      return Promise.resolve({ ok: true, status: 200, text: async () => JSON.stringify(["initial"]) });
+    },
+  });
+  const el = (classes: string[] = [], more: Partial<FakeEl> = {}) => Object.assign(new FakeEl(more.takes ?? false), { classList: classes, ...more });
+  const main = el([], { tag: "MAIN" });
+  const quote = el(["part", "part-quote"]);
+  const cite = el(["part-quote-cite"]);
+  const words = el();
+  const cards = el(["part", "part-cards"]);
+  const card = el(["part-cards-item"]);
+  const link = el([], { takes: true, attrs: { href: "#" } });
+  const fold = el(["part", "part-fold"]);
+  const summary = el([], { takes: true });
+  main.add(quote.add(cite), words, cards.add(card.add(link)), fold.add(summary));
+  h.click(cite, 100);
+  h.click(words, 200);
+  expect(h.click(link, 300)).toBe(true);
+  h.click(summary, 400);
+  expect(posted).toEqual([
+    { sample: true, parts: ["quote-cite", "quote"] },
+    { sample: true, parts: [] },
+    { sample: true, parts: ["cards-item", "cards"] },
+  ]);
+});
+
+test("a redraw into a dark palette marks the page dark, and the sample turns to it whatever was chosen", async () => {
+  for (const sample of [true, false]) {
+    let page: Page = ["initial"];
+    const h = mount({ relay: "http://127.0.0.1:1416", sample, fetchImpl: async () => ({ ok: true, status: 200, text: async () => JSON.stringify(page) }) });
+    h.root.dataset.theme = "light";
+    await Bun.sleep(10);
+    h.sse()!.onmessage!({ data: JSON.stringify({ built: 1 }) });
+    page = { scheme: "dark", body: ["initial"] };
+    h.sse()!.onmessage!({ data: JSON.stringify({ built: 2 }) });
+    await Bun.sleep(20);
+    expect(h.root.getAttribute("data-scheme")).toBe("dark");
+    // A reader's own choice stands on the site; the sample opens the theme's side.
+    expect(h.root.dataset.theme).toBe(sample ? "dark" : "light");
+    page = ["initial"];
+    h.sse()!.onmessage!({ data: JSON.stringify({ built: 3 }) });
+    await Bun.sleep(20);
+    expect(h.root.getAttribute("data-scheme")).toBeNull();
+    expect(h.root.dataset.theme).toBe("light");
+    expect(h.reloads()).toBe(0);
+  }
+});
+
+const SWITCH = readFileSync(join(import.meta.dir, "../catalogs/universal/assets/js/parts/theme-switch.js"), "utf8");
+
+// theme-switch.js on a page with one switch: the page is the sample or not.
+function mountSwitch(sample: boolean) {
+  const root = new FakeRoot("dark");
+  root.dataset.theme = "dark";
+  const stored = new Map<string, string>();
+  const clicks: (() => void)[] = [];
+  const button = { dataset: {} as Record<string, string>, attrs: {} as Record<string, string>, setAttribute(n: string, v: string) { this.attrs[n] = v; }, addEventListener: (_: string, f: () => void) => clicks.push(f) };
+  let observed: (() => void) | undefined;
+  const doc = {
+    documentElement: root,
+    querySelector: (sel: string) => (sel === 'meta[name="rubric-sample"]' && sample ? {} : null),
+    querySelectorAll: (sel: string) => (sel.includes(":not([data-ready])") && "ready" in button.dataset ? [] : [button]),
+    addEventListener() {},
+  };
+  class Observer { constructor(f: () => void) { observed = f; } observe() {} }
+  new Function("document", "localStorage", "MutationObserver", SWITCH)(doc, { setItem: (k: string, v: string) => stored.set(k, v) }, Observer);
+  // A click, as the browser would: the attribute changes, the observer runs.
+  const click = () => { for (const f of clicks) f(); observed?.(); };
+  return { root, stored, button, click, observed: () => observed?.() };
+}
+
+test("theme-switch on the sample flips the page and remembers nothing; elsewhere it remembers", () => {
+  const sample = mountSwitch(true);
+  expect(sample.button.attrs["aria-pressed"]).toBe("true");
+  sample.click();
+  expect(sample.root.dataset.theme).toBe("light");
+  expect(sample.button.attrs["aria-pressed"]).toBe("false");
+  expect(sample.stored.size).toBe(0);
+  // Turned by the live preview, the switch says so.
+  sample.root.dataset.theme = "dark";
+  sample.observed();
+  expect(sample.button.attrs["aria-pressed"]).toBe("true");
+
+  const site = mountSwitch(false);
+  site.click();
+  expect(site.root.dataset.theme).toBe("light");
+  expect(site.stored.get("rubric-theme")).toBe("light");
 });
 
 test("the cursor a click sends back does not move the page when its block is in view", async () => {

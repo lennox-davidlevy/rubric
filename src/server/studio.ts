@@ -8,7 +8,13 @@
 //   log          what happened, a line a step
 //   state.json   the takes and the one shown
 //   takes/<n>/   each take, shaped as a kept theme (src/site-themes.ts)
-// Keep copies the shown take into themes/<slug>/.
+//   run/, run-<part>/  a run's folder, while it runs
+// Keep copies the shown take into themes/<slug>/ and onto the shelf.
+//
+// After the first take, a theme is worked on a component at a time: each
+// component's CSS is a slice (slices/<part>.css), rerolled or changed by a
+// note in a call of its own that writes that slice alone, in the take shown.
+// An accepted component is left as it is by every reroll of the theme.
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { appendFile, copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -16,11 +22,11 @@ import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import { parseCatalog } from "../core/index.ts";
 import type { Site } from "../site.ts";
-import { DRAFT_THEME, readTheme, reservedNames, slugFor, themeName, themeProblems, keepTheme, type FontMode, type Ornaments, type SiteTheme } from "../site-themes.ts";
-import { load, parsePairing, parsePalette, parseScale, solvePalette, ThemeError, type Catalog } from "../theme.ts";
+import { copyTree, DRAFT_THEME, readTheme, reservedNames, shelfDir, SITE_THEMES, slugFor, themeName, themeProblems, keepTheme, THEME_FILES, type FontMode, type Ornaments, type SiteTheme } from "../site-themes.ts";
+import { lightTwin, lint, load, parsePairing, parsePalette, parseScale, solvePalette, ThemeError, type Catalog } from "../theme.ts";
 import type { Harness } from "./draft.ts";
 import { fileFamilies, families, resolveFonts, type FontFetch } from "./fonts.ts";
-import { imageMode, NO_IMAGES, type Drafter, type Mode } from "./harness.ts";
+import { imageMode, NO_IMAGES, PARALLEL, type Drafter, type Mode } from "./harness.ts";
 import { bundle, stubBundle, type Ref, type RefProblem, type RefTools } from "./references.ts";
 
 export const STUDIO = ".rubric/themes/draft";
@@ -30,6 +36,16 @@ export type StudioStatus = "drafting" | "ready" | "failed";
 export interface StudioRef extends Ref { problem?: string; fix?: string }
 export interface StudioBrief { words: string; refs: StudioRef[]; fonts: FontMode; fontFiles?: string[]; ornaments: Ornaments }
 export interface TakeInfo { n: number; name: string; description: string; colors: Record<string, string>; fonts: string; scheme: string }
+// A component as the writer works on it: kept as it is, a note waiting for
+// `apply`, its call running or failed (the note stays).
+export interface ComponentState {
+  accepted?: boolean;
+  note?: string;
+  status?: "rerolling" | "failed";
+  message?: string;
+  // The anchor its last call proposed, written to the theme when accepted.
+  anchor?: string;
+}
 export interface StudioState {
   status: StudioStatus;
   // What a run is doing: `Reading reference`, `Drafting theme`, `Checking theme`.
@@ -40,6 +56,10 @@ export interface StudioState {
   takes: TakeInfo[];
   // The take looked at, by number.
   shown?: number;
+  // By part name (header, prose, … and any of More parts worked on).
+  components?: Record<string, ComponentState>;
+  // The kept theme being edited (Edit…): Keep writes back over it.
+  editing?: string;
 }
 
 export interface StudioDeps {
@@ -61,7 +81,13 @@ const SWATCHES = ["paper", "ink", "accent", "muted", "rule", "tint"];
 export class Studio {
   #deps: StudioDeps;
   #run: { stop: AbortController; done: Promise<void> } | undefined;
+  // The component calls running, by part.
+  #parts = new Map<string, { stop: AbortController; done: Promise<void> }>();
+  #applyStop: AbortController | undefined;
+  #applyDone: Promise<void> | undefined;
   #state: StudioState | null | undefined;
+  // state.json's writes, one at a time: component calls end together.
+  #writing: Promise<void> = Promise.resolve();
 
   constructor(deps: StudioDeps) {
     this.#deps = deps;
@@ -81,6 +107,7 @@ export class Studio {
       try {
         const s = JSON.parse(readFileSync(join(this.#dir, "state.json"), "utf8")) as StudioState;
         if (s.status === "drafting" && !this.#run) Object.assign(s, { status: "failed", message: "stopped" });
+        for (const c of Object.values(s.components ?? {})) if (c.status === "rerolling") Object.assign(c, { status: "failed", message: "stopped" });
         this.#state = s;
       } catch {
         this.#state = null;
@@ -92,8 +119,12 @@ export class Studio {
   async #save(s: StudioState | null, tell = true): Promise<void> {
     this.#state = s;
     if (s) {
-      await mkdir(this.#dir, { recursive: true });
-      await writeFile(join(this.#dir, "state.json"), JSON.stringify(s, null, 2) + "\n");
+      const text = JSON.stringify(s, null, 2) + "\n";
+      const dir = this.#dir;
+      await (this.#writing = this.#writing.then(async () => {
+        await mkdir(dir, { recursive: true });
+        await writeFile(join(dir, "state.json"), text);
+      }, () => {}));
     }
     if (tell) this.#deps.changed();
   }
@@ -108,14 +139,14 @@ export class Studio {
     const s = this.state();
     if (!s || s.shown === undefined) return undefined;
     try {
-      return { theme: readTheme(join(this.#dir, "takes", String(s.shown)), DRAFT_THEME), fonts: `custom/${DRAFT_THEME}/${s.shown}` };
+      return { theme: readTheme(join(this.#dir, "takes", String(s.shown)), DRAFT_THEME, s.editing ?? DRAFT_THEME), fonts: `custom/${DRAFT_THEME}/${s.shown}` };
     } catch {
       return undefined;
     }
   }
 
   async create(p: { words?: string; refs?: Ref[]; fonts?: string; fontFiles?: string[]; ornaments?: string; drafter?: Drafter }): Promise<StudioState | { error: string }> {
-    if (this.#run) return { error: "A theme is drafting" };
+    if (this.#busy()) return { error: "A theme is drafting" };
     const words = (p.words ?? "").trim();
     const refs = (p.refs ?? []).filter((r) => r && ["url", "pdf", "image"].includes(r.kind) && typeof r.value === "string" && r.value.trim())
       .map((r) => ({ kind: r.kind, value: r.value.trim(), ...(r.pages ? { pages: String(r.pages) } : {}) }));
@@ -137,7 +168,7 @@ export class Studio {
   async reroll(p: { note?: string; drafter?: Drafter }): Promise<StudioState | { error: string }> {
     const s = this.state();
     if (!s) return { error: "No theme drafted" };
-    if (this.#run) return { error: "A theme is drafting" };
+    if (this.#busy()) return { error: "A theme is drafting" };
     const n = Math.max(0, ...s.takes.map((t) => t.n), ...this.#takeFolders()) + 1;
     const next: StudioState = { ...s, status: "drafting", phase: "Drafting theme", started: Date.now() };
     delete next.message;
@@ -174,12 +205,174 @@ export class Studio {
   }
 
   async stop(): Promise<StudioState | { error: string } | null> {
-    const run = this.#run;
-    if (run) {
-      run.stop.abort();
-      await run.done;
+    this.#applyStop?.abort();
+    const runs = [this.#run, ...this.#parts.values()].filter((r) => r !== undefined);
+    for (const r of runs) r.stop.abort();
+    await Promise.all([...runs.map((r) => r.done), ...(this.#applyDone ? [this.#applyDone] : [])]);
+    const s = this.state();
+    if (s?.components) {
+      for (const [part, c] of Object.entries(s.components)) {
+        if (c.status === "rerolling") await this.#setPart(part, { status: "failed", message: "stopped" });
+      }
     }
     return this.state();
+  }
+
+  #busy(): boolean {
+    return this.#run !== undefined || this.#parts.size > 0 || this.#applyDone !== undefined;
+  }
+
+  #partNames(): Set<string> {
+    return studioParts(this.#deps.site().themeDir);
+  }
+
+  // The parts beyond the nine a theme may style, by name.
+  moreParts(): string[] {
+    return [...this.#partNames()].filter((p) => !(COMPONENTS as readonly string[]).includes(p)).sort();
+  }
+
+  async #setPart(part: string, patch: ComponentState | null, tell = true): Promise<void> {
+    const s = this.state();
+    if (!s) return;
+    const components = { ...s.components };
+    if (patch === null) delete components[part];
+    else {
+      const next: ComponentState = { ...components[part], ...patch };
+      for (const k of Object.keys(next) as (keyof ComponentState)[]) if (next[k] === undefined || next[k] === false || next[k] === "") delete next[k];
+      if (Object.keys(next).length) components[part] = next;
+      else delete components[part];
+    }
+    await this.#save({ ...s, components }, tell);
+  }
+
+  // One component: accepted as it is, a note queued, back to nothing, or
+  // rerolled now (with its note, or the one given).
+  async component(p: { part?: string; action?: string; note?: string; drafter?: Drafter }): Promise<StudioState | { error: string }> {
+    const s = this.state();
+    const part = p.part ?? "";
+    if (!s || s.shown === undefined) return { error: "No take shown" };
+    if (!this.#partNames().has(part)) return { error: "No such part" };
+    if (this.#run) return { error: "A theme is drafting" };
+    const now = s.components?.[part] ?? {};
+    switch (p.action) {
+      case "accept": {
+        // The anchor its last call proposed is the theme's from now on.
+        if (now.anchor) await this.#writeAnchor(now.anchor);
+        await this.#setPart(part, { accepted: true, note: undefined, status: undefined, message: undefined, anchor: undefined });
+        break;
+      }
+      case "note": {
+        const note = (p.note ?? "").trim();
+        if (!note) return { error: "No note" };
+        if (now.status === "rerolling") return { error: "A component is drafting" };
+        await this.#setPart(part, { note, accepted: false, status: undefined, message: undefined });
+        break;
+      }
+      case "clear": {
+        if (now.status === "rerolling") return { error: "A component is drafting" };
+        await this.#setPart(part, null);
+        break;
+      }
+      case "reroll": {
+        if (now.status === "rerolling") return { error: "A component is drafting" };
+        const note = p.note?.trim() || now.note || "";
+        await this.#setPart(part, { note: note || undefined, accepted: false, status: "rerolling", message: undefined }, false);
+        this.#startPart(part, note, p.drafter);
+        break;
+      }
+      default: return { error: "No such action" };
+    }
+    return this.state()!;
+  }
+
+  // Every queued note, one call a component, as many at once as the
+  // drafting tool allows (PARALLEL), the rest as those end.
+  async apply(p: { drafter?: Drafter } = {}): Promise<StudioState | { error: string }> {
+    const s = this.state();
+    if (!s || s.shown === undefined) return { error: "No take shown" };
+    if (this.#run || this.#applyDone) return { error: "A theme is drafting" };
+    const queued = Object.entries(s.components ?? {}).filter(([, c]) => c.note && c.status !== "rerolling").map(([part]) => part);
+    if (!queued.length) return { error: "No notes" };
+    for (const part of queued) await this.#setPart(part, { status: "rerolling", message: undefined }, false);
+    const at = PARALLEL[this.#deps.drafter(p.drafter)?.harness ?? "claude"] ?? 1;
+    const stop = new AbortController();
+    this.#applyStop = stop;
+    let next = 0;
+    const lane = async () => {
+      while (next < queued.length && !stop.signal.aborted) {
+        const part = queued[next++]!;
+        await this.#startPart(part, this.state()?.components?.[part]?.note ?? "", p.drafter);
+      }
+    };
+    this.#applyDone = Promise.all(Array.from({ length: Math.min(at, queued.length) }, lane)).then(() => {}).finally(() => {
+      if (this.#applyStop === stop) this.#applyStop = undefined;
+      this.#applyDone = undefined;
+    });
+    this.#deps.changed();
+    return this.state()!;
+  }
+
+  #startPart(part: string, note: string, use: Drafter | undefined): Promise<void> {
+    const stop = new AbortController();
+    const done = this.#slice(part, note, use, stop.signal).catch(async (err) => {
+      await this.#setPart(part, { status: "failed", message: (err as Error).message });
+    }).finally(() => {
+      this.#parts.delete(part);
+    });
+    this.#parts.set(part, { stop, done });
+    this.#deps.changed();
+    return done;
+  }
+
+  async #writeAnchor(anchor: string): Promise<void> {
+    const s = this.state();
+    if (!s || s.shown === undefined) return;
+    const file = join(this.#dir, "takes", String(s.shown), "theme.yaml");
+    const meta = (parse(await readFile(file, "utf8")) ?? {}) as Record<string, unknown>;
+    await writeFile(file, stringify({ ...meta, anchor }));
+  }
+
+  // One component's call: its slice, written alone into the take shown, and
+  // the page drawn again. A failure is the component's, its note kept.
+  async #slice(part: string, note: string, use: Drafter | undefined, signal: AbortSignal): Promise<void> {
+    const s = this.state()!;
+    const site = this.#deps.site();
+    const cat = load(site.themeDir);
+    const takeDir = join(this.#dir, "takes", String(s.shown));
+    const file = `slices/${part}.css`;
+    const fail = async (message: string) => {
+      await this.#log(`${part}: failed: ${message}`);
+      await this.#setPart(part, { status: "failed", message });
+    };
+    const run = join(this.#dir, `run-${part}`);
+    await rm(run, { recursive: true, force: true });
+    await mkdir(run, { recursive: true });
+    const text = sliceBrief(site, cat, readTakeFiles(takeDir), part, note, s.brief);
+    await this.#log(`${part}: ${note ? `change: ${note}` : "another"}`);
+    let prompt = text;
+    let css: string | undefined;
+    let anchor: string | undefined;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const ran = await this.#deps.harness(run, prompt, signal, (line) => void this.#log(`${part}: ${line}`), use, undefined, "fast", { images: [] });
+      if (signal.aborted) return fail("stopped");
+      if (ran.error) return fail(ran.error);
+      const files = parseThemeReply(ran.reply ?? "");
+      css = files[file] ?? css;
+      anchor = files.anchor?.trim() || anchor;
+      const problems = css === undefined
+        ? [`the reply had no ${file}: it comes after a line \`=== ${file}\``]
+        : lint(cat, { [file]: css }, [], { masks: true, assets: { slug: s.editing ?? DRAFT_THEME, dir: join(takeDir, "assets") } })
+          .filter((x) => x.level === "error").map((x) => `${x.where}: ${x.message}`);
+      if (problems.length === 0) break;
+      await this.#log(`${part}: the checks refused it:\n${problems.map((x) => `- ${x}`).join("\n")}`);
+      if (attempt === 1) return fail(problems[0]!);
+      prompt = fixThemePrompt(text, css === undefined ? {} : { [file]: css }, problems);
+    }
+    await rm(run, { recursive: true, force: true });
+    await writeFile(join(takeDir, file), css!);
+    await this.#deps.show(this.shownTake());
+    await this.#log(`${part}: ready`);
+    await this.#setPart(part, { status: undefined, message: undefined, note: undefined, anchor });
   }
 
   // The shown take as the site's own theme, named in rubric.md by the caller.
@@ -187,15 +380,48 @@ export class Studio {
     const s = this.state();
     const shown = s?.takes.find((t) => t.n === s.shown);
     if (!s || !shown) return { error: "No take shown" };
-    if (this.#run) return { error: "A theme is drafting" };
+    if (this.#busy()) return { error: "A theme is drafting" };
     const site = this.#deps.site();
-    const taken = new Set([...reservedNames(site.themeDir), ...(existsSync(join(site.root, "themes")) ? readdirSync(join(site.root, "themes")) : [])]);
-    const slug = slugFor(shown.name, taken);
-    await keepTheme(site.root, join(this.#dir, "takes", String(shown.n)), slug);
+    const shelf = shelfDir();
+    const taken = new Set([
+      ...reservedNames(site.themeDir),
+      ...(existsSync(join(site.root, SITE_THEMES)) ? readdirSync(join(site.root, SITE_THEMES)) : []),
+      ...(existsSync(shelf) ? readdirSync(shelf) : []),
+    ]);
+    // An edited theme keeps its slug, whatever it is named now.
+    const slug = s.editing ?? slugFor(shown.name, taken);
+    await keepTheme(site.root, join(this.#dir, "takes", String(shown.n)), slug, { over: s.editing !== undefined, shelf });
     await this.#log(`kept take ${shown.n} as themes/${slug}`);
     await rm(this.#dir, { recursive: true, force: true });
     this.#state = null;
-    return { slug, name: shown.name };
+    return { slug, name: shown.name, ...(s.editing ? { edited: true } : {}) };
+  }
+
+  // A kept theme opened again: its folder as take 1, as it is, shown.
+  async edit(theme: SiteTheme): Promise<StudioState | { error: string }> {
+    if (this.#busy()) return { error: "A theme is drafting" };
+    await rm(this.#dir, { recursive: true, force: true });
+    const takeDir = join(this.#dir, "takes", "1");
+    await copyTree(theme.dir, takeDir, (rel) => THEME_FILES.includes(rel as never) || rel.startsWith("slices/") || rel.startsWith("fonts/") || rel.startsWith("assets/"));
+    const meta = (parse(await readFile(join(takeDir, "theme.yaml"), "utf8").catch(() => "")) ?? {}) as Record<string, unknown>;
+    const brief: StudioBrief = {
+      words: typeof meta.words === "string" ? meta.words : "",
+      refs: [],
+      fonts: meta.fonts === "built-in" || meta.fonts === "files" ? meta.fonts : "auto",
+      ornaments: meta.ornaments === "none" || meta.ornaments === "rich" ? meta.ornaments : "subtle",
+    };
+    await writeFile(join(this.#dir, "brief.json"), JSON.stringify(brief, null, 2) + "\n");
+    const t = readTheme(takeDir, DRAFT_THEME, theme.slug);
+    const info: TakeInfo = {
+      n: 1, name: t.name, description: t.description, scheme: t.palette.scheme,
+      colors: Object.fromEntries(SWATCHES.map((k) => [k, t.palette.colors[k]!])),
+      fonts: families(t.pairing).join(" · "),
+    };
+    await this.#log(`editing themes/${theme.slug}`);
+    await this.#save({ status: "ready", brief, takes: [info], shown: 1, editing: theme.slug }, false);
+    await this.#deps.show(this.shownTake());
+    await this.#save(this.state());
+    return this.state()!;
   }
 
   async discard(): Promise<null> {
@@ -207,7 +433,9 @@ export class Studio {
   }
 
   dispose(): void {
+    this.#applyStop?.abort();
     this.#run?.stop.abort();
+    for (const r of this.#parts.values()) r.stop.abort();
   }
 
   #start(n: number, note: string | undefined, use: Drafter | undefined, first: boolean): void {
@@ -279,9 +507,11 @@ export class Studio {
     await mkdir(join(takeDir, "slices"), { recursive: true });
     const cat = load(site.themeDir);
     const shownDir = s.shown !== undefined ? join(dir, "takes", String(s.shown)) : undefined;
+    if (shownDir && existsSync(join(shownDir, "assets"))) await copyTree(join(shownDir, "assets"), join(takeDir, "assets"));
     const previous = note !== undefined && shownDir ? readTakeFiles(shownDir) : undefined;
     const dna = existsSync(join(dir, "dna.json")) ? readFileSync(join(dir, "dna.json"), "utf8").trim() : undefined;
-    const text = studioBrief(site, cat, brief, { n, images, mode, ...(dna ? { dna } : {}), ...(previous ? { previous, note: note ?? "" } : {}) });
+    const accepted = Object.entries(s.components ?? {}).filter(([, c]) => c.accepted).map(([part]) => part);
+    const text = studioBrief(site, cat, brief, { n, images, mode, ...(dna ? { dna } : {}), ...(previous ? { previous, note: note ?? "" } : {}), ...(accepted.length ? { accepted } : {}) });
     await writeFile(join(run, "brief.md"), text);
     await writeFile(join(takeDir, "brief.md"), text);
     await this.#log(`take ${n}: ${note ? `change: ${note}` : note === "" ? "another take" : "first take"}`);
@@ -298,6 +528,20 @@ export class Studio {
         if (attempt === 1) return this.#fail("The reply had no files");
         prompt = fixThemePrompt(text, files, ["the reply had no files in it: each file comes after a line naming it, such as `=== palette.yaml`"]);
         continue;
+      }
+      // Accepted components stay as they are in the take shown, byte for
+      // byte, and so does the anchor they were written to.
+      if (accepted.length && shownDir) {
+        for (const part of accepted) {
+          const f = `slices/${part}.css`;
+          if (existsSync(join(shownDir, f))) files[f] = readFileSync(join(shownDir, f), "utf8");
+          else delete files[f];
+        }
+        const before = (parse(readFileSync(join(shownDir, "theme.yaml"), "utf8")) ?? {}) as Record<string, unknown>;
+        if (typeof before.anchor === "string" && files["theme.yaml"]) {
+          const now = (parse(files["theme.yaml"]) ?? {}) as Record<string, unknown>;
+          files["theme.yaml"] = stringify({ ...now, anchor: before.anchor });
+        }
       }
       await this.#phase("Checking theme");
       const problems = await this.#build(takeDir, files, brief, cat, (line) => void this.#log(line));
@@ -317,7 +561,7 @@ export class Studio {
     const opening = brief.words.toLowerCase().replace(/\s+/g, " ");
     const name = said && count >= 2 && count <= 4 && !opening.startsWith(said.toLowerCase()) ? said : themeName(brief.words);
     await writeFile(join(takeDir, "theme.yaml"), stringify({ ...meta, name, fonts: brief.fonts, ornaments: brief.ornaments, words: brief.words }));
-    const t = readTheme(takeDir, DRAFT_THEME);
+    const t = readTheme(takeDir, DRAFT_THEME, s.editing ?? DRAFT_THEME);
     const info: TakeInfo = {
       n, name, description: t.description, scheme: t.palette.scheme,
       colors: Object.fromEntries(SWATCHES.map((k) => [k, t.palette.colors[k]!])),
@@ -369,20 +613,62 @@ export class Studio {
       const { pairing: _, ...kept } = meta;
       await writeFile(join(takeDir, "theme.yaml"), stringify({ ...kept, description }));
       await writeFile(join(takeDir, "palette.yaml"), stringify(solved));
+      // A dark theme's light side: the reply's light.yaml, or one worked out
+      // from the dark palette when it gave none or one that does not parse.
+      if (parsePalette(DRAFT_THEME, solved).scheme === "dark") {
+        let light: Record<string, unknown> | undefined;
+        if (files["light.yaml"]) {
+          try {
+            const given: Record<string, unknown> = { ...yaml("light.yaml"), description, scheme: "light" };
+            delete given.twin;
+            parsePalette(`${DRAFT_THEME}-light`, given);
+            light = solvePalette(given, `${DRAFT_THEME}-light`);
+          } catch (err) {
+            log(`light.yaml: ${(err as Error).message}; worked out from the dark palette`);
+          }
+        }
+        await writeFile(join(takeDir, "light.yaml"), stringify(light ?? { ...lightTwin(solved), description }));
+      } else {
+        await rm(join(takeDir, "light.yaml"), { force: true });
+      }
       await writeFile(join(takeDir, "pairing.yaml"), stringify(pairingRaw));
       await writeFile(join(takeDir, "scale.yaml"), stringify(scaleRaw));
-      return themeProblems(readTheme(takeDir, DRAFT_THEME), cat);
+      return themeProblems(readTheme(takeDir, DRAFT_THEME, this.state()?.editing ?? DRAFT_THEME), cat);
     } catch (err) {
       return [(err as Error).message];
     }
   }
 }
 
+// The parts a component may be: the nine, and every other catalog part with
+// CSS (More parts).
+export function studioParts(themeDir: string): Set<string> {
+  const dir = join(themeDir, "assets/css/parts");
+  return new Set([...COMPONENTS, ...(existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".css")).map((f) => f.slice(0, -4)) : [])]);
+}
+
+// The component a click on the sample page is in, from the part classes
+// around it, innermost first (`quote-cite`, `quote`): the first that is a
+// part, then the first whose name starts one (`fold-group` is the fold's);
+// prose when none is.
+export function samplePart(parts: readonly string[], known: Set<string>): string {
+  const found = parts.find((p) => known.has(p));
+  if (found) return found;
+  for (const p of parts) {
+    const words = p.split("-");
+    for (let n = words.length - 1; n > 0; n--) {
+      const prefix = words.slice(0, n).join("-");
+      if (known.has(prefix)) return prefix;
+    }
+  }
+  return "prose";
+}
+
 // What a drafter with tools is told: the brief is in its folder, and its
 // reply goes in one file there.
 const TOOLS_PROMPT = "Read brief.md in this folder and look at the pictures it names, in this folder. Write your whole reply, exactly as the brief asks for it, into reply.md in this folder, and write nothing else.";
 
-const THEME_FILE = /^=== (theme\.yaml|palette\.yaml|pairing\.yaml|scale\.yaml|slices\/[a-z0-9-]+\.css)\s*$/;
+const THEME_FILE = /^=== (theme\.yaml|palette\.yaml|light\.yaml|pairing\.yaml|scale\.yaml|slices\/[a-z0-9-]+\.css|anchor)\s*$/;
 
 // A reply's files, each after a line naming it. Words before the first, and
 // a code fence around a file, are dropped.
@@ -403,7 +689,7 @@ export function parseThemeReply(reply: string): Record<string, string> {
 // A take's files as a reply has them, for a change against it.
 export function readTakeFiles(dir: string): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const f of ["theme.yaml", "palette.yaml", "pairing.yaml", "scale.yaml"]) {
+  for (const f of ["theme.yaml", "palette.yaml", "light.yaml", "pairing.yaml", "scale.yaml"]) {
     if (!existsSync(join(dir, f))) continue;
     let text = readFileSync(join(dir, f), "utf8");
     if (f === "pairing.yaml") {
@@ -415,7 +701,7 @@ export function readTakeFiles(dir: string): Record<string, string> {
     }
     if (f === "theme.yaml") {
       const raw = (parse(text) ?? {}) as Record<string, unknown>;
-      text = stringify({ name: raw.name, description: raw.description });
+      text = stringify({ name: raw.name, description: raw.description, ...(raw.anchor ? { anchor: raw.anchor } : {}) });
     }
     out[f] = text;
   }
@@ -453,9 +739,91 @@ function componentClasses(themeDir: string): Record<string, string[]> {
 
 const stripComments = (yaml: string) => yaml.split("\n").map((l) => l.replace(/\s+#\s.*$/, "")).filter((l) => l.trim() && !l.trim().startsWith("#")).join("\n");
 
+const ORNAMENTS: Record<Ornaments, string> = {
+  none: "None: no ornaments; rules, borders and type only.",
+  subtle: "Subtle: one or two small ornaments at most (a mark before a quote, a divider), drawn as SVG masks.",
+  rich: [
+    "Rich: ornament is part of the look, drawn as SVG masks, all of one hand (the same stroke, the same motif):",
+    "- corner pieces on cards and callouts (`::before` and `::after`, one per corner pair, mirrored with `scale`);",
+    "- a divider for the rule (`:where(.flow, .prose) > hr`): a motif between two lines, the hr's own border none;",
+    "- a drop capital on the first paragraph (`:where(.flow, .prose) > p:first-of-type::first-letter`): the display font, three lines tall, `float: left`, in --accent;",
+    "- a mark before a quote and on h2.",
+    "Keep each where it is named; nothing on the body text.",
+  ].join("\n"),
+};
+
+const MASK_RULE = ` An ornament is an element or pseudo-element filled with a slot and shaped by an SVG: \`background: var(--accent); -webkit-mask-image: url("data:image/svg+xml,…"); mask-image: url("data:image/svg+xml,…");\` with the SVG URL-encoded, drawn in fill='black', under 4096 characters, holding no href, image, script or url(.`;
+
+// A part's markup as the catalog writes it, for a slice call: its template,
+// comments and blank lines out.
+function partMarkup(themeDir: string, part: string): string {
+  if (part === "prose") return "<main class=\"flow\"> holding the writing's own elements: p, h2, h3, a, code, ul, ol, li, hr, strong, em (and a .part-lead paragraph first).";
+  const file = join(themeDir, "layouts/_partials/parts", `${part}.html`);
+  const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+  return text.replace(/\{\{-?\s*\/\*[\s\S]*?\*\/\s*-?\}\}/g, "").split("\n").filter((l) => l.trim()).join("\n").slice(0, 3000);
+}
+
+function partClasses(themeDir: string, part: string): string[] {
+  if (part === "prose") return [":where(.flow, .prose) > <element>"];
+  const file = join(themeDir, "assets/css/parts", `${part}.css`);
+  const css = existsSync(file) ? readFileSync(file, "utf8") : "";
+  return [...new Set([...css.matchAll(new RegExp(`\\.part-${part}(?:-[a-z0-9-]+)?`, "g"))].map((m) => m[0]))].slice(0, 12);
+}
+
+// The brief for one component's call: the theme in short, the part's markup
+// and classes, its slice, the note and the anchor. One file back, and the
+// anchor only if the slice changes it.
+export function sliceBrief(site: Pick<Site, "themeDir">, cat: Catalog, take: Record<string, string>, part: string, note: string, brief: StudioBrief): string {
+  const meta = (parse(take["theme.yaml"] ?? "") ?? {}) as Record<string, unknown>;
+  const short = (f: string) => stripComments(take[f] ?? "").split("\n").filter((l) => !/^\s*(description|faces|preload):/.test(l) && !/^\s+- \{ ?family/.test(l)).join("\n");
+  const file = `slices/${part}.css`;
+  const slice = take[file];
+  return `# One component of a Rubric theme
+
+${note ? `> ${note.replace(/\n+/g, " ")}
+
+The writer asks for this change to the ${part} component. Make it, and nothing else.` : `The writer wants another ${part}: a different one in the same theme, not this one again.`}
+
+## The theme
+
+${typeof meta.anchor === "string" ? `Anchor, which every component is drawn to:\n\n${meta.anchor.trim()}\n\n` : ""}=== palette.yaml
+${short("palette.yaml")}
+${take["pairing.yaml"] ? `\n=== pairing.yaml\n${short("pairing.yaml")}\n` : ""}
+=== scale.yaml
+${short("scale.yaml")}
+
+## The component: ${part}
+
+Its markup:
+
+\`\`\`html
+${partMarkup(site.themeDir, part)}
+\`\`\`
+
+Its classes: ${partClasses(site.themeDir, part).join(", ")}.
+
+${slice ? `Its slice now:\n\n=== ${file}\n${slice.trim()}` : "It has no slice yet: the catalog's own CSS draws it."}
+
+## Ornaments
+
+${ORNAMENTS[brief.ornaments]}${brief.ornaments === "none" ? "" : MASK_RULE}
+
+## Rules the CSS is checked against
+
+- Colors, fonts and weights come from slots only, as \`var(--slot)\`: no literal color (no #hex, rgb(), white or black), no font-family or font-weight but a slot.
+- No url( and no @import, except an ornament's mask.
+- Every rule names the part, or is scoped to the prose as \`:where(.flow, .prose) > h2\`.
+- The slots: ${cat.slots.join(", ")}.
+
+## Your reply
+
+The slice, whole, after a line \`=== ${file}\`. If this change means the anchor should change, the new anchor after a line \`=== anchor\`. Nothing else.
+`;
+}
+
 // The brief for one take: what the writer asked for, what is to be written,
 // and the rules the checks hold it to.
-export function studioBrief(site: Pick<Site, "themeDir">, cat: Catalog, brief: StudioBrief, take: { n: number; images: string[]; mode: Mode; dna?: string; previous?: Record<string, string>; note?: string }): string {
+export function studioBrief(site: Pick<Site, "themeDir">, cat: Catalog, brief: StudioBrief, take: { n: number; images: string[]; mode: Mode; dna?: string; previous?: Record<string, string>; note?: string; accepted?: string[] }): string {
   const example = (kind: string, name: string) => stripComments(readFileSync(join(site.themeDir, "themes", kind, `${name}.yaml`), "utf8"));
   const pairingExample = example("pairings", "source-serif").split("\n").filter((l) => !/^(faces:|preload:|\s+- \{ family)/.test(l)).join("\n");
   const classes = componentClasses(site.themeDir);
@@ -466,11 +834,7 @@ export function studioBrief(site: Pick<Site, "themeDir">, cat: Catalog, brief: S
     : brief.fonts === "files"
     ? `The writer gave their own fonts: ${fileFamilies(brief.fontFiles ?? []).join(", ") || "(none could be read)"}. Use these families in pairing.yaml, first in each list; write no faces or preload.`
     : "Name the fonts by family, from Google Fonts: they are fetched and served with the site. Write no faces or preload.";
-  const ornaments = {
-    none: "None: no ornaments; rules, borders and type only.",
-    subtle: "Subtle: one or two small ornaments at most (a mark before a quote, a divider), drawn as SVG masks.",
-    rich: "Rich: a few ornaments (corner pieces, dividers, a mark on headings), drawn as SVG masks.",
-  }[brief.ornaments];
+  const ornaments = ORNAMENTS[brief.ornaments];
   return `# A theme for a Rubric website
 
 This is take ${take.n}. Make a theme: the site's colors (palette.yaml), its fonts and how they are set (pairing.yaml), its sizes and widths (scale.yaml), and a small skin of CSS (slices/<component>.css) for what those cannot say. Reply with the files, each after a line naming it, and nothing else.
@@ -489,15 +853,18 @@ Draw on their feel: color, type, proportion, rules and ornament. Copy no words, 
 ${asReply(take.previous)}
 
 ${take.note ? `The writer asks for this change to the whole theme: "${take.note}". Make it, and keep the rest of the take as it is.` : "The writer wants another take: a different theme for the same words, not this one again."}
-` : ""}
+${take.accepted?.length ? `\nThe writer accepted ${take.accepted.join(", ")}: their slices stay exactly as they are, so write none for them, and keep the anchor. Fit the palette and the other slices to them.\n` : ""}` : ""}
 ## The files
 
 === theme.yaml
 name: a short name for the theme, two to four words, not the writer's words
 description: one sentence for a list of themes
+anchor: two or three lines every component is drawn to: corners, rules, shadows, labels, alignment (for example "square corners; hairline rules in --rule; small-caps labels; no shadows")
 ${brief.fonts === "built-in" ? "pairing: the built-in pairing's name\n" : ""}
 === palette.yaml — every color as "#rrggbb". \`dark\` is the dark band (a header, footer or sidebar ground) and dark mode. Contrast is corrected after, so choose by feel. For example (Paper):
 ${example("palettes", "paper")}
+
+=== light.yaml — only when palette.yaml has \`scheme: dark\`: its light side, for the site's light and dark switch. \`scheme: light\` and the same keys as palette.yaml, in the same mood.
 ${brief.fonts === "built-in" ? "" : `
 === pairing.yaml — for example:
 ${pairingExample}
@@ -518,7 +885,7 @@ ${fonts}
 
 ## Ornaments
 
-${ornaments}${brief.ornaments === "none" ? "" : ` An ornament is an element or pseudo-element filled with a slot and shaped by an SVG: \`background: var(--accent); -webkit-mask-image: url("data:image/svg+xml,…"); mask-image: url("data:image/svg+xml,…");\` with the SVG URL-encoded, drawn in fill='black', under 4096 characters, holding no href, image, script or url(.`}
+${ornaments}${brief.ornaments === "none" ? "" : MASK_RULE}
 
 ## Rules the CSS is checked against
 

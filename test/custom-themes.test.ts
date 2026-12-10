@@ -5,22 +5,26 @@
 // stub. No network, no browser, no Poppler, no model.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { atPlace, Cache, type PageKind } from "../src/core/index.ts";
+import { buildSite } from "../src/build.ts";
+import { hugoPath } from "../src/hugo.ts";
 import { newSite } from "../src/new-site.ts";
 import { HUGO_TREE } from "../src/parts.ts";
 import { DRAFT_THEME, readSiteThemes, slugFor, themeName, withThemeLine } from "../src/site-themes.ts";
 import { openSite } from "../src/site.ts";
+import { brief, newDraft, runDraft } from "../src/server/draft.ts";
 import { resolveFonts } from "../src/server/fonts.ts";
 import { bundle, pickPages, type RefTools } from "../src/server/references.ts";
 import { STUDIO, type StudioState } from "../src/server/studio.ts";
-import { stubFontFetch, stubResolver, stubStudio } from "../src/server/stub.ts";
+import { stubFontFetch, stubHarness, stubResolver, stubStudio } from "../src/server/stub.ts";
 import { themeList } from "../src/server/themes.ts";
 import { Workspace } from "../src/server/workspace.ts";
-import { checkPalette, hex, lint, load, pairingCss, parsePairing, parsePalette, solvePalette, type Catalog } from "../src/theme.ts";
+import { checkPalette, hex, lightTwin, lint, load, pairingCss, parsePairing, parsePalette, solvePalette, type Catalog } from "../src/theme.ts";
+import { siteArgs } from "./testing-site.ts";
 
 const repo = join(import.meta.dir, "..");
 const catalogDir = join(repo, "catalogs/universal");
@@ -69,6 +73,23 @@ describe("solvePalette", () => {
   });
 });
 
+describe("lightTwin", () => {
+  test("a dark palette's twin is light, passes the checks, and is the same every time", () => {
+    for (const name of ["catppuccin-mocha", "zen-dark", "solarized-dark"]) {
+      const dark = parse(readFileSync(join(catalogDir, `themes/palettes/${name}.yaml`), "utf8")) as Record<string, unknown>;
+      delete dark.twin;
+      const twin = lightTwin(dark);
+      const p = parsePalette("t", twin);
+      expect(p.scheme).toBe("light");
+      expect(errors(twin)).toEqual([]);
+      // Light grounds, dark writing; the dark page is its band.
+      expect(hex(p.colors.paper!).reduce((a, b) => a + b)).toBeGreaterThan(hex(p.colors.ink!).reduce((a, b) => a + b));
+      expect(p.colors["dark-paper"]).toBe(parsePalette("d", dark).colors.paper!);
+      expect(lightTwin(dark)).toEqual(twin);
+    }
+  });
+});
+
 describe("lint with masks", () => {
   const svg = (fill: string, extra = "") => `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E${extra}%3Cpath fill=${fill} d='M0 0h10v10z'/%3E%3C/svg%3E`;
   const rule = (prop: string, url: string) => `.part-quote::before {\n  background: var(--accent);\n  ${prop}: url("${url}");\n}\n`;
@@ -91,6 +112,32 @@ describe("lint with masks", () => {
 
   test("without the option a mask is refused, as for the catalog", () => {
     expect(check(rule("mask-image", svg("'black'")), false).length).toBeGreaterThan(0);
+  });
+});
+
+describe("lint with a theme's own assets", () => {
+  const theme = () => {
+    const dir = join(tmp, "assets-theme");
+    mkdirSync(join(dir, "assets/corners"), { recursive: true });
+    writeFileSync(join(dir, "assets/corners/top.svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>");
+    writeFileSync(join(dir, "assets/big.png"), Buffer.alloc(600 * 1024));
+    writeFileSync(join(dir, "assets/notes.txt"), "words");
+    writeFileSync(join(tmp, "outside.svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>");
+    return { slug: "harbor", dir: join(dir, "assets") };
+  };
+  const check = (url: string) => lint(cat, { "slices/cards.css": `.part-cards::before {\n  background-image: url("${url}");\n}\n` }, [], { masks: true, assets: theme() }).filter((p) => p.level === "error");
+
+  test("a picture in the theme's own assets/ passes", () => {
+    expect(check("/theme-assets/harbor/corners/top.svg")).toEqual([]);
+  });
+
+  test("a path out of the folder, another theme's, a missing, large or non-picture file is refused", () => {
+    expect(check("/theme-assets/harbor/../../outside.svg").length).toBeGreaterThan(0);
+    expect(check("/theme-assets/harbor/%2e%2e/outside.svg").length).toBeGreaterThan(0);
+    expect(check("/theme-assets/other/corners/top.svg").length).toBeGreaterThan(0);
+    expect(check("/theme-assets/harbor/corners/none.svg").length).toBeGreaterThan(0);
+    expect(check("/theme-assets/harbor/big.png").length).toBeGreaterThan(0);
+    expect(check("/theme-assets/harbor/notes.txt").length).toBeGreaterThan(0);
   });
 });
 
@@ -120,6 +167,10 @@ describe("resolveFonts", () => {
     expect(faces.every((f) => existsSync(join(dir, "fonts", f.file)))).toBe(true);
     expect(asked.some((u) => u.startsWith("https://fonts.googleapis.com/css2?family=Stub+Serif"))).toBe(true);
     expect(raw.preload).toEqual([faces.find((f) => f.file.includes("normal") && f.file.endsWith("-latin.woff2"))!.file]);
+    // Where each file came from, and when.
+    const sources = readFileSync(join(dir, "fonts/SOURCES.txt"), "utf8").split("\n").filter((l) => l && !l.startsWith("#"));
+    expect(sources.length).toBe(faces.length);
+    expect(sources.every((l) => /^Stub Serif\tstub-font:\S+\t\d{4}-\d\d-\d\dT/.test(l))).toBe(true);
   });
 
   test("each file keeps its characters, so latin-ext never stands in for latin", async () => {
@@ -144,7 +195,7 @@ describe("resolveFonts", () => {
     expect(mono).not.toBe("Missing Mono");
     expect(faces.some((f) => f.family === mono)).toBe(true);
     expect(said.some((l) => l.includes("Missing Mono"))).toBe(true);
-    expect(readdirSync(join(dir, "fonts")).every((f) => faces.some((x) => x.file === f))).toBe(true);
+    expect(readdirSync(join(dir, "fonts")).filter((f) => f.endsWith(".woff2")).every((f) => faces.some((x) => x.file === f))).toBe(true);
   });
 
   test("a family Google does not have falls back to a built-in pairing", async () => {
@@ -327,10 +378,28 @@ describe("a site's own themes", () => {
   });
 });
 
+// Every file under a folder, by path, as bytes in text.
+function files(dir: string): Record<string, string> {
+  return Object.fromEntries((readdirSync(dir, { recursive: true, withFileTypes: true }) as { name: string; parentPath: string; isFile(): boolean }[])
+    .filter((e) => e.isFile())
+    .map((e) => [join(e.parentPath, e.name).slice(dir.length + 1), readFileSync(join(e.parentPath, e.name)).toString("base64")]));
+}
+
 describe("the studio, with the stub", () => {
-  async function studioSite(name: string) {
+  // A shelf of its own: the themes kept here are no other test file's.
+  let saved: string | undefined;
+  beforeAll(() => {
+    saved = process.env.XDG_CONFIG_HOME;
+    process.env.XDG_CONFIG_HOME = mkdtempSync(join(tmp, "studio-config-"));
+  });
+  afterAll(() => {
+    process.env.XDG_CONFIG_HOME = saved;
+  });
+
+  async function studioSite(name: string, before?: (root: string) => void) {
     const root = join(tmp, name);
     newSite(root);
+    before?.(root);
     const site = await openSite(root);
     let changes = 0;
     let ws: Workspace | undefined;
@@ -349,8 +418,79 @@ describe("the studio, with the stub", () => {
       }
       throw new Error("still drafting");
     };
-    return { root, ws, settled, changes: () => changes };
+    // Until no component's call runs.
+    const partsSettled = async (): Promise<StudioState> => {
+      for (let i = 0; i < 200; i++) {
+        const s = (await ws!.studio({})) as StudioState;
+        if (!Object.values(s.components ?? {}).some((c) => c.status === "rerolling")) return s;
+        await Bun.sleep(10);
+      }
+      throw new Error("still rerolling");
+    };
+    return { root, ws, settled, partsSettled, changes: () => changes };
   }
+
+  test("a component's reroll writes its slice alone; a reroll of the whole theme keeps an accepted slice byte for byte", async () => {
+    const { root, ws, settled, partsSettled } = await studioSite("studio-parts");
+    await ws.studio({ action: "create", words: "a plum harbor", fonts: "auto", ornaments: "subtle" });
+    await settled();
+    const take = join(root, STUDIO, "takes/1");
+    const before = files(take);
+    await ws.studio({ action: "component", component: { part: "quote", action: "reroll", note: "softer" } });
+    const after = await partsSettled();
+    expect(after.components?.quote?.status).toBeUndefined();
+    const now = files(take);
+    expect(Object.keys(now).filter((f) => now[f] !== before[f])).toEqual(["slices/quote.css"]);
+    expect(readFileSync(join(take, "slices/quote.css"), "utf8")).toContain("softer");
+    expect(readFileSync(join(root, HUGO_TREE, `assets/css/skins/${DRAFT_THEME}.css`), "utf8")).toContain("softer");
+
+    await ws.studio({ action: "component", component: { part: "quote", action: "accept" } });
+    await ws.studio({ action: "reroll", note: "whole" });
+    const two = await settled();
+    expect(two.shown).toBe(2);
+    expect(two.takes[1]!.colors.accent).not.toBe(two.takes[0]!.colors.accent);
+    const second = join(root, STUDIO, "takes/2");
+    expect(readFileSync(join(second, "slices/quote.css"))).toEqual(readFileSync(join(take, "slices/quote.css")));
+    expect(readFileSync(join(second, "slices/prose.css"), "utf8")).toContain("whole");
+    expect(two.components?.quote?.accepted).toBe(true);
+    ws.dispose();
+  });
+
+  test("apply runs each note: one slice changes, a failing one fails alone with its note kept", async () => {
+    const { root, ws, settled, partsSettled } = await studioSite("studio-apply");
+    expect(await ws.studio({ action: "apply" })).toHaveProperty("error");
+    await ws.studio({ action: "create", words: "a plum harbor", fonts: "auto", ornaments: "subtle" });
+    await settled();
+    expect(await ws.studio({ action: "apply" })).toHaveProperty("error");
+    const take = join(root, STUDIO, "takes/1");
+    const table = files(take)["slices/table.css"];
+    await ws.studio({ action: "component", component: { part: "callout", action: "note", note: "rounder" } });
+    await ws.studio({ action: "component", component: { part: "table", action: "note", note: "failing" } });
+    const queued = (await ws.studio({})) as StudioState;
+    expect(queued.components?.callout?.note).toBe("rounder");
+    await ws.studio({ action: "apply" });
+    const done = await partsSettled();
+    expect(readFileSync(join(take, "slices/callout.css"), "utf8")).toContain("rounder");
+    expect(done.components?.callout).toBeUndefined();
+    expect(done.components?.table).toMatchObject({ status: "failed", note: "failing" });
+    expect(files(take)["slices/table.css"]).toBe(table);
+    ws.dispose();
+  });
+
+  test("Edit… then Keep with nothing changed leaves the theme as it was, and the line as it was", async () => {
+    const { root, ws, settled } = await studioSite("studio-edit", (r) => keptTheme(r, "harbor-ink"));
+    const theme = join(root, "themes/harbor-ink");
+    const before = files(theme);
+    const line = readFileSync(join(root, "rubric.md"), "utf8");
+    const s = (await ws.studio({ action: "edit", slug: "harbor-ink" })) as StudioState;
+    expect(s).toMatchObject({ status: "ready", shown: 1, editing: "harbor-ink" });
+    expect(readFileSync(join(root, HUGO_TREE, `assets/css/skins/${DRAFT_THEME}.css`), "utf8")).toContain("--accent");
+    await settled();
+    expect(await ws.studio({ action: "keep" })).toMatchObject({ kept: "harbor-ink" });
+    expect(files(theme)).toEqual(before);
+    expect(readFileSync(join(root, "rubric.md"), "utf8")).toBe(line);
+    ws.dispose();
+  });
 
   test("words and a picture make a take, drawn as rubric-draft; a reroll with a note makes a second; keep writes the theme and the line", async () => {
     const { root, ws, settled, changes } = await studioSite("studio");
@@ -394,6 +534,50 @@ describe("the studio, with the stub", () => {
     ws.dispose();
   });
 
+  test.skipIf(!hugoPath())("a dark theme gets its light twin: kept, drawn with theme-switch, and left as it was by Edit… then Keep", async () => {
+    const { root, ws, settled } = await studioSite("studio-dark");
+    await ws.studio({ action: "create", words: "dark midnight ledger", fonts: "auto", ornaments: "none" });
+    expect((await settled()).status).toBe("ready");
+    const take = join(root, STUDIO, "takes/1");
+    expect(parse(readFileSync(join(take, "palette.yaml"), "utf8")).scheme).toBe("dark");
+    expect(parse(readFileSync(join(take, "light.yaml"), "utf8")).scheme).toBe("light");
+    await ws.studio({ action: "name", name: "Midnight ledger" });
+    const { kept } = (await ws.studio({ action: "keep" })) as { kept: string };
+    expect(existsSync(join(root, "themes", kept, "light.yaml"))).toBe(true);
+    const tree = join(root, HUGO_TREE);
+    expect(parse(readFileSync(join(tree, `data/palettes/${kept}.yaml`), "utf8"))).toMatchObject({ scheme: "dark", twin: `${kept}-light` });
+    expect(readFileSync(join(tree, `assets/css/palettes/${kept}.css`), "utf8")).toContain(':root[data-theme="light"]');
+
+    // The sample, in it: the switch is drawn, in its header.
+    await ws.siteThemes();
+    const r = Bun.spawnSync([hugoPath()!, "--quiet", ...siteArgs(root), "-d", join(root, "served")]);
+    expect(r.stderr.toString()).toBe("");
+    const page = readFileSync(join(root, "served/posts/rubric-sample/index.html"), "utf8");
+    expect(page).toContain("part-theme-switch");
+    expect(page).toContain('data-scheme="dark"');
+
+    const before = files(join(root, "themes", kept));
+    await ws.studio({ action: "edit", slug: kept });
+    await settled();
+    expect(await ws.studio({ action: "keep" })).toMatchObject({ kept });
+    expect(files(join(root, "themes", kept))).toEqual(before);
+    ws.dispose();
+  });
+
+  test("a dark reply with no light.yaml gets one worked out, with no contrast error", async () => {
+    const { root, ws, settled } = await studioSite("studio-unpaired");
+    await ws.studio({ action: "create", words: "dark unpaired harbor", fonts: "auto", ornaments: "none" });
+    expect((await settled()).status).toBe("ready");
+    const light = parse(readFileSync(join(root, STUDIO, "takes/1/light.yaml"), "utf8")) as Record<string, unknown>;
+    expect(light.scheme).toBe("light");
+    expect(errors(light)).toEqual([]);
+    // A light reroll leaves no light.yaml behind.
+    await ws.studio({ action: "create", words: "a plum harbor", fonts: "auto", ornaments: "none" });
+    await settled();
+    expect(existsSync(join(root, STUDIO, "takes/1/light.yaml"))).toBe(false);
+    ws.dispose();
+  });
+
   test("a dim palette is solved, a broken slice is fixed by the second call, and failing fails", async () => {
     const { root, ws, settled } = await studioSite("studio-checks");
     await ws.studio({ action: "create", words: "dim and broken", fonts: "auto", ornaments: "none" });
@@ -416,5 +600,103 @@ describe("the studio, with the stub", () => {
     expect(s.brief.refs.map((r) => Boolean(r.problem))).toEqual([true, true]);
     expect(await ws.studio({ action: "create" })).toHaveProperty("error");
     ws.dispose();
+  });
+});
+
+describe("the shelf every site shares", () => {
+  let saved: string | undefined;
+  let config: string;
+  beforeAll(() => {
+    saved = process.env.XDG_CONFIG_HOME;
+    config = mkdtempSync(join(tmp, "config-"));
+    process.env.XDG_CONFIG_HOME = config;
+  });
+  afterAll(() => {
+    process.env.XDG_CONFIG_HOME = saved;
+  });
+
+  async function workspace(root: string, before?: (root: string) => void) {
+    newSite(root);
+    before?.(root);
+    const site = await openSite(root);
+    let ws: Workspace | undefined;
+    const resolver = (d: string, p: PageKind) => stubResolver(atPlace((ws?.site ?? site).catalog, p === "site" ? "site" : "writing"), 5)(d, p);
+    ws = new Workspace(site, await Cache.load(site.cache), resolver, () => {}, { idleMs: 5, waitMs: 1000, drawMs: 5, studio: { harness: stubStudio(5), refTools: "stub" } });
+    await ws.buildAll();
+    return ws;
+  }
+
+  test("a theme kept in one site is listed and previewed in another, and copied in when chosen", async () => {
+    const a = await workspace(join(tmp, "shelf-a"));
+    await a.studio({ action: "create", words: "a plum harbor", fonts: "built-in", ornaments: "none" });
+    for (let i = 0; i < 200 && ((await a.studio({})) as StudioState).status === "drafting"; i++) await Bun.sleep(10);
+    const { kept } = (await a.studio({ action: "keep" })) as { kept: string };
+    expect(existsSync(join(config, "rubric/themes", kept, "palette.yaml"))).toBe(true);
+    a.dispose();
+
+    const rootB = join(tmp, "shelf-b");
+    const b = await workspace(rootB);
+    expect(themeList(b.site).themes.find((t) => t.name === kept)).toMatchObject({ custom: true });
+    await b.previewTheme({ name: kept });
+    expect(JSON.parse(readFileSync(join(rootB, HUGO_TREE, "data/sitethemes.json"), "utf8"))).toHaveProperty(kept);
+    expect(readFileSync(join(rootB, "content/rubric-frame/index.md"), "utf8")).toContain(kept);
+    expect(existsSync(join(rootB, "themes", kept))).toBe(false);
+
+    // Chosen: the line names it, and the site has its own copy.
+    writeFileSync(join(rootB, "rubric.md"), withThemeLine(readFileSync(join(rootB, "rubric.md"), "utf8"), kept, b.site.catalog));
+    await b.previewTheme(undefined);
+    for (let i = 0; i < 200 && b.site.themes[kept]?.shelf !== false && !existsSync(join(rootB, "themes", kept, "theme.yaml")); i++) await Bun.sleep(10);
+    expect(files(join(rootB, "themes", kept))).toEqual(files(join(config, "rubric/themes", kept)));
+    for (let i = 0; i < 200 && b.site.themes[kept]?.shelf; i++) await Bun.sleep(10);
+    expect(b.site.theme).toBe(kept);
+    expect(b.site.themes[kept]?.shelf).toBeUndefined();
+    b.dispose();
+
+    // The site stands alone: built with the shelf's copy gone.
+    rmSync(join(config, "rubric/themes", kept), { recursive: true });
+    if (hugoPath()) {
+      await buildSite(await openSite(rootB), { say: () => {} });
+      expect(readFileSync(join(rootB, "public/index.html"), "utf8")).toMatch(new RegExp(`skins/${kept}[^"]*\\.css|${kept}[^"]*\\.css`));
+    }
+  });
+
+  test("Remove… refuses the theme in use; another goes to .rubric/logs/removed/ and off the shelf", async () => {
+    const root = join(tmp, "shelf-remove");
+    const ws = await workspace(root, () => {
+      for (const slug of ["in-use", "spare"]) {
+        keptTheme(root, slug);
+        cpSync(join(root, "themes", slug), join(config, "rubric/themes", slug), { recursive: true });
+      }
+    });
+    writeFileSync(join(root, "rubric.md"), withThemeLine(readFileSync(join(root, "rubric.md"), "utf8"), "in-use", ws.site.catalog));
+    await ws.previewTheme(undefined);
+    for (let i = 0; i < 200 && ws.site.theme !== "in-use"; i++) await Bun.sleep(10);
+    expect(ws.site.theme).toBe("in-use");
+    expect(await ws.studio({ action: "remove", slug: "in-use" })).toHaveProperty("error");
+    expect(existsSync(join(root, "themes/in-use"))).toBe(true);
+    expect(await ws.studio({ action: "remove", slug: "spare" })).toMatchObject({ removed: "spare" });
+    expect(existsSync(join(root, "themes/spare"))).toBe(false);
+    expect(existsSync(join(config, "rubric/themes/spare"))).toBe(false);
+    const removed = readdirSync(join(root, ".rubric/logs/removed"));
+    expect(removed.some((d) => d.startsWith("spare-") && existsSync(join(root, ".rubric/logs/removed", d, "palette.yaml")))).toBe(true);
+    expect(ws.site.themes.spare).toBeUndefined();
+    ws.dispose();
+  });
+
+  test("drafting a part on a site with a custom theme passes Hugo check and brief sees the custom theme", async () => {
+    const root = join(tmp, "draft-on-custom");
+    newSite(root);
+    keptTheme(root, "harbor-ink");
+    writeFileSync(join(root, "rubric.md"), "::: theme harbor-ink\n\n::: header\n- [Posts](/posts/)\n:::\n");
+    const site = await openSite(root, "harbor-ink");
+    expect(site.theme).toBe("harbor-ink");
+    const req = { words: "a gothic header", inside: "- [Posts](/posts/)", variant: "header", mode: "fast" as const };
+    const text = brief(site, req, "fast");
+    expect(text).toContain("harbor-ink");
+    expect(text).toContain("A harbor at night.");
+    expect(text).toContain("#7a1f5c");
+    const { dir, state } = await newDraft(root, req.words, undefined, undefined, "header");
+    const done = await runDraft(site, dir, state, req, stubHarness(site.catalog, 5), new AbortController().signal, async () => {});
+    expect(done.status).toBe("ready");
   });
 });

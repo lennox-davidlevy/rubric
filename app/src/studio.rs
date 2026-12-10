@@ -6,7 +6,11 @@
 //!   fonts are had and how much ornament, and `Create theme` beside the drafter.
 //! - **Generating**: one line (the phase, its clock, `Stop`) over the brief, grayed.
 //! - **Review**: the take's name, the takes, `Keep` / `Reroll` / `Discard`, the colors, the fonts
-//!   and a whole-theme note with `Apply`.
+//!   and a whole-theme note with `Apply`; then the components (Header, Prose, … Footer, and
+//!   `More parts`), each a row that opens in place to accept it, note a change or reroll it. The
+//!   open one is lit in the page (`rubric/highlight`). `Apply notes` runs the queued notes.
+//!
+//! `Edit…` on a custom theme in the picker opens the studio on that theme as take 1.
 //!
 //! The page beside it is the picker's: the sample post, drawn by the server in the take shown.
 
@@ -22,6 +26,11 @@ use crate::{fonts, icons};
 pub const WORDS: &str = "studio-words";
 pub const NAME: &str = "studio-name";
 pub const NOTE: &str = "studio-note";
+pub const PART_NOTE: &str = "studio-part-note";
+/// The components every theme is reviewed by, in the sample page's order.
+pub const COMPONENTS: [&str; 9] = ["header", "prose", "quote", "callout", "figure", "cards", "table", "code", "footer"];
+/// `More parts`' row, as the open row.
+const MORE: &str = "more";
 const SCROLL: &str = "studio-scroll";
 
 /// What a reference is.
@@ -141,6 +150,22 @@ pub struct Take {
     pub fonts: String,
 }
 
+/// Where a component's call is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PartStatus {
+    Rerolling,
+    Failed,
+}
+
+/// A component as the writer works on it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Component {
+    pub accepted: bool,
+    pub note: Option<String>,
+    pub status: Option<PartStatus>,
+    pub message: Option<String>,
+}
+
 /// The server's draft, as `rubric/studio` answers it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Draft {
@@ -153,6 +178,22 @@ pub struct Draft {
     pub shown: Option<u32>,
     /// Each reference's problem and fix, in the brief's order.
     pub problems: Vec<(Option<String>, Option<String>)>,
+    /// The components worked on, by part.
+    pub components: Vec<(String, Component)>,
+    /// Every other part a theme may style, for `More parts`.
+    pub more: Vec<String>,
+    /// The custom theme being edited.
+    pub editing: Option<String>,
+}
+
+impl Draft {
+    pub fn component(&self, part: &str) -> Option<&Component> {
+        self.components.iter().find(|(p, _)| p == part).map(|(_, c)| c)
+    }
+    /// Whether `Apply notes` has anything to run.
+    pub fn has_notes(&self) -> bool {
+        self.components.iter().any(|(_, c)| c.note.is_some() && c.status != Some(PartStatus::Rerolling))
+    }
 }
 
 /// What the column shows.
@@ -171,6 +212,10 @@ pub enum Asked {
     Discard,
     /// A name sent before a keep: the keep follows its answer.
     NameThenKeep,
+    /// `Edit…`: the theme as take 1, drawn in the page.
+    Edit,
+    /// `Remove`: the picker's list again.
+    Removed,
     /// Asked at opening: a draft the server holds (one still drafting, or its takes) comes
     /// back with its brief.
     Reattach,
@@ -197,6 +242,13 @@ pub struct Studio {
     pub asked: Vec<(i64, Asked)>,
     /// The second the generating clock last drew.
     pub second: u64,
+    /// The component row open (or `more` for `More parts`), and the More parts row it is in.
+    pub open_part: Option<String>,
+    pub more_open: bool,
+    /// The open component's note field.
+    pub part_note: TextEdit,
+    /// A component opened from the page: brought into view, its note focused, next frame.
+    pub reveal: Option<String>,
 }
 
 /// The column's stage, from the draft.
@@ -249,7 +301,30 @@ pub fn parse(v: &Value) -> Option<Draft> {
             .map(|r| (r.get("problem").and_then(Value::as_str).map(str::to_string), r.get("fix").and_then(Value::as_str).map(str::to_string)))
             .collect()
     });
+    let components = v.get("components").and_then(Value::as_object).map_or_else(Vec::new, |m| {
+        m.iter()
+            .map(|(part, c)| {
+                let status = match c.get("status").and_then(Value::as_str) {
+                    Some("rerolling") => Some(PartStatus::Rerolling),
+                    Some("failed") => Some(PartStatus::Failed),
+                    _ => None,
+                };
+                (part.clone(), Component {
+                    accepted: c.get("accepted").and_then(Value::as_bool).unwrap_or(false),
+                    note: c.get("note").and_then(Value::as_str).map(str::to_string),
+                    status,
+                    message: c.get("message").and_then(Value::as_str).map(str::to_string),
+                })
+            })
+            .collect()
+    });
+    let more = v.get("more").and_then(Value::as_array).map_or_else(Vec::new, |m| {
+        m.iter().filter_map(Value::as_str).filter(|p| !COMPONENTS.contains(p)).map(str::to_string).collect()
+    });
     Some(Draft {
+        components,
+        more,
+        editing: v.get("editing").and_then(Value::as_str).map(str::to_string),
         status,
         phase: v.get("phase").and_then(Value::as_str).unwrap_or_default().to_string(),
         started: v.get("started").and_then(Value::as_u64).unwrap_or(0),
@@ -344,6 +419,7 @@ pub fn back(s: &mut State, tx: &mut Tx) {
         return;
     }
     tx.color_motion(Spring::NONE);
+    unlight(s);
     s.studio.open = false;
     s.studio.asked.clear();
     state::notify(s, "rubric/previewTheme", json!({}));
@@ -354,6 +430,7 @@ pub fn back(s: &mut State, tx: &mut Tx) {
 
 /// The picker closed: the studio with it.
 pub fn closed(s: &mut State) {
+    unlight(s);
     s.studio.open = false;
     s.studio.asked.clear();
 }
@@ -453,6 +530,139 @@ pub fn stop(s: &mut State, tx: &mut Tx) {
     ask(s, json!({ "action": "stop" }), Asked::State);
 }
 
+// ── components ─────────────────────────────────────────────────────────
+
+/// A component's name as its row shows it.
+pub fn part_label(part: &str) -> String {
+    let words = part.replace('-', " ");
+    let mut c = words.chars();
+    c.next().map_or_else(String::new, |f| f.to_uppercase().collect::<String>() + c.as_str())
+}
+
+/// A component row pressed: it opens and lights its part in the page, closing the one open; the
+/// open one closes. `More parts` opens below and keeps its own row open with it.
+pub fn toggle_part(s: &mut State, part: &str, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    let st = &mut s.studio;
+    if part == MORE {
+        st.more_open = !st.more_open;
+        if !st.more_open && st.open_part.as_deref().is_some_and(|p| !COMPONENTS.contains(&p)) {
+            st.open_part = None;
+            light(s, None);
+        }
+        return;
+    }
+    let open = st.open_part.as_deref() != Some(part);
+    st.open_part = open.then(|| part.to_string());
+    st.part_note = TextEdit::new("");
+    light(s, open.then_some(part));
+    if open {
+        tx.focus(PART_NOTE, false);
+    }
+}
+
+/// A component clicked on the sample page (`rubric/clicked` with `sample`): in the review, it
+/// opens as its row would, `More parts` with it when it is one of those, and is brought into
+/// view with its note field. A part the review has no row for is passed over.
+pub fn clicked_part(s: &mut State, part: &str) -> bool {
+    if !s.studio.open || stage(&s.studio) != Stage::Review {
+        return false;
+    }
+    let Some(d) = &s.studio.draft else { return false };
+    let more = d.more.iter().any(|p| p == part);
+    if !COMPONENTS.contains(&part) && !more {
+        return false;
+    }
+    let st = &mut s.studio;
+    if more {
+        st.more_open = true;
+    }
+    if st.open_part.as_deref() != Some(part) {
+        st.part_note = TextEdit::new("");
+    }
+    st.open_part = Some(part.to_string());
+    st.reveal = Some(part.to_string());
+    state::app_pressed(s);
+    light(s, Some(part));
+    true
+}
+
+/// Scrolls a component clicked on the sample page into view and gives its note field the keys.
+pub fn reveal(s: &mut State, tx: &mut Tx) {
+    if let Some(part) = s.studio.reveal.take() {
+        tx.scroll_into_view_in(SCROLL, format!("studio-part-wrap-{part}"));
+        tx.focus(PART_NOTE, false);
+    }
+}
+
+fn light(s: &mut State, part: Option<&str>) {
+    state::notify(s, "rubric/highlight", json!({ "part": part }));
+    crate::rubric::forget_lit(s);
+}
+
+fn unlight(s: &mut State) {
+    if s.studio.open_part.take().is_some() {
+        light(s, None);
+    }
+}
+
+/// An action on the open component: `accept`, `note` (the field's words), `clear`, or `reroll`
+/// (with the field's words, if any).
+pub fn part_action(s: &mut State, action: &str, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    let Some(part) = s.studio.open_part.clone() else { return };
+    let note = s.studio.part_note.text.trim().to_string();
+    let mut c = json!({ "part": part, "action": action });
+    match action {
+        "note" if note.is_empty() => return,
+        "note" | "reroll" if !note.is_empty() => c["note"] = json!(note),
+        _ => {}
+    }
+    if matches!(action, "note" | "reroll") {
+        s.studio.part_note = TextEdit::new("");
+    }
+    // Shown at once; the server's answer follows.
+    if let Some(d) = &mut s.studio.draft {
+        let at = d.components.iter().position(|(p, _)| *p == part).unwrap_or_else(|| {
+            d.components.push((part.clone(), Component::default()));
+            d.components.len() - 1
+        });
+        let now = &mut d.components[at].1;
+        match action {
+            "accept" => *now = Component { accepted: true, ..Component::default() },
+            "clear" => *now = Component::default(),
+            "note" => *now = Component { note: Some(note), ..Component::default() },
+            _ => {
+                now.accepted = false;
+                now.status = Some(PartStatus::Rerolling);
+                now.message = None;
+            }
+        }
+    }
+    ask(s, json!({ "action": "component", "component": c }), Asked::State);
+}
+
+/// `Apply notes`: every queued note runs.
+pub fn apply_notes(s: &mut State, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    if !s.studio.draft.as_ref().is_some_and(Draft::has_notes) {
+        return;
+    }
+    ask(s, json!({ "action": "apply" }), Asked::State);
+}
+
+/// `Edit…` on a custom theme: the studio opens on it as take 1.
+pub fn edit(s: &mut State, slug: &str, tx: &mut Tx) {
+    open(s, tx);
+    s.studio.asked.retain(|(_, a)| *a != Asked::Reattach);
+    ask(s, json!({ "action": "edit", "slug": slug }), Asked::Edit);
+}
+
+/// `Remove` confirmed on a custom theme.
+pub fn remove(s: &mut State, slug: &str) {
+    ask(s, json!({ "action": "remove", "slug": slug }), Asked::Removed);
+}
+
 /// `rubric/studioChanged`: the draft is asked for again.
 pub fn changed(s: &mut State) {
     if s.studio.open {
@@ -488,11 +698,25 @@ pub fn answered(s: &mut State, id: i64, result: &Result<Value, String>) -> bool 
                 state::notify(s, "rubric/previewTheme", json!({ "name": "rubric-draft" }));
             }
         }
+        Asked::Edit => {
+            let d = parse(v);
+            let preview = d.as_ref().is_some_and(|d| d.shown.is_some());
+            if d.is_some() {
+                fill_brief(&mut s.studio, v);
+            }
+            take_draft(&mut s.studio, d);
+            s.studio.at_brief = false;
+            if preview {
+                state::notify(s, "rubric/previewTheme", json!({ "name": "rubric-draft" }));
+            }
+        }
+        Asked::Removed => crate::site_theme::reload(s),
         Asked::NameThenKeep => {
             take_draft(&mut s.studio, parse(v));
             ask(s, json!({ "action": "keep" }), Asked::Keep);
         }
         Asked::Discard => {
+            unlight(s);
             s.studio.draft = None;
             s.studio.open = false;
             s.site_theme.sent = None;
@@ -500,31 +724,36 @@ pub fn answered(s: &mut State, id: i64, result: &Result<Value, String>) -> bool 
         }
         Asked::Keep => {
             let Some(slug) = v.get("kept").and_then(Value::as_str).map(str::to_string) else { return true };
-            kept(s, &slug, v.get("line").is_some());
+            kept(s, &slug, v.get("line").is_some(), v.get("edited").is_some());
         }
     }
     true
 }
 
-/// A theme kept as `slug`: it is the site's now. With rubric.md held open, its theme line changes
-/// in the open text, saved as any writing is; else the server wrote it.
-fn kept(s: &mut State, slug: &str, held: bool) {
-    if held && !s.waiting_for_page && crate::rubric::in_rubric(s) {
-        let next = crate::settings::with_theme_line(&state::full_text(s), slug);
-        crate::links::write(s, &next);
+/// A theme kept as `slug`: it is the site's now (unless edited in place: then the site stays on
+/// whatever theme it was drawn in). With rubric.md held open, its theme line changes in the open
+/// text, saved as any writing is; else the server wrote it.
+fn kept(s: &mut State, slug: &str, held: bool, edited: bool) {
+    unlight(s);
+    if !edited {
+        if held && !s.waiting_for_page && crate::rubric::in_rubric(s) {
+            let next = crate::settings::with_theme_line(&state::full_text(s), slug);
+            crate::links::write(s, &next);
+        }
+        crate::inline::forget(s);
+        let p = &mut s.site_theme;
+        p.current = Some(slug.to_string());
+        p.current_choice = json!({ "name": slug });
+        p.writes += 1;
     }
-    crate::inline::forget(s);
-    let p = &mut s.site_theme;
-    p.current = Some(slug.to_string());
-    p.current_choice = json!({ "name": slug });
-    p.writes += 1;
-    p.sent = None;
+    s.site_theme.sent = None;
     s.studio = Studio::default();
     crate::site_theme::reload(s);
 }
 
 /// At the start of each frame: the generating clock moves once a second.
 pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    reveal(s, tx);
     if !s.studio.open || stage(&s.studio) != Stage::Generating || clock_hidden() {
         return false;
     }
@@ -895,7 +1124,90 @@ fn review_view(s: &State) -> El {
             .on_submit(|s: &mut State, tx| reroll(s, true, tx)),
     );
     let apply = crate::chrome::secondary("studio-apply", "Apply", None, &c).on_press_tx(|s: &mut State, tx| reroll(s, true, tx));
-    body.child(row().w_full().gap(8.0).center_y().child(note).child(apply))
+    body = body.child(row().w_full().gap(8.0).center_y().child(note).child(apply));
+    body = body.child(el().w_full().h(1.0).fill(c.line));
+    let mut parts = col().key("studio-parts").w_full().gap(2.0);
+    for part in COMPONENTS {
+        parts = parts.child(part_row(s, d, part));
+    }
+    let more_open = st.more_open;
+    parts = parts.child(
+        row().key("studio-part-more").w_full().h(30.0).pl(4.0).pr(6.0).gap(6.0).center_y().radius(6.0)
+            .role("button").label("More parts")
+            .cursor(Cursor::Pointer)
+            .on_press_tx(|s: &mut State, tx| toggle_part(s, MORE, tx))
+            .child(icon(if more_open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, icons::PICKER).color(c.ink2))
+            .child(text("More parts").font(fonts::ui(400.0)).color(c.ink)),
+    );
+    if more_open {
+        let mut more = col().key("studio-more-list").w_full().gap(2.0).pl(12.0);
+        for part in &d.more {
+            more = more.child(part_row(s, d, part));
+        }
+        parts = parts.child(more);
+    }
+    body = body.child(parts);
+    if d.has_notes() {
+        body = body.child(row().w_full().child(crate::chrome::secondary("studio-apply-notes", "Apply notes", None, &c).on_press_tx(apply_notes)));
+    }
+    body
+}
+
+/// A component's row: its name and where it is (accepted, noted, rerolling, failed); open, its
+/// note field, `Accept`, `Reroll`, `Clear`, and what failed.
+fn part_row(s: &State, d: &Draft, part: &str) -> El {
+    let c = s.look.palette;
+    let st = &s.studio;
+    let open = st.open_part.as_deref() == Some(part);
+    let comp = d.component(part).cloned().unwrap_or_default();
+    let label = part_label(part);
+    let mark = match (comp.status, comp.accepted, comp.note.is_some()) {
+        (Some(PartStatus::Rerolling), ..) => Some(icon(&icons::LOADER_CIRCLE, icons::PICKER).role("img").label("Rerolling").color(c.ink2).looping(LoopSpec::rotation(1.0))),
+        (Some(PartStatus::Failed), ..) => Some(icon(&icons::CIRCLE_ALERT, icons::PICKER).role("img").label("Failed").color(c.fail)),
+        (None, true, _) => Some(icon(&icons::CHECK, icons::PICKER).role("img").label("Accepted").color(c.ink2)),
+        (None, false, true) => Some(icon(&icons::PENCIL, icons::PICKER).role("img").label("Note").color(c.ink2)),
+        _ => None,
+    };
+    let press = part.to_string();
+    let mut head = row().key(format!("studio-part-{part}")).w_full().h(30.0).pl(4.0).pr(6.0).gap(6.0).center_y().radius(6.0)
+        .role("button").label(label.clone())
+        .fill(if open { c.hover } else { c.hover.alpha(0.0) })
+        .cursor(Cursor::Pointer)
+        .on_press_tx(move |s: &mut State, tx| toggle_part(s, &press, tx))
+        .child(icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, icons::PICKER).color(c.ink2))
+        .child(text(label).font(fonts::ui(400.0)).color(c.ink).grow(1.0));
+    if let Some(m) = mark {
+        head = head.child(m.key(format!("studio-part-mark-{part}")));
+    }
+    let mut out = col().key(format!("studio-part-wrap-{part}")).w_full().child(head);
+    if !open {
+        if let Some(n) = &comp.note {
+            out = out.child(row().key(format!("studio-part-said-{part}")).w_full().pl(26.0).pb(4.0)
+                .child(text(n.clone()).font(fonts::caption(400.0)).color(c.ink3).truncate().w_full()));
+        }
+        return out;
+    }
+    let rerolling = comp.status == Some(PartStatus::Rerolling);
+    let field = row().key("studio-part-note-box").w_full().h(30.0).px(8.0).center_y().radius(6.0).fill(c.pane).border(1.0, c.line).child(
+        text_input(&st.part_note, fonts::ui(400.0)).key(PART_NOTE).label("Note").single_line().w_full()
+            .color(c.ink).caret(c.accent, c.accent.alpha(0.25)).placeholder(comp.note.clone().unwrap_or_else(|| "Note".into()), c.ink3)
+            .on_edit(|s: &mut State| &mut s.studio.part_note)
+            .on_submit(|s: &mut State, tx| part_action(s, "note", tx)),
+    );
+    let mut buttons = row().key("studio-part-actions").w_full().gap(8.0).center_y()
+        .child(crate::chrome::secondary("studio-part-accept", "Accept", None, &c).on_press_tx(|s: &mut State, tx| part_action(s, "accept", tx)))
+        .child(crate::chrome::secondary("studio-part-reroll", "Reroll", None, &c).on_press_tx(|s: &mut State, tx| part_action(s, "reroll", tx)));
+    if comp != Component::default() && !rerolling {
+        buttons = buttons.child(quiet("studio-part-clear", "Clear", &c).on_press_tx(|s: &mut State, tx| part_action(s, "clear", tx)));
+    }
+    let mut inner = col().key(format!("studio-part-open-{part}")).w_full().pl(26.0).pr(6.0).pt(4.0).pb(8.0).gap(8.0).child(field);
+    if let Some(m) = comp.message.filter(|_| comp.status == Some(PartStatus::Failed)) {
+        inner = inner.child(text(m).key("studio-part-message").font(fonts::caption(400.0)).color(c.fail).wrap().w_full());
+    }
+    if !rerolling {
+        inner = inner.child(buttons);
+    }
+    out.child(inner)
 }
 
 /// The studio, in the picker's place.
@@ -1021,6 +1333,103 @@ mod tests {
         assert!(s.studio.words.text.is_empty());
     }
 
+    fn reviewing(components: Value) -> State {
+        let mut s = State::open(PathBuf::from("/x/post.md"), String::new());
+        s.studio.open = true;
+        let mut v = ready(&[1], 1);
+        v["components"] = components;
+        v["more"] = json!(["header", "timeline", "tags"]);
+        take_draft(&mut s.studio, parse(&v));
+        s
+    }
+
+    #[test]
+    fn opening_a_component_closes_the_other_and_more_parts_keeps_its_own() {
+        let mut s = reviewing(json!({}));
+        let mut tx = Tx::default();
+        toggle_part(&mut s, "quote", &mut tx);
+        assert_eq!(s.studio.open_part.as_deref(), Some("quote"));
+        toggle_part(&mut s, "table", &mut tx);
+        assert_eq!(s.studio.open_part.as_deref(), Some("table"));
+        toggle_part(&mut s, "table", &mut tx);
+        assert_eq!(s.studio.open_part, None);
+        toggle_part(&mut s, MORE, &mut tx);
+        toggle_part(&mut s, "timeline", &mut tx);
+        assert!(s.studio.more_open);
+        assert_eq!(s.studio.open_part.as_deref(), Some("timeline"));
+        // More parts closed: its open row goes with it.
+        toggle_part(&mut s, MORE, &mut tx);
+        assert_eq!(s.studio.open_part, None);
+        assert_eq!(s.studio.draft.as_ref().unwrap().more, ["timeline", "tags"], "the nine are not among More parts");
+    }
+
+    #[test]
+    fn a_component_clicked_on_the_sample_opens_in_the_review() {
+        let mut s = reviewing(json!({}));
+        let (client, sent) = crate::lsp::Client::recording();
+        s.client = Some(client);
+        let mut tx = Tx::default();
+        assert!(clicked_part(&mut s, "quote"));
+        assert_eq!((s.studio.open_part.as_deref(), s.studio.reveal.as_deref()), (Some("quote"), Some("quote")));
+        let lit = std::iter::from_fn(|| sent.try_recv().ok()).filter(|m| m["method"] == "rubric/highlight").last();
+        assert_eq!(lit.map(|m| m["params"]["part"].clone()), Some(json!("quote")), "the page lights it");
+        assert!(!s.studio.more_open);
+        // A part of More parts opens that list too.
+        assert!(clicked_part(&mut s, "timeline"));
+        assert!(s.studio.more_open);
+        assert_eq!(s.studio.open_part.as_deref(), Some("timeline"));
+        // A note half typed stays when its part is clicked again, and goes for another.
+        s.studio.part_note = TextEdit::new("dates in small caps");
+        assert!(clicked_part(&mut s, "timeline"));
+        assert_eq!(s.studio.part_note.text, "dates in small caps");
+        assert!(clicked_part(&mut s, "table"));
+        assert!(s.studio.part_note.text.is_empty());
+        // No row for it: nothing changes.
+        assert!(!clicked_part(&mut s, "pricing"));
+        assert_eq!(s.studio.open_part.as_deref(), Some("table"));
+        // The next frame brings it into view, once.
+        poll(&mut s, &mut tx);
+        assert_eq!(s.studio.reveal, None);
+    }
+
+    #[test]
+    fn a_click_on_the_sample_is_passed_over_on_the_brief_and_with_the_studio_closed() {
+        let mut s = reviewing(json!({}));
+        s.studio.at_brief = true;
+        assert!(!clicked_part(&mut s, "quote"));
+        assert_eq!(s.studio.open_part, None);
+        s.studio.at_brief = false;
+        s.studio.open = false;
+        assert!(!clicked_part(&mut s, "quote"));
+        assert_eq!(s.studio.open_part, None);
+    }
+
+    #[test]
+    fn apply_notes_has_work_only_with_a_note_waiting() {
+        let none = reviewing(json!({ "quote": { "accepted": true } }));
+        assert!(!none.studio.draft.as_ref().unwrap().has_notes());
+        let running = reviewing(json!({ "table": { "note": "thinner", "status": "rerolling" } }));
+        assert!(!running.studio.draft.as_ref().unwrap().has_notes(), "a note already running is not waiting");
+        let waiting = reviewing(json!({ "callout": { "note": "rounder" }, "code": { "note": "darker", "status": "failed", "message": "x" } }));
+        assert!(waiting.studio.draft.as_ref().unwrap().has_notes());
+    }
+
+    #[test]
+    fn a_note_typed_on_the_open_component_is_queued_and_shown_at_once() {
+        let mut s = reviewing(json!({}));
+        let mut tx = Tx::default();
+        toggle_part(&mut s, "callout", &mut tx);
+        part_action(&mut s, "note", &mut tx);
+        assert!(s.studio.draft.as_ref().unwrap().component("callout").is_none(), "no words, no note");
+        s.studio.part_note = TextEdit::new(" rounder ");
+        part_action(&mut s, "note", &mut tx);
+        let d = s.studio.draft.as_ref().unwrap();
+        assert_eq!(d.component("callout").and_then(|c| c.note.as_deref()), Some("rounder"));
+        assert!(s.studio.part_note.text.is_empty());
+        part_action(&mut s, "accept", &mut tx);
+        assert_eq!(s.studio.draft.as_ref().unwrap().component("callout"), Some(&Component { accepted: true, ..Component::default() }));
+    }
+
     #[test]
     fn a_name_is_sent_only_when_it_changed() {
         let mut st = Studio::default();
@@ -1050,5 +1459,36 @@ mod tests {
         assert!(answered(&mut s, 99, &Ok(json!({ "kept": "plum-harbor", "line": "theme plum-harbor" }))));
         assert_eq!(std::fs::read_to_string(&rubric).unwrap(), "::: theme paper\n\n::: header\n:::\n");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keeping_an_edited_theme_does_not_switch_the_current_theme() {
+        let mut s = State::open(PathBuf::from("/x/post.md"), String::new());
+        s.site_theme.open = true;
+        s.site_theme.current = Some("paper".into());
+        s.site_theme.current_choice = json!({ "name": "paper" });
+        s.studio.open = true;
+        s.studio.open_part = Some("quote".into());
+        s.studio.asked.push((100, Asked::Keep));
+        assert!(answered(&mut s, 100, &Ok(json!({ "kept": "gothic-rulebook", "edited": true }))));
+        assert_eq!(s.site_theme.current.as_deref(), Some("paper"));
+        assert!(!s.studio.open);
+        assert_eq!(s.studio.open_part, None);
+    }
+
+    #[test]
+    fn studio_lets_clicks_reach_the_sample_page_and_takes_keys_back_on_component_click() {
+        let mut s = reviewing(json!({}));
+        s.site_theme.open = true;
+        s.studio.open = false;
+        assert!(state::covered(&s), "picker list still swallows page presses");
+        s.studio.open = true;
+        assert!(!state::covered(&s), "studio lets presses reach the sample page");
+        s.drawer.open = true;
+        assert!(state::covered(&s), "a drawer over the studio still swallows presses");
+        s.drawer.open = false;
+        s.page_has_keys = true;
+        assert!(clicked_part(&mut s, "quote"));
+        assert!(!s.page_has_keys, "keys return to the studio's note field");
     }
 }

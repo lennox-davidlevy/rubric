@@ -2125,6 +2125,7 @@ pub fn follow_up(s: &mut State, tx: &mut Tx) {
     if std::mem::take(&mut s.reveal_caret) {
         reveal_caret(tx, s.edit.range().1);
     }
+    crate::studio::reveal(s, tx);
     if std::mem::take(&mut s.focus_key_sheet) && s.jev_key_sheet.is_some() {
         tx.focus("key-sheet-input", false);
     } else if std::mem::take(&mut s.focus_field) {
@@ -2654,6 +2655,10 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
             false
         }
         Incoming::Notification { method, params } if method == "rubric/clicked" => {
+            // A component on the sample page: the Theme Studio opens it. No file's.
+            if params.get("sample").and_then(serde_json::Value::as_bool) == Some(true) {
+                return params.get("part").and_then(serde_json::Value::as_str).is_some_and(|part| crate::studio::clicked_part(s, part));
+            }
             let for_me = params.get("uri").and_then(|u| u.as_str()).map(unescaped) == Some(unescaped(&s.uri));
             let line = params.get("line").and_then(serde_json::Value::as_u64).map(|l| u32::try_from(l).unwrap_or(u32::MAX));
             // A frame part clicked: Rubric takes it, its row lit in List.
@@ -3816,10 +3821,11 @@ pub fn attached_bounds(s: &State, scale: f32) -> Option<(i32, i32, u32, u32)> {
 
 /// Something is open over the window that a press outside it closes: Settings, a menu or panel,
 /// the drawer, its post menu or the site's form. The page swallows its press then. The site's
-/// theme picker and Parts too, though a press in the page leaves them open: the page is their
-/// preview.
+/// theme picker (while browsing its list) and Parts too, though a press in the page leaves them
+/// open: the page is their preview. In the Theme Studio the page takes presses so clicking a
+/// component on the sample opens it in the studio.
 pub fn covered(s: &State) -> bool {
-    s.settings_open || s.publish.open || s.site_settings.open || s.jev_key_sheet.is_some() || !(s.panels.is_empty() || crate::inline::showing(s)) || s.drawer.open || s.sites.sheet.is_some() || s.site_theme.open || s.parts.open
+    s.settings_open || s.publish.open || s.site_settings.open || s.jev_key_sheet.is_some() || !(s.panels.is_empty() || crate::inline::showing(s)) || s.drawer.open || s.sites.sheet.is_some() || (s.site_theme.open && !s.studio.open) || s.parts.open
 }
 
 /// A press outside what is open: it closes, as its Esc closes it, and the press goes no further.

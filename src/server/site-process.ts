@@ -220,7 +220,8 @@ export async function runSite(root: string, opts: SiteOptions): Promise<RunningS
 
   // A click in the page moves the writing there, unless the page is behind the editor's text.
   relay.onClick = (click) => {
-    if ("frame" in click) void server.clickFrame(click.frame);
+    if ("sample" in click) server.clickSample(click.parts);
+    else if ("frame" in click) void server.clickFrame(click.frame);
     else server.click(click.source, click.line, hold.drawn(click.source));
   };
 
@@ -402,7 +403,7 @@ interface Relay {
   stop: () => void;
 }
 
-export type Click = { source: string; line: number } | { frame: string };
+export type Click = { source: string; line: number } | { frame: string } | { sample: true; parts: string[] };
 
 // What a page's click says, when it is one: `{ source, line }` with a page's path and a line,
 // or `{ frame }` with the frame part's family.
@@ -414,7 +415,12 @@ export function parseClick(body: string): Click | undefined {
     return undefined;
   }
   if (!c || typeof c !== "object") return undefined;
-  const { source, line, frame } = c as { source?: unknown; line?: unknown; frame?: unknown };
+  const { source, line, frame, sample, parts } = c as { source?: unknown; line?: unknown; frame?: unknown; sample?: unknown; parts?: unknown };
+  // A click on the sample page: the part classes around it, innermost first.
+  if (sample === true) {
+    if (!Array.isArray(parts) || parts.length > 16 || !parts.every((p) => typeof p === "string" && p.length <= 40 && /^[a-z][a-z0-9-]*$/.test(p))) return undefined;
+    return { sample: true, parts: parts as string[] };
+  }
   if (typeof frame === "string") return /^[a-z][a-z0-9-]*$/.test(frame) ? { frame } : undefined;
   if (typeof source !== "string" || !source || typeof line !== "number" || !Number.isInteger(line) || line < 0) return undefined;
   return { source, line };

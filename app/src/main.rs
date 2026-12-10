@@ -210,7 +210,7 @@ fn studio_scene(s: &mut State, stage: &str) {
     }
     let rgb = |h: &str| rubric_app::theme::Rgb::parse(h).unwrap().color();
     let take = |n: u32, name: &str, c: [&str; 6]| Take { n, name: name.into(), colors: c.map(rgb), fonts: "UnifrakturCook · EB Garamond · JetBrains Mono".into() };
-    let draft = |status, takes: Vec<Take>, shown| Draft { status, phase: "Drafting theme".into(), started: rubric_app::draft::now_ms() - 42_000, message: None, takes, shown, problems: Vec::new() };
+    let draft = |status, takes: Vec<Take>, shown| Draft { status, phase: "Drafting theme".into(), started: rubric_app::draft::now_ms() - 42_000, message: None, takes, shown, problems: Vec::new(), components: Vec::new(), more: Vec::new(), editing: None };
     match stage {
         "drafting" => st.draft = Some(draft(Status::Drafting, Vec::new(), None)),
         "review" => {
@@ -220,6 +220,30 @@ fn studio_scene(s: &mut State, stage: &str) {
             ], Some(2)));
             st.name = rune::TextEdit::new("Gothic rulebook");
         }
+        "components" | "note" | "more" => {
+            use rubric_app::studio::{Component, PartStatus};
+            let mut d = draft(Status::Ready, vec![take(1, "Gothic rulebook", ["#efe6d2", "#231c16", "#7d1420", "#665a4a", "#d2c4aa", "#e6dac2"])], Some(1));
+            let note = |n: &str| Component { note: Some(n.into()), ..Component::default() };
+            d.components = vec![
+                ("header".into(), Component { accepted: true, ..Component::default() }),
+                ("prose".into(), Component { accepted: true, ..Component::default() }),
+                ("callout".into(), note("a thin crimson rule on the left, no fill")),
+                ("table".into(), Component { status: Some(PartStatus::Rerolling), ..Component::default() }),
+                ("code".into(), Component { status: Some(PartStatus::Failed), note: Some("darker ground".into()), message: Some("the harness could not run".into()), ..Component::default() }),
+            ];
+            d.more = ["banner", "divider", "pager", "posts", "steps", "tags", "timeline"].map(String::from).to_vec();
+            st.draft = Some(d);
+            st.name = rune::TextEdit::new("Gothic rulebook");
+            match stage {
+                "note" => st.open_part = Some("quote".into()),
+                "more" => {
+                    st.more_open = true;
+                    st.open_part = Some("timeline".into());
+                    st.part_note = rune::TextEdit::new("dates in small caps");
+                }
+                _ => {}
+            }
+        }
         "failed" => {
             let mut d = draft(Status::Failed, Vec::new(), None);
             d.message = Some("Theme not drafted".into());
@@ -227,6 +251,19 @@ fn studio_scene(s: &mut State, stage: &str) {
         }
         _ => {}
     }
+}
+
+/// For `--snap`: the picker with a custom theme first, current and looked at.
+fn custom_theme_scene(s: &mut State) {
+    theme_scene(s, false);
+    let mut v = serde_json::json!({ "name": "gothic-rulebook", "description": "A gothic rulebook: crimson rules, black-letter headings.", "palette": "gothic-rulebook", "custom": true,
+        "colors": { "paper": "#efe6d2", "ink": "#231c16", "accent": "#7d1420" } });
+    let mut list = rubric_app::site_theme::parse_themes(&serde_json::json!({ "themes": [v.take()] }));
+    list.extend(std::mem::take(&mut s.site_theme.themes));
+    s.site_theme.themes = list;
+    s.site_theme.rows = (0..s.site_theme.themes.len()).collect();
+    s.site_theme.current = Some("gothic-rulebook".into());
+    s.site_theme.at = Some(0);
 }
 
 fn parts_scene(s: &mut State) {
@@ -742,23 +779,26 @@ fn main() {
             }),
             ("site-theme", |s: &mut State| theme_scene(s, false)),
             ("site-theme-sample", |s: &mut State| theme_scene(s, true)),
-            ("site-theme-custom", |s: &mut State| {
-                theme_scene(s, false);
-                let mut v = serde_json::json!({ "name": "gothic-rulebook", "description": "A gothic rulebook: crimson rules, black-letter headings.", "palette": "gothic-rulebook", "custom": true,
-                    "colors": { "paper": "#efe6d2", "ink": "#231c16", "accent": "#7d1420" } });
-                let mut list = rubric_app::site_theme::parse_themes(&serde_json::json!({ "themes": [v.take()] }));
-                list.extend(std::mem::take(&mut s.site_theme.themes));
-                s.site_theme.themes = list;
-                s.site_theme.rows = (0..s.site_theme.themes.len()).collect();
-                s.site_theme.current = Some("gothic-rulebook".into());
-                s.site_theme.at = Some(0);
-            }),
+            ("site-theme-custom", custom_theme_scene),
             ("studio-empty", |s: &mut State| studio_scene(s, "empty")),
             ("studio-brief", |s: &mut State| studio_scene(s, "brief")),
             ("studio-brief-problem", |s: &mut State| studio_scene(s, "problem")),
             ("studio-drafting", |s: &mut State| studio_scene(s, "drafting")),
             ("studio-review", |s: &mut State| studio_scene(s, "review")),
             ("studio-failed", |s: &mut State| studio_scene(s, "failed")),
+            ("studio-review-components", |s: &mut State| studio_scene(s, "components")),
+            ("studio-note", |s: &mut State| studio_scene(s, "note")),
+            ("studio-more-parts", |s: &mut State| studio_scene(s, "more")),
+            ("site-theme-menu", |s: &mut State| {
+                custom_theme_scene(s);
+                // The current theme is the catalog's: Remove… is on.
+                s.site_theme.current = Some("paper".into());
+                let mut tx = rune::Tx::default();
+                rubric_app::site_theme::open_menu(s, "gothic-rulebook", &mut tx);
+                // Where the row's `···` is laid out in the column; the window's own layout
+                // replaces it from the next frame.
+                s.site_theme.more_rects.insert("gothic-rulebook".into(), [238.0, rubric_app::TITLE + 106.0, 28.0, 28.0]);
+            }),
             ("view", |s: &mut State| {
                 s.site_failed = false;
                 s.panels = vec![rubric_app::toolbar::view_panel(s)];

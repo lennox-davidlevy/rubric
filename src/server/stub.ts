@@ -157,23 +157,40 @@ export function stubHarness(catalog: Catalog, delayMs = 50): Harness {
 // becomes the accent, and each take turns the accent's hue a fixed step so
 // takes differ. A change note is said in the prose slice. The name is left
 // for themeName(words); fonts are named for stubFontFetch.
+// A component's call (sliceBrief) is answered with its slice alone: one rule
+// carrying the note in a comment, its border style another each run.
 export function stubStudio(delayMs = 50): Harness {
+  let runs = 0;
   return async (_dir, prompt, signal) => {
     const words = (/^> (.*)$/m.exec(prompt)?.[1] ?? "").toLowerCase();
     const said = words.split(/[^a-z0-9]+/).filter(Boolean);
     await new Promise((r) => setTimeout(r, said.includes("slow") ? delayMs * 30 : delayMs));
     if (signal.aborted) return { error: "stopped" };
     if (said.includes("failing")) return { error: "the harness could not run (stub)" };
+    const part = /^## The component: ([a-z0-9-]+)$/m.exec(prompt)?.[1];
+    if (part) {
+      const style = ["dashed", "dotted", "double", "solid", "groove", "ridge"][runs++ % 6];
+      const selector = part === "prose" ? ":where(.flow, .prose) > hr" : `.part-${part}`;
+      const comment = words ? `/* ${words.replace(/\*\//g, "")} */\n` : "";
+      return { reply: `=== slices/${part}.css\n${comment}${selector} {\n  border: var(--border) ${style} var(--rule);\n}\n` };
+    }
     const take = Number(/^This is take (\d+)\./m.exec(prompt)?.[1] ?? "1");
     const fixing = /## The checks refused your theme/.test(prompt);
     const note = /asks for this change to the whole theme: "([^"]*)"/.exec(prompt)?.[1];
     const named = Object.keys(CSS_HUES).find((c) => said.includes(c));
-    const hue = ((named ? CSS_HUES[named]! : 20) + (take - 1) * 47) % 360;
+    // A change to the whole theme moves the accent too.
+    const hue = ((named ? CSS_HUES[named]! : 20) + (take - 1) * 47 + (note ? 120 : 0)) % 360;
     const dim = said.includes("dim");
     const builtIn = /`pairing: <name>`/.test(prompt);
+    // A dark theme, with its light twin unless "unpaired" (then the studio
+    // works one out).
+    const dark = said.includes("dark");
     const files: Record<string, string> = {
-      "theme.yaml": `name: ${JSON.stringify(words.split(" ").slice(0, 6).join(" "))}\ndescription: A theme made by the stub for "${words.replace(/"/g, "")}".\n${builtIn ? "pairing: source-serif\n" : ""}`,
-      "palette.yaml": [
+      "theme.yaml": `name: ${JSON.stringify(words.split(" ").slice(0, 6).join(" "))}\ndescription: A theme made by the stub for "${words.replace(/"/g, "")}".\nanchor: square corners; hairline rules; no shadows\n${builtIn ? "pairing: source-serif\n" : ""}`,
+      "palette.yaml": dark ? [
+        "scheme: dark", `paper: "#16181d"`, `ink: "#dcdfe6"`, `accent: "${hsl(hue, 0.6, 0.7)}"`, `muted: "#9aa0ab"`,
+        `rule: "#2e323b"`, `tint: "#20232a"`, "dark:", `  paper: "#0d0f12"`, `  ink: "#e8eaef"`, `  accent: "${hsl(hue, 0.6, 0.74)}"`, "",
+      ].join("\n") : [
         "scheme: light", `paper: "#f8f4ec"`, `ink: "${dim ? "#bdb6aa" : "#221f1a"}"`, `accent: "${hsl(hue, 0.62, 0.34)}"`, `muted: "${dim ? "#d3ccc0" : "#635c52"}"`,
         `rule: "#dcd4c4"`, `tint: "#f0e9db"`, "dark:", `  paper: "#211e1a"`, `  ink: "#efe8dc"`, `  accent: "${hsl(hue, 0.6, 0.72)}"`, "",
       ].join("\n"),
@@ -181,6 +198,12 @@ export function stubStudio(delayMs = 50): Harness {
       "slices/prose.css": `${note ? `/* ${note.replace(/\*\//g, "")} */\n` : ""}:where(.flow, .prose) > h2 {\n  color: var(--accent);\n  border-bottom: var(--border) solid var(--rule);\n}\n`,
       "slices/quote.css": `.part-quote, :where(.flow, .prose) > blockquote {\n  border-left-color: ${said.includes("broken") && !fixing ? "#ff0000" : "var(--accent)"};\n}\n:where(.flow, .prose) > blockquote::before {\n  content: "";\n  display: block;\n  width: 1rem;\n  height: 1rem;\n  background: var(--accent);\n  -webkit-mask-image: url("${STUB_MASK}");\n  mask-image: url("${STUB_MASK}");\n}\n`,
     };
+    if (dark && !said.includes("unpaired")) {
+      files["light.yaml"] = [
+        "scheme: light", `paper: "#f6f7f9"`, `ink: "#1c1f26"`, `accent: "${hsl(hue, 0.62, 0.34)}"`, `muted: "#5b616d"`,
+        `rule: "#d6d9df"`, `tint: "#eceef2"`, "dark:", `  paper: "#16181d"`, `  ink: "#dcdfe6"`, `  accent: "${hsl(hue, 0.6, 0.7)}"`, "",
+      ].join("\n");
+    }
     if (!builtIn) {
       files["pairing.yaml"] = "body: [Stub Serif, Georgia, serif]\ndisplay: body\nmono: [ui-monospace, monospace]\nweight: { body: 400, strong: 700, heading: 600, display: 500 }\nleading: { body: 1.6, heading: 1.2, display: 1.1 }\ntracking: { display: -0.01em, label: 0.08em }\nlabels: uppercase\nnumerals: oldstyle\nquote: italic\nornament: \"* * *\"\ncode: 0.85em\n";
     }

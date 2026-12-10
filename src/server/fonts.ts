@@ -150,6 +150,8 @@ async function fromGoogle(wanted: Raw, fonts: string, opts: FontOptions): Promis
     return built.length > 0;
   };
   const out: Raw = { ...wanted };
+  // Where each downloaded file came from, for fonts/SOURCES.txt.
+  const sources: string[] = [];
   let had = 0;
   const failed: string[] = [];
   for (const [family, set] of needs) {
@@ -161,6 +163,7 @@ async function fromGoogle(wanted: Raw, fonts: string, opts: FontOptions): Promis
     // A family that cannot be had stands alone: the catalog's nearest for its
     // place takes it, and the others keep theirs.
     const mine: Raw[] = [];
+    const said = sources.length;
     try {
       files = await fromGoogleFamily(family, set, files, mine);
       faces.push(...mine);
@@ -172,6 +175,7 @@ async function fromGoogle(wanted: Raw, fonts: string, opts: FontOptions): Promis
       had++;
     } catch (err) {
       for (const f of mine) await rm(join(fonts, String(f.file)), { force: true });
+      sources.length = said;
       const stand = standIn(family, family === mono && family !== body ? "mono" : "text", wanted, opts.cat);
       log(`fonts: ${(err as Error).message}; using ${stand}`);
       failed.push(family);
@@ -183,6 +187,7 @@ async function fromGoogle(wanted: Raw, fonts: string, opts: FontOptions): Promis
     }
   }
   if (!had) throw new Error(`Google Fonts has none of ${failed.join(", ")}`);
+  if (sources.length) await writeFile(join(fonts, "SOURCES.txt"), `# family\taddress\tfetched\n${sources.join("\n")}\n`);
   if (!preload.length) {
     const lead = faces.find((f) => f.family === first(out.body) && f.style === "normal" && String(f.file).endsWith(".woff2"));
     if (lead) preload.push(String(lead.file));
@@ -220,6 +225,7 @@ async function fromGoogle(wanted: Raw, fonts: string, opts: FontOptions): Promis
       await writeFile(join(fonts, file), bytes);
       files++;
       mine.push({ family, file, style: b.style, weight: b.weight, ...(b.range ? { range: b.range } : {}) });
+      sources.push(`${family}\t${b.url}\t${new Date().toISOString()}`);
     }
     return files;
   }

@@ -407,6 +407,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         // A press outside a Layout row's menu closes it, and goes no further.
         layer.push(rune_kit::scrim_tx("panel-scrim", crate::rubric::close_menu));
         layer.push(panel_view(s, &s.panels[0], 0, crate::rubric::menu_rect(s), None));
+    } else if crate::site_theme::menu_open(s) {
+        // A press outside a custom theme's menu closes it, and goes no further.
+        layer.push(rune_kit::scrim_tx("panel-scrim", crate::site_theme::close_menu));
+        layer.push(panel_view(s, &s.panels[0], 0, crate::site_theme::menu_rect(s), None));
     } else if crate::parts::menu_open(s) {
         // A press outside a Parts row's menu closes it, and goes no further.
         layer.push(rune_kit::scrim_tx("panel-scrim", crate::parts::close_menu));

@@ -16,7 +16,7 @@ import {
 } from "../core/index.ts";
 import { builtInUndrawable, catalogFiles, changeable, DRAFT_INDEX, frameChangeable, DRAFT_LOGS, draftKey, DRAFTS, keepLocal, keepTake, makeGlobal, ownKey, putAway, readDrafts, setEverywhere, shownTake, takesFor, variantKey, variantsOf, wrapperHtml, writeHugoTree, type DraftState } from "../parts.ts";
 import { openSite, pageKind, pagePath, type Site } from "../site.ts";
-import { DRAFT_THEME, siteThemeFiles, withThemeLine } from "../site-themes.ts";
+import { adoptTheme, DRAFT_THEME, removeTheme, siteThemeFiles, withThemeLine } from "../site-themes.ts";
 import { Studio } from "./studio.ts";
 import type { Ref, RefTools } from "./references.ts";
 import type { FontFetch } from "./fonts.ts";
@@ -545,7 +545,14 @@ export class Workspace {
   }
 
   // The Theme Studio: the draft's state, or an action on it (rubric/studio).
-  async studio(p: { action?: string; words?: string; refs?: Ref[]; fonts?: string; fontFiles?: string[]; ornaments?: string; note?: string; to?: number; name?: string; drafter?: Drafter }): Promise<object | null> {
+  // Each answer that is the draft carries `more`: every other part a theme
+  // may style (More parts).
+  async studio(p: Parameters<Workspace["studioAction"]>[0]): Promise<object | null> {
+    const out = await this.studioAction(p);
+    return out && "status" in out && this.#studio ? { ...out, more: this.#studio.moreParts() } : out;
+  }
+
+  async studioAction(p: { action?: string; words?: string; refs?: Ref[]; fonts?: string; fontFiles?: string[]; ornaments?: string; note?: string; to?: number; name?: string; drafter?: Drafter; component?: { part?: string; action?: string; note?: string }; slug?: string }): Promise<object | null> {
     const studio = this.#studio;
     if (!studio) return { error: "No studio" };
     switch (p.action) {
@@ -556,9 +563,31 @@ export class Workspace {
       case "name": return typeof p.name === "string" ? studio.name(p.name) : { error: "No name" };
       case "stop": return studio.stop();
       case "discard": return studio.discard();
+      case "component": return studio.component({ ...p.component, ...(p.drafter ? { drafter: p.drafter } : {}) });
+      case "apply": return studio.apply(p.drafter ? { drafter: p.drafter } : {});
+      case "edit": {
+        const theme = p.slug ? this.site.themes[p.slug] : undefined;
+        if (!theme) return { error: "No such theme" };
+        return studio.edit(theme);
+      }
+      case "remove": {
+        const slug = p.slug ?? "";
+        if (!this.site.themes[slug]) return { error: "No such theme" };
+        // The theme the site is drawn in stays.
+        if (slug === (this.lineTheme ?? this.site.fallback.name)) return { error: "Theme in use" };
+        await removeTheme(this.site.root, slug);
+        await this.#reopen();
+        return { removed: slug };
+      }
       case "keep": {
         const kept = await studio.keep();
         if ("error" in kept) return kept;
+        // An edited theme is written back where it was; the line stays.
+        if ("edited" in kept) {
+          await this.#reopen();
+          await this.previewTheme(undefined);
+          return { kept: kept.slug, name: kept.name, edited: true };
+        }
         // The line names the theme: written here unless an editor holds
         // rubric.md, which then puts it in its own text.
         const held = this.#docs.has(this.#rubric) || (await this.#openElsewhere()).has(this.#rubric);
@@ -2571,7 +2600,7 @@ export class Workspace {
     if (output.theme?.name !== this.lineTheme) {
       this.lineTheme = output.theme?.name;
       const wanted = this.lineTheme ?? this.site.fallback.name;
-      if (wanted !== this.site.theme) void this.#retheme();
+      if (wanted !== this.site.theme || this.site.themes[wanted]?.shelf) void this.#retheme();
     }
     return output;
   }
@@ -2587,8 +2616,11 @@ export class Workspace {
     if (this.#retheming) return this.#retheming;
     this.#retheming = (async () => {
       try {
-        const site = await openSite(this.site.root, this.lineTheme);
-        if (site.theme !== this.site.theme) await this.reload(site);
+        let site = await openSite(this.site.root, this.lineTheme);
+        // A theme from the shared shelf the line names: copied into the
+        // site's themes/, so the site stands alone.
+        if (site.themes[site.theme]?.shelf && (await adoptTheme(site.root, site.theme))) site = await openSite(this.site.root, this.lineTheme);
+        if (site.theme !== this.site.theme || site.themes[site.theme]?.shelf !== this.site.themes[site.theme]?.shelf) await this.reload(site);
       } catch {}
     })();
     try {

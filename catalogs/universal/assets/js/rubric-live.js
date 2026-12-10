@@ -191,6 +191,15 @@
       Promise.all(added).then(() => gone.forEach((l) => l.remove()));
     }
     document.title = next.title;
+    // Another palette may be dark where this one was light. The sample opens
+    // each theme on its own side, whatever the reader chose elsewhere.
+    const root = document.documentElement;
+    const scheme = next.documentElement?.getAttribute("data-scheme") ?? null;
+    if (root.getAttribute("data-scheme") !== scheme) {
+      if (scheme === null) root.removeAttribute("data-scheme");
+      else root.setAttribute("data-scheme", scheme);
+      if (stays) root.dataset.theme = scheme === "dark" ? "dark" : "light";
+    }
     return true;
   };
 
@@ -314,9 +323,43 @@
       style.textContent = "[data-rubric-lit]{outline:2px solid color-mix(in srgb, currentColor 40%, transparent);outline-offset:-2px}";
       document.head.append(style);
     }
+    let found = false;
     for (const m of document.querySelectorAll("link[data-rubric-frame]")) {
-      if (m.dataset.rubricFamily === lit) m.nextElementSibling?.setAttribute("data-rubric-lit", "");
+      if (m.dataset.rubricFamily === lit) {
+        m.nextElementSibling?.setAttribute("data-rubric-lit", "");
+        found = true;
+      }
     }
+    // Not a frame part: every one of it in the writing (the Theme Studio's
+    // component on the sample post), or for prose the writing itself.
+    if (!found && /^[a-z][a-z0-9-]*$/.test(lit)) {
+      const all = lit === "prose" ? [document.querySelector("main.flow, main")] : document.querySelectorAll(`main .part-${lit}`);
+      for (const el of all) el?.setAttribute("data-rubric-lit", "");
+    }
+  };
+  // On the sample, the part the Theme Studio opened is brought into view
+  // when none of it shows.
+  const showLit = () => {
+    const els = [...document.querySelectorAll("[data-rubric-lit]")];
+    if (!els.length) return;
+    const seen = els.some((el) => {
+      const r = el.getBoundingClientRect();
+      return r.bottom > 0 && r.top < window.innerHeight;
+    });
+    if (seen) return;
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    els[0].scrollIntoView({ block: "nearest", behavior: still ? "auto" : "smooth" });
+  };
+  // The parts a click on the sample is in, innermost first: `part-<name>`
+  // classes up to the writing (`quote-cite`, `quote`); none for plain prose.
+  const partsAt = (el) => {
+    const main = el.closest("main");
+    if (!main) return undefined;
+    const parts = [];
+    for (let n = el; n && n !== main; n = n.parentElement) {
+      for (const c of n.classList) if (c.startsWith("part-") && !parts.includes(c.slice(5))) parts.push(c.slice(5));
+    }
+    return parts.slice(0, 16);
   };
   if (relay) document.addEventListener("rubric:drawn", light);
   let down;
@@ -326,7 +369,22 @@
       if (e.button !== 0 || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.defaultPrevented || e.detail > 1) return;
       if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
       const el = e.target instanceof Element ? e.target : e.target?.parentElement;
-      if (!el || el.closest(TAKES)) return;
+      if (!el) return;
+      // The sample: the component clicked is opened in the Theme Studio. A
+      // link there goes nowhere, so it picks its part too; a control that
+      // does something (a tab, a fold, a button) is left to do it.
+      if (stays) {
+        const taker = el.closest(TAKES);
+        if (taker && !(taker.matches("a[href]") && taker.getAttribute("href") === "#")) return;
+        if (getSelection()?.isCollapsed === false) return;
+        const frame = frameAt(el);
+        const parts = frame ? [frame] : partsAt(el);
+        if (!parts) return;
+        if (taker) e.preventDefault();
+        fetch(`${relay}/click`, { method: "POST", body: JSON.stringify({ sample: true, parts }) }).catch(() => {});
+        return;
+      }
+      if (el.closest(TAKES)) return;
       if (getSelection()?.isCollapsed === false) return;
       const frame = frameAt(el);
       if (frame) {
@@ -399,6 +457,7 @@
       if ("highlight" in c) {
         lit = typeof c.highlight === "string" ? c.highlight : null;
         light();
+        if (stays) showLit();
         return;
       }
       if (typeof c.run === "string" && typeof c.show === "number") seen = { run: c.run, show: c.show };

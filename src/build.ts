@@ -14,7 +14,7 @@ import { accepts, Cache, classifyLink, dropHeaderLinks, frame, FRAME_PAGE, frame
 import { hugoSiteArgs, PUBLISH_DIR, readConfig, siteAddress } from "./hugo-config.ts";
 import { ensureHugo } from "./hugo.ts";
 import { HUGO_TREE, writeHugoTree } from "./parts.ts";
-import { keptThemeFiles } from "./site-themes.ts";
+import { adoptTheme, keptThemeFiles } from "./site-themes.ts";
 import { parsePageMeta } from "./server/pages.ts";
 import { readRoutePages, routeOptions, staticFile } from "./server/routes.ts";
 import { PREVIEW_DIR } from "./server/library.ts";
@@ -315,7 +315,9 @@ export async function buildSite(given: Site, opts: { out?: string; cache?: Cache
   const out = resolve(opts.out ?? join(root, "public"));
   const refused = await refusal(root, out);
   if (refused) return { error: refused, refused: true };
-  const site = await openSite(root, given.theme, false);
+  let site = await openSite(root, given.theme, false);
+  // A theme from the shared shelf the line names: the site's own from now on.
+  if (site.themes[site.theme]?.shelf && (await adoptTheme(root, site.theme))) site = await openSite(root, given.theme, false);
   const cache = opts.cache ?? (await Cache.load(site.cache));
   // What goes, taken before it is built: a save during the build is not in it.
   const { hash } = await publishOutline(site, cache);

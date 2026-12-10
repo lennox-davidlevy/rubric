@@ -6,28 +6,37 @@
 //     palette.yaml   } read by parsePalette, parsePairing and parseScale, as
 //     pairing.yaml   } the catalog's pieces are; a built-in pairing is copied
 //     scale.yaml     } in whole, so a theme stands alone
+//     light.yaml     a dark palette's light twin, for theme-switch
 //     slices/<part>.css   the skin, a slice a component
 //     fonts/         the font files, and SOURCES.txt
+//     assets/        the writer's own pictures, served as /theme-assets/<slug>/
+//
+// Every kept theme is also on the shelf all sites share,
+// $XDG_CONFIG_HOME/rubric/themes/<slug>/ (shelfDir): each site lists the
+// shelf's themes beside its own, and one is copied into the site's themes/
+// when its theme line names it, so a site folder always stands alone.
 //
 // Hugo sees them through .rubric/hugo/ (src/parts.ts): data/sitethemes.json
 // beside themes.yaml, each piece's CSS where the catalog keeps its own, and
 // the fonts under static/fonts/custom/<slug>/. A built site names no other
 // address for them.
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { copyFile, mkdir, readdir, stat } from "node:fs/promises";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { copyFile, mkdir, readdir, rename, rm, stat } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { frontMatterEnd, scan, type Catalog as PartCatalog } from "./core/index.ts";
 import {
-  checkPairing, checkPalette, checkScale, lint, paletteCss, pairingCss, parsePairing, parsePalette, parseScale, scaleCss, ThemeError,
+  ASSET_CAP, checkPairing, checkPalette, checkScale, lint, paletteCss, pairingCss, parsePairing, parsePalette, parseScale, scaleCss, ThemeError,
   type Catalog, type Pairing, type Palette, type Scale,
 } from "./theme.ts";
 
 export const SITE_THEMES = "themes";
 // The take being looked at in the studio, drawn under this name.
 export const DRAFT_THEME = "rubric-draft";
-export const THEME_FILES = ["theme.yaml", "palette.yaml", "pairing.yaml", "scale.yaml"] as const;
+// light.yaml is a dark theme's only, and may be missing.
+export const THEME_FILES = ["theme.yaml", "palette.yaml", "pairing.yaml", "scale.yaml", "light.yaml"] as const;
 
 export type FontMode = "auto" | "built-in" | "files";
 export type Ornaments = "none" | "subtle" | "rich";
@@ -39,11 +48,25 @@ export interface SiteTheme {
   description: string;
   dir: string;
   palette: Palette;
+  // A dark palette's light twin (light.yaml), which theme-switch turns to.
+  light?: Palette;
   pairing: Pairing;
   scale: Scale;
   // The slices joined, in order.
   skin: string;
   slices: Record<string, string>;
+  // The coherence lines the slices are written to: corners, rules, shadows.
+  anchor?: string;
+  // On the shared shelf only, not yet in this site's themes/.
+  shelf?: boolean;
+  // Where its writer's files are served from: /theme-assets/<this>/.
+  assets: string;
+}
+
+// The shelf every site shares: $XDG_CONFIG_HOME/rubric/themes, beside the
+// app's own looks (files there; themes are folders).
+export function shelfDir(env: Record<string, string | undefined> = process.env): string {
+  return join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "rubric", SITE_THEMES);
 }
 
 type Raw = Record<string, unknown>;
@@ -82,15 +105,25 @@ export function joinSlices(slices: Record<string, string>): string {
 }
 
 // One theme folder, read whole. Throws ThemeError for what does not parse.
-export function readTheme(dir: string, slug: string): SiteTheme {
+// `assets`: the slug its files are served under (a take being edited keeps
+// its theme's).
+export function readTheme(dir: string, slug: string, assets = slug): SiteTheme {
   if (!existsSync(join(dir, "theme.yaml"))) throw new ThemeError("no theme.yaml");
   const meta = readYaml(join(dir, "theme.yaml"));
   const name = typeof meta.name === "string" && meta.name.trim() ? meta.name.trim() : slug;
   const description = typeof meta.description === "string" ? meta.description.trim() : "";
   const slices = readSlices(dir);
+  const palette = parsePalette(slug, piece(dir, "palette.yaml", description));
+  let light: Palette | undefined;
+  if (palette.scheme === "dark" && existsSync(join(dir, "light.yaml"))) {
+    light = parsePalette(`${slug}-light`, piece(dir, "light.yaml", description));
+    if (light.scheme !== "light") throw new ThemeError("light.yaml: scheme should be light");
+  }
   return {
-    slug, name, description, dir, slices,
-    palette: parsePalette(slug, piece(dir, "palette.yaml", description)),
+    slug, name, description, dir, slices, assets,
+    ...(typeof meta.anchor === "string" && meta.anchor.trim() ? { anchor: meta.anchor.trim() } : {}),
+    palette,
+    ...(light ? { light } : {}),
     pairing: parsePairing(slug, piece(dir, "pairing.yaml", description)),
     scale: parseScale(slug, piece(dir, "scale.yaml", description)),
     skin: joinSlices(slices),
@@ -102,9 +135,10 @@ export function themeProblems(t: SiteTheme, cat: Pick<Catalog, "slots">): string
   const css = Object.fromEntries(Object.entries(t.slices).map(([f, text]) => [`slices/${f}`, text]));
   return [
     ...checkPalette(t.palette),
+    ...(t.light ? checkPalette(t.light).map((p) => ({ ...p, where: "light.yaml" })) : []),
     ...checkPairing(t.pairing, join(t.dir, "fonts")),
     ...checkScale(t.scale),
-    ...lint(cat as Catalog, css, [], { masks: true }),
+    ...lint(cat as Catalog, css, [], { masks: true, assets: { slug: t.assets, dir: join(t.dir, "assets") } }),
   ].filter((p) => p.level === "error").map((p) => `${p.where.replace(/^(palettes|pairings|scales)\/[^.]+\.yaml/, (_, k: string) => `${k.slice(0, -1)}.yaml`)}: ${p.message}`);
 }
 
@@ -126,17 +160,26 @@ export function reservedNames(themeDir: string): Set<string> {
 
 export const SLUG = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 
-// The site's themes that pass, and what is wrong with any that do not.
-export function readSiteThemes(root: string, themeDir: string): { themes: Record<string, SiteTheme>; problems: string[] } {
+// The site's themes that pass, and what is wrong with any that do not; then
+// the shelf's that the site has none of, marked `shelf` (what is wrong with
+// those is another site's to say).
+export function readSiteThemes(root: string, themeDir: string, shelf: string | undefined = shelfDir()): { themes: Record<string, SiteTheme>; problems: string[] } {
+  const mine = readThemeFolder(join(root, SITE_THEMES), themeDir, "themes");
+  if (!shelf || !existsSync(shelf)) return mine;
+  const shared = readThemeFolder(shelf, themeDir, "shelf");
+  for (const [slug, t] of Object.entries(shared.themes)) if (!mine.themes[slug] && !existsSync(join(root, SITE_THEMES, slug))) mine.themes[slug] = { ...t, shelf: true };
+  return mine;
+}
+
+function readThemeFolder(folder: string, themeDir: string, label: string): { themes: Record<string, SiteTheme>; problems: string[] } {
   const themes: Record<string, SiteTheme> = {};
   const problems: string[] = [];
-  const folder = join(root, SITE_THEMES);
   if (!existsSync(folder)) return { themes, problems };
   const reserved = reservedNames(themeDir);
   const slots = (readYaml(join(themeDir, "catalog.yaml")).slots ?? []) as string[];
   for (const e of readdirSync(folder, { withFileTypes: true }).filter((e) => e.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
     const slug = e.name;
-    const where = `themes/${slug}`;
+    const where = `${label}/${slug}`;
     // Not one of ours: a Hugo theme a site keeps here (themesDir) has none.
     if (!existsSync(join(folder, slug, "theme.yaml"))) continue;
     if (!SLUG.test(slug)) {
@@ -176,28 +219,85 @@ export function siteThemeFiles(themes: { as: string; theme: SiteTheme; fonts?: s
   for (const { as, theme: t, fonts = `custom/${as}` } of themes) {
     entries[as] = { description: t.description, palette: as, pairing: as, scale: as, skin: as };
     const pairing = { ...t.pairing, name: as };
-    text[`data/palettes/${as}.yaml`] = `scheme: ${t.palette.scheme}\n`;
+    // A twin named is what draws theme-switch (rubric/light-side.html).
+    text[`data/palettes/${as}.yaml`] = `scheme: ${t.palette.scheme}\n${t.light ? `twin: ${as}-light\n` : ""}`;
     text[`data/pairings/${as}.yaml`] = `preload: ${JSON.stringify(pairing.preload.map((f) => `${fonts}/${f}`))}\n`;
-    text[`assets/css/palettes/${as}.css`] = paletteCss({ ...t.palette, name: as });
+    text[`assets/css/palettes/${as}.css`] = paletteCss({ ...t.palette, name: as }, t.light ? { ...t.light, name: `${as}-light` } : undefined);
     text[`assets/css/pairings/${as}.css`] = pairingCss(pairing, `../fonts/${fonts}/`);
     text[`assets/css/scales/${as}.css`] = scaleCss({ ...t.scale, name: as });
     text[`assets/css/skins/${as}.css`] = `/* ${t.name}: a site's own theme (themes/${t.slug}/slices/). */\n${t.skin}`;
     for (const f of new Set(pairing.faces.map((x) => x.file))) copies[`static/fonts/${fonts}/${f}`] = join(t.dir, "fonts", f);
+    for (const f of assetFiles(join(t.dir, "assets"))) copies[`static/theme-assets/${t.assets}/${f}`] = join(t.dir, "assets", f);
   }
   text["data/sitethemes.json"] = JSON.stringify(entries, null, 2) + "\n";
   return { text, copies };
 }
 
-// The kept themes' files, each under its slug: what a build draws.
+// The kept themes' files, each under its slug: what a build draws. Only the
+// site's own: one on the shelf alone is not the site's until it is chosen.
 export function keptThemeFiles(site: { themes: Record<string, SiteTheme> }): TreeFiles {
-  return siteThemeFiles(Object.values(site.themes).map((t) => ({ as: t.slug, theme: t })));
+  return siteThemeFiles(Object.values(site.themes).filter((t) => !t.shelf).map((t) => ({ as: t.slug, theme: t })));
 }
 
-// A kept theme: the take's files into themes/<slug>/. Never over one there.
-export async function keepTheme(root: string, takeDir: string, slug: string): Promise<void> {
+// The writer's files a theme may name: pictures, by path under assets/.
+export const ASSET = /\.(svg|png|jpe?g|webp)$/i;
+export { ASSET_CAP };
+
+export function assetFiles(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  return (readdirSync(dir, { recursive: true }) as string[])
+    .map((f) => f.replaceAll("\\", "/"))
+    .filter((f) => ASSET.test(f) && statSync(join(dir, f)).isFile() && statSync(join(dir, f)).size <= ASSET_CAP)
+    .sort();
+}
+
+// What a kept theme is made of, as a path under its folder.
+const kept = (rel: string) => THEME_FILES.includes(rel as never) || rel.startsWith("slices/") || rel.startsWith("fonts/") || rel.startsWith("assets/");
+
+// A kept theme: the take's files into themes/<slug>/ and onto the shelf.
+// Never over one there, unless `over` (Edit… kept): then the folder is the
+// take's, whole.
+export async function keepTheme(root: string, takeDir: string, slug: string, opts: { over?: boolean; shelf?: string } = {}): Promise<void> {
   const target = join(root, SITE_THEMES, slug);
-  if (existsSync(target)) throw new Error(`themes/${slug} already exists`);
-  await copyTree(takeDir, target, (rel) => rel === "theme.yaml" || THEME_FILES.includes(rel as never) || rel.startsWith("slices/") || rel.startsWith("fonts/"));
+  if (existsSync(target) && !opts.over) throw new Error(`themes/${slug} already exists`);
+  await replaceTree(takeDir, target);
+  const shelf = opts.shelf ?? shelfDir();
+  if (shelf) await replaceTree(takeDir, join(shelf, slug));
+}
+
+// `to` made the kept files of `from`, written beside it first and moved in.
+async function replaceTree(from: string, to: string): Promise<void> {
+  const next = `${to}.rubric-new`;
+  await rm(next, { recursive: true, force: true });
+  await copyTree(from, next, kept);
+  await rm(to, { recursive: true, force: true });
+  await mkdir(join(to, ".."), { recursive: true });
+  await rename(next, to);
+}
+
+// A shelf theme the site names: copied into its themes/, so the site stands
+// alone. True when it was.
+export async function adoptTheme(root: string, slug: string, shelf: string = shelfDir()): Promise<boolean> {
+  const target = join(root, SITE_THEMES, slug);
+  if (!SLUG.test(slug) || existsSync(target) || !existsSync(join(shelf, slug, "theme.yaml"))) return false;
+  await replaceTree(join(shelf, slug), target);
+  return true;
+}
+
+// A theme taken away: the site's copy into .rubric/logs/removed/, the shelf's
+// deleted. Sites that copied it keep theirs.
+export async function removeTheme(root: string, slug: string, shelf: string = shelfDir()): Promise<boolean> {
+  if (!SLUG.test(slug)) return false;
+  const mine = join(root, SITE_THEMES, slug);
+  const theirs = join(shelf, slug);
+  if (!existsSync(mine) && !existsSync(theirs)) return false;
+  if (existsSync(mine)) {
+    const removed = join(root, ".rubric/logs/removed");
+    await mkdir(removed, { recursive: true });
+    await rename(mine, join(removed, `${slug}-${new Date().toISOString().replace(/[:.]/g, "-")}`));
+  }
+  await rm(theirs, { recursive: true, force: true });
+  return true;
 }
 
 export async function copyTree(from: string, to: string, keep: (rel: string) => boolean = () => true): Promise<void> {
