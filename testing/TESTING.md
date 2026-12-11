@@ -122,13 +122,14 @@ takes from caret drafter. When there are three, the checkk mark doesnt stay on t
 
 ---
 
-## Local decision model (`RUBRIC_DECIDER=local`)
+## Local decision model (Settings → Decision model → Local)
 
-Start Rubric with `RUBRIC_DECIDER=local` (no `TYPESAFE_API_KEY` needed; optional `RUBRIC_LOCAL_THREADS=4` to simulate a laptop CPU). Confirm `.rubric/cache.json` records `rubric-local-qwen3-0.6b-v2` and leaves Jev cache entries separate.
+In the app: Settings → Decision model → `Local`. Neovim or a terminal: start Rubric with `RUBRIC_DECIDER=local`. No `TYPESAFE_API_KEY` needed; optional `RUBRIC_LOCAL_THREADS=4` simulates a laptop CPU. Confirm `.rubric/cache.json` records `rubric-local-qwen3-0.6b-v6` and leaves Jev cache entries separate. The choice is the site process's, so Neovim on the same site follows it.
 
 | Row | Action | Expected |
 |---|---|---|
-| LD1 | Run Rubric with `RUBRIC_DECIDER=local` and `TYPESAFE_API_KEY` unset; open a page and type `::: a large pull quote` | Places `quote size=large` locally in ~50–90 ms with no Jev key error |
+| LD0 | `bun run app`, open Settings, switch Decision model to `Local`, then back to `SaaS` | The open page's `:::` lines are picked again by the chosen one; with `Local`, no Jev key row, key sheet or `No Jev key` |
+| LD1 | Decision model `Local` and no Jev key; open a page and type `::: a large pull quote` | Places `quote size=large` locally in ~50–90 ms with no Jev key error |
 | LD2 | Type a loose functional directive with no part name: `::: something to grab the attention of the readers` | Places a fitting part (`callout`, `hero`, or `call-to-action`) rather than `nothing-fits` |
 | LD3 | Type a poetic noun-trap: `::: a header that gives me the feeling I cooked steak this afternoon and didn't get to eat it` | Resolves to `nothing-fits` (offers `::: new:` and `Similar parts`) — never silently places a plain `hero` or `header` |
 | LD4 | Type an interactive OOD directive: `::: a mortgage calculator` | Resolves to `nothing-fits` cleanly |
@@ -136,7 +137,7 @@ Start Rubric with `RUBRIC_DECIDER=local` (no `TYPESAFE_API_KEY` needed; optional
 | LD6 | Refine a pinned part with a bespoke request: `::: quote : make the corners look hand-torn` | Flags `beyond` (offers custom drafting/variant rather than silently ignoring) |
 | LD7 | In `rubric.md`, type `::: theme warm dark programmer monospace with amber links` | Orders the theme picker with `terminal` near the top |
 | LD8 | Keep a custom drafted part under `parts/<name>/`, then type a directive matching it | Prefix refreshes automatically on the next ask and recognizes the new custom part |
-| LD9 | Run `bun scripts/probe.ts --local probe/universal.yaml --catalog universal` | Completes offline at $0 cost with `model rubric-local-qwen3-0.6b-v2` and saves a run under `probe/runs/` |
+| LD9 | Run `bun scripts/probe.ts --local probe/universal.yaml --catalog universal` | Completes offline at $0 cost with `model rubric-local-qwen3-0.6b-v6` and saves a run under `probe/runs/` |
 | LD10 | Stop Rubric (`rubric stop` or close editor) and run `pgrep -a llama_worker` | Zero lingering `llama_worker` processes remain |
 
 

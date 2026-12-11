@@ -850,7 +850,7 @@ fn persistent_jev_status(s: &State) -> Option<Said> {
             actions: vec![("Settings".into(), Some(crate::toolbar::chord(crate::toolbar::Shortcut::Settings)))],
         });
     }
-    if s.jev_key_source.as_deref() == Some("none") && s.jev_key_sheet.is_none() {
+    if s.jev_key_source.as_deref() == Some("none") && s.jev_key_sheet.is_none() && !s.decider_local {
         return Some(Said { words: false,
             label: "No Jev key".into(),
             tone: Tone::Warn,

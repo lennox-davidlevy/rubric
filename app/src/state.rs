@@ -559,6 +559,11 @@ pub struct State {
     pub jev_key_req: Option<i64>,
     /// Remembered in `app.json` (`jevKeyLater`): suppresses the first-run key sheet.
     pub jev_key_later: bool,
+    /// Parts are picked by the local decision model, not Jev (`app.json` `decider`): no key asked.
+    pub decider_local: bool,
+    /// Local was chosen and the server has no local model.
+    pub decider_missing: bool,
+    pub decider_req: Option<i64>,
     /// Open first-run Jev key sheet, if any.
     pub jev_key_sheet: Option<KeySheet>,
     /// The server reported no key and the sheet should open once the site finishes loading / theme picker closes.
@@ -661,7 +666,7 @@ impl State {
             pending: HashMap::new(), looked: std::cell::Cell::new(None), looked_sent: None, looked_server_ms: 0.0, sent_at: HashMap::new(), ticker: None, look, title, pane: [0.0; 4],
             panels: Vec::new(), field: TextEdit::new(""), field_of: None, part_wait: None, set_next: None, inline: crate::inline::Inline::default(), setting: false, insert: None, drafter: None, drafter_tool: None, drafter_note: None, chooser_filter: TextEdit::new(""), chooser_filter_live: false, prompt_back: None, chooser_reveal: false, focus_field: false, focus_editor: false, reveal_caret: false, field_live: false, held: None, anchor: None, anchor_wait: false, editor_rect: [0.0; 4], draft_marks: Vec::new(), draft_boxes: HashMap::new(), draft_boxes_for: (0, 0, 0, 100, 0), draft_boxes_seq: 0, writing_zoom: 100, writing_zoom_synced: 100, band_synced: false, writing_zoom_anchor: None, writing_body_y: 0.0, page_zoom: crate::toolbar::PageZoom::Percent(100), page_width: crate::toolbar::PageWidth::Desktop, page_pane: [0.0; 4], page_scale: 1.0, page_zoom_sent: std::cell::Cell::new(1.0), page_frame_sent: std::cell::Cell::new((0.0, 1.0)), page_free: None, page_colors_sent: std::cell::RefCell::new(None), said_on: HashMap::new(), theme_before: None, markdown_mode: crate::markdown::MarkdownMode::Styled, vim_on: false, vim: crate::vim::Vim::default(), system_dark: false, site_settings: crate::settings::SiteSettings::default(), settings_tools: crate::draft::Tool::known(), settings_drafter: crate::settings::SavedDrafter { harness: "claude".into(), model: None, effort: None }, has_saved_drafter: false, settings_models: Vec::new(), settings_models_loading: false, tool_models: HashMap::new(), tool_models_reqs: HashMap::new(), tool_errors: HashMap::new(), settings_efforts: vec!["low".into(), "medium".into(), "high".into()], settings_drafter_error: None, settings_harnesses_req: None, settings_drafter_req: None, settings_set_drafter_req: None, on_open_settings: None, on_close_settings: None, settings_open: false, on_sync_settings: None, page_life: crate::page::Life::default(), page_has_keys: false, page_cursor: rune::Cursor::Default, page_popup: None, page_ime: None, page_view: [0.0; 4],
             view_btn_rect: [0.0; 4], toolbar_hover: None, tips: crate::tip::Tips::default(),
-            current_site, site_gen: 0, sites: crate::sites::Sites::default(), cover_fallback: false, on_switch_site: None, site_failed: false, date_typed: None, date_picker: None, jev_key_source: None, jev_key_req: None, jev_key_later: false, jev_key_sheet: None, jev_key_sheet_pending: false, jev_key_sheet_seen: false, focus_key_sheet: false, check_key_req: None, on_settings_key_check: None, harnesses_loaded: false,
+            current_site, site_gen: 0, sites: crate::sites::Sites::default(), cover_fallback: false, on_switch_site: None, site_failed: false, date_typed: None, date_picker: None, jev_key_source: None, jev_key_req: None, jev_key_later: false, decider_local: false, decider_missing: false, decider_req: None, jev_key_sheet: None, jev_key_sheet_pending: false, jev_key_sheet_seen: false, focus_key_sheet: false, check_key_req: None, on_settings_key_check: None, harnesses_loaded: false,
         };
         s.draft_marks = draft::marks(&s);
         s
@@ -730,6 +735,7 @@ pub fn load_saved_settings(s: &mut State, config: Option<&std::path::Path>) {
     s.spell.on = cfg.spellcheck;
     s.sites.default_parent = cfg.new_sites_in;
     s.jev_key_later = cfg.jev_key_later;
+    s.decider_local = cfg.decider_local;
     if let Some(d) = cfg.drafter {
         s.settings_drafter = d;
         s.has_saved_drafter = true;
@@ -835,7 +841,31 @@ pub fn settings_snapshot(s: &State) -> crate::settings::Snapshot {
         efforts: s.settings_efforts.clone(),
         drafter_error: s.settings_drafter_error.clone(),
         key_source: s.jev_key_source.clone(),
+        decider_local: s.decider_local,
+        decider_missing: s.decider_missing,
     }
+}
+
+/// Tells the server whether Jev or the local model picks parts (on connect and when Settings
+/// change it). With Local, the key sheet and `No Jev key` stay away.
+pub fn send_decider(s: &mut State) {
+    if s.client.is_some() {
+        let d = if s.decider_local { "local" } else { "jev" };
+        s.decider_req = request(s, "rubric/decider", json!({ "decider": d }));
+    }
+}
+
+/// Settings switched picking between Jev (`false`) and the local model (`true`).
+pub fn set_decider(s: &mut State, local: bool) {
+    if s.decider_local == local {
+        return;
+    }
+    s.decider_local = local;
+    s.decider_missing = false;
+    if local {
+        s.jev_key_sheet = None;
+    }
+    send_decider(s);
 }
 
 /// Asks the server where its Jev key comes from (on connect, Settings opening, key saved or removed).
@@ -880,6 +910,7 @@ pub fn maybe_open_key_sheet(s: &mut State) -> bool {
         || s.site_theme.open
         || s.waiting_for_page
         || s.settings_open
+        || s.decider_local
         || s.jev_key_source.as_deref() != Some("none")
     {
         return false;
@@ -2326,6 +2357,7 @@ pub fn connected(s: &mut State, client: crate::lsp::Client) {
         s.settings_drafter_req = request(s, "rubric/drafter", json!({})).map(|id| (id, false));
     }
     s.settings_harnesses_req = request(s, "rubric/harnesses", json!({}));
+    send_decider(s);
     ask_jev_key_source(s);
     sync_settings(s);
 }
@@ -2605,6 +2637,16 @@ pub fn incoming(s: &mut State, m: crate::lsp::Incoming) -> bool {
                     return false;
                 }
                 return !(pair && s.part_wait.is_some() && s.flash.is_none());
+            }
+            // Checked after every other answer: it takes none of theirs.
+            if s.decider_req == Some(id) {
+                s.decider_req = None;
+                let missing = result.ok().is_some_and(|v| v.get("missing").and_then(serde_json::Value::as_bool) == Some(true));
+                if s.decider_missing != missing {
+                    s.decider_missing = missing;
+                    sync_settings(s);
+                }
+                return true;
             }
             let Some((asked, version, line)) = s.asked else { return false };
             if id != asked {

@@ -12777,3 +12777,62 @@ fn vim_mode_copies_to_and_pastes_from_the_system_clipboard() {
     assert_eq!(clip.text().as_deref().map(String::as_str), Some("CMD_PASTE"));
     assert!(!rt.state.edit.text.starts_with("CMD_PASTE"), "{}", rt.state.edit.text);
 }
+
+#[test]
+fn a_local_decision_model_in_settings_is_kept_sent_to_the_server_and_asks_for_no_jev_key() {
+    let dir = first_run_dir("decider-local");
+    let cfg = dir.join("cfg");
+    std::fs::create_dir_all(&cfg).unwrap();
+    let mut st = settings_runtime(&cfg, false);
+    let said = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let w = said.clone();
+    st.update(move |s, _| s.on_decider = Some(Box::new(move |local| w.lock().unwrap().push(local))));
+    assert!(st.find("settings-key-row").is_some(), "SaaS has its Jev key");
+    click_settings(&mut st, "settings-decider-local");
+    assert_eq!(*said.lock().unwrap(), [true]);
+    assert!(rubric_app::settings::load_app_settings(&cfg).decider_local, "kept in app.json");
+    assert!(st.find("settings-key-row").is_none(), "no Jev key with Local");
+    click_settings(&mut st, "settings-decider-saas");
+    assert!(st.find("settings-key-row").is_some());
+    click_settings(&mut st, "settings-decider-local");
+    assert_eq!(*said.lock().unwrap(), [true, false, true]);
+
+    // The next session sends Local on connect, and no key sheet or No Jev key comes up.
+    let post = dir.join("pages/posts/a.md");
+    std::fs::create_dir_all(post.parent().unwrap()).unwrap();
+    std::fs::write(&post, "---\ntitle: First\n---\n\nHello world.\n").unwrap();
+    let (client, sent) = rubric_app::lsp::Client::recording();
+    let mut s = State::open(post.clone(), std::fs::read_to_string(&post).unwrap());
+    rubric_app::state::set_look(&mut s, rubric_app::theme::Look::load(Some(cfg.clone()), None, None));
+    rubric_app::state::load_saved_settings(&mut s, Some(&cfg));
+    rubric_app::state::connected(&mut s, client);
+    let (mut jev_id, mut decider) = (None, None);
+    while let Ok(m) = sent.try_recv() {
+        if m["method"] == "rubric/jevKey" {
+            jev_id = m["id"].as_i64();
+        }
+        if m["method"] == "rubric/decider" {
+            decider = Some((m["id"].as_i64().unwrap(), m["params"]["decider"].clone()));
+        }
+    }
+    let (decider_id, asked) = decider.expect("rubric/decider sent on connect");
+    assert_eq!(asked, json!("local"));
+    rubric_app::state::incoming(&mut s, Incoming::Response { id: jev_id.unwrap(), result: Ok(json!({ "source": "none" })) });
+    assert!(s.jev_key_sheet.is_none(), "no key sheet with Local");
+    assert!(rubric_app::draft::line(&s).is_none(), "no No Jev key with Local");
+
+    // A server without the local model says so, and Settings shows it.
+    rubric_app::state::incoming(&mut s, Incoming::Response { id: decider_id, result: Ok(json!({ "decider": "jev", "missing": true })) });
+    assert!(rubric_app::state::settings_snapshot(&s).decider_missing);
+
+    // Back to Jev: the server is told.
+    rubric_app::state::set_decider(&mut s, false);
+    let mut back = None;
+    while let Ok(m) = sent.try_recv() {
+        if m["method"] == "rubric/decider" {
+            back = Some(m["params"]["decider"].clone());
+        }
+    }
+    assert_eq!(back, Some(json!("jev")));
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -9,7 +9,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { cpus } from "node:os";
 import { dirname, join } from "node:path";
 import {
-  BEYOND, fitsId, MEDIA, lookId, lookSaidId, PART, saidId, settingId, THEME_CHOICE, THRESHOLDS, toldId, TRAITS,
+  BEYOND, Cache, fitsId, MEDIA, lookId, lookSaidId, PART, saidId, settingId, THEME_CHOICE, THRESHOLDS, toldId, TRAITS,
   type Answer, type Answers, type Catalog, type PageKind, type Part, type Place, type Setting,
 } from "./core/index.ts";
 
@@ -43,6 +43,26 @@ export interface LocalDeciderConfig {
 export function isLocalDeciderEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return (env.RUBRIC_DECIDER ?? "").trim().toLowerCase() === "local";
 }
+
+export type Decider = "jev" | "local";
+
+// Switches this process between Jev and the local model, as RUBRIC_DECIDER
+// does at start: what the app's Settings choose. Local stays off when its
+// model, calibration or worker is missing. Gives what is in use.
+export function setDecider(want: Decider, env: NodeJS.ProcessEnv = process.env): { decider: Decider; missing?: true } {
+  if (want === "local" && !localDeciderAvailable(env)) {
+    env.RUBRIC_DECIDER = "jev";
+    Cache.useModel(undefined);
+    return { decider: "jev", missing: true };
+  }
+  env.RUBRIC_DECIDER = want;
+  Cache.useModel(want === "local" ? localDeciderConfig(env).modelId : undefined);
+  return { decider: want };
+}
+
+// A process started with RUBRIC_DECIDER=local keeps the local model's
+// answers apart from the start.
+if (isLocalDeciderEnabled()) Cache.useModel(localDeciderConfig().modelId);
 
 export function localDeciderConfig(env: NodeJS.ProcessEnv = process.env): LocalDeciderConfig {
   const modelPath = env.RUBRIC_LOCAL_MODEL?.trim() || DEFAULT_MODEL_PATH;

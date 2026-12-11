@@ -1036,6 +1036,10 @@ fn main() {
             st.on_spellcheck = Some(Box::new(move |on| {
                 hs.update(move |s, _| state::set_spellcheck(s, on));
             }));
+            let hd = main_h.clone();
+            st.on_decider = Some(Box::new(move |local| {
+                hd.update(move |s, _| state::set_decider(s, local));
+            }));
             let he = main_h.clone();
             st.on_edit_vimrc = Some(Box::new(move || {
                 he.update(|s, tx| {
