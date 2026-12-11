@@ -5,7 +5,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse } from "yaml";
-import { atPlace, loadCatalog, type Catalog } from "../src/core/index.ts";
+import { atPlace, Cache, loadCatalog, type Catalog, type Resolution } from "../src/core/index.ts";
 import { ask, rankThemes, refine, traits } from "../src/jev.ts";
 import {
   closeLocalDecider,
@@ -14,6 +14,7 @@ import {
   LOCAL_MODEL_ID,
   localDeciderAvailable,
   localDeciderConfig,
+  setDecider,
 } from "../src/local-decider.ts";
 
 const root = join(import.meta.dir, "..");
@@ -51,6 +52,37 @@ describe("local-decider config & HTTP routing", () => {
     expect(cfg.threads).toBe(4);
     expect(cfg.modelId).toBe(LOCAL_MODEL_ID);
     expect(cfg.modelId).not.toBe("jev-1.14.0");
+  });
+
+  test("Settings switch the decider, and Local stays off when its model is missing", () => {
+    const missing: NodeJS.ProcessEnv = { RUBRIC_DECIDER: "local", RUBRIC_LOCAL_MODEL: "/nowhere/model.gguf", RUBRIC_LOCAL_WORKER: "/nowhere/worker" };
+    expect(setDecider("local", missing)).toEqual({ decider: "jev", missing: true });
+    expect(isLocalDeciderEnabled(missing)).toBe(false);
+    const served: NodeJS.ProcessEnv = { RUBRIC_LOCAL_URL: "http://127.0.0.1:9/v1/systemone" };
+    expect(setDecider("local", served)).toEqual({ decider: "local" });
+    expect(isLocalDeciderEnabled(served)).toBe(true);
+    expect(setDecider("jev", served)).toEqual({ decider: "jev" });
+    expect(isLocalDeciderEnabled(served)).toBe(false);
+  });
+
+  test("Jev's and the local model's answers are kept apart, and Jev's are kept as they were", () => {
+    const served: NodeJS.ProcessEnv = { RUBRIC_LOCAL_URL: "http://127.0.0.1:9/v1/systemone" };
+    const cache = new Cache();
+    const placed = (part: string) => ({ outcome: "placed", part, fits: 0.9, parts: { [part]: 0.9 } }) as unknown as Resolution;
+    try {
+      setDecider("jev", served);
+      const jevKey = Cache.key(universal, "post", "a large pull quote");
+      cache.set(universal, "post", "a large pull quote", placed("quote"), "jev-1.14.0");
+      setDecider("local", served);
+      expect(cache.get(universal, "post", "a large pull quote")).toBeUndefined();
+      cache.set(universal, "post", "a large pull quote", placed("callout"), LOCAL_MODEL_ID);
+      expect(cache.get(universal, "post", "a large pull quote")).toMatchObject({ part: "callout" });
+      setDecider("jev", served);
+      expect(Cache.key(universal, "post", "a large pull quote")).toBe(jevKey);
+      expect(cache.get(universal, "post", "a large pull quote")).toMatchObject({ part: "quote" });
+    } finally {
+      setDecider("jev", served);
+    }
   });
 
   test("RUBRIC_LOCAL_URL routes ask/refine/rankThemes over /v1/systemone with no Jev key", async () => {

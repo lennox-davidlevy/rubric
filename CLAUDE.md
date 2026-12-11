@@ -16,7 +16,7 @@ Do not append history here; change a line only when it stops being true.
 
 - `bun test` — everyday suite (under 30 s). `bun run test:slow` runs headless Neovim (`test/nvim.slow.ts`, ~28 s, stub resolver); `bun run test:all` runs both. Run `test:slow` when `editors/nvim/` or LSP responses change. `UPDATE=1 bun test test/fixtures.test.ts` updates fixture expectations.
 - `bun run typecheck` — TypeScript check.
-- `cargo test` in `app/` — Rust unit + headless tests (< 1 s); `cargo test -- --ignored` runs stub-server integration tests. The app with its page: `CEF_PATH=~/.cache/rubric/cef-158.0.7 cargo build --release -p rubric-app -p rubric-page-helper --features rubric-app/chromium`.
+- `cargo test` in `app/` — Rust unit + headless tests (< 1 s); `cargo test -- --ignored` runs stub-server integration tests. The app with its page: `bun run app` builds and runs it (`bun run app build`, `bun run app run`; `app/scripts/app.sh`).
 - `rubric` (on PATH via `bun link`): serves a site at `http://127.0.0.1:1415` (cursor relay on 1416), `rubric stop`, `rubric watch`, `rubric new <folder>`, `rubric build`. Tests isolate site processes with `RUBRIC_HUGO`, `RUBRIC_IDLE_MS`, and a temp `XDG_RUNTIME_DIR`.
 - `bun scripts/theme.ts build|check|look|new` — builds/checks/screenshots catalog themes (`RUBRIC_CATALOG`, default `universal`). Never edit generated `assets/css/palettes|pairings|scales/`; parts and `base.css` read slots only.
 - Paid / diagnostic scripts (ask before paid runs): `bun scripts/probe.ts`, `bun scripts/bench.ts run|draw`, `bun scripts/pause.ts`, `bun scripts/live-repro.ts`.

@@ -19,10 +19,15 @@ export function refineWords(words: string): string {
   return words.toLowerCase().replace(/\s+/g, " ").replace(/[\s.,;:!?]+$/, "").trim();
 }
 
+// The local decision model's answers are kept apart from Jev's: its id joins
+// the key while it is in use (Cache.useModel). Jev's keys are as they were.
+let localModel: string | undefined;
+
 // The site's own parts are read by Jev too.
 const skinKey = (catalog: Catalog) => [
   ...(catalog.skin ? [`skin:${catalog.skin.name}@${catalog.skin.version}`] : []),
   ...(catalog.own ? [`own:${catalog.own}`] : []),
+  ...(localModel ? [`model:${localModel}`] : []),
 ];
 
 export class Cache {
@@ -37,6 +42,12 @@ export class Cache {
   // key: switching skins asks again. Without a skin the key is as it was.
   static key(catalog: Catalog, page: PageKind, directive: string): string {
     return JSON.stringify([catalog.name, catalog.version, ...skinKey(catalog), page, directive]);
+  }
+
+  // The local model in use, whose answers are kept under keys of their own;
+  // none for Jev.
+  static useModel(id: string | undefined): void {
+    localModel = id;
   }
 
   static async load(path: string): Promise<Cache> {

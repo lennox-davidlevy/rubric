@@ -22,7 +22,7 @@ pub const WINDOW_WIDTH: f32 = 540.0;
 /// The Settings window's one height, for every state: the Remove step's confirmation fits in it
 /// (`settings_has_one_size_that_holds_every_state`). A window that cannot change size is floated
 /// by tiling desktops.
-pub const WINDOW_HEIGHT: f32 = 832.0;
+pub const WINDOW_HEIGHT: f32 = 868.0;
 
 /// Where the Settings window opens, in physical desktop pixels: centered over the main window's
 /// content (`content_position` and `content_size` in physical pixels, `scale` its factor).
@@ -128,6 +128,8 @@ pub struct AppSettings {
     pub new_sites_in: PathBuf,
     pub drafter: Option<SavedDrafter>,
     pub jev_key_later: bool,
+    /// Parts are picked by the local decision model instead of Jev (`"decider": "local"`).
+    pub decider_local: bool,
 }
 
 impl Default for AppSettings {
@@ -139,6 +141,7 @@ impl Default for AppSettings {
             new_sites_in: crate::sites::default_sites_dir(),
             drafter: None,
             jev_key_later: false,
+            decider_local: false,
         }
     }
 }
@@ -174,6 +177,7 @@ pub fn load_app_settings(config: &Path) -> AppSettings {
     if let Some(later) = v.get("jevKeyLater").and_then(Value::as_bool) {
         out.jev_key_later = later;
     }
+    out.decider_local = v.get("decider").and_then(Value::as_str) == Some("local");
     out
 }
 
@@ -184,6 +188,12 @@ fn update_app_json(config: &Path, edit: impl FnOnce(&mut serde_json::Map<String,
 pub fn save_jev_key_later(config: &Path, later: bool) -> io::Result<()> {
     update_app_json(config, |m| {
         m.insert("jevKeyLater".into(), Value::Bool(later));
+    })
+}
+
+pub fn save_decider(config: &Path, local: bool) -> io::Result<()> {
+    update_app_json(config, |m| {
+        m.insert("decider".into(), Value::String(if local { "local" } else { "jev" }.into()));
     })
 }
 
@@ -708,6 +718,9 @@ pub struct Snapshot {
     pub drafter_error: Option<String>,
     /// Where the server's Jev key comes from, when it answered (`environment`, `file`, `none`).
     pub key_source: Option<String>,
+    pub decider_local: bool,
+    /// Local was chosen and the server has no local model.
+    pub decider_missing: bool,
 }
 
 /// Independent state owned by the Settings secondary window.
@@ -737,6 +750,10 @@ pub struct SettingsState {
     pub key_notice: Option<String>,
     pub key_removing: bool,
     pub new_sites_in: PathBuf,
+    /// Parts are picked by the local decision model instead of Jev.
+    pub decider_local: bool,
+    /// Local was chosen and the server has no local model.
+    pub decider_missing: bool,
     pub folder_editing: bool,
     pub folder_edit: TextEdit,
     /// Why the typed folder was refused (not absolute), shown under the field.
@@ -779,6 +796,8 @@ pub struct SettingsState {
     pub on_markdown: Option<Box<dyn Fn(MarkdownMode)>>,
     pub on_vim: Option<Box<dyn Fn(bool)>>,
     pub on_spellcheck: Option<Box<dyn Fn(bool)>>,
+    /// Switches the main window's picking between Jev (false) and the local model (true).
+    pub on_decider: Option<Box<dyn Fn(bool)>>,
     /// Opens `<config>/vimrc` in the main window's writing.
     pub on_edit_vimrc: Option<Box<dyn Fn()>>,
     pub on_drafter_query: Option<Box<dyn Fn(String, Option<String>)>>,
@@ -818,6 +837,8 @@ impl Default for SettingsState {
             key_notice: None,
             key_removing: false,
             new_sites_in: app_cfg.new_sites_in,
+            decider_local: app_cfg.decider_local,
+            decider_missing: false,
             folder_editing: false,
             folder_edit: TextEdit::new(""),
             folder_error: None,
@@ -846,6 +867,7 @@ impl Default for SettingsState {
             on_markdown: None,
             on_vim: None,
             on_spellcheck: None,
+            on_decider: None,
             on_edit_vimrc: None,
             on_drafter_query: None,
             on_tool_models: None,
@@ -883,6 +905,8 @@ impl SettingsState {
             key_notice: None,
             key_removing: false,
             new_sites_in: app_cfg.new_sites_in,
+            decider_local: app_cfg.decider_local,
+            decider_missing: false,
             folder_editing: false,
             folder_edit: TextEdit::new(""),
             folder_error: None,
@@ -911,6 +935,7 @@ impl SettingsState {
             on_markdown: None,
             on_vim: None,
             on_spellcheck: None,
+            on_decider: None,
             on_edit_vimrc: None,
             on_drafter_query: None,
             on_tool_models: None,
@@ -922,8 +947,8 @@ impl SettingsState {
 
     /// What the window draws from a snapshot, to tell whether one changed anything.
     fn drawn(&self) -> String {
-        format!("{:?} {:?}", (&self.look.palette, &self.look.name, self.look.follow_system, self.markdown, self.vim, self.spellcheck, &self.new_sites_in, self.has_server, self.harnesses_loaded, &self.tools, &self.harness, &self.model),
-            (&self.effort, &self.models, self.models_loading, &self.efforts, &self.drafter_error, &self.key_file, &self.key_source, self.key_revealed, self.key_checking, &self.key_error, &self.key_notice, &self.tool_errors))
+        format!("{:?} {:?} {:?}", (&self.look.palette, &self.look.name, self.look.follow_system, self.markdown, self.vim, self.spellcheck, &self.new_sites_in, self.has_server, self.harnesses_loaded, &self.tools, &self.harness, &self.model),
+            (&self.effort, &self.models, self.models_loading, &self.efforts, &self.drafter_error, &self.key_file, &self.key_source, self.key_revealed, self.key_checking, &self.key_error, &self.key_notice, &self.tool_errors), (self.decider_local, self.decider_missing))
     }
 
     /// Applies a snapshot pushed from the main window and refreshes the Jev key file from disk.
@@ -959,6 +984,8 @@ impl SettingsState {
         self.drafter_error = snap.drafter_error;
         self.key_file = self.config_dir.as_deref().and_then(read_jev_key_file);
         self.key_source = snap.key_source;
+        self.decider_local = snap.decider_local;
+        self.decider_missing = snap.decider_missing;
         self.key_revealed = false;
         // Opening, the keys start on the chosen tool's chosen model, as at the caret.
         if !self.nav_started && !self.models_loading {
@@ -1109,6 +1136,25 @@ pub fn pick_spellcheck(s: &mut SettingsState, on: bool, tx: &mut Tx) {
     }
     if let Some(cb) = &s.on_spellcheck {
         cb(on);
+    }
+}
+
+/// Picks parts with the local decision model or Jev (SaaS), saves to `app.json`, and notifies the
+/// main window.
+pub fn pick_decider(s: &mut SettingsState, local: bool, tx: &mut Tx) {
+    tx.color_motion(Spring::NONE);
+    if s.decider_local == local {
+        return;
+    }
+    s.decider_local = local;
+    s.decider_missing = false;
+    if let Some(cfg) = &s.config_dir
+        && let Err(e) = save_decider(cfg, local)
+    {
+        eprintln!("decision model not kept: {e}");
+    }
+    if let Some(cb) = &s.on_decider {
+        cb(local);
     }
 }
 
@@ -1702,6 +1748,20 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
         );
     }
 
+    // Decision model: the local one, or Jev's service (SaaS), which alone needs the key.
+    let decider_seg = crate::chrome::segmented::<SettingsState>(
+        "settings-decider",
+        &[crate::chrome::Choice::words("Local"), crate::chrome::Choice::words("SaaS")],
+        usize::from(!s.decider_local),
+        false,
+        &p,
+        move |s, n, tx| pick_decider(s, n == 0, tx),
+    );
+    let mut decider = col().key("settings-decider-col").w_full().gap(6.0).child(decider_seg);
+    if s.decider_local && s.decider_missing {
+        decider = decider.child(text("Local model not found").key("settings-decider-missing").font(fonts::caption(400.0)).color(p.fail));
+    }
+
     // 6. Jev key row (pictures 103, 106, 107, 108).
     let mut key_col = col().grow(1.0).min_w(0.0).gap(6.0);
     if s.key_editing {
@@ -1780,7 +1840,7 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
                 .child(change_btn),
         );
     }
-    let key_row = section("settings-key-row", "Jev key", key_col, &p);
+    let key_row = (!s.decider_local).then(|| section("settings-key-row", "Jev key", key_col, &p));
 
     // 7. New sites in row (folder chooser with inline fallback when no portal answers).
     let sites_ctrl = if s.folder_editing {
@@ -1823,7 +1883,8 @@ pub fn view(s: &SettingsState, cx: &mut Cx<SettingsState>) -> El {
         .child(section("settings-vim-row", "Vim keys", vim_row, &p))
         .child(section("settings-spellcheck-row", "Spellcheck", spell_seg, &p))
         .child(section("settings-drafting-row", "Drafting", drafting, &p))
-        .child(key_row)
+        .child(section("settings-decider-row", "Decision model", decider, &p))
+        .children(key_row)
         .child(section("settings-sites-row", "New sites", sites_body, &p));
 
     let scroll = col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).instant_changes().child(body);

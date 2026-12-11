@@ -16,7 +16,7 @@ import {
 import { TextDocument } from "vscode-languageserver-textdocument";
 import { atPlace, Cache, type Catalog, type PageKind, type ThemeChoice } from "../core/index.ts";
 import { ask, checkKey, jevKeySource, rankThemes, refine, traits, warm } from "../jev.ts";
-import { closeLocalDecider } from "../local-decider.ts";
+import { closeLocalDecider, isLocalDeciderEnabled, setDecider, type Decider } from "../local-decider.ts";
 import { buildSite, hasUnpublishedChanges, lastPublished, publishOutline, recordVercelPublish } from "../build.ts";
 import { PUBLISH_DIR, readConfig, siteAddress } from "../hugo-config.ts";
 import { vercelDeployer, vercelProjectName, type VercelDeployer } from "../vercel.ts";
@@ -441,6 +441,20 @@ export async function openSiteServer(root: string, opts: SiteServerOptions): Pro
     connection.onRequest("rubric/jevKey", (params?: { refresh?: boolean }) => {
       if (params?.refresh) workspace.clearJevErrors();
       return { source: jevKeySource() };
+    });
+
+    // Jev or the local model for picking parts, as the app's Settings choose:
+    // what is in use, and `missing` when the local model is not there.
+    connection.onRequest("rubric/decider", (params?: { decider?: Decider }) => {
+      const want = params?.decider === "local" ? "local" : "jev";
+      const was = isLocalDeciderEnabled();
+      const set = setDecider(want);
+      if ((set.decider === "local") !== was) {
+        workspace.deciderChanged();
+        // The model loads now, not on the first line asked of it.
+        warm();
+      }
+      return set;
     });
 
     // Proves a Jev key before the app saves it: `ok`, `refused`, or `unreachable`.

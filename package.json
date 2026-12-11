@@ -9,7 +9,8 @@
     "test": "bun test",
     "test:slow": "bun test ./test/nvim.slow.ts ./test/custom-themes.slow.ts",
     "test:all": "bun test ./test/nvim.slow.ts ./test/custom-themes.slow.ts ./test",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "app": "app/scripts/app.sh"
   },
   "dependencies": {
     "vscode-languageserver": "11.0.0",

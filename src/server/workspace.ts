@@ -432,6 +432,16 @@ export class Workspace {
     }
   }
 
+  // The decision model changed: every open page drawn and asked again, its
+  // lines answered from what that model said before or asked of it.
+  deciderChanged(): void {
+    this.#errors.clear();
+    for (const file of this.#docs.keys()) {
+      this.#drawSoon(file);
+      this.#askAll(file);
+    }
+  }
+
   // Writes content/ for every page on disk, from the cache only. Run once at
   // start, so the preview is whole before any page is opened.
   // A page open in another editor is that editor's server's to draw.
